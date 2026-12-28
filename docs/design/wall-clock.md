@@ -42,6 +42,16 @@ good as the sync. A later, worse push does not move the clock (`NOT_BETTER`).
   kiosk session (a visitor) only while the clock is unset, and its zone only while
   none is set. Both arms are Read-class at the kiosk gate; `clock_ffi.rs` enforces
   the rest and answers `last_set = LOCKED`.
+- **What the user sets wins.** A time or zone the user picks (`MANUAL`) holds, on every lamp of the
+  mesh, until the next choice. The app's own sync (`APP`), SNTP and an RTC chip leave a picked zone
+  alone, and a picked time that is more than 60 s from theirs; closer than that it is the same time,
+  and they keep it right. Network time switched on ends a picked time and zone, `sync_now`
+  (with network time on) a picked time; a lamp's clock then runs on until an automatic time comes. Choices are
+  ordered by a count, one more than the highest known on that lamp, then by the lamp's mesh id; no
+  clock is involved, since the user may just have set it back. So a choice made on a lamp that hasn't
+  heard of the earlier ones yet can lose to them. The zone and the choices are stored; a picked time
+  is lost with the power, and a lamp learns it again from the others. Lamps with 1.19 or older can't
+  say that a time was picked: the others keep the choice they know.
 - **Power loss (D-568).** Without a hardware RTC the clock is invalid after a cold
   boot until a source returns. A soft reset keeps it.
 - **esp_timer step-backs.** The C6's esp_timer has been seen stepping back by whole

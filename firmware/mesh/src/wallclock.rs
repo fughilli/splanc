@@ -60,6 +60,8 @@ const LATE_OLD_US: i64 = 10_000_000;
 
 /// `STATUS` port tag of a [`ClockStatus`] (next to the status `0x23` and topology `0x24`).
 pub const T_CLOCK_STATUS: u8 = 0x25;
+/// `STATUS` port tag of a [`WallRecord`] a member sends a gateway that knew less.
+pub const T_CLOCK_TELL: u8 = 0x2a;
 /// A member's clock status goes out this often, and on a change (at most every
 /// [`MIN_GAP_US`]).
 pub const STATUS_EVERY_US: i64 = 60_000_000;
@@ -159,6 +161,74 @@ fn rank(r: &WallRecord) -> (u8, NodeId) {
     (u8::from(r.err_us > 100_000) + u8::from(r.err_us > 1_000_000), r.origin)
 }
 
+/// What the user last decided about the time, or about the zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum By {
+    /// Nothing known: the app's own sync, SNTP, an RTC chip, or firmware that doesn't say.
+    #[default]
+    Unstated = 0,
+    /// Picked by the user: beats everything but a later decision.
+    Picked = 1,
+    /// Back to the automatic one: beats what was picked before, itself gives way to any.
+    Automatic = 2,
+}
+
+/// A decision and which one it was. No clock is involved: the user may just have changed it.
+///
+/// `stamp`: a count in the upper 16 bits, one more than the highest known on the lamp it was made
+/// on, and that lamp's id in the lower 16. So a choice made where the earlier ones are known is
+/// the later one, and of two made at once (or on lamps that couldn't hear each other) with the same
+/// count, every lamp takes the one made on the lamp with the higher id. The count wraps: only the
+/// distance between two counts matters. 0: none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Decision {
+    pub by: By,
+    pub stamp: u32,
+}
+
+/// Whether stamp `a` is the later one. A count goes on from 65535 to 1.
+fn later(a: u32, b: u32) -> core::cmp::Ordering {
+    let ahead = ((a >> 16) as u16).wrapping_sub((b >> 16) as u16) as i16;
+    ahead.cmp(&0).then((a as u16).cmp(&(b as u16)))
+}
+
+impl Decision {
+    fn new(by: u8, stamp: u32) -> Decision {
+        match by & 3 {
+            1 if stamp != 0 => Decision { by: By::Picked, stamp },
+            2 if stamp != 0 => Decision { by: By::Automatic, stamp },
+            _ => Decision::default(),
+        }
+    }
+
+    /// From the firmware's stored form.
+    pub fn from_parts(by: u8, stamp: u32) -> Decision {
+        Decision::new(by, stamp)
+    }
+
+    /// The stamp of the choice made now on lamp `me`, which knows `a` and `b`.
+    pub fn next(a: &Decision, b: &Decision, me: NodeId) -> u32 {
+        let last = if later(a.stamp, b.stamp).is_gt() { a.stamp } else { b.stamp };
+        ((last >> 16) as u16).checked_add(1).map_or(1 << 16, |n| u32::from(n) << 16) | u32::from(me)
+    }
+
+    /// Both, folded: differs when either changed.
+    fn mark(time: &Decision, place: &Decision) -> u32 {
+        (time.stamp ^ time.by as u32).wrapping_mul(16_777_619) ^ place.stamp ^ (place.by as u32) << 30
+    }
+
+    /// Made after `o` (Greater), before it (Less: `o` wins over it), or neither.
+    pub fn after(&self, o: &Decision) -> core::cmp::Ordering {
+        match (self.by, o.by) {
+            (By::Unstated, By::Unstated | By::Automatic) => core::cmp::Ordering::Equal,
+            (By::Unstated, By::Picked) => core::cmp::Ordering::Less,
+            (_, By::Unstated) => core::cmp::Ordering::Greater,
+            _ => later(self.stamp, o.stamp),
+        }
+    }
+}
+
 /// The wall clock on mesh time (module docs). Body of the `CLOCK` port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WallRecord {
@@ -171,6 +241,9 @@ pub struct WallRecord {
     /// The sender's clock source (`ledmapper_clock::Source` wire value; never [`SOURCE_MESH`]).
     pub source: u8,
     pub zone: Zone,
+    /// What the user decided about the time and about the zone.
+    pub time: Decision,
+    pub place: Decision,
 }
 
 impl WallRecord {
@@ -182,20 +255,16 @@ impl WallRecord {
     /// - `sent_ms` (u32): the sender's mesh time now, ms (wraps), so a member with another mesh
     ///   time can tell ([`WallMesh::to_ours`]).
     ///
-    /// The other three are reserved for "what the user picks wins": sent as 0 ("not stated") and
-    /// ignored for now, so that the record changes only once.
+    /// The other three say what the user decided ([`Decision`]); 1.20 before that sent 0.
     ///
     /// - `set_by` (u8): bits 0..1 the user's last decision about the time, bits 2..3 about the
     ///   zone: 0 not stated, 1 picked by the user, 2 back to automatic, 3 reserved (read as 0).
     ///   Bits 4..7 are sent as 0 and ignored.
-    /// - `time_set`, `zone_set` (u32): when that was decided, Unix seconds (UTC) on the clock of
-    ///   the phone it was decided on, not on a lamp's or in mesh time (which starts again when
-    ///   all lamps lose power). If the lamp it is decided on knows a decision that is not
-    ///   earlier, that one's plus 1. 0: not stated.
+    /// - `time_set`, `zone_set` (u32): their stamps. 0: not stated.
     pub fn encode(&self, sent_mesh_us: i64, out: &mut [u8]) -> Option<usize> {
         let mut w = W::new(out);
         w.u8(VERSION).u32(self.gen).u16(self.origin).i64(self.wall_minus_mesh_us).u32(self.err_us).u8(self.source);
-        w.u8(self.zone.rule_len).put(self.zone.rule()).u8(self.zone.name_len).put(self.zone.name()).u32((sent_mesh_us / 1000) as u32).u8(0).u32(0).u32(0);
+        w.u8(self.zone.rule_len).put(self.zone.rule()).u8(self.zone.name_len).put(self.zone.name()).u32((sent_mesh_us / 1000) as u32).u8(self.time.by as u8 | (self.place.by as u8) << 2).u32(self.time.stamp).u32(self.place.stamp);
         w.done()
     }
 
@@ -212,7 +281,11 @@ impl WallRecord {
         let m = r.u8()? as usize;
         let name = r.take(m)?;
         let zone = Zone::new(rule, name)?;
-        (source != SOURCE_MESH).then_some((WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone }, r.u32()))
+        let sent_ms = r.u32();
+        let mut later = || Some((r.u8()?, r.u32()?, r.u32()?));
+        let (by, time_s, zone_s) = later().unwrap_or_default();
+        let (time, place) = (Decision::new(by, time_s), Decision::new(by >> 2, zone_s));
+        (source != SOURCE_MESH).then_some((WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone, time, place }, sent_ms))
     }
 
     /// UTC µs at mesh instant `mesh_us`.
@@ -258,6 +331,8 @@ struct Sent {
     zone: u32,
     /// How many members it was signed for.
     to: u8,
+    /// The decisions in it ([`Decision::mark`]).
+    decided: u32,
 }
 
 /// The mesh wall clock's state on one node (in the stack; ~0.5 KB).
@@ -281,17 +356,30 @@ pub struct WallMesh {
     doubt_us: i64,
     /// `sent_ms` of the record in force (None: from firmware up to 1.19).
     stamp: Option<u32>,
+    /// The user's decisions known here, with the time and zone in `rec` (the firmware keeps the
+    /// zone's over a restart, next to the zone).
+    pub time: Decision,
+    pub place: Decision,
+    /// The time that was picked was picked on this lamp: its own clock runs on it.
+    picked_here: bool,
+    /// A record that lost to what is known here came from this gateway: tell it.
+    tell: Option<NodeId>,
+    /// When it was last told (local ms, never 0; 0: not yet).
+    told_ms: u32,
     /// The clock status last broadcast, and when.
     status_sent: Option<(ClockStatus, i64)>,
     pub stats: WallStats,
     /// Simulator: sends and reads records as firmware up to 1.19 does.
     #[cfg(feature = "host")]
     pub v1: bool,
+    /// Records sent to a gateway that knew less ([`WallMesh::tells`]).
+    #[cfg(feature = "host")]
+    pub told: u32,
 }
 
 impl WallMesh {
     pub const fn new() -> WallMesh {
-        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, doubt_us: 0, stamp: None, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 }, #[cfg(feature = "host")] v1: false }
+        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, doubt_us: 0, stamp: None, time: Decision { by: By::Unstated, stamp: 0 }, place: Decision { by: By::Unstated, stamp: 0 }, picked_here: false, tell: None, told_ms: 0, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 }, #[cfg(feature = "host")] v1: false, #[cfg(feature = "host")] told: 0 }
     }
 
     /// Forget everything (left the mesh).
@@ -309,13 +397,25 @@ impl WallMesh {
     /// What this node would send at local `now_us` with mesh time `mesh_us`, if it may
     /// originate (its own clock is valid, fresh, and not from the mesh).
     pub fn candidate(&self, now_us: i64, mesh_us: i64, mesh_err_us: i64) -> Option<WallRecord> {
+        let own = |l: &LocalWall| l.source != SOURCE_MESH && l.source != 0;
+        if let (By::Picked, false, Some(r)) = (self.time.by, self.local.as_ref().is_some_and(own), self.rec) {
+            // Picked through another lamp: that time, until an automatic one close to it keeps this
+            // lamp's clock right.
+            let err = self.err_now(now_us, mesh_err_us)?;
+            return Some(WallRecord { gen: 0, origin: 0, err_us: err.clamp(0, u32::MAX as i64) as u32, zone: self.zone_known(), time: self.time, place: self.place, ..r });
+        }
         let l = self.local?;
         if l.source == SOURCE_MESH || l.source == 0 || now_us.saturating_sub(l.at_us).abs() > LOCAL_STALE_US {
             return None;
         }
         let unix_now = l.unix_us.saturating_add(now_us - l.at_us);
         let err = l.err_us.saturating_add(mesh_err_us.clamp(0, 1_000_000)).clamp(0, u32::MAX as i64) as u32;
-        Some(WallRecord { gen: 0, origin: 0, wall_minus_mesh_us: unix_now - mesh_us, err_us: err, source: l.source, zone: self.zone })
+        Some(WallRecord { gen: 0, origin: 0, wall_minus_mesh_us: unix_now - mesh_us, err_us: err, source: l.source, zone: self.zone_known(), time: self.time, place: self.place })
+    }
+
+    /// The zone in force: the picked one, else the device's.
+    fn zone_known(&self) -> Zone {
+        self.rec.filter(|_| self.place.by == By::Picked).map_or(self.zone, |r| r.zone)
     }
 
     /// Whether `c` (from [`WallMesh::candidate`]) should go out now.
@@ -326,6 +426,9 @@ impl WallMesh {
         let since = now_us - s.at_us;
         if !(0..REFRESH_US).contains(&since) {
             return true;
+        }
+        if s.decided != Decision::mark(&c.time, &c.place) {
+            return true; // the user's: at once
         }
         let changed = s.source != c.source || s.zone != c.zone.hash() || (c.wall_minus_mesh_us - s.wmm).abs() > MOVE_US;
         (changed || self.again || to > s.to) && since >= MIN_GAP_US
@@ -346,7 +449,7 @@ impl WallMesh {
         c.gen = self.rec.map_or(0, |r| r.gen).wrapping_add(1);
         c.origin = me;
         self.again = self.sent.is_some_and(|s| (c.wall_minus_mesh_us - s.wmm).abs() > STEP_US || s.zone != c.zone.hash());
-        self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash(), to });
+        self.sent = Some(Sent { at_us: now_us, wmm: c.wall_minus_mesh_us, source: c.source, zone: c.zone.hash(), to, decided: Decision::mark(&c.time, &c.place) });
         self.rec = Some(c);
         self.rec_us = now_us;
         self.own = true;
@@ -414,7 +517,13 @@ impl WallMesh {
                 self.doubt_us = late;
                 self.stamp = Some(sent_ms);
                 if let Some(h) = self.rec.as_mut() {
-                    (h.gen, h.zone) = (r.gen, r.zone); // (the firmware looks at a new generation)
+                    h.gen = r.gen; // (the firmware looks at a new generation)
+                    if r.place.after(&self.place).is_ge() {
+                        h.zone = r.zone;
+                        if r.place.by != By::Unstated {
+                            self.place = r.place;
+                        }
+                    }
                 }
                 return None;
             }
@@ -431,13 +540,120 @@ impl WallMesh {
         Some(r)
     }
 
-    /// A signed record from the admin session (members). True if it is now in force.
+    /// The user decided something on this lamp, `me`: the time (`Picked`:
+    /// [`WallMesh::set_local`] has it, or back to `Automatic`), the zone, or both.
+    pub fn decide(&mut self, me: NodeId, time: Option<By>, zone: Option<Zone>) {
+        let stamp = Decision::next(&self.time, &self.place, me);
+        if let Some(by) = time {
+            self.time = Decision { by, stamp };
+            self.picked_here = by == By::Picked;
+        }
+        if let Some(z) = zone {
+            self.place = Decision { by: By::Picked, stamp };
+            self.zone = z;
+            if let Some(r) = self.rec.as_mut() {
+                r.zone = z;
+            }
+        }
+        self.tell_gateway();
+    }
+
+    /// What the user decided on this lamp, stamped by its clock ([`WallMesh::decide`]'s rule), or
+    /// what it kept over a restart: in force here where it is later than what the mesh knows.
+    pub fn load(&mut self, time: Decision, place: Decision, zone: Zone) {
+        if time.after(&self.time).is_gt() {
+            self.time = time;
+            self.picked_here = time.by == By::Picked;
+        }
+        if place.after(&self.place).is_gt() {
+            (self.place, self.zone) = (place, zone);
+            if let Some(r) = self.rec.as_mut() {
+                r.zone = zone;
+            }
+        }
+        self.tell_gateway();
+    }
+
+    /// Decided on this lamp: the gateway whose record is in force here hears it at once, not only in
+    /// answer to its next one (up to 30 s).
+    fn tell_gateway(&mut self) {
+        if let Some(r) = self.rec.filter(|_| !self.own) {
+            self.tell = Some(r.origin);
+        }
+    }
+
+    /// While the picked time runs on this lamp's clock, but another gateway's record is in force
+    /// here: that one says the picked time too, for this lamp's schedules and for
+    /// [`WallMesh::tells`].
+    pub fn follow_pick(&mut self, now_us: i64, mesh_us: i64, mesh_err_us: i64) {
+        if !self.picked_here || self.own {
+            return;
+        }
+        if let (Some(c), Some(h)) = (self.candidate(now_us, mesh_us, mesh_err_us), self.rec.as_mut()) {
+            (h.wall_minus_mesh_us, h.source, h.err_us, h.time) = (c.wall_minus_mesh_us, c.source, c.err_us, c.time);
+        }
+    }
+
+    /// The user's decisions known here: about the time, about the zone, and the zone.
+    pub fn decided(&self) -> (Decision, Decision, Zone) {
+        (self.time, self.place, self.zone_known())
+    }
+
+    /// A signed record from the admin session (members), or one a member told this gateway. True
+    /// if anything of it is now in force. The time and the zone are judged one by one: the later
+    /// decision of the user wins; without one on either side, the better-ranked origin.
     pub fn take(&mut self, now_us: i64, me: NodeId, r: WallRecord) -> bool {
+        use core::cmp::Ordering::{Equal, Greater, Less};
         if r.origin == me {
             return false;
         }
-        if self.own && self.sent.is_some_and(|s| now_us - s.at_us < OWN_HOLD_US) {
+        let have = self.rec;
+        let (time, zone) = (r.time.after(&self.time), r.place.after(&self.place));
+        // Also what is automatic again: the next choice made there has to count on from it.
+        let unheard = |a: &Decision, b: &Decision| a.by == By::Unstated && b.by == By::Automatic;
+        if time == Less || zone == Less || unheard(&r.time, &self.time) || unheard(&r.place, &self.place) {
+            self.tell = Some(r.origin);
+        }
+        let ranks = self.ranks(now_us, &r);
+        let newer = |o| o == Greater || o == Equal && ranks;
+        let (time, zone) = (newer(time), newer(zone));
+        if !time && !zone {
             self.stats.ignored += 1;
+            return false;
+        }
+        let mut n = r;
+        // Back to automatic, decided on a lamp that told this gateway: its time is no better.
+        let keep = time && self.own && r.time.by == By::Automatic;
+        if time {
+            self.picked_here = false;
+            if r.time.by != By::Unstated {
+                if r.time != self.time && !keep {
+                    self.local = None; // the firmware's clock is still on what was before
+                }
+                self.time = r.time;
+            }
+        }
+        if let Some(h) = have.filter(|_| keep || !time) {
+            (n.wall_minus_mesh_us, n.source, n.time) = (h.wall_minus_mesh_us, h.source, self.time);
+            n.err_us = self.err_now(now_us, 0).unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
+        }
+        if zone {
+            if r.place.by != By::Unstated {
+                self.place = r.place;
+            }
+        } else {
+            (n.zone, n.place) = (have.map_or(self.zone, |h| h.zone), self.place);
+        }
+        self.rec = Some(n);
+        self.rec_us = now_us;
+        self.own = false;
+        self.stats.taken += 1;
+        true
+    }
+
+    /// Between records without a decision: whether `r` replaces the one in force.
+    fn ranks(&self, now_us: i64, r: &WallRecord) -> bool {
+        if self.own && self.sent.is_some_and(|s| now_us - s.at_us < OWN_HOLD_US) {
             return false;
         }
         // Two gateways can originate at once (one kept its grant after the app moved on,
@@ -445,18 +661,43 @@ impl WallMesh {
         // different origin's record replaces the one in force only when it ranks better
         // ([`rank`]: every member picks the same one, whatever it heard first) or the
         // held origin went quiet (no refresh for `OWN_HOLD_US`: its gateway is gone).
-        if let Some(h) = self.rec.filter(|_| !self.own) {
+        self.rec.filter(|_| !self.own).is_none_or(|h| {
             let quiet = now_us - self.rec_us >= OWN_HOLD_US;
-            if h.origin != r.origin && !quiet && rank(&h) <= rank(&r) {
-                self.stats.ignored += 1;
-                return false;
-            }
+            h.origin == r.origin || quiet || rank(&h) > rank(&r)
+        })
+    }
+
+    /// The picked time runs on this lamp's own clock.
+    pub fn picked_here(&self) -> bool {
+        self.picked_here
+    }
+
+    /// `r` holds a decision later than those known here.
+    pub fn knows_less(&self, r: &WallRecord) -> bool {
+        r.time.by != By::Unstated && r.time.after(&self.time).is_gt() || r.place.by != By::Unstated && r.place.after(&self.place).is_gt()
+    }
+
+    /// The gateway to tell what the user decided, and the record that says it: its own knew less.
+    pub fn tells(&mut self, now_us: i64, me: NodeId) -> Option<(NodeId, WallRecord)> {
+        let (to, r) = (self.tell?, self.rec?);
+        let now = (now_us / 1000) as u32 | 1;
+        if self.told_ms != 0 && now.wrapping_sub(self.told_ms) < (MIN_GAP_US / 1000) as u32 {
+            return None; // kept: a bit later
         }
-        self.rec = Some(r);
-        self.rec_us = now_us;
-        self.own = false;
-        self.stats.taken += 1;
-        true
+        self.tell = None;
+        self.told_ms = now;
+        #[cfg(feature = "host")]
+        {
+            self.told += 1;
+        }
+        Some((to, WallRecord { origin: me, time: self.time, place: self.place, ..r }))
+    }
+
+    /// A lamp's status: one that has no record at all (it restarted) can't show what it missed.
+    pub fn heard(&mut self, from: NodeId, s: &ClockStatus) {
+        if s.gen == 0 && (self.time.by != By::Unstated || self.place.by != By::Unstated) {
+            self.tell = Some(from);
+        }
     }
 
     /// This node's clock status (from the firmware's last report and the record in force).
@@ -494,6 +735,76 @@ impl WallMesh {
 mod tests {
     use super::*;
 
+    #[test]
+    fn back_to_automatic_keeps_the_gateways_own_time() {
+        let at = |t: i64, off: i64| Some(LocalWall { unix_us: 5_000_000_000_000 + t + off, at_us: t, err_us: 10_000, source: 1 });
+        let mut g = WallMesh::new();
+        g.set_local(at(1_000_000, 0), Zone::UTC);
+        let c = g.candidate(1_000_000, 1_000_000, 0).unwrap();
+        let mine = g.sent(1_000_000, 0x1001, c, 1);
+        // A member whose clock is 5 s off says: automatic again.
+        let told = WallRecord { origin: 0x1002, wall_minus_mesh_us: mine.wall_minus_mesh_us + 5_000_000, time: Decision::from_parts(2, 3 << 16 | 0x1002), ..mine };
+        assert!(g.knows_less(&told) && g.take(2_000_000, 0x1001, told));
+        assert_eq!(g.rec.unwrap().wall_minus_mesh_us, mine.wall_minus_mesh_us);
+        g.set_local(at(2_000_000, 0), Zone::UTC);
+        let c = g.candidate(2_000_000, 2_000_000, 0).unwrap();
+        assert_eq!((c.wall_minus_mesh_us, c.time), (mine.wall_minus_mesh_us, told.time));
+        assert!(g.due(2_000_000, &c, 1), "the others hear of it at once");
+        // A time picked elsewhere, then kept right here by an automatic one: that goes out.
+        let picked = WallRecord { time: Decision::from_parts(1, 4 << 16 | 0x1002), ..told };
+        assert!(g.take(3_000_000, 0x1001, picked));
+        assert_eq!(g.candidate(3_000_000, 3_000_000, 0).unwrap().wall_minus_mesh_us, picked.wall_minus_mesh_us);
+        g.set_local(at(4_000_000, 5_020_000), Zone::UTC);
+        assert_eq!(g.candidate(4_000_000, 4_000_000, 0).unwrap().wall_minus_mesh_us, picked.wall_minus_mesh_us + 20_000);
+    }
+
+    #[test]
+    fn choices_are_ordered_by_count_then_by_lamp() {
+        use core::cmp::Ordering::{Equal, Greater, Less};
+        let d = |by: u8, n: u32, id: u32| Decision::from_parts(by, n << 16 | id);
+        let none = Decision::default();
+        // One more than the higher one known, also across the wrap; never 0.
+        assert_eq!(Decision::next(&none, &none, 7), 1 << 16 | 7);
+        assert_eq!(Decision::next(&d(1, 3, 9), &d(1, 5, 2), 7), 6 << 16 | 7);
+        assert_eq!(Decision::next(&d(1, 65_535, 9), &none, 7), 1 << 16 | 7);
+        assert_eq!(Decision::next(&d(1, 65_535, 9), &d(1, 2, 9), 7), 3 << 16 | 7);
+        // Exactly one side wins, whichever asks.
+        for (a, b) in [(d(1, 2, 1), d(1, 1, 9)), (d(1, 2, 9), d(1, 2, 1)), (d(2, 2, 9), d(1, 2, 1)), (d(1, 1, 1), d(1, 65_535, 9)), (d(1, 1, 1), none), (d(1, 40_000, 1), none)] {
+            assert_eq!((a.after(&b), b.after(&a)), (Greater, Less), "{a:?} {b:?}");
+            assert_eq!(a.after(&a), Equal);
+        }
+        // Not stated gives way to a pick, whatever its count, and takes turns with automatic.
+        assert_eq!(none.after(&d(2, 4, 1)), Equal);
+    }
+
+    #[test]
+    fn a_pick_here_replaces_the_old_time_of_another_gateway() {
+        // Its record says the time from before; this lamp's clock has the picked one.
+        let mut w = WallMesh::new();
+        let old = WallRecord { time: Decision::default(), place: Decision::default(), ..rec() };
+        assert!(w.take(1_000_000, 0x1002, old));
+        let unix = 5_000_000_000_000;
+        w.set_local(Some(LocalWall { unix_us: unix, at_us: 2_000_000, err_us: 40_000, source: 1 }), Zone::UTC);
+        w.load(Decision::from_parts(1, 5 << 16 | 0x1002), Decision::default(), Zone::UTC);
+        w.follow_pick(2_000_000, 7_000_000, 1_000);
+        assert_eq!(w.rec.unwrap().wall_minus_mesh_us, unix - 7_000_000);
+        // The gateway's next one is from before the pick: its time stays out (its zone may count,
+        // nobody chose one), and it is told the picked time.
+        w.take(3_000_000, 0x1002, WallRecord { gen: 8, ..old });
+        assert_eq!(w.rec.unwrap().wall_minus_mesh_us, unix - 7_000_000);
+        let (to, told) = w.tells(3_000_000, 0x1002).unwrap();
+        assert_eq!((to, told.wall_minus_mesh_us, told.time), (0x1001, unix - 7_000_000, Decision { by: By::Picked, stamp: 5 << 16 | 0x1002 }));
+        // There it is the later one, and its own clock's time stays in until that has it.
+        let mut g = WallMesh::new();
+        g.set_local(Some(LocalWall { unix_us: 1, at_us: 3_000_000, err_us: 1, source: 1 }), Zone::UTC);
+        assert!(g.knows_less(&told) && g.take(3_000_000, 0x1001, told));
+        assert_eq!(g.decided().0, told.time);
+        assert_eq!(g.candidate(3_000_000, 0, 0).unwrap().wall_minus_mesh_us, unix - 7_000_000);
+        // Back to automatic elsewhere: nothing of its own goes out before its clock knows.
+        assert!(g.take(4_000_000, 0x1001, WallRecord { time: Decision::from_parts(2, 6 << 16 | 0x1001), ..told }));
+        assert!(g.candidate(4_000_000, 0, 0).is_none());
+    }
+
     fn rec() -> WallRecord {
         WallRecord {
             gen: 7,
@@ -502,6 +813,8 @@ mod tests {
             err_us: 4_000,
             source: 3,
             zone: Zone::new(b"CET-1CEST,M3.5.0,M10.5.0/3", b"Europe/Berlin").unwrap(),
+            time: Decision::default(),
+            place: Decision::default(),
         }
     }
 
@@ -517,7 +830,7 @@ mod tests {
         let m = r.u8()? as usize;
         let name = r.take(m)?;
         let zone = Zone::new(rule, name)?;
-        (source != SOURCE_MESH).then_some(WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone })
+        (source != SOURCE_MESH).then_some(WallRecord { gen, origin, wall_minus_mesh_us: wmm, err_us, source, zone, ..rec() })
     }
 
     #[test]
@@ -536,9 +849,6 @@ mod tests {
         // Firmware up to 1.19 ends after the zone.
         b[0] = VERSION;
         assert_eq!(WallRecord::decode(&b[..n - LATER]), Some((r, None)));
-        // Whoever sets the reserved fields later: ignored.
-        b[n - 9..n].fill(0xff);
-        assert_eq!(WallRecord::decode(&b[..n]), Some((r, Some(77_000))));
         // Truncated, or a mesh-sourced record (never re-originated): refused.
         assert_eq!(WallRecord::decode(&b[..n - LATER - 1]), None);
         let mut m = r;

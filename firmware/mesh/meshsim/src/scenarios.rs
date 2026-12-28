@@ -3575,6 +3575,311 @@ fn the_longest_zone_reaches_all_over_both_paths() {
     }
 }
 
+/// The lamps' own clocks: what each has besides the mesh's (offset to the true time, error,
+/// source), and what was picked on it. A lamp that follows a picked time uses no other.
+struct Clocks {
+    own: [Option<(i64, i64, u8)>; 4],
+    picked: [i64; 4],
+}
+
+const TRUE0: i64 = 1_795_600_000_000_000;
+const HOUR: i64 = 3_600_000_000;
+
+impl Clocks {
+    fn run(&self, w: &mut World, ms: i64) {
+        use splanc_mesh::wallclock::{By, LocalWall, SOURCE_MESH};
+        for _ in 0..ms / 20 {
+            for i in 0..4 {
+                let (t, now) = (w.local(i), w.now());
+                let s = &mut w.nodes[i].stack;
+                let mesh = s.wall_map(t).map(|(wml, _, err)| LocalWall { unix_us: t + wml, at_us: t, err_us: err, source: SOURCE_MESH });
+                let at = |(off, err_us, source): (i64, i64, u8)| LocalWall { unix_us: TRUE0 + now + off, at_us: t, err_us, source };
+                let l = match (s.wall.time.by, s.wall.picked_here()) {
+                    (By::Picked, true) => Some(at((self.picked[i], 20_000, 3))),
+                    (By::Picked, false) => mesh,
+                    _ => self.own[i].map(at).or(mesh),
+                };
+                let z = s.wall.rec.map_or(s.wall.zone, |r| r.zone);
+                s.set_local_wall(l, z);
+                s.wall_follow_pick(t);
+            }
+            w.run_ms(20);
+        }
+    }
+
+    /// The user's phone, on lamp `i`.
+    fn pick(&mut self, w: &mut World, i: usize, off: Option<i64>, zone: Option<&str>) {
+        use splanc_mesh::wallclock::{By, Zone};
+        if let Some(o) = off {
+            self.picked[i] = o;
+        }
+        let me = w.nodes[i].stack.me();
+        w.nodes[i].stack.wall.decide(me, off.map(|_| By::Picked), zone.map(|z| Zone::new(z.as_bytes(), b"").unwrap()));
+    }
+
+    /// Every lamp in `who` shows the true time plus `off`, in `zone`.
+    fn show(&self, w: &World, who: &[usize], off: i64, zone: &str) -> Result<(), String> {
+        for &i in who {
+            let (t, s) = (w.local(i), &w.nodes[i].stack);
+            let Some(m) = s.wall_map(t) else { return Err(format!("{i} has no clock")) };
+            let is = t + m.0 - (TRUE0 + w.now());
+            let z = s.wall.rec.unwrap().zone;
+            if (is - off).abs() > 60_000 || z.rule() != zone.as_bytes() {
+                return Err(format!("{i}: {} s in {:?}, not {} s in {zone:?}", is / 1_000_000, core::str::from_utf8(z.rule()), off / 1_000_000));
+            }
+        }
+        Ok(())
+    }
+
+    /// ... within 3 s, and still a minute later.
+    fn settle(&self, w: &mut World, who: &[usize], off: i64, zone: &str, what: &str) {
+        let mut ms = 0;
+        while let Err(e) = self.show(w, who, off, zone) {
+            assert!(ms < 3_000, "{what}: {ms} ms on, {e}");
+            self.run(w, 20);
+            ms += 20;
+        }
+        self.run(w, 5_000);
+        // Settled for good: nobody goes on telling the others, and no lamp changes its mind.
+        let state = |w: &World| who.iter().map(|&i| &w.nodes[i].stack.wall).map(|c| (c.told, c.stats.sent, c.time, c.place)).collect::<Vec<_>>();
+        let before = state(w);
+        for _ in 0..55 {
+            self.run(w, 1_000);
+            self.show(w, who, off, zone).unwrap_or_else(|e| panic!("{what}: later, {e}"));
+        }
+        let after = state(w);
+        let old = w.nodes.iter().any(|n| n.stack.wall.v1);
+        let count = |f: fn(&(u32, u32, splanc_mesh::wallclock::Decision, splanc_mesh::wallclock::Decision)) -> u32| after.iter().map(f).sum::<u32>() - before.iter().map(f).sum::<u32>();
+        let (told, sent) = (count(|s| s.0), count(|s| s.1));
+        eprintln!("{what}: {ms} ms; in the 55 s from 5 s on: {told} told, {sent} records");
+        assert!(before.iter().zip(&after).all(|(b, a)| (b.2, b.3) == (a.2, a.3)), "{what}: choices still change");
+        // (An old gateway can't learn it: each of its records is answered, and no more than that.)
+        assert!(old || told == 0, "{what}: still {told} told");
+        assert!(told <= 3 * 28 && sent <= 2 * 28, "{what}: {told} told, {sent} records in 55 s");
+    }
+}
+
+const ALL: [usize; 4] = [0, 1, 2, 3];
+const SESSION_B: u32 = SESSION + 1;
+
+/// Lamp 0 has the internet's time and an app's session, lamp 1 a second phone's.
+fn two_phones(seed: u64) -> (World, Clocks) {
+    let mut w = clock_room(seed, TRUE0);
+    w.nodes.iter_mut().for_each(|n| n.stack.wall.clear());
+    let c = Clocks { own: [Some((0, 2_000, 1)), Some((0, 15_000, 3)), None, None], picked: [0; 4] };
+    c.run(&mut w, 5_000);
+    w.unlock_and_sync(1, SESSION_B, &[0, 2, 3], 15_000).expect("a second session");
+    c.run(&mut w, 5_000);
+    c.show(&w, &ALL, 0, "").expect("the automatic time");
+    (w, c)
+}
+
+/// A time and a zone the user picks win on every lamp, whichever lamp they are picked through,
+/// also against the internet's time, whose stated error is smaller; the later pick wins; and
+/// automatic time switched back on wins at once.
+#[test]
+fn what_the_user_picks_wins_until_the_next_pick() {
+    let (mut w, mut c) = two_phones(150);
+    c.pick(&mut w, 1, Some(HOUR), Some("JST-9"));
+    c.settle(&mut w, &ALL, HOUR, "JST-9", "picked through lamp 1");
+    c.pick(&mut w, 0, Some(-2 * HOUR), None);
+    c.settle(&mut w, &ALL, -2 * HOUR, "JST-9", "then a time through lamp 0");
+    c.pick(&mut w, 1, None, Some("EST5"));
+    c.settle(&mut w, &ALL, -2 * HOUR, "EST5", "then a zone through lamp 1");
+    c.pick(&mut w, 1, Some(-3 * HOUR), None);
+    c.settle(&mut w, &ALL, -3 * HOUR, "EST5", "then the time an hour back");
+    let me = w.nodes[1].stack.me();
+    w.nodes[1].stack.wall.decide(me, Some(splanc_mesh::wallclock::By::Automatic), None);
+    c.settle(&mut w, &ALL, 0, "EST5", "then automatic time through lamp 1");
+}
+
+/// A lamp without a session was set by hand more than once and is automatic again: a choice made
+/// later through the gateway wins all the same, since the gateway has heard how far they counted.
+#[test]
+fn a_choice_counts_on_from_what_is_automatic_again() {
+    use splanc_mesh::wallclock::By;
+    let (mut w, mut c) = two_phones(171);
+    let me = w.nodes[3].stack.me();
+    for k in 1..4 {
+        c.pick(&mut w, 3, Some(k * HOUR), Some("JST-9"));
+        c.settle(&mut w, &ALL, k * HOUR, "JST-9", "by hand, on a lamp without a session");
+    }
+    w.nodes[3].stack.wall.decide(me, Some(By::Automatic), None);
+    c.settle(&mut w, &ALL, 0, "JST-9", "automatic again");
+    c.pick(&mut w, 0, Some(-HOUR), Some("EST5"));
+    c.settle(&mut w, &ALL, -HOUR, "EST5", "then a choice through the gateway");
+}
+
+/// The same where the gateway was never told: that lamp was on its own when it was set.
+#[test]
+fn a_lamp_set_on_its_own_and_automatic_again_does_not_beat_the_next_choice() {
+    use splanc_mesh::wallclock::{By, Decision};
+    let (mut w, mut c) = two_phones(172);
+    let me = u32::from(w.nodes[3].stack.me());
+    w.nodes[3].stack.wall.time = Decision { by: By::Automatic, stamp: 9 << 16 | me };
+    c.run(&mut w, 35_000); // the gateways' next regular records
+    c.pick(&mut w, 0, Some(HOUR), Some("EST5"));
+    c.settle(&mut w, &ALL, HOUR, "EST5", "then a choice through the gateway");
+}
+
+/// Whatever time was picked, a day or 70 years ahead or back, the next choice wins, through the
+/// same lamp or another.
+#[test]
+fn the_later_of_two_picks_wins_whatever_time_it_sets() {
+    const DAY: i64 = 24 * HOUR;
+    for (k, off) in [DAY, 70 * 365 * DAY, -365 * DAY].into_iter().enumerate() {
+        let (mut w, mut c) = two_phones(154 + k as u64);
+        c.pick(&mut w, 1, Some(off), Some("JST-9"));
+        c.settle(&mut w, &ALL, off, "JST-9", "far off");
+        c.pick(&mut w, 1, Some(off - HOUR), None);
+        c.settle(&mut w, &ALL, off - HOUR, "JST-9", "an hour back, same lamp");
+        c.pick(&mut w, 0, Some(off - 2 * HOUR), Some("EST5"));
+        c.settle(&mut w, &ALL, off - 2 * HOUR, "EST5", "another hour back, other lamp");
+    }
+}
+
+/// Two picks through lamps that can't hear each other: nobody knows which was later. All end on
+/// the same one once the lamps meet (the higher count, then the higher lamp id), and the next pick
+/// wins over both.
+#[test]
+fn picks_made_apart_end_on_one() {
+    for more in [false, true] {
+        let (mut w, mut c) = two_phones(160 + more as u64);
+        assert!(w.nodes[3].stack.me() > w.nodes[0].stack.me());
+        w.power_off(3);
+        c.pick(&mut w, 3, None, Some("JST-9"));
+        c.run(&mut w, 1_000);
+        c.pick(&mut w, 0, None, Some("EST5"));
+        if more {
+            c.pick(&mut w, 0, None, Some("EST5"));
+        }
+        c.settle(&mut w, &[0, 1, 2], 0, "EST5", "apart: lamp 0's");
+        w.power_on(3, None);
+        c.run(&mut w, 40_000);
+        c.show(&w, &ALL, 0, if more { "EST5" } else { "JST-9" }).expect("met: one for all");
+        c.pick(&mut w, 0, None, Some("CET-1"));
+        c.settle(&mut w, &ALL, 0, "CET-1", "then the next one");
+    }
+}
+
+/// Two phones pick at the same time, through two lamps, so with the same count: every lamp ends on
+/// the one made on the lamp with the higher id, the time and the zone together, whichever was
+/// first and whichever time is later.
+#[test]
+fn two_picks_at_once_end_on_the_higher_lamps() {
+    for (first, a, b) in [(0, HOUR, 2 * HOUR), (1, HOUR, 2 * HOUR), (0, 2 * HOUR, HOUR), (1, 2 * HOUR, HOUR)] {
+        let (mut w, mut c) = two_phones(151);
+        assert!(w.nodes[1].stack.me() > w.nodes[0].stack.me());
+        for i in [first, 1 - first] {
+            let (off, zone) = [(a, "JST-9"), (b, "EST5")][i];
+            c.pick(&mut w, i, Some(off), Some(zone));
+        }
+        c.settle(&mut w, &ALL, b, "EST5", "at once");
+    }
+}
+
+/// A lamp was off, or out of reach, while the user chose again. It comes back with the older
+/// choice, whose time is the later one: it takes the new one, and nobody takes its old one.
+#[test]
+fn a_lamp_that_comes_back_with_an_older_choice_takes_the_newer() {
+    for gateway in [false, true] {
+        let i = if gateway { 0 } else { 3 };
+        let on: Vec<usize> = ALL.into_iter().filter(|&k| k != i).collect();
+        let (mut w, mut c) = two_phones(162 + gateway as u64);
+        c.pick(&mut w, i, Some(5 * HOUR), Some("JST-9"));
+        // (Lamp 3 has no session of its own: it tells a gateway.)
+        c.settle(&mut w, &ALL, 5 * HOUR, "JST-9", "the first choice");
+        w.power_off(i);
+        c.pick(&mut w, 1, Some(HOUR), Some("EST5"));
+        c.settle(&mut w, &on, HOUR, "EST5", "while one is off");
+        w.power_on(i, None);
+        for _ in 0..60 {
+            c.run(&mut w, 1_000);
+            c.show(&w, &on, HOUR, "EST5").expect("the others keep the newer choice");
+        }
+        c.show(&w, &ALL, HOUR, "EST5").expect("and it has it too");
+    }
+}
+
+/// Lamps with firmware up to 1.19 in the same mesh, which know nothing of choices: as members they
+/// get the picked time, as gateway (own time, other zone) they don't take it from the new ones, and
+/// those agree on the next choice too.
+#[test]
+fn old_firmware_does_not_undo_what_was_picked() {
+    for old in [&[2usize][..], &[0], &[0, 2]] {
+        let (mut w, mut c) = two_phones(164);
+        for &i in old {
+            w.nodes[i].stack.wall.v1 = true;
+        }
+        let new: Vec<usize> = ALL.into_iter().filter(|i| !old.contains(i)).collect();
+        for (off, zone) in [(HOUR, "JST-9"), (-2 * HOUR, "EST5")] {
+            c.pick(&mut w, 1, Some(off), Some(zone));
+            c.settle(&mut w, &new, off, zone, "with old firmware in the mesh");
+            if old == [2] {
+                c.show(&w, &ALL, off, zone).expect("an old member follows");
+            }
+        }
+    }
+}
+
+/// A lamp that restarted has lost its time but kept its zone; then a phone connects to it, and
+/// it has no internet: with the app's own sync, or without any time. What was picked stays, and
+/// that lamp learns it.
+#[test]
+fn a_restarted_gateway_without_internet_learns_what_was_picked() {
+    for sync in [true, false] {
+        let (mut w, mut c) = two_phones(152);
+        c.pick(&mut w, 1, None, Some("CET-1"));
+        c.settle(&mut w, &ALL, 0, "CET-1", "a first zone");
+        // Lamp 3 is off while the user changes both.
+        let (zone, place) = (w.nodes[3].stack.wall.rec.unwrap().zone, w.nodes[3].stack.wall.place);
+        w.power_off(3);
+        c.pick(&mut w, 0, Some(HOUR), Some("JST-9"));
+        c.settle(&mut w, &[0, 1, 2], HOUR, "JST-9", "while lamp 3 is off");
+        // The phones go; lamp 3 comes back with its old zone, and the app connects to it.
+        for i in [0, 1] {
+            w.nodes[i].stack.connection_changed(0);
+        }
+        w.reboot(3);
+        let l = &mut w.nodes[3].stack.wall;
+        (l.zone, l.place) = (zone, place);
+        c.own[3] = sync.then_some((0, 15_000, 3));
+        c.run(&mut w, 20_000);
+        w.unlock_and_sync(3, SESSION + 2, &[0, 1, 2], 15_000).expect("a session on lamp 3");
+        for _ in 0..60 {
+            c.show(&w, &[0, 1, 2], HOUR, "JST-9").expect("the others keep what was picked");
+            c.run(&mut w, 1_000);
+        }
+        c.show(&w, &ALL, HOUR, "JST-9").expect("lamp 3 has learned it");
+        // And it can be changed from there.
+        c.pick(&mut w, 3, Some(5 * HOUR), Some("EST5"));
+        c.settle(&mut w, &ALL, 5 * HOUR, "EST5", "a new pick through lamp 3");
+    }
+}
+
+/// All lamps lose power: the picked time is gone, mesh time starts again, and the zones come
+/// back from flash with their decisions. The later zone wins, also over the gateway's own.
+#[test]
+fn after_a_power_cut_the_later_zone_still_wins() {
+    use splanc_mesh::wallclock::{By, Decision, Zone};
+    let (mut w, mut c) = two_phones(153);
+    let zones = [("CET-1", 1u32 << 16 | 9), ("JST-9", 2 << 16 | 1), ("JST-9", 2 << 16 | 1), ("JST-9", 2 << 16 | 1)];
+    for i in ALL {
+        w.power_off(i);
+    }
+    for i in ALL {
+        w.reboot(i);
+        let l = &mut w.nodes[i].stack.wall;
+        l.zone = Zone::new(zones[i].0.as_bytes(), b"").unwrap();
+        l.place = Decision { by: By::Picked, stamp: zones[i].1 };
+    }
+    c.own = [Some((0, 15_000, 3)), None, None, None];
+    c.run(&mut w, 25_000);
+    w.unlock_and_sync(0, SESSION + 3, &[1, 2, 3], 15_000).expect("a session");
+    c.run(&mut w, 3_000);
+    c.settle(&mut w, &ALL, 0, "JST-9", "after a power cut");
+}
+
 /// A lamp founds its time on what it hears just then, and the others move on by less than a step
 /// right after. It is on their time when it counts as synced, not slewed to it for the next
 /// minute and a half (on boards one was 44 ms off that long).
