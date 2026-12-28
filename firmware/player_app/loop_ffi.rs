@@ -33,7 +33,7 @@ use ledmapper_schedule::Writer;
 
 use super::{
     apply_due, client_arm, clock_ffi, deck, effect_store, handle_blend_keypoints, handle_set_uniforms, kiosk_ffi,
-    player, power_ffi, pv, scene_ffi, sched_ffi, submit_effect_view, write_arm, CArm, PbOut, DECK_A_IDX, DECK_B_IDX,
+    encode_reply, fx_error, player, power_ffi, pv, scene_ffi, sched_ffi, submit_effect_view, write_arm, CArm, PbOut, DECK_A_IDX, DECK_B_IDX,
 };
 
 /// ServerMessage.loop_state.
@@ -781,6 +781,15 @@ pub unsafe extern "C" fn lm_loop_file_for(frame: *const u8, len: usize) -> i32 {
         Some(CArm::LoopControl(m)) if m.action() == A_PLAY => slot(m.loop_id()),
         _ => -1,
     }
+}
+
+/// The answer to a loop message there was no heap for: nothing changed.
+///
+/// # Safety
+/// `out` valid for `cap`. Loop task, under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_loop_no_memory(out: *mut u8, cap: usize) -> i32 {
+    encode_reply(&fx_error("no_memory", "not enough memory for the loop; nothing changed"), out, cap)
 }
 
 /// set_loop / delete_loop / get_loops / loop_control, with the loop `file` main.cpp read

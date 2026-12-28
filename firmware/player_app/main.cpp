@@ -3250,21 +3250,32 @@ static void loop_path(char *path, size_t cap, int slot) {
   else snprintf(path, cap, "%s/loop.%d", kFsBase, slot);
 }
 
-// The loop file of slot (a LM_LOOP_FILE_CAP heap buffer, *len 0 when absent); null = no heap.
+// The loop file of slot (a heap buffer of its size, *len 0 when absent); null = no heap.
 static uint8_t *loop_read_file(int slot, size_t *len) {
   *len = 0;
-  uint8_t *buf = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
-  if (buf == nullptr || slot < 0) return buf;
+  if (slot < 0) return static_cast<uint8_t *>(malloc(1));
   char path[48];
   loop_path(path, sizeof path, slot);
   const uint32_t prio = lm_prio_below_render();
   FILE *f = fs_open(path, "rb");
-  if (f != nullptr) {
-    *len = fread(buf, 1, LM_LOOP_FILE_CAP, f);
-    fclose(f);
-  }
+  long size = f != nullptr && fseek(f, 0, SEEK_END) == 0 ? ftell(f) : 0;
+  if (size < 0) size = 0;
+  if (size > LM_LOOP_FILE_CAP) size = LM_LOOP_FILE_CAP;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(size > 0 ? size : 1));
+  if (buf != nullptr && size > 0 && fseek(f, 0, SEEK_SET) == 0) *len = fread(buf, 1, size, f);
+  if (f != nullptr) fclose(f);
   lm_prio_restore(prio);
   return buf;
+}
+
+// Said to the app as an error of its own: it has words for it, and nothing was changed.
+static int loop_no_memory(size_t want) {
+  Log().printf("[loop] no memory for a loop message (%u B, largest block %u B)\n", (unsigned)want,
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const int32_t n = lm_loop_no_memory(tx, sizeof tx);
+  xSemaphoreGive(player_mutex);
+  return (int)n;
 }
 
 // set_loop / delete_loop / get_loops / loop_control: the loop's file read here, the change
@@ -3273,26 +3284,31 @@ __attribute__((noinline)) static int loop_message(const uint8_t *in, size_t len)
   if (!fs_ok) return kNotStaged;
   if (len > 2048) return kNotStaged;
   uint8_t *msg = static_cast<uint8_t *>(malloc(len ? len : 1));
-  if (msg == nullptr) return kNotStaged;
+  if (msg == nullptr) return loop_no_memory(len);
   memcpy(msg, in, len);
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   const int32_t slot = lm_loop_file_for(msg, len);
   xSemaphoreGive(player_mutex);
   size_t flen = 0;
   uint8_t *file = loop_read_file(slot, &flen);
-  uint8_t *next = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
+  // What the handler can write: the message's page after the file's earlier ones. Two 4 KB
+  // buffers whatever the loop's size were more than a lamp near its LED limit, in a mesh and
+  // with the app connected, has left: it answered "unsupported" to every loop.
+  size_t ncap = flen + len;
+  if (ncap > LM_LOOP_FILE_CAP) ncap = LM_LOOP_FILE_CAP;
+  uint8_t *next = static_cast<uint8_t *>(malloc(ncap ? ncap : 1));
   if (file == nullptr || next == nullptr) {
     free(msg);
     free(file);
     free(next);
-    return kNotStaged;
+    return loop_no_memory(ncap);
   }
   fs_prefetch_fxs();  // the store's record headers (which entries are missing)
   size_t nlen = SIZE_MAX;
   int32_t wslot = -1;
   uint32_t rm = 0;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
-  int32_t n = lm_loop_handle(msg, len, file, flen, next, LM_LOOP_FILE_CAP, &nlen, &wslot, &rm,
+  int32_t n = lm_loop_handle(msg, len, file, flen, next, ncap, &nlen, &wslot, &rm,
                              (int64_t)millis(), tx, sizeof tx);
   xSemaphoreGive(player_mutex);
   fs_prefetch_drop();
