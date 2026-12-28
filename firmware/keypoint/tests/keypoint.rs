@@ -232,6 +232,21 @@ fn blend_hsv_keeps_saturation_and_takes_short_hue_path() {
 }
 
 #[test]
+fn blend_hsv_dark_deck_keeps_the_other_saturated() {
+    for t in [0.1, 0.5, 0.9] {
+        // From black, or a barely lit grey, to a pure colour: no pastel on the way.
+        let (r, g, b) = blend_rgb8((0, 0, 0), (255, 0, 0), t, 1);
+        assert!(r as f32 > 254.0 * t && g == 0 && b == 0, "black->red at {t} = {r},{g},{b}");
+        assert_eq!(blend_rgb8((255, 0, 0), (0, 0, 0), 1.0 - t, 1), (r, g, b));
+    }
+    let (r, g, b) = blend_rgb8((20, 20, 20), (0, 255, 0), 0.5, 1);
+    assert!(g > 130 && r == b && r < 5, "dim grey->green = {r},{g},{b}");
+    // Two pure colours of any brightness stay pure.
+    let (r, g, b) = blend_rgb8((255, 0, 0), (0, 60, 0), 0.5, 1);
+    assert!(r.min(g).min(b) == 0, "red->dark green = {r},{g},{b}");
+}
+
+#[test]
 fn blend_hsv_grey_end_borrows_the_other_hue() {
     // Greys lerp value only.
     let (r, g, b) = blend_rgb8((40, 40, 40), (200, 200, 200), 0.5, 1);
