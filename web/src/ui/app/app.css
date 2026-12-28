@@ -1564,15 +1564,19 @@ body.is-locked {
 .show-screen {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   height: 100%;
   box-sizing: border-box;
+  padding: var(--sp-2);
 }
 /* Short viewports (phone landscape): let the page scroll to the list, which
  * keeps a usable fixed height of its own. */
 @media (max-height: 560px) {
   .show-screen {
     height: auto;
+  }
+  .show-adjust {
+    max-height: 50dvh;
   }
   .show-list-wrap {
     flex: none;
@@ -1582,46 +1586,35 @@ body.is-locked {
     height: 60dvh;
   }
 }
-/* On a phone the app bar has room for the icon, next to the connection dot. */
-@media (width < 600px) {
-  .app-bar:has(.show-midi-btn) {
-    grid-template-columns:
-      calc(2 * var(--app-bar-button-size) + var(--sp-2)) minmax(0, 1fr) calc(2 * var(--app-bar-button-size) + var(--sp-2));
-  }
-  .app-bar-trailing:has(.show-midi-btn) {
-    gap: var(--sp-2);
-  }
-  .show-midi-btn.k-btn {
-    order: -1;
-    width: var(--app-bar-button-size);
-    min-width: 0;
-    padding: 0;
-    justify-content: center;
-    background: transparent;
-    border-color: transparent;
-  }
-  .show-midi-btn span {
-    display: none;
-  }
+/* Who is in the show, each with what it shows through the crossfader, then the MIDI map.
+   One line, like the decks' previews; swipe sideways for more. */
+.show-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
 }
-.show-offline {
-  padding: var(--sp-2) var(--sp-3);
+.show-fixtures-row {
+  flex: 1;
+  min-width: 0;
+}
+.show-midi-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--text-dim);
-  font-size: 0.85em;
+  background: var(--surface);
 }
+/* The decks beside each other, each with its adjustments below it in a pane that takes the
+   height left over by the effect list and scrolls. */
 .show-decks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
-}
-/* Who is in the show, each with what it shows through the crossfader. One line, like the
-   decks' previews; swipe sideways for more. */
-.show-fixtures {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, auto);
+  column-gap: var(--sp-2);
+  flex: 0 1 auto;
+  min-height: 0;
 }
 .show-fixtures-row,
 .show-deck-previews {
@@ -1635,53 +1628,91 @@ body.is-locked {
 .show-deck-previews::-webkit-scrollbar {
   display: none;
 }
-/* A deck's previews over its controls, or beside them when there is one to show. */
 .show-deck-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+  min-height: 44px;
 }
-.show-deck-label {
+.show-adjust-toggle {
   flex: none;
-}
-.show-deck-title .show-adjust-toggle {
-  flex: none;
-  align-self: center;
   margin-inline-start: auto;
 }
 .show-adjust-toggle[aria-expanded="true"] {
   color: var(--accent);
 }
 .show-adjust-toggle[hidden],
+.show-adjust [hidden],
 .show-adjust[hidden] {
   display: none;
 }
 .show-adjust {
-  min-width: 0;
-  padding-block: var(--sp-1);
-  border-block-start: 1px solid var(--border);
-}
-.show-deck-body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
   min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
-.show-decks--one .show-deck-body {
-  flex-direction: row;
+.show-adjust > * {
+  flex: none;
 }
-.show-decks--one .show-deck-controls {
-  margin-block: auto;
+/* Only what is above it needs a line between. */
+.show-adjust > [hidden] + .kp-strip {
+  padding-top: 0;
+  border-top: 0;
+}
+/* One fixture: its preview beside the name instead of below. */
+.show-decks--one .show-deck {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+.show-decks--one .show-deck-title {
+  flex: 1;
+}
+.show-decks--one .show-deck-previews {
+  flex: none;
 }
 .show-decks--one .show-deck-previews .show-preview-name {
   display: none;
 }
+@media (width < 700px) {
+  .show-adjust {
+    grid-column: 1 / -1;
+  }
+  .show-adjust-toggle.k-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .show-adjust-toggle span,
+  .show-xfader-readout {
+    display: none;
+  }
+  .show-decks--one .show-deck-title {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 0;
+  }
+  .show-decks--one .show-deck-name {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
 .show-deck-previews--paused {
   opacity: 0.4;
 }
-.show-preview,
-.show-fixture {
+.show-preview {
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1691,8 +1722,13 @@ body.is-locked {
 }
 .show-fixture {
   position: relative;
-  box-sizing: content-box;
-  padding: var(--sp-1);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 11rem;
+  padding: 3px;
+  padding-inline-end: var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -1700,6 +1736,16 @@ body.is-locked {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+.show-fixture .show-preview-tile {
+  flex: none;
+  width: 52px;
+  height: 52px;
+}
+.show-fixture-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .show-fixture[aria-pressed="true"] {
   border-color: var(--accent);
@@ -1743,10 +1789,10 @@ body.is-locked {
 }
 .show-fixture-tick {
   position: absolute;
-  top: calc(var(--sp-1) + 4px);
-  right: calc(var(--sp-1) + 4px);
+  top: 5px;
+  left: 37px;
   display: flex;
-  padding: 2px;
+  padding: 1px;
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent, #fff);
@@ -1758,31 +1804,35 @@ body.is-locked {
 .show-fixture[aria-pressed="false"] .show-fixture-tick {
   display: none;
 }
-/* Side by side when both fit their controls (desktop); stacked full width on a phone, where
-   half the screen is narrower than "Cue selected" + the keypoint strip's Save. */
 .show-deck {
-  flex: 1 1 260px;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   min-width: 0;
 }
-.show-deck[data-deck="0"] {
+.show-decks--one .show-deck {
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+}
+.show-deck[data-deck="0"],
+.show-adjust[data-deck="0"] {
   border-left: 3px solid var(--accent);
 }
-.show-deck[data-deck="1"] {
+.show-deck[data-deck="1"],
+.show-adjust[data-deck="1"] {
   border-right: 3px solid var(--ok);
 }
 .show-deck-label {
-  font-size: 0.8em;
-  font-weight: 600;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  flex: none;
+  font-weight: 700;
+  color: var(--accent);
+}
+.show-deck[data-deck="1"] .show-deck-label {
+  color: var(--ok);
 }
 .show-deck-name {
   font-weight: 600;
@@ -1794,40 +1844,31 @@ body.is-locked {
   color: var(--text-dim);
   font-weight: 400;
 }
-.show-deck-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-top: auto;
-}
 .show-xfader {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-3);
+  padding: 0 var(--sp-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
 }
-.show-xfader-labels {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
-}
 .show-xfader-readout {
+  min-width: 4.5em;
   color: var(--text-dim);
-  font-weight: 400;
+  text-align: center;
 }
 /* The whole strip drags the fader (crossfaderDrag.ts), out to the panel's edges. */
 .show-xfader-grab {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: var(--sp-2);
   flex: 1;
   min-width: 0;
-  margin: calc(-1 * var(--sp-3)) 0 calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3));
-  padding: var(--sp-3);
+  margin-inline-start: calc(-1 * var(--sp-2));
+  padding-inline-start: var(--sp-3);
+  font-weight: 600;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -1845,7 +1886,8 @@ body.is-locked {
   );
   appearance: none;
   -webkit-appearance: none;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 56px;
   margin: 0;
   background: transparent;
@@ -1892,35 +1934,42 @@ body.is-locked {
 .show-list-wrap {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   flex: 1 1 0;
-  /* Never squeeze the list below a few rows; past that the page scrolls. */
-  min-height: 20rem;
+  /* The decks' adjustments never take more than this from it. */
+  min-height: max(11rem, 36%);
 }
+/* Effects or scenes, the folder tabs (on a line of their own on a phone), and the
+   highlighted effect's folder. */
 .show-list-head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--sp-2);
-  font-size: 0.8em;
-  font-weight: 600;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.show-list-count {
-  font-weight: 400;
 }
 .show-move-btn {
-  margin-left: auto;
+  flex: none;
+  margin-inline-start: auto;
 }
 /* One line of folder tabs; swipe sideways for more. */
 .show-folders {
   display: flex;
-  flex: none;
+  flex: 1;
+  min-width: 0;
   gap: var(--sp-2);
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
+}
+@media (width < 600px) {
+  .show-list-head {
+    flex-wrap: wrap;
+    row-gap: var(--sp-1);
+  }
+  .show-folders {
+    order: 1;
+    flex-basis: 100%;
+  }
 }
 .show-folders[hidden] {
   display: none;

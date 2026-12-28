@@ -2,9 +2,8 @@
 
 On the app's `?demo=device` seam (a connected "Living Room" lamp with an effect library;
 `device,loops` adds keypoints):
-the two deck cards, the crossfader and the effect list. On a phone the decks used to sit
-side by side at half width, too narrow for a deck's controls: "Cue selected" and the
-keypoint strip's Save ran past the card's edge (the guard's "spill" check).
+the two deck cards side by side, the crossfader and the effect list. A deck's adjustments
+and keypoints open in a pane that scrolls: below its card, or across the full width on a phone.
 """
 
 from __future__ import annotations
@@ -25,14 +24,14 @@ SCENARIOS = [
         steps=[("wait_for", ".show-deck[data-deck='1']", 15000)],
         expect=".show-decks",
     ),
-    # Keypoints on the lamp: each deck's keypoint strip (Keypoints, jump, Save) under its
-    # controls.
+    # Keypoints on the lamp: the deck's keypoint strip (Keypoints, jump, Save) in its pane.
     Scenario(
         "showmode-decks-keypoints",
         "#/show",
         search=KEYPOINTS,
-        steps=[("wait_for", ".show-deck[data-deck='1'] .kp-head", 15000)],
-        expect=".show-deck[data-deck='0'] .kp-head",
+        seed={"splanc.show-adjust.0": "true"},
+        steps=[("wait_for", "#show-adjust-0 .kp-head", 15000)],
+        expect="#show-adjust-0 .kp-head",
     ),
     # An effect moved to a folder from the list: the folder tabs, with that folder open.
     Scenario(
@@ -70,9 +69,10 @@ SCENARIOS = [
             ("click", ".show-row:nth-child(2) .show-cue-a"),
             ("wait_for", ".show-deck[data-deck='0'] .show-preview canvas", 20000),
         ],
-        expect=".show-offline",
+        expect=".show-fixture canvas",
     ),
-    # Both decks loaded, with the sliders and colours of each open.
+    # Both decks loaded, with the sliders and colours open (one deck's at a time on a phone)
+    # and the effect list still in view below them.
     Scenario(
         "showmode-adjust",
         "#/show",
@@ -81,8 +81,8 @@ SCENARIOS = [
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
             ("click", ".show-row:nth-child(3) .show-cue-b"),
-            ("wait_for", ".show-deck[data-deck='1'] .upanel-range", 20000),
+            ("wait_for", "#show-adjust-0 .upanel-range", 20000),
         ],
-        expect=".show-deck[data-deck='0'] .upanel-range",
+        expect=".show-list",
     ),
 ]

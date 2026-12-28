@@ -199,7 +199,6 @@ async function main(): Promise<void> {
     return screen;
   };
 
-  const effectsParent = { to: "/effects", label: "Effects" };
   const mapsParent = { to: "/maps", label: "Maps" };
   const devicesParent = { to: "/devices", label: "Devices" };
   const performanceParent = { to: "/perf", label: "Performance" };
@@ -277,7 +276,8 @@ async function main(): Promise<void> {
     .addLazy("/show", () => import("../screens/showMode"), ({ ShowModeScreen }) => {
       // Live performance workspace (FUG-110): cue two decks + crossfade.
       const screen = ShowModeScreen(router);
-      shell.setChrome({ title: "Show mode", view: "subpage", desktopParent: effectsParent, action: screen.action });
+      // No parent named, so there is no bar over it beside the sidebar.
+      shell.setChrome({ title: "Show mode", view: "subpage" });
       return screen;
     })
     .addLazy("/bridge/setup", () => import("../screens/bridgeSetup"), ({ BridgeSetupScreen }) => {
