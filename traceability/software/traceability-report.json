@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5947,
+    "test_cases": 5948,
     "test_cases_owned": 1042,
-    "test_cases_unowned": 4905,
+    "test_cases_unowned": 4906,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -4238,6 +4238,15 @@
           "PR-56"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:test_flake_srcs": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -38680,6 +38689,16 @@
         "PR-36"
       ],
       "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:test_flake_srcs#[target]",
+      "target": "//pi/hitl/tests:test_flake_srcs",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//pi/led_driver:led_driver_test#pi.led_driver.tests.test_control::test_control_server_roundtrip",
