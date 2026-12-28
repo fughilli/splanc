@@ -138,3 +138,94 @@ export function powerSampleValues(s: BoardPowerStateMessage): Record<PowerSeries
 export function norm(v: readonly number[]): number {
   return Math.sqrt(v.reduce((a, x) => a + x * x, 0));
 }
+
+// -- Pose (6DoF) ------------------------------------------------------------------
+
+/** Rotate `v` by the unit quaternion `q` = (w, x, y, z). */
+export function rotate(q: readonly number[], v: readonly [number, number, number]): [number, number, number] {
+  const [w, x, y, z] = (q.length === 4 ? q : [1, 0, 0, 0]) as [number, number, number, number];
+  // v + 2w(u × v) + 2u × (u × v), u = (x, y, z)
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
+}
+
+/** Heading of the board's +x axis, degrees clockwise from world +x (magnetic north once
+ * the compass is locked), 0..360. Uses the quaternion's yaw (Z-Y-X). */
+export function headingDeg(q: readonly number[]): number {
+  if (q.length !== 4) return 0;
+  const [w, x, y, z] = q as [number, number, number, number];
+  const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z));
+  // Yaw is counter-clockwise about +z (up); a compass heading turns the other way.
+  const deg = (-yaw * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
+}
+
+/** Tilt from level, degrees: the angle between the board's +z and world up. */
+export function tiltDeg(q: readonly number[]): number {
+  const up = rotate(q, [0, 0, 1]);
+  return (Math.acos(Math.max(-1, Math.min(1, up[2]))) * 180) / Math.PI;
+}
+
+export interface Seg2 {
+  a: [number, number];
+  b: [number, number];
+  /** "board" outline, "top" (the component side, so a flip is visible), or an axis. */
+  kind: "board" | "top" | "x" | "y" | "z";
+}
+
+/** splanc.mini's outline, mm (68 x 55) and a nominal thickness, centred. */
+const BOARD: [number, number, number] = [68, 55, 4];
+
+/** The board as line segments in a fixed isometric-ish view of the WORLD frame (z up,
+ * world +x = north to the right, +y into the screen), scaled to fit `size` px around
+ * the origin. Plus the board's own axes (x red, y green, z blue), 0.6 x the half-length. */
+export function poseSegments(q: readonly number[], size: number): Seg2[] {
+  const [hx, hy, hz] = [BOARD[0] / 2, BOARD[1] / 2, BOARD[2] / 2];
+  const k = (0.42 * size) / Math.hypot(hx, hy);
+  // Camera: yaw 30°, elevation 25° (world z up -> screen up).
+  const cy = Math.cos(Math.PI / 6), sy = Math.sin(Math.PI / 6);
+  const ce = Math.cos((25 * Math.PI) / 180), se = Math.sin((25 * Math.PI) / 180);
+  const view = (p: [number, number, number]): [number, number] => {
+    const xr = cy * p[0] - sy * p[1];
+    const yr = sy * p[0] + cy * p[1];
+    return [k * xr, -k * (ce * p[2] + se * yr)];
+  };
+  const corner = (sx: number, sy2: number, sz: number) => view(rotate(q, [sx * hx, sy2 * hy, sz * hz]));
+  const segs: Seg2[] = [];
+  const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
+  for (const sz of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const [a0, a1] = ring[i]!;
+      const [b0, b1] = ring[(i + 1) % 4]!;
+      segs.push({ a: corner(a0, a1, sz), b: corner(b0, b1, sz), kind: sz > 0 ? "top" : "board" });
+    }
+  }
+  for (const [c0, c1] of ring) segs.push({ a: corner(c0, c1, -1), b: corner(c0, c1, 1), kind: "board" });
+  const o = view([0, 0, 0]);
+  const L = 0.6 * hx;
+  segs.push({ a: o, b: view(rotate(q, [L, 0, 0])), kind: "x" });
+  segs.push({ a: o, b: view(rotate(q, [0, L, 0])), kind: "y" });
+  segs.push({ a: o, b: view(rotate(q, [0, 0, L])), kind: "z" });
+  return segs;
+}
+
+/** The compass line: what the magnetometer is doing, in words. */
+export function compassLabel(s: { magState?: number; magExcitation?: number; magRejected?: number; quat: number[] }): {
+  text: string;
+  cls: string;
+} {
+  switch (s.magState ?? 0) {
+    case 1: {
+      const pct = Math.min(99, Math.round(((s.magExcitation ?? 0) / 0.15) * 100));
+      return { text: `calibrating: turn the board about two axes (${pct}%)`, cls: "tm-warn" };
+    }
+    case 2:
+      return { text: `${headingDeg(s.quat).toFixed(0)}° from magnetic north`, cls: "tm-ok" };
+    case 3:
+      return { text: `${headingDeg(s.quat).toFixed(0)}° (last reading rejected: a magnet or motor nearby?)`, cls: "tm-warn" };
+    default:
+      return { text: "no magnetometer (yaw drifts)", cls: "" };
+  }
+}
