@@ -227,6 +227,123 @@ class Resetter:
             self.p.kill()
 
 
+# -- software restarts (the start-up's switch to auto-suspend, #2012 on the C6) ---------
+
+# Runs on the rig, holding the CH343 port as _RESETTER does: writes the app's console
+# "CLOCK RESTART" (esp_restart), follows the capture logger's files for the boot, and prints
+# one JSON line per restart. A boot that never reaches the app's slot line within 20 s is a
+# hang: it waits 40 s more for a watchdog's own reset, then resets through EN.
+_RESTARTER = r"""
+import glob, json, os, random, serial, sys, time
+s = serial.Serial(os.environ.get("HITL_TTY", "/dev/ttyACM0"), 115200)
+s.rts = False
+s.dtr = False
+d, n, budget = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+pos = {f: os.path.getsize(f) for f in glob.glob(d + "/*.log")}
+def more():
+    out = ""
+    for f in glob.glob(d + "/*.log"):
+        with open(f, "rb") as h:
+            h.seek(pos.get(f, 0))
+            b = h.read()
+            pos[f] = pos.get(f, 0) + len(b)
+            out += b.decode("utf-8", "replace")
+    return out
+def wait(text, until, want):
+    while time.monotonic() < until:
+        time.sleep(0.25)
+        text += more()
+        if all(w in text for w in want):
+            return text, True
+    return text, False
+end = time.monotonic() + budget
+print(json.dumps({"ready": 1}), flush=True)
+i = 0
+while i < n and time.monotonic() < end - 70:
+    more()
+    t0 = time.monotonic()
+    s.write(b"CLOCK RESTART\n")
+    s.flush()
+    text, ok = wait("", t0 + 20, ["[clock] restarting", "ESP-ROM:", "[flash] auto-suspend", "[ota] layout="])
+    rec = {"i": i, "ack": "[clock] restarting" in text, "booted": ok}
+    if not ok:
+        text, ok = wait(text, t0 + 60, ["ESP-ROM:", "[ota] layout="])
+        rec["late_boot"] = ok
+        if not ok:
+            s.rts = True
+            time.sleep(0.03)
+            s.rts = False
+            text, ok = wait(text, time.monotonic() + 20, ["ESP-ROM:", "[ota] layout="])
+            rec["en_reset"] = True
+            rec["after_en"] = ok
+        rec["tail"] = text[-3000:]
+    rec["s"] = round(time.monotonic() - t0, 2)
+    rec["roms"] = text.count("ESP-ROM:")
+    def after(key, n):
+        return [l.split(key, 1)[1][:n] for l in text.splitlines() if key in l]
+    rec["rst"] = ["0x" + x for x in after("rst:0x", 38)]
+    rec["prev"] = after("[boot] previous boot", 200)
+    rec["suspend"] = after("[flash] auto-suspend", 80)
+    rec["reason"] = after("[boot] reset_reason=", 30)
+    print(json.dumps(rec), flush=True)
+    i += 1
+    time.sleep(random.uniform(1.0, 4.0))
+print(json.dumps({"done": i}), flush=True)
+"""
+
+
+def restart_run(res: Reservation, n: int, budget_s: float, tag: str) -> dict:
+    import base64
+
+    b64 = base64.b64encode(_RESTARTER.encode()).decode()
+    d = res._serial_dir()
+    remote = (
+        serial_capture.PY_SELECT
+        + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))" {shlex.quote(d)} {n} {budget_s:.0f}'
+    )
+    argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(remote)]
+    recs: list[dict] = []
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, bufsize=1)
+    try:
+        for line in p.stdout:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if "i" in r:
+                recs.append(r)
+                if not r["booted"] or len(r["rst"]) != 1 or r["prev"] or r["roms"] != 1:
+                    log(f"[{tag}] restart {r['i']}: {json.dumps(r)[:3500]}")
+                elif r["i"] % 25 == 0:
+                    log(f"[{tag}] restart {r['i']} ok in {r['s']} s ({r['rst'][0]})")
+        p.wait(timeout=budget_s + 120)
+    finally:
+        if p.poll() is None:
+            p.terminate()
+    alltext = [x for r in recs for x in r["rst"]]
+    out = {
+        "restarts": len(recs),
+        "booted": sum(r["booted"] for r in recs),
+        "starts": sum(r["roms"] for r in recs),
+        "no_ack": sum(not r["ack"] for r in recs),
+        "hangs": [r for r in recs if not r["booted"]],
+        "tg1_wdt": sum("0x8 " in x or x.startswith("0x8 ") or "TG1" in x for x in alltext),
+        "other_rst": sorted({x for x in alltext if not x.startswith("0xc ")}),
+        "prev_died": [p for r in recs for p in r["prev"]],
+        "suspend_off": [
+            r["i"]
+            for r in recs
+            if r["booted"] and not any(x.strip().startswith("on ") for x in r["suspend"])
+        ],
+        "boot_s": [
+            min((r["s"] for r in recs if r["booted"]), default=0),
+            max((r["s"] for r in recs if r["booted"]), default=0),
+        ],
+    }
+    log(f"[{tag}] restarts {json.dumps({k: v for k, v in out.items() if k != 'hangs'})}")
+    return out
+
+
 # -- one update, with per-chunk reply times and optional resets ------------------------
 
 
@@ -696,6 +813,20 @@ def run(args) -> int:
             log(f"[sfdp] {json.dumps(results['sfdp'])}")
             if results["sfdp"].get("verdict") != "ok":
                 why.append(f"sfdp: {results['sfdp'].get('verdict')}: do not flash the new image")
+        elif args.restarts:
+            boot = flash(res, args.bundle, args.monitor_seconds)
+            m = SUSPEND_LINE.search(boot)
+            results["boot_line"] = m.group(0) if m else ""
+            log(f"[{args.visit}] {results['boot_line'] or 'no [flash] auto-suspend line'}")
+            r = restart_run(res, args.restarts, hold.left_s() - 60, args.visit)
+            results["restarts"] = r
+            if args.expect_suspend and "auto-suspend on" not in results["boot_line"]:
+                why.append(f"boot: {results['boot_line'] or 'no auto-suspend line'}")
+            if r["hangs"] or r["tg1_wdt"] or r["other_rst"] or r["prev_died"] or r["suspend_off"]:
+                why.append(
+                    f"restarts: {len(r['hangs'])} hangs, {r['tg1_wdt']} TG1, other {r['other_rst']},"
+                    f" died {r['prev_died'][:3]}, suspend off {r['suspend_off'][:5]}"
+                )
         else:
             r = run_image(res, args, hold, args.bundle, open(args.ota, "rb").read())
             results.update(r)
@@ -733,6 +864,9 @@ def parse_args(argv=None):
     ap.add_argument("--updates", type=int, default=0)
     ap.add_argument("--cuts", type=int, default=0, help="resets inside an erase to land")
     ap.add_argument("--checksums", action="store_true")
+    ap.add_argument(
+        "--restarts", type=int, default=0, help="software restarts (CLOCK RESTART) only"
+    )
     ap.add_argument("--expect-suspend", action="store_true", help="the boot line must say on")
     ap.add_argument("--hold-min", type=float, default=30.0)
     ap.add_argument("--update-s", type=float, default=150.0, help="one update + its boot")
