@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5937,
+    "test_cases": 5946,
     "test_cases_owned": 1042,
-    "test_cases_unowned": 4895,
+    "test_cases_unowned": 4904,
     "test_cases_quarantined": 0,
     "gaps": 86
   },
@@ -4222,7 +4222,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1714,
+        "cases": 1720,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -5252,7 +5252,7 @@
         "in_lane": true
       },
       "//web:client_test": {
-        "cases": 59,
+        "cases": 61,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5348,7 +5348,7 @@
         "in_lane": true
       },
       "//web:connectionHardening_test": {
-        "cases": 26,
+        "cases": 27,
         "owned": 17,
         "quarantined": 0,
         "owners": [
@@ -26200,6 +26200,66 @@
       "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_a_case_that_did_not_run_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_a_case_that_did_not_run_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_a_live_capture_loses_the_lamp",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_a_live_capture_loses_the_lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_a_quiet_client_keeps_the_next_one_out",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_a_quiet_client_keeps_the_next_one_out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_the_old_pattern_stays_lit_or_its_state_is_unknown",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_fails_when_the_old_pattern_stays_lit_or_its_state_is_unknown",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_passes_and_reports_its_numbers",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_passes_and_reports_its_numbers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_probe_frames",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_heavy_effect_reachability_core::test_slot_probe_frames",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_heavy_effect_reachability_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window",
@@ -46997,6 +47057,16 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::a running capture sends a small request once a minute, for as long as it runs",
+      "target": "//web:client_test",
+      "path": "client::a running capture sends a small request once a minute, for as long as it runs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::a second try after an upload the lamp dropped is sent as usual",
       "target": "//web:client_test",
       "path": "client::a second try after an upload the lamp dropped is sent as usual",
@@ -47120,6 +47190,16 @@
       "case": "//web:client_test#client::a whole-mesh effect that gets no answer says it may not have reached the fixtures",
       "target": "//web:client_test",
       "path": "client::a whole-mesh effect that gets no answer says it may not have reached the fixtures",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
+      "case": "//web:client_test#client::an LED test keeps the lamp only while somebody is at it",
+      "target": "//web:client_test",
+      "path": "client::an LED test keeps the lamp only while somebody is at it",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -48385,6 +48465,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/connEvents.test.js"
+    },
+    {
+      "case": "//web:connectionHardening_test#connectionHardening::a capture or LED test lost to another client is said plainly, with one tap back",
+      "target": "//web:connectionHardening_test",
+      "path": "connectionHardening::a capture or LED test lost to another client is said plainly, with one tap back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/connectionHardening.test.js"
     },
     {
       "case": "//web:connectionHardening_test#connectionHardening::a device nothing answers is reported as not answering, never as a cert to trust, and is retried (#444)",
