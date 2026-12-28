@@ -17,7 +17,7 @@ const MB = 1024 * 1024;
 
 test("storage arms round-trip", () => {
   assert.deepEqual(decodeClient(encodeClient({ type: "get_storage" } as unknown as CMsg)), { type: "get_storage" });
-  const info = { type: "storage_info", usedBytes: 300_000, totalBytes: 1_441_792, reserveBytes: 250_000 } as const;
+  const info = { type: "storage_info", usedBytes: 300_000, totalBytes: 1_441_792, reserveBytes: 250_000, unavailable: false, linkOnly: false } as const;
   assert.deepEqual(decodeServer(encodeServer(info as unknown as SMsg)), info);
 });
 
