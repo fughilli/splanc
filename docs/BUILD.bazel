@@ -12,7 +12,7 @@ the pip toolchain is the only thing Bazel needs to provide here.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -109,6 +109,19 @@ py_binary(
         requirement("sphinx-design"),
         requirement("sphinxcontrib-mermaid"),
     ],
+)
+
+# Every fx program the hand-written pages show compiles (docs/examples/*.fx and complete
+# programs inline in docs/_sphinx).
+py_test(
+    name = "examples_test",
+    size = "small",
+    srcs = ["examples_test.py"],
+    data = glob([
+        "_sphinx/**/*.md",
+        "examples/*.fx",
+    ]) + ["//fx_compiler:fx_compile"],
+    env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},
 )
 
 # Preview the built site over HTTP.

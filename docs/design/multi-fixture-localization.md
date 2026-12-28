@@ -1,5 +1,7 @@
 # Multi-fixture relative localization
 
+> Background for developers. To use this feature, start with [Localization](https://fughilli.github.io/splanc/docs/network/localization.html).
+
 > "For multi-fixture setups, it should be possible to manually localize the
 > fixtures w.r.t. one another via a mapping run on a phone. When they all get
 > captured in the same run, their pose offsets can be determined."
@@ -299,7 +301,11 @@ automatically; the review screen also has "Save debug bundle".
 
 ## 9. Not verified / follow-ups
 
-- **No hardware run.** No HITL rig camera sees two mapped DUTs at once. The
+- **Tried on hardware 2026-11-16/17, without success.** Two ESP32-P4 pieces of 1,260 LEDs
+  each decoded nothing in any run (0 records). [#525](https://github.com/fughilli/splanc/pull/525)
+  has the measurements and the leading cause: this capture has none of the mapping capture's
+  exposure, threshold and brightness control. There is no recorded success on real fixtures.
+- **No HITL run.** No HITL rig camera sees two mapped DUTs at once. The
   user's PixieLamp + FugWidget are the real test, and I didn't drive them.
   Unverified on hardware:
   - the `group_capture` firmware path (host tests only);

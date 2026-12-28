@@ -101,6 +101,15 @@ def _stage(ws: Path, stage: Path) -> None:
             continue
         _copy(md, stage / "docs" / rel)
 
+    # The design docs' measurement plots, next to the text that shows them.
+    for img in sorted((docs_dir / "design").rglob("*.png")):
+        _copy(img, stage / img.relative_to(ws))
+
+    # The fx programs the pages show with `literalinclude` (compiled by
+    # //docs:examples_test).
+    for fx in sorted((docs_dir / "examples").glob("*.fx")):
+        _copy(fx, stage / "docs" / "examples" / fx.name)
+
     # 4. Subsystem READMEs at their real paths.
     for rel in NESTED_READMES:
         src = ws / rel
