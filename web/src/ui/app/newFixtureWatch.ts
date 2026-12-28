@@ -12,21 +12,7 @@
 import { appState } from "./state";
 import type { Router } from "./router";
 import { deviceStore } from "../../store/deviceStore";
-import { pendingMatches, pendingName, setupSeen, shouldOfferSetup } from "../../store/newFixture";
-import type { LedMapperClient } from "../../net/client";
-
-/** True when the fixture has no stored map; null when it can't tell. */
-async function fixtureHasNoMap(c: LedMapperClient): Promise<boolean | null> {
-  try {
-    const r = await c.peekStoredMap(16, 6000);
-    return r.totalLen <= 0;
-  } catch (e) {
-    const code = (e as { code?: string }).code;
-    const text = e instanceof Error ? e.message : String(e);
-    if (code === "no_map" || /no stored map|no_map/i.test(text)) return true;
-    return null; // old firmware, timeout: don't guess
-  }
-}
+import { fixtureHasNoMap, pendingMatches, pendingName, setupSeen, shouldOfferSetup } from "../../store/newFixture";
 
 export function installNewFixtureWatch(router: Router): () => void {
   let handled: unknown = null;
