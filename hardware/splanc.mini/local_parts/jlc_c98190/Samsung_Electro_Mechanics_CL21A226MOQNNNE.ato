@@ -1,0 +1,76 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Samsung_Electro_Mechanics_CL21A226MOQNNNE: @type {
+    /// 16V 22uF X5R ±20% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS
+    .inner: ELEC::Stuff::Capacitor
+    @export(.inner)
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C98190"
+        .date &= "2026-09-10T01:22:19.973781593Z"
+        .checksum &= "fe98d54f9a4501cdb63ff02be9d3bacbfd8b12e133385a9ccdbe0d72a5669a2d"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.pcb.hl/assets/3d_models/Samsung_Electro_Mechanics_CL21A226MOQNNNE/Samsung_Electro_Mechanics_CL21A226MOQNNNE.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Samsung_Electro_Mechanics_CL21A226MOQNNNE.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Samsung_Electro_Mechanics_CL21A226MOQNNNE.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partnumber &= "CL21A226MOQNNNE"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C98190"
+        .manufacturer &= "Samsung Electro-Mechanics"
+        .partno &= "CL21A226MOQNNNE"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "C"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "0805"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Capacitors,X5R"
+    }
+
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[0] ~ .'1'
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+    }
+    .unnamed[1] ~ .'2'
+
+    .capacitance &= 22uF +/- 20%
+    .max_voltage &= 16V
+    .temperature_coefficient &= "X5R"
+}

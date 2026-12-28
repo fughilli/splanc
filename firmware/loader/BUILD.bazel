@@ -63,6 +63,7 @@ rust_static_library(
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/player_app:boot_mark",
         "//firmware/player_app:device_cert",
+        "//firmware/player_app:fs_mount",
         "//firmware/player_app:improv_codec",
         "//firmware/player_app:netstack_transport",
         "@embedded//libs/board:arduino_core",

@@ -70,6 +70,7 @@ const CLIENT_ARMS: Record<string, string> = {
   blend_keypoints: "blendKeypoints",
   get_tls_info: "getTlsInfo",
   get_storage: "getStorage",
+  reset_storage: "resetStorage",
   set_fps: "setFps",
   get_sensors: "getSensors",
   calibrate_sensors: "calibrateSensors",
@@ -732,6 +733,11 @@ export interface StorageInfoMessage {
   totalBytes: number;
   /** Space kept free for replacing the map: a saved effect or keypoint is refused before it. */
   reserveBytes: number;
+  /** The storage holds something but couldn't be read at the start; nothing can be saved. */
+  unavailable?: boolean;
+  /** With `unavailable`, on an ESP32-P4 lamp: only the Wi-Fi chip's own storage (certificate,
+   * mesh membership). The lamp says nothing about its main storage then. */
+  linkOnly?: boolean;
 }
 
 // -- framerate autoscaler (FUG-82; the "fps" feature) ------------------------

@@ -188,6 +188,11 @@ export interface SocketLike {
    * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
    * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
   readonly uploadWindow?: { bytes: number; depth: number } | undefined;
+  /** A transport that must know which reply a message waits for (bridgeSocket.ts) has this;
+   * the client sets it right before `send`. */
+  nextReply?: string | null;
+  /** Live-control updates that may be under way at once (default 1). */
+  readonly controlDepth?: number;
 }
 
 export type SocketFactory = (url: string) => SocketLike;
@@ -246,6 +251,8 @@ export const DRIVER_SETUP_TIMEOUT_MS = 10_000;
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
 /** Whole-mesh sends remembered for that fallback (they are answered in order, at once). */
 const MESH_SENT_KEEP = 32;
+/** After a storage reset was accepted, the lamp clears the storage and is down by then. */
+export const STORAGE_RESET_RESTART_MS = 5000;
 /** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
  * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
  * end is answering, so ask again on it this often instead of dropping it at the connect
@@ -519,6 +526,8 @@ export interface ClientEvents {
    * long the session was up, what was sent last and still awaited, and what the client
    * does next. Exactly once per socket. */
   onSocketClosed?: (info: SocketCloseInfo) => void;
+  /** Every message as it arrived, before the client handles it (the bridge passes them on). */
+  onFrame?: (data: unknown) => void;
 }
 
 /** WS close code a player sends when a new client took over its idle session (#444;
@@ -820,7 +829,7 @@ export class LedMapperClient {
         renderFps: () => this.renderFps_,
         bufferedAmount: () => this.bufferedAmount,
       },
-      { now: this.now, schedule: this.schedule },
+      { now: this.now, schedule: this.schedule, maxInFlight: () => this.sock?.controlDepth ?? 1 },
     );
   }
 
@@ -997,6 +1006,7 @@ export class LedMapperClient {
         if (this.sock === sock) {
           this.rxCount++;
           this.noteRx();
+          this.events.onFrame?.(ev.data);
         }
         const msg = this.parse(ev.data);
         if (msg === null) return;
@@ -1917,7 +1927,21 @@ export class LedMapperClient {
       usedBytes: r.usedBytes ?? 0,
       totalBytes: r.totalBytes ?? 0,
       reserveBytes: r.reserveBytes ?? 0,
+      ...(r.unavailable ? { unavailable: true, linkOnly: r.linkOnly ?? false } : {}),
     };
+  }
+
+  /** Clear a storage the lamp couldn't read (feature "storage_reset"): the lamp answers, then
+   * restarts. It refuses with "storage_ok" when the storage works. Ask the user first
+   * (net/storageLost.ts). */
+  async resetStorage(timeoutMs = 8000): Promise<void> {
+    await this.request({ type: "reset_storage" } as unknown as ClientMessage, "storage_info", timeoutMs);
+    // The restart closes nothing: drop the socket ourselves once the lamp has gone down, or the
+    // app would sit there "connected".
+    const sock = this.sock;
+    this.schedule(() => {
+      if (this.sock === sock && this.isConnected) this.expectRestart();
+    }, STORAGE_RESET_RESTART_MS);
   }
 
   /** One page of the device's retained log, close records or incidents (feature
@@ -3041,6 +3065,18 @@ export class LedMapperClient {
     }
   }
 
+  /** Put an already encoded message on the wire (the bridge passing an app's on). */
+  sendFrame(frame: Uint8Array): boolean {
+    if (!this.isConnected) return false;
+    try {
+      this.sock!.send(frame);
+      this.bytesQueued += frame.length;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private send(msg: ClientMessage): boolean {
     if (this.sock === null || this.sock.readyState !== SOCKET_OPEN) return false;
     try {
@@ -3056,6 +3092,7 @@ export class LedMapperClient {
       if (route.kind !== "direct") this.noteRecent(msg);
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       const bytes = encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg);
+      if (this.sock.nextReply !== undefined) this.sock.nextReply = this.sendingFor;
       this.sock.send(bytes);
       this.bytesQueued += bytes.length;
       this.noteSent(msg.type as string);

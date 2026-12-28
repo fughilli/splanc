@@ -42,6 +42,7 @@ setAppLogRedaction(() => {
   }
   return known;
 });
+import { noteCertLost } from "./storageAsked";
 import { certChangedMessage, certPins } from "../../net/deviceTrust";
 import { deviceProber } from "../../net/deviceProber";
 import { confirmDialog, toast, type PillState } from "../kit";
@@ -562,6 +563,7 @@ class AppState {
         // A fixture in a mesh this app administers: unlock this connection with the stored
         // admin key, so mesh control and administration work at once (mesh M7).
         if (!updater && deviceHasMesh(client.welcome)) unlockMeshOnConnect(client, () => this.client === client);
+        void noteCertLost(client, deviceStore.activeId());
       } catch (e) {
         // Drop a PROVISIONAL BLE entry that never learned an identity (no welcome
         // MAC). It's keyed on an ephemeral Web Bluetooth device.id, so a failed or
@@ -698,6 +700,7 @@ class AppState {
           // A fixture in a mesh this app administers: unlock this connection too (a first
           // connect that only got through on a background retry, or any reconnect).
           if (!inLoader(c.welcome) && deviceHasMesh(c.welcome)) unlockMeshOnConnect(c, () => this.client === c);
+          if (devId !== undefined) void noteCertLost(c, deviceStore.activeId());
         })();
       }
     }, 600);
