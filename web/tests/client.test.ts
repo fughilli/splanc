@@ -553,7 +553,7 @@ test("syncClock keeps the min-RTT sample", async () => {
 });
 
 /** A ServerMessage frame whose oneof arm is field `field` (length-delimited) carrying a
- * message with one string field: what a newer lamp's push (e.g. effect_saved, field 87)
+ * message with one string field: what a newer lamp's push (e.g. effect_saved, field 91)
  * looks like to an app built before that arm existed. */
 function unknownArmFrame(field: number, text: string): Uint8Array {
   const varint = (n: number): number[] => {
