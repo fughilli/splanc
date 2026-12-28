@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6129,
+    "test_cases": 6133,
     "test_cases_owned": 1060,
-    "test_cases_unowned": 5069,
+    "test_cases_unowned": 5073,
     "test_cases_quarantined": 0,
     "gaps": 113
   },
@@ -1025,7 +1025,7 @@
         "ran": true
       },
       "//firmware/p4/tracker:tracker_start_test": {
-        "cases": 4,
+        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -1723,6 +1723,14 @@
         "ran": true
       },
       "//firmware/player_app:p4_internal_ram_budget_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:p4_reachable_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3901,7 +3909,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1788,
+        "cases": 1790,
         "owned": 207,
         "quarantined": 0,
         "owners": [
@@ -9373,6 +9381,16 @@
       "file": "firmware/p4/tracker/tracker_start_test.cc"
     },
     {
+      "case": "//firmware/p4/tracker:tracker_start_test#tracker_start::memory_refusal_is_asked_again_for_good",
+      "target": "//firmware/p4/tracker:tracker_start_test",
+      "path": "tracker_start::memory_refusal_is_asked_again_for_good",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/tracker/tracker_start_test.cc"
+    },
+    {
       "case": "//firmware/p4/tracker:tracker_start_test#tracker_start::starts_only_confirmed_configured_once",
       "target": "//firmware/p4/tracker:tracker_start_test",
       "path": "tracker_start::starts_only_confirmed_configured_once",
@@ -11746,6 +11764,16 @@
     {
       "case": "//firmware/player_app:p4_internal_ram_budget_test#[target]",
       "target": "//firmware/player_app:p4_internal_ram_budget_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:p4_reachable_test#[target]",
+      "target": "//firmware/player_app:p4_reachable_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -33916,6 +33944,16 @@
       "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_reserve_faults_core::test_the_reset_with_the_heap_used_up_counts_only_while_it_is",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_reserve_faults_core::test_the_reset_with_the_heap_used_up_counts_only_while_it_is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_reserve_faults_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_a_boot_cut_at_its_start_line_still_reads",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_a_boot_cut_at_its_start_line_still_reads",
@@ -33979,6 +34017,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_psram_clearly_slower_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_psram_clearly_slower_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_p4_tracker_bench_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_p4_tracker_bench_core::test_the_firmwares_start_line_is_the_one_read_here",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_p4_tracker_bench_core::test_the_firmwares_start_line_is_the_one_read_here",
       "owner": null,
       "via": null,
       "status": "passed",
