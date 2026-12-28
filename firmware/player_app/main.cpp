@@ -1135,6 +1135,24 @@ static bool tls_store_write(const uint8_t *buf, size_t len) {
 // a reboot never reuses an AES-CCM nonce. Written once per block (rarely), through the same
 // power-loss-safe writer. mesh_ffi.rs / mesh_glue.h call these; absent the file, 0.
 static const char kMeshCounterPath[] = "/lfs/mesh_ctr.bin";  // an array: flash, not a .data pointer
+// What reached the flash of it through the writer (or a write in place when the queue could
+// not take it): the counter block (mark >> 16) of the last write that succeeded (after its
+// rename), UINT32_MAX for none since boot, and how many such writes failed. The mesh polls
+// these (#2142: the counter's write leaves the loop; a block is used only once it is here).
+static std::atomic<uint32_t> g_mesh_ctr_block_written{UINT32_MAX};
+static std::atomic<uint32_t> g_mesh_ctr_write_fails{0};
+static void fs_note_written(const char *path, const uint8_t *data, size_t len, bool ok) {
+  if (strcmp(path, kMeshCounterPath) != 0) return;
+  if (ok && data != nullptr && len == sizeof(uint64_t)) {
+    uint64_t mark;
+    memcpy(&mark, data, sizeof mark);
+    g_mesh_ctr_block_written.store((uint32_t)(mark >> 16));
+  } else {
+    g_mesh_ctr_write_fails.fetch_add(1);
+  }
+}
+extern "C" uint32_t lm_mesh_ctr_written_block() { return g_mesh_ctr_block_written.load(); }
+extern "C" uint32_t lm_mesh_ctr_write_fails() { return g_mesh_ctr_write_fails.load(); }
 
 extern "C" uint32_t lm_mesh_counter_load(uint64_t *mark) {
   *mark = 0;
@@ -3695,6 +3713,11 @@ static const uint32_t kKioskReturnLeadMs = 300;
 // set_crossfade, alone or as a fire-and-forget mesh_send's inner.
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
+
+// The netstack wss pump and the BLE player transport ask first: true = keep the frame and
+// offer it again next pass (#2142, fs_dispatch_later).
+static bool fs_dispatch_later(const uint8_t *msg, size_t len);  // with the fs writer, below
+extern "C" bool lm_ws_dispatch_later(const uint8_t *in, size_t len) { return fs_dispatch_later(in, len); }
 
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   int n = ws_dispatch(in, len, reply);
@@ -9088,8 +9111,58 @@ static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t
   return got;
 }
 
+// #2142: loopTask never waits for the writer's littlefs lock. While an op is being applied
+// (g_fs_writing), a message that reads or writes the flash (the effect store / keypoint
+// read-ahead, a stored-map read, the final window of a RAM upload, a map window) is not
+// handled: the transport keeps it and offers it again next pass (kWsDispatchLater), the loop
+// runs on. g_fs_loop_wants_us holds the writer off its NEXT op until that message ran (at
+// most kFsHoldOffUs, so a client that went away never parks the writer).
+static volatile bool g_fs_writing = false;
+static volatile uint32_t g_fs_loop_wants_us = 0;  // esp_timer low 32 bits | 1; 0 = none
+static constexpr uint32_t kFsHoldOffUs = 500000;
+static uint32_t g_fs_later_n = 0, g_fs_later_since_us = 0, g_fs_later_max_us = 0;
+
+// A message whose handling touches littlefs (see above).
+static bool fs_msg_touches_flash(const uint8_t *msg, size_t len) {
+  LmUploadChunk ch;
+  if (lm_parse_upload_chunk(msg, len, &ch) == 1) {
+    if (ch.kind == 2 || ch.kind == 3 || ch.kind == 4) return ch.last != 0;  // RAM until the last
+    return true;  // a map / topology window streams to a flash file
+  }
+  const int32_t arm = lm_envelope_arm(msg, len);
+  if (arm == kArmGetStoredMap) return true;
+  if (arm >= 40 && arm <= 44) return true;  // keypoints
+  return arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
+}
+
+// The transports' gate (netstack wss, BLE): true = not now, offer it again next pass.
+static bool fs_dispatch_later(const uint8_t *msg, size_t len) {
+  if (!fs_ok || !fs_msg_touches_flash(msg, len)) return false;
+  const uint32_t now = (uint32_t)esp_timer_get_time();
+  if (g_fs_writing) {
+    if (g_fs_later_since_us == 0) g_fs_later_since_us = now | 1;
+    g_fs_loop_wants_us = now | 1;
+    return true;
+  }
+  g_fs_loop_wants_us = 0;  // its turn: handled now, the writer may go on after it
+  if (g_fs_later_since_us != 0) {
+    const uint32_t waited = now - g_fs_later_since_us;
+    g_fs_later_n++;
+    if (waited > g_fs_later_max_us) g_fs_later_max_us = waited;
+    Log().printf("[fs] a message waited %lu ms for the writer (loop ran on; %lu so far, max %lu ms)\n",
+                 (unsigned long)(waited / 1000), (unsigned long)g_fs_later_n,
+                 (unsigned long)(g_fs_later_max_us / 1000));
+    g_fs_later_since_us = 0;
+  }
+  return false;
+}
+
 // The writer's (and a drain's) side of the queue: one op onto the flash.
 static void fs_wq_apply(const fs_wq::Op &op) {
+  struct Writing {
+    Writing() { g_fs_writing = true; }
+    ~Writing() { g_fs_writing = false; }
+  } writing;
   if (strcmp(op.path, kNvsNameOp) == 0) {  // a rename's NVS write (poll_device_rename)
     char name[33];
     const size_t n = op.len < sizeof name - 1 ? op.len : sizeof name - 1;
@@ -9102,12 +9175,17 @@ static void fs_wq_apply(const fs_wq::Op &op) {
     remove(op.path);
     g_fs_usage_stale = true;
   } else {
-    fs_write_parts_(op.path, op.data(), op.len, nullptr, 0, esp_timer_get_time());
+    fs_note_written(op.path, op.data(), op.len,
+                    fs_write_parts_(op.path, op.data(), op.len, nullptr, 0, esp_timer_get_time()));
   }
 }
 
 static void fs_writer_task(void *) {
   for (;;) {
+    // A message the loop put off for the flash goes first (bounded: kFsHoldOffUs).
+    for (uint32_t w = g_fs_loop_wants_us; w != 0 && (uint32_t)esp_timer_get_time() - w < kFsHoldOffUs;
+         w = g_fs_loop_wants_us)
+      vTaskDelay(1);
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
     if (r > 0) {
       fs_wq_lock();
@@ -9120,7 +9198,9 @@ static void fs_writer_task(void *) {
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
     } else if (r == 0) {
+      g_fs_writing = true;  // it walks littlefs: the loop's flash messages wait (#2142)
       fs_usage_refresh();  // (the effect store's space check reads it: off loopTask too)
+      g_fs_writing = false;
       fs_wq_lock();
       const bool done = g_fs_wq.idle();
       if (done) {
@@ -9347,7 +9427,7 @@ static bool fs_wq_drop_lent_save() {
 static void fs_write_async(const char *path, const uint8_t *data, size_t len) {
   if (!fs_wq_put(path, data, len, nullptr, 0, false)) {
     g_fs_async_inplace++;
-    fs_write_file(path, data, len);
+    fs_note_written(path, data, len, fs_write_file(path, data, len));
   }
 }
 static void fs_remove_async(const char *path) {

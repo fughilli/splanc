@@ -1943,6 +1943,8 @@ struct Session {
   uint8_t ws_rx[6144];
 #endif
   size_t ws_rxlen = 0;
+  // ws_rx's first frame waits for the fs writer (#2142): offered again next pass, no read meanwhile.
+  bool ws_held = false;
 };
 Session g_sess[kSessions];
 // The session being served: its TCP slot is the one selected (sess_select).
@@ -2097,6 +2099,7 @@ static void session_clear() {
   g_s->responding = false;
   g_s->pump_done = false;
   g_s->ws_rxlen = 0;
+  g_s->ws_held = false;
 }
 
 // Whether any session is live (WS upgraded), and whether any slot holds a client (SynRcvd /
@@ -2425,6 +2428,10 @@ __attribute__((noinline, cold)) static void ws_frame_slow_log(uint32_t fd0, uint
                (unsigned long)((fd2 - fd0) / 1000), (unsigned)in, (unsigned long)((fd1 - fd0) / 1000), out,
                (unsigned long)((fd2 - fd1) / 1000), (unsigned long)prio);
 }
+}  // namespace
+// main.cpp's (#2142); the loader and the P4 front end have no fs writer: never later.
+extern "C" __attribute__((weak)) bool lm_ws_dispatch_later(const uint8_t *, size_t) { return false; }
+namespace {
 static bool ws_pump() {
   // Drain EVERY TLS record available this call, not one. mbedtls_ssl_read returns one record's
   // plaintext; a single WS frame (e.g. a set_texture) is ~one record, so reading one per loop()
@@ -2433,6 +2440,9 @@ static bool ws_pump() {
   // cycle). Loop until WANT_READ (nothing buffered in mbedtls AND nothing new on ns_tcp) so a
   // burst of streamed frames is applied in one iteration and the per-loop overhead amortizes.
   for (int iter = 0; iter < 128; iter++) {
+    // A frame held for the fs writer (#2142) is offered again first, before any read: nothing
+    // more is read while one is held (TCP's window pushes back), so ws_rx can't fill.
+    if (!g_s->ws_held) {
     // A frame (or an HTTP request) that outgrew the reassembly buffer: mbedtls_ssl_read of 0
     // bytes would return 0 and look like the peer's close_notify.
     if (g_s->ws_rxlen >= sizeof(g_s->ws_rx)) return WS_CLOSE(lm_devlog::kCloseTooBig, g_s->ws_rxlen);
@@ -2514,6 +2524,8 @@ static bool ws_pump() {
       Console().println("*** WS UPGRADED — LED Mapper protocol over heapless TLS ***");
       continue;  // keep draining: streamed frames may already be buffered behind the upgrade
     }
+    }  // !ws_held
+    g_s->ws_held = false;
 
     // Parse and dispatch every complete frame currently buffered.
     for (;;) {
@@ -2525,6 +2537,14 @@ static bool ws_pump() {
       if (g_s->ws_rxlen < total) break;  // full payload not in yet
       uint8_t *payload = g_s->ws_rx + h.header_len;
       if (h.masked) ws_unmask(payload, h.payload_len, h.mask, 0);
+      if ((h.opcode == WS_OP_BINARY || h.opcode == WS_OP_CONT) &&
+          lm_ws_dispatch_later(payload, (size_t)h.payload_len)) {
+        // The fs writer holds the flash this message needs (#2142): leave it buffered (masked
+        // again, as it came) and pump on; the next pass offers it again.
+        if (h.masked) ws_unmask(payload, h.payload_len, h.mask, 0);
+        g_s->ws_held = true;
+        break;
+      }
       if (h.opcode == WS_OP_BINARY || h.opcode == WS_OP_CONT) {
         // Client activity for the takeover idle clock, except a keepalive (a time_sync_ping
         // heartbeat): a holder that only pings is idle and hands over (session_takeover.h).
@@ -2582,6 +2602,7 @@ static bool ws_pump() {
       memmove(g_s->ws_rx, g_s->ws_rx + total, rest);
       g_s->ws_rxlen = rest;
     }
+    if (g_s->ws_held) return true;  // the loop runs on; the next pass offers it again
   }
   return true;
 }

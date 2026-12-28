@@ -708,6 +708,8 @@ static volatile bool g_ble_force_busy = false;  // the console's BLE BUSY: the n
 
 extern "C" void lm_ble_force_busy_once(void) { g_ble_force_busy = true; }
 
+extern "C" bool lm_ws_dispatch_later(const uint8_t *in, size_t len);  // main.cpp (#2142)
+
 static void player_reply(const uint8_t *reply, uint32_t len) {
   uint8_t out[256];
   ns_ble_player_notify(reply, len);
@@ -736,6 +738,9 @@ void player_ble_poll() {
       player_reply(kBleBusy, sizeof kBleBusy);
       continue;
     }
+    // The fs writer holds the flash this frame needs (#2142): it stays in the reassembler
+    // and is offered again next pass; the loop runs on.
+    if (lm_ws_dispatch_later(frame, (size_t)n)) break;
     const uint8_t *reply = nullptr;
     int r = lm_player_ble_reply(frame, (size_t)n, &reply);
     ns_ble_player_frame_done(n);  // the reply is in the shared tx, the frame isn't needed

@@ -110,6 +110,9 @@ extern void (*g_ns_reply_hook)(int outcome);
 // sets *reply to it (writable, with kWsSendHeadroom bytes before it); returns the reply
 // length (>0), 0 (no reply), or <0 (drop the connection).
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
+// PROVIDED BY main.cpp: true = the message needs the flash while the fs writer holds it;
+// keep it buffered and offer it again on a later pass (#2142: the loop never waits for it).
+extern "C" bool lm_ws_dispatch_later(const uint8_t *in, size_t len);
 
 // PROVIDED BY the app (not by the OTA loader: weak). The reply (`n` bytes) to a message of the
 // Wi-Fi WebSocket, before it is sent: adds our address `ip` to a greeting that asks for it
