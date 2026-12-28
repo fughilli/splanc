@@ -187,12 +187,26 @@ SCENARIOS = [
         search="?demo=bridgelive-old",
         seed=NAMED_SEED,
         steps=[
-            ("wait_for", ".device-bridge:has-text('needs an update')", 15000),
+            ("wait_for", ".device-bridge:has-text('Connected')", 15000),
             ("click", ".device-bridge"),
-            ("wait_for", ".bridge-sheet"),
+            ("wait_for", ".bridge-sheet button:has-text('Open Live via bridge')"),
         ],
         root=".bridge-sheet",
         expect=".bridge-sheet",
+    ),
+    # A fixture behind an older bridge: the page that controls it is one tap away.
+    Scenario(
+        "bridge-29-fixture-old",
+        "#/devices",
+        search="?demo=bridgelive-old",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-library-card:has-text('Kitchen')", 15000),
+            ("click", ".device-library-card:has-text('Kitchen')"),
+            ("wait_for", ".device-summary button:has-text('Open Live via bridge')"),
+        ],
+        root=".device-summary",
+        expect=".device-summary",
     ),
     Scenario(
         "bridge-22-devices-off",

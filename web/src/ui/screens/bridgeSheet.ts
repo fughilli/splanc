@@ -13,9 +13,7 @@ import { openLibraryTextEditor } from "./libraryTextEditor";
 export function bridgeStatus(): { state: string; text: string } {
   switch (bridgeHub.state) {
     case "live":
-      return bridgeHub.passesFrames === false
-        ? { state: "connecting", text: "needs an update" }
-        : { state: "connected", text: "connected" };
+      return { state: "connected", text: "connected" };
     case "offline":
       return { state: "offline", text: "Can't reach it" };
     case "revoked":
@@ -25,9 +23,25 @@ export function bridgeStatus(): { state: string; text: string } {
   }
 }
 
-export const BRIDGE_UPDATE_TEXT =
-  "This bridge needs an update before you can use its fixtures from here. On the bridge's screen, open Updates and " +
-  "confirm the install. Fixtures on this Wi-Fi still connect directly.";
+/** A bridge whose software can't pass a fixture's messages on yet. It doesn't ask for an update:
+ * this app can be out before that software is. */
+const OLDER_BRIDGE_TEXT =
+  "Away from its Wi-Fi, control this bridge's fixtures under Live via bridge. They also work from here once the " +
+  "bridge has software 1.20.0 or later. It shows updates on its own screen, under Updates.";
+
+/** The way to the fixtures of such a bridge; null when they work like any other. */
+export function liveViaBridgeButton(beforeLeave: () => void): HTMLElement | null {
+  if (bridgeHub.passesFrames !== false) return null;
+  return Button({
+    label: "Open Live via bridge",
+    icon: "bridge",
+    variant: "quiet",
+    onClick: () => {
+      beforeLeave();
+      location.hash = "#/bridge";
+    },
+  });
+}
 
 function para(text: string, cls = "device-stale-text"): HTMLElement {
   const p = document.createElement("p");
@@ -112,7 +126,13 @@ export function openBridgeSheet(beforeLeave?: () => void): void {
       );
     }
     const outdated = bridgeHub.passesFrames === false;
-    if (outdated) parts.push(para(BRIDGE_UPDATE_TEXT));
+    if (outdated) {
+      const open = liveViaBridgeButton(() => {
+        sheet.close();
+        beforeLeave?.();
+      });
+      parts.push(para(OLDER_BRIDGE_TEXT), ...(open ? [open] : []));
+    }
     if (bridgeHub.state === "live" && bridgeHub.via === "relay" && bridgeHub.lanPage) {
       const page = bridgeHub.lanPage;
       const go = Button({
