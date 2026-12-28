@@ -253,6 +253,45 @@ class ApWatch {
   uint32_t asks_ = 0;
 };
 
+// The search for an AP that vanished scans ever less often, up to once a minute, and between
+// scans the radio waits on the AP's old channel. A frame from its address there means it is
+// back: worth a scan at once. Heard but not found again and again (a router with a new name),
+// each such scan waits twice as long, up to the search's own minute.
+constexpr uint32_t kReturnGapMs = 5000;
+constexpr uint32_t kReturnGapMaxMs = 60000;
+// One that comes back on another channel isn't heard there. With the default schedule's
+// longest gap (60 s) plus the scan and the join, the board was back only after 63 s; this gap
+// keeps it under a minute.
+constexpr uint32_t kLostGapMs = 50000;
+
+class ReturnWatch {
+ public:
+  void on_lost(uint32_t now) {
+    on_ = true;
+    next_ = now;
+    gap_ = kReturnGapMs;
+  }
+  // `searching`: still looking for the network, and not scanning right now; `joined`: found it.
+  // True: scan now.
+  bool poll(uint32_t now, bool searching, bool joined, bool heard) {
+    if (joined) on_ = false;
+    if (!on_ || !searching || !heard || !at_or_after(now, next_)) return false;
+    next_ = now + gap_;
+    gap_ = gap_ * 2 < kReturnGapMaxMs ? gap_ * 2 : kReturnGapMaxMs;
+    return true;
+  }
+  // The search's gap before the next scan, from the one the policy asks for. A policy set to
+  // wait longer than the default keeps its gap.
+  uint32_t scan_gap(uint32_t policy_ms) const {
+    return on_ && policy_ms == kReturnGapMaxMs ? kLostGapMs : policy_ms;
+  }
+
+ private:
+  bool on_ = false;
+  uint32_t next_ = 0;
+  uint32_t gap_ = kReturnGapMs;
+};
+
 // --- An AP that came back without us -----------------------------------------------------
 // A router that restarts within kApQuietMs, or under the same address, beacons again before
 // ApWatch asks, and its radio ACKs any frame sent to it: neither says that it still knows
