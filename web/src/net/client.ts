@@ -1415,15 +1415,41 @@ export class LedMapperClient {
   /** Upload a compiled effect (`.fxb` = bytecode + embedded uniform manifest)
    * to the connected device. `activate` makes it the running effect on receipt
    * (the editor's "Send to device" path). `deck` (FUG-110) cues it onto FX deck
-   * A (0, default) or B (1) for crossfading. `hold` (firmware feature "fx_hold"):
+   * A or B (0, 1) for crossfading. Left out, the effect is to be seen: it goes on deck A
+   * and the crossfader, which Show Mode may have left on deck B, to it. `hold` (firmware feature "fx_hold"):
    * checked and kept, not loaded; a later {@link setEffect} with the same id and deck
    * loads it, on its `applyAtMs` frame (D-680). Reply: result_ready (id=effectId). */
   async submitEffect(
     effectId: string,
     fxb: Uint8Array,
     activate = true,
-    deck = 0,
+    deck?: number,
     hold = false,
+  ): Promise<ResultReadyMessage> {
+    if (deck !== undefined || !activate || hold) return this.loadEffect(effectId, fxb, activate, deck ?? 0, hold);
+    const show = (): void => {
+      if (this.welcome_?.features?.includes("crossfade")) this.sendCrossfade(0, (this.welcome_ as { crossfadeMode?: number }).crossfadeMode ?? 0);
+      for (const fn of this.playSubs) fn();
+    };
+    try {
+      const r = await this.loadEffect(effectId, fxb, true, 0, false);
+      show();
+      return r;
+    } catch (e) {
+      if (e instanceof UploadUnansweredError) void e.late.then(show, () => undefined);
+      throw e;
+    }
+  }
+
+  private playSubs = new Set<() => void>();
+  /** Hear when an effect was put on the lights ({@link submitEffect} without a deck). */
+  onPlayed(fn: () => void): () => void {
+    this.playSubs.add(fn);
+    return () => this.playSubs.delete(fn);
+  }
+
+  private async loadEffect(
+    effectId: string, fxb: Uint8Array, activate: boolean, deck: number, hold: boolean,
   ): Promise<ResultReadyMessage> {
     this.checkFxbSize(fxb);
     // Sharded like submit_map: a compiled effect can exceed one window, and on
