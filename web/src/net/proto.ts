@@ -132,6 +132,7 @@ const CLIENT_ARMS: Record<string, string> = {
   kiosk_visitor_hello: "kioskVisitorHello",
   // The device log (docs/design/device-log.md; the "device_log" feature).
   get_device_log: "getDeviceLog",
+  get_log_strings: "getLogStrings",
   // The board's electrical power (splanc.mini: LED supply rail, port switches, PD input).
   set_board_power: "setBoardPower",
   get_board_power: "getBoardPower",
@@ -185,6 +186,7 @@ const SERVER_ARMS: Record<string, string> = {
   schedule_state: "scheduleState",
   loop_state: "loopState",
   device_log: "deviceLog",
+  log_strings: "logStrings",
   board_power_state: "boardPowerState",
   audio_state: "audioState",
   telemetry_subscription: "telemetrySubscription",
@@ -1531,7 +1533,7 @@ export interface SubmitModuleMessage {
 // -- Device log (docs/design/device-log.md; firmware feature "device_log") ----
 
 /** proto DeviceLogPart, as its JSON name. */
-export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS";
+export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS" | "DEVICE_LOG_RECORDS";
 
 /** Read part of a device's retained diagnostics (proto GetDeviceLog). Reply: device_log.
  * Page by asking again from the reply's `next`. uint64 fields go as decimal strings (or
@@ -1567,6 +1569,25 @@ export interface DeviceLogMessage {
   bootStart: string;
   counters: string;
   error: string;
+  /** RECORDS: the image the records' string offsets are into (base64 of 12 bytes:
+   * read-only data address, size, CRC-32; little-endian). */
+  build?: string;
+}
+
+/** Strings of the device's image by offset, for decoding DEVICE_LOG_RECORDS (proto
+ * GetLogStrings; firmware feature "device_log_records"). Reply: log_strings. */
+export interface GetLogStringsMessage {
+  type: "get_log_strings";
+  /** At most 32. */
+  offsets: number[];
+}
+
+export interface LogStringsMessage {
+  type: "log_strings";
+  /** As DeviceLog.build (base64). */
+  build?: string;
+  strings?: { offset?: number; text?: string; unknown?: boolean }[];
+  error?: string;
 }
 
 // -- Board power (splanc.mini; proto SetBoardPower / BoardPowerState) -----------
