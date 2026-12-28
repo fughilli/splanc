@@ -1,0 +1,713 @@
+"""HITL visit for #1925: does flash auto-suspend on the ESP32-P4 keep the lights smooth while
+an update or a settings write erases flash, and is every update still intact?
+
+UN-9: "lights stay smooth while the system does its own work in the background".
+
+On one rig-4 P4 board with its C6 (esp32p4-c6, Ethernet cap), in visits of at most
+`--hold-min` (30) minutes each, the owner's limit on a dev hold of a rig board. A visit
+starts an update only if it ends inside the hold. Each visit flashes its own starting image
+(both chips: the bundle carries the C6 front end), so any one can be repeated alone, and
+saves its results.json and serial log to `--out`:
+
+  --visit sfdp   before anything is flashed, read the flash's own SFDP table over esptool
+                 (read-only). A JEDEC basic table of fewer than 16 DWORDs (JESD216 v1.0, 9
+                 on a GD25Q128C) has no suspend fields: then the new image is not flashed.
+  any other      flash `--bundle`, provision, 1024+1024 + Ethernet + an effect; then
+                 `--writers`: the app's flash writers with the effect running (stored
+                 effects, two maps, keypoints, committed settings, a rename) and an idle
+                 minute; `--updates N` of `--ota` onto itself (each into the other slot);
+                 `--cuts N`: one clean update whose per-chunk reply times show which chunks
+                 erase a 64 KB block, then updates in which the P4 is reset (EN, through its
+                 CH343 RTS line, from a helper already holding the port) while such a chunk
+                 is handled, until N resets landed inside an erase; each resumes, installs
+                 and boots. `--checksums`: esptool's on-chip checksum of both slots and both
+                 front-end areas against the package, so damage is pinned to one visit.
+
+Per update: wall time, the firmware's own transfer split (`[ota] transfer:`) and, on the
+new image, `[ota] erases:`; late frames (`[late]` lines, a render interval over 1.5 frame
+periods) inside the update's window. Writes the lot to `--out`/results.json.
+
+    bazel run //pi/hitl/harness:p4_flash_stall -- --device p4-d --visit after-1 \\
+        --bundle A.tar --ota A.ota --expect-suspend --writers --updates 6 --checksums
+
+A measurement visit, not a CI gate: it prints `RESULT p4_flash_stall ...` with the numbers
+and the checks that failed (an update that didn't install or boot, a checksum mismatch,
+fewer than `--cuts` resets inside an erase).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import re
+import shlex
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+import flash_render_core as frc
+import ota_core as oc
+import p4_frontend_area_core as core
+import serial_capture
+from hitl_client import Reservation
+from hitl_p4_big_lamp import RESTART_S
+from hitl_p4_eth_ddp import _effect
+from hitl_p4_eth_runtime import flash
+from hitl_p4_frontend_area import (
+    BIG,
+    _arm,
+    _perf_sample,
+    _sock,
+    configure,
+    idle,
+    provision,
+    since,
+)
+from provision import HarnessError, dut_target
+
+SLOTS = (0x010000, 0x400000)
+SFDP_LINE = re.compile(r"SFDP\[(\d+)\.\.(\d+)\]:[ \t]*((?:(?:0x)?[0-9A-Fa-f]{2}[ \t]*)+)")
+TRANSFER = re.compile(
+    r"\[ota\] transfer: (\d+) chunks, (\d+) B in (\d+) ms: inflate (\d+) ms, erase (\d+) ms,"
+    r" write (\d+) ms, the rest (-?\d+) ms"
+)
+ERASES = re.compile(r"\[ota\] erases: (\d+), longest (\d+) ms, suspends (\d+), auto-suspend (\w+)")
+ERASE_AT = re.compile(r"\[ota\] erase at (\d+) (\d+) B us=(\d+) suspends=(\d+)")
+SUSPEND_LINE = re.compile(
+    r"\[flash\] auto-suspend (.*?) jedec=([0-9a-f]+)(?: sfdp=(-?\d+) trs_us=(\d+))?"
+)
+REBOOT = re.compile(r"ESP-ROM:|rst:0x")
+BOOTED = re.compile(r"Loaded app from partition at offset 0x([0-9a-f]+)")
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+# -- SFDP (read-only, esptool) ----------------------------------------------------------
+
+
+# esptool 5 for the ESP32-P4 (4.8.1 cannot sync with its rev 3.x ROM; hitl_flash.flasher).
+ESPTOOL = 'esptool5 --chip esp32p4 --port "${HITL_TTY:-/dev/ttyACM0}"'
+
+
+def _sfdp_read(res: Reservation, addrs: list[int]) -> dict[int, int]:
+    """One esptool read of 4 SFDP bytes per address: {address: byte}."""
+    steps = [f"{ESPTOOL} --after no-reset read-flash-sfdp {a} 4" for a in addrs]
+    p = res.ssh_serialized("; ".join(steps), capture=True, timeout=60 + 20 * len(addrs))
+    out = (p.stdout or "") + (p.stderr or "")
+    got: dict[int, int] = {}
+    for m in SFDP_LINE.finditer(out):
+        a = int(m.group(1))
+        for i, b in enumerate(m.group(3).split()):
+            got[a + i] = int(b, 16)
+    missing = [a for a in addrs if a not in got]
+    if missing:
+        raise HarnessError(f"esptool gave no SFDP bytes at {missing}: {out[-1500:]}")
+    return got
+
+
+def sfdp_table(res: Reservation) -> dict:
+    """The SFDP header and the JEDEC basic table, decoded as lm_sfdp.h does."""
+    b = _sfdp_read(res, [0, 4, 8, 12])
+    hdr = bytes(b[i] for i in range(16))
+    out: dict = {"header": hdr.hex()}
+    if hdr[:4] != b"SFDP":
+        out["verdict"] = "no SFDP signature"
+        return out
+    out["revision"] = f"{hdr[5]}.{hdr[4]}"
+    out["param_headers"] = hdr[6] + 1
+    if hdr[8] != 0x00 or hdr[15] != 0xFF:
+        out["verdict"] = "first parameter header is not the JEDEC basic table"
+        return out
+    dwords = hdr[11]
+    ptp = hdr[12] | hdr[13] << 8 | hdr[14] << 16
+    out.update(basic_rev=f"{hdr[10]}.{hdr[9]}", dwords=dwords, ptp=ptp)
+    t = _sfdp_read(res, [ptp + 4 * i for i in range(dwords)])
+    dw = [
+        int.from_bytes(bytes(t[ptp + 4 * i + k] for k in range(4)), "little") for i in range(dwords)
+    ]
+    out["table"] = [f"{x:08x}" for x in dw]
+    if dwords < 16:
+        out["verdict"] = f"short table ({dwords} DWORDs): no suspend fields"
+        return out
+    d12, d13 = dw[11], dw[12]
+    ops = [(d13 >> (8 * k)) & 0xFF for k in range(4)]
+    out["suspend_supported"] = not (d12 & 0x80000000)
+    out["opcodes"] = [f"{x:02x}" for x in ops]
+    out["erase_resume_to_suspend_us"] = (((d12 >> 20) & 0xF) + 1) * 64
+    if d12 & 0x80000000:
+        out["verdict"] = "DWORD 12 says no suspend/resume"
+    elif ops != [0x7A, 0x75, 0x7A, 0x75]:
+        out["verdict"] = "DWORD 13 is not 75h/7Ah"
+    else:
+        out["verdict"] = "ok"
+    return out
+
+
+# -- reset from a helper already holding the port --------------------------------------
+
+# The capture logger keeps the CH343 port open at DTR=0 RTS=0 (serial_capture). Opening it
+# again raises both lines (1,1: running); dropping RTS first, then DTR, gets back to (0,0)
+# without passing (0,1), which is EN low. A reset is then RTS high for 30 ms.
+_RESETTER = r"""
+import os, sys, time, serial
+s = serial.Serial(os.environ.get("HITL_TTY", "/dev/ttyACM0"), 115200)
+s.rts = False
+s.dtr = False
+print("ready", flush=True)
+for line in sys.stdin:
+    if line.startswith("p"):
+        print("pong", flush=True)
+    elif line.startswith("r"):
+        s.rts = True
+        time.sleep(0.03)
+        s.rts = False
+        print("reset", flush=True)
+"""
+
+
+class Resetter:
+    def __init__(self, res: Reservation):
+        import base64
+
+        b64 = base64.b64encode(_RESETTER.encode()).decode()
+        remote = (
+            serial_capture.PY_SELECT
+            + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))"'
+        )
+        argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(remote)]
+        self.p = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+        )
+        line = self.p.stdout.readline().strip()
+        if line != "ready":
+            raise HarnessError(f"reset helper did not start: {line!r}")
+
+    def ping_ms(self) -> float:
+        t0 = time.monotonic()
+        self.p.stdin.write("p\n")
+        self.p.stdin.flush()
+        self.p.stdout.readline()
+        return (time.monotonic() - t0) * 1000
+
+    def fire(self) -> None:
+        self.p.stdin.write("r\n")
+        self.p.stdin.flush()
+
+    def done(self) -> None:
+        self.p.stdout.readline()
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(10)
+        except Exception:  # noqa: BLE001
+            self.p.kill()
+
+
+# -- one update, with per-chunk reply times and optional resets ------------------------
+
+
+async def stream(
+    url: str,
+    pkg: bytes,
+    *,
+    perf: bool = True,
+    cuts: dict[int, float] | None = None,
+    resetter: Resetter | None = None,
+    on_reset=None,
+) -> dict:
+    """Streams `pkg` to INSTALLED. `cuts`: chunk offset -> seconds; that chunk is sent and
+    the P4 reset that long after (`on_reset(offset)` waits for the boot). Returns the
+    per-chunk reply times, perf samples and what each cut saw."""
+    manifest, image, m = oc.split_package(pkg)
+    pending = sorted(cuts or [])
+    lat: dict[int, float] = {}
+    samples: list[core.PerfSample] = []
+    cut_log: list[dict] = []
+    session = -1
+    t_start = time.time()
+    while True:
+        sock, _ = await _sock(url, RESTART_S)
+        session += 1
+        t0 = time.monotonic()
+        try:
+            if perf:
+                await sock.send(oc.client(set_perf=oc.pb.SetPerf(mode=1, interval_ms=0)))
+                await _arm(sock, "perf_report")
+            await sock.send(oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest)))
+            st = await _arm(sock, "ota_status")
+            if st.state == oc.FAILED:
+                raise HarnessError(f"ota_begin refused: {st.error}")
+            offset, chunk = st.offset, min(st.max_chunk or 4096, 4096)
+            if session:
+                log(f"[ota] resumed at {offset} of {m.size}")
+            last_perf = 0.0
+            reset = False
+            while offset < m.size:
+                end = min(offset + chunk, m.size)
+                msg = oc.client(ota_chunk=oc.pb.OtaChunk(offset=offset, data=image[offset:end]))
+                if pending and offset >= pending[0]:
+                    target = pending.pop(0)
+                    delay = cuts[target]
+                    await sock.send(msg)
+                    t_send = time.time()
+                    await asyncio.sleep(delay)
+                    resetter.fire()
+                    acked = None
+                    try:
+                        st = await _arm(sock, "ota_status", 1.5)
+                        acked = st.offset
+                    except Exception:  # noqa: BLE001 - the reset dropped the session
+                        pass
+                    resetter.done()
+                    cut_log.append(
+                        {
+                            "offset": offset,
+                            "target": target,
+                            "delay_ms": round(delay * 1000, 1),
+                            "acked": acked,
+                            "t_send": t_send,
+                        }
+                    )
+                    log(
+                        f"[cut] chunk at {offset}: reset {delay * 1000:.0f} ms after sending, ack {acked}"
+                    )
+                    reset = True
+                    break
+                tc = time.monotonic()
+                await sock.send(msg)
+                st = await _arm(sock, "ota_status")
+                lat[offset] = (time.monotonic() - tc) * 1000
+                if st.state == oc.FAILED and st.error != "out_of_order":
+                    raise HarnessError(f"chunk at {offset}: {st.error}")
+                offset = st.offset
+                if perf and time.monotonic() - last_perf >= 1.0:
+                    last_perf = time.monotonic()
+                    await sock.send(oc.client(get_perf_report=oc.pb.GetPerfReport()))
+                    r = await _arm(sock, "perf_report")
+                    samples.append(_perf_sample(r, offset, session, time.monotonic() - t0))
+            if reset:
+                await sock.close()
+                on_reset(offset)
+                continue
+            await sock.send(oc.client(ota_finish=oc.pb.OtaFinish()))
+            st = await _arm(sock, "ota_status", 90)
+            if st.state != oc.INSTALLED:
+                raise HarnessError(f"ota_finish: {oc.pb.OtaStatus.State.Name(st.state)} {st.error}")
+            return {
+                "t_start": t_start,
+                "t_end": time.time(),
+                "lat": lat,
+                "samples": samples,
+                "cuts": cut_log,
+                "sessions": session + 1,
+            }
+        finally:
+            await sock.close()
+
+
+def wait_booted(res: Reservation, mark: int, seconds: float = 150) -> tuple[str, int]:
+    """Serial from `mark` once the P4 has booted an app again with its C6 up."""
+    end = time.monotonic() + seconds
+    text, new = "", mark
+    while time.monotonic() < end:
+        time.sleep(5)  # waitfor-exempt: bounded by `seconds`, one serial read per pass
+        text, new = since(res, mark)
+        if BOOTED.search(text) and core.C6_UP.search(text):
+            time.sleep(5)  # waitfor-exempt: the boot lines that follow
+            text, new = since(res, mark)
+            return text, mark + len(text)
+    raise HarnessError(f"no boot with the C6 up within {seconds:g} s: {text[-1500:]}")
+
+
+def late_in(text: str, a: float, b: float) -> dict:
+    lines = frc.stamped(text)
+    a, b = frc.day_seconds(a), frc.day_seconds(b)
+    late = [x for x in frc.late_frames(lines) if a <= x["t"] <= b]
+    return {
+        "late": sum(x["n"] for x in late),
+        "windows": len(late),
+        "worst_ms": round(max((x["max_us"] for x in late), default=0) / 1000, 1),
+    }
+
+
+def update_record(text: str, u: dict, booted: str) -> dict:
+    rec = {
+        "wall_s": round(u["t_end"] - u["t_start"], 1),
+        "sessions": u["sessions"],
+        **late_in(text, u["t_start"], u["t_end"]),
+    }
+    if m := list(TRANSFER.finditer(text)):
+        g = [int(x) for x in m[-1].groups()]
+        rec.update(
+            chunks=g[0],
+            bytes=g[1],
+            span_ms=g[2],
+            inflate_ms=g[3],
+            erase_ms=g[4],
+            write_ms=g[5],
+            rest_ms=g[6],
+        )
+    if m := list(ERASES.finditer(text)):
+        g = m[-1].groups()
+        rec.update(
+            erases=int(g[0]), longest_erase_ms=int(g[1]), suspends=int(g[2]), auto_suspend=g[3]
+        )
+    if m := BOOTED.search(booted):
+        rec["booted_slot"] = hex(int(m.group(1), 16))
+    lat = sorted(u["lat"].values())
+    if lat:
+        rec["chunk_ms_median"] = round(statistics.median(lat), 1)
+        rec["chunk_ms_max"] = round(lat[-1], 1)
+    if u["samples"]:
+        rec["frames"] = str(core.frames(u["samples"]))
+    return rec
+
+
+# -- the app's flash writers (flash_render's phases, P4 sizes) -------------------------
+
+
+async def rpc(c, flat: dict, timeout: float = 15.0) -> dict:
+    """Send `flat`; the first reply (any type)."""
+    await c.sock.send(c.pw.encode_client(flat))
+    return c.pw.decode_server(await asyncio.wait_for(c.sock.recv(), timeout))
+
+
+async def writers(url: str, fxb: bytes, phases: dict) -> None:
+    import hitl_ws
+    from hitl_effect_store import connect, hello, store
+    from hitl_map_upload import _submit_chunked
+    from map_upload_core import synth_output_map
+
+    c = await connect(url, hitl_ws.CONNECT_SETTLE)
+
+    def mark(name: str, t0: float) -> None:
+        phases[name] = (t0, time.time())
+        log(f"[writers] {name}: {time.time() - t0:.1f} s")
+
+    try:
+        await hello(c)
+        t0 = time.time()
+        for i in range(4):
+            await store(c, f"__fsS{i}", f"Stall {i}", fxb)
+            await asyncio.sleep(0.8)
+        await c.call({"type": "delete_stored_effect", "effect_id": "__fsS1"}, "stored_effect_list")
+        await asyncio.sleep(2.0)
+        mark("effect_store", t0)
+
+        t0 = time.time()
+        for mid in ("__fsmap", "__ethddp"):
+            await _submit_chunked(c.sock, synth_output_map(BIG.total, mid), "MAP", 7, "map")
+            await asyncio.sleep(2.5)
+        mark("map", t0)
+
+        t0 = time.time()
+        for i in range(3):
+            await rpc(c, {"type": "save_keypoint", "deck": 0, "name": f"fs{i}"})
+            await asyncio.sleep(0.8)
+        await asyncio.sleep(1.5)
+        mark("keypoints", t0)
+
+        t0 = time.time()
+        for v in (0.5, 1.5, 2.5):
+            await rpc(
+                c, {"type": "set_uniforms", "values": [{"slot": 0, "value": [v]}], "commit": True}
+            )
+            await asyncio.sleep(1.5)
+        for g in (2.2, 2.6):
+            await rpc(
+                c,
+                {
+                    "type": "set_color_correction",
+                    "gamma_r": g,
+                    "gamma_g": g,
+                    "gamma_b": g,
+                    "commit": True,
+                },
+            )
+            await asyncio.sleep(1.0)
+        await rpc(
+            c, {"type": "set_device_name", "name": f"Flash Stall {int(time.time()) % 1000}"}, 20
+        )
+        await asyncio.sleep(3.0)
+        mark("settings", t0)
+    finally:
+        await c.close()
+
+
+# -- one image -------------------------------------------------------------------------
+
+
+class Hold:
+    """The owner's limit on a dev hold of a rig board (30 min): start the next update only
+    if it ends inside the hold, with the checksums still to take."""
+
+    def __init__(self, minutes: float):
+        self.end = time.monotonic() + minutes * 60
+
+    def left_s(self) -> float:
+        return self.end - time.monotonic()
+
+
+def run_image(res: Reservation, args, hold: Hold, bundle: str, pkg: bytes) -> dict:
+    tag = args.visit
+    out: dict = {"image": os.path.basename(os.path.dirname(os.path.abspath(bundle)))}
+    boot = flash(res, bundle, args.monitor_seconds)
+    if m := SUSPEND_LINE.search(boot):
+        out["boot_line"] = m.group(0)
+    redirect = provision(res, boot, args)
+    host, port = dut_target(redirect, "wss")
+    with res.forward(host, port) as local:
+        url = f"wss://localhost:{local}/ws"
+        os.environ.setdefault("HITL_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb")
+        configure(url, BIG)
+        time.sleep(20)  # waitfor-exempt: the resize reboot's own writes settle
+        text, _ = since(res, 0)
+        if m := list(SUSPEND_LINE.finditer(text)):
+            out["boot_line"] = m[-1].group(0)
+        log(f"[{tag}] {out.get('boot_line', 'no [flash] auto-suspend line (old image)')}")
+
+        if args.writers:
+            phases: dict = {}
+            asyncio.run(writers(url, _effect(), phases))
+            time.sleep(3)  # waitfor-exempt: the last coalesced save lands
+            text, _ = since(res, 0)
+            rep = frc.report(text, phases)
+            out["writers"] = {
+                n: {
+                    "late": rep.late_in(n),
+                    "worst_ms": round(max((x["max_us"] for x in p["late"]), default=0) / 1000, 1),
+                    "writes": len(p["writes"]),
+                    "write_ms": round(sum(w["us"] for w in p["writes"]) / 1000, 1),
+                }
+                for n, p in rep.per_phase.items()
+            }
+            log(f"[{tag}] writers {json.dumps(out['writers'])}")
+
+            t_idle = time.time()
+            base = asyncio.run(idle(url, 60))
+            text, _ = since(res, 0)
+            out["idle"] = {**late_in(text, t_idle, time.time()), "frames": str(core.frames(base))}
+            log(f"[{tag}] idle {out['idle']}")
+
+        recs: list[dict] = []
+        lat_first: dict[int, float] = {}
+        # The cut visit's first update is a clean one: its reply times find the erasing
+        # chunks. It is reported, but the counts the visit plan keeps are --updates.
+        n_clean = args.updates + (1 if args.cuts else 0)
+        need = args.update_s + 20 + (args.checksum_s if args.checksums else 0)
+        for n in range(n_clean):
+            if hold.left_s() < need + (args.cut_s if args.cuts else 0):
+                out["stopped"] = f"hold: {hold.left_s():.0f} s left before update {n + 1}"
+                log(f"[{tag}] {out['stopped']}")
+                break
+            _, mark = since(res, 0)
+            u = asyncio.run(stream(url, pkg))
+            booted, _ = wait_booted(res, mark)
+            text, _ = since(res, 0)
+            rec = update_record(text[mark:], u, booted)
+            recs.append(rec)
+            if n == 0:
+                lat_first = u["lat"]
+            log(f"[{tag}] update {n + 1}/{n_clean} {json.dumps(rec)}")
+            time.sleep(20)  # waitfor-exempt: the boot's own work before the next update
+        out["updates"] = recs
+
+        if args.cuts and lat_first and "stopped" not in out:
+            out["cuts"] = cut_run(res, url, pkg, lat_first, args.cuts, args, hold)
+    if args.checksums and recs:
+        out["checksums"] = checksums(res, pkg)
+        log(f"[{tag}] checksums {out['checksums']}")
+    return out
+
+
+def erase_chunks(lat: dict[int, float]) -> tuple[list[int], float]:
+    med = statistics.median(lat.values())
+    return sorted(o for o, ms in lat.items() if ms > med + 50), med
+
+
+def cut_run(
+    res: Reservation, url: str, pkg: bytes, lat: dict[int, float], want: int, args, hold: Hold
+) -> dict:
+    """Updates with resets inside erasing chunks until `want` landed inside an erase (at
+    most 3 updates). A reset landed inside the erase when the chunk was never acknowledged
+    and the block it erases has no `[ota] erase at` line before the reboot (the line is
+    printed when the erase ends), but has one after the resume."""
+    chunks, med = erase_chunks(lat)
+    log(f"[cut] {len(chunks)} erasing chunks (reply > median {med:.0f} ms + 50)")
+    if len(chunks) < want:
+        raise HarnessError(f"only {len(chunks)} erasing chunks found")
+    rst = Resetter(res)
+    landed: list[dict] = []
+    tries: list[dict] = []
+    try:
+        rtt = [rst.ping_ms() for _ in range(5)]
+        rtt_ms = statistics.median(rtt)
+        log(f"[cut] reset helper round trip {rtt_ms:.0f} ms")
+        for attempt in range(3):
+            if len(landed) >= want:
+                break
+            if hold.left_s() < args.cut_s + (args.checksum_s if args.checksums else 0):
+                log(f"[cut] hold: {hold.left_s():.0f} s left, no further cut update")
+                break
+            step = max(1, len(chunks) // (want + 2))
+            picks = {}
+            for o in chunks[1 + attempt % step :: step][: want + 2]:
+                # The chunk reaches the P4 about half a normal reply after it is sent and the
+                # reset about half the helper's round trip after it is fired; land it 20-60%
+                # into this chunk's extra (erase) time.
+                extra = (lat[o] - med) / 1000
+                picks[o] = max(0.0, (med - rtt_ms) / 2000) + random.uniform(0.2, 0.6) * extra
+            _, mark = since(res, 0)
+            marks: list[int] = []
+
+            def on_reset(_offset: int) -> None:
+                nonlocal mark
+                text, new = wait_booted(res, mark, 120)
+                marks.append(mark)
+                mark = new
+
+            u = asyncio.run(stream(url, pkg, cuts=picks, resetter=rst, on_reset=on_reset))
+            booted, _ = wait_booted(res, mark)
+            text, _ = since(res, 0)
+            for i, c in enumerate(u["cuts"]):
+                at = marks[i] if i < len(marks) else len(text)
+                r = REBOOT.search(text, at)
+                at = r.start() if r else len(text)
+                seg_before, seg_after = text[:at], text[at:]
+                before = [int(x.group(1)) for x in ERASE_AT.finditer(seg_before[-20000:])]
+                after = [int(x.group(1)) for x in ERASE_AT.finditer(seg_after[:20000])]
+                first_after = after[0] if after else None
+                c["last_erase_before"] = before[-1] if before else None
+                c["first_erase_after"] = first_after
+                c["in_erase"] = (
+                    c["acked"] is None
+                    and first_after is not None
+                    and first_after not in before[-3:]
+                )
+                c.pop("t_send", None)
+                tries.append(c)
+                if c["in_erase"]:
+                    landed.append(c)
+            log(
+                f"[cut] update {attempt + 1}: {sum(1 for c in u['cuts'] if c['in_erase'])} of "
+                f"{len(u['cuts'])} resets inside an erase; installed after {u['sessions']} sessions,"
+                f" booted {BOOTED.search(booted).group(1) if BOOTED.search(booted) else '?'}"
+            )
+            time.sleep(20)  # waitfor-exempt: the boot's own work
+    finally:
+        rst.close()
+    return {"in_erase": len(landed), "tries": tries, "rtt_ms": round(statistics.median(rtt), 1)}
+
+
+def checksums(res: Reservation, pkg: bytes) -> dict:
+    """esptool's on-chip MD5 of both slots and both front-end areas against the package."""
+    image = oc.split_package(pkg)[1]
+    split = core.bundle_at(image)
+    app, fe = image[:split], image[split:]
+    files = {"app.bin": app, "fe.bin": fe}
+    with tempfile.TemporaryDirectory() as d:
+        paths = []
+        for n, b in files.items():
+            p = os.path.join(d, n)
+            open(p, "wb").write(b)
+            paths.append(p)
+        res.scp_to(paths)
+    regions = [(hex(s), "app.bin") for s in SLOTS] + [
+        (hex(a), "fe.bin") for a in sorted(core.AREAS.values())
+    ]
+    out = {}
+    for addr, f in regions:
+        p = res.ssh_serialized(
+            f"{ESPTOOL} verify-flash {addr} {res.tmp}/{f}",
+            capture=True,
+            timeout=300,
+        )
+        text = (p.stdout or "") + (p.stderr or "")
+        ok = p.returncode == 0 and "digest matched" in text
+        out[f"{addr} {f}"] = "ok" if ok else f"FAIL rc={p.returncode} {text[-300:]}"
+    return out
+
+
+def run(args) -> int:
+    os.makedirs(args.out, exist_ok=True)
+    results: dict = {"visit": args.visit}
+    why: list[str] = []
+    res = Reservation(
+        server=args.server,
+        owner=args.owner,
+        sku="esp32p4-c6",
+        device=args.device,
+        require_caps=["ethernet"],
+    )
+    res.acquire()
+    hold = Hold(args.hold_min)
+    log(f"[fs] {args.visit} on {res.unit}")
+
+    def save() -> None:
+        with open(os.path.join(args.out, "results.json"), "w") as f:
+            json.dump(results, f, indent=1)
+
+    try:
+        if args.visit == "sfdp":
+            results["sfdp"] = sfdp_table(res)
+            log(f"[sfdp] {json.dumps(results['sfdp'])}")
+            if results["sfdp"].get("verdict") != "ok":
+                why.append(f"sfdp: {results['sfdp'].get('verdict')}: do not flash the new image")
+        else:
+            r = run_image(res, args, hold, args.bundle, open(args.ota, "rb").read())
+            results.update(r)
+            if args.expect_suspend and "auto-suspend on" not in r.get("boot_line", ""):
+                why.append(f"boot: {r.get('boot_line', 'no auto-suspend line')}")
+            if args.cuts and r.get("cuts", {}).get("in_erase", 0) < args.cuts:
+                why.append(f"{r.get('cuts', {}).get('in_erase', 0)} resets inside an erase")
+            bad = {k: v for k, v in r.get("checksums", {}).items() if v != "ok"}
+            if bad:
+                why.append(f"checksums {bad}")
+    except Exception as e:  # noqa: BLE001
+        why.append(f"{type(e).__name__}: {e}")
+    finally:
+        results["why"] = why
+        save()
+        res.release()
+        with open(os.path.join(args.out, "serial.log"), "w") as f:
+            f.write("\n".join(res.serial_logs.values()))
+        log(
+            f"RESULT p4_flash_stall visit={args.visit} verdict={'FAIL' if why else 'DONE'}"
+            f" why={'; '.join(why) or '-'}"
+        )
+    return 1 if why else 0
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--server", default=os.environ.get("HITL_SERVER", "http://hitl-rig-4:8087"))
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "p4-flash-stall"))
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--visit", required=True, help="a name for this visit; 'sfdp' = the read only")
+    ap.add_argument("--bundle", help="the flash bundle the visit starts from")
+    ap.add_argument("--ota", help="the update package (test-signed) it installs")
+    ap.add_argument("--writers", action="store_true", help="the app's writers + an idle minute")
+    ap.add_argument("--updates", type=int, default=0)
+    ap.add_argument("--cuts", type=int, default=0, help="resets inside an erase to land")
+    ap.add_argument("--checksums", action="store_true")
+    ap.add_argument("--expect-suspend", action="store_true", help="the boot line must say on")
+    ap.add_argument("--hold-min", type=float, default=30.0)
+    ap.add_argument("--update-s", type=float, default=150.0, help="one update + its boot")
+    ap.add_argument("--cut-s", type=float, default=420.0, help="one update with its resets")
+    ap.add_argument("--checksum-s", type=float, default=150.0)
+    ap.add_argument("--monitor-seconds", type=float, default=60)
+    ap.add_argument("--improv-timeout", type=float, default=90)
+    ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/p4fs"))
+    return ap.parse_args(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(run(parse_args()))
