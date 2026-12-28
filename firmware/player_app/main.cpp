@@ -2913,8 +2913,11 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     upload_active = false;
     upload_ram = rx_stage_get(kRxCap);
     if (upload_ram == nullptr) {
-      Log().printf("[upload] no heap for a %u B effect upload\n", (unsigned)kRxCap);
-      return -1;
+      // Answer now (upload_busy): dropping it left a client over Bluetooth, where nothing
+      // closes, waiting ~45 s for a reply that never came. Its later windows go unanswered.
+      Log().printf("[upload] no heap for a %u B effect upload: refused (upload_busy)\n", (unsigned)kRxCap);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
     }
     upload_total = 0;
     upload_next_seq = 0;

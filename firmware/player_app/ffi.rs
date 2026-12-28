@@ -4409,6 +4409,25 @@ pub unsafe extern "C" fn lm_encode_effect_too_large(out: *mut u8, out_cap: usize
     encode_reply(&fx_error("effect_too_large", "fxb exceeds this player's effect buffer"), out, out_cap)
 }
 
+/// Encode the refusal of an effect upload the player has no room to take in right now
+/// (its reassembly buffer could not be allocated): `upload_busy`, answered on the first
+/// window so the client hears it at once instead of waiting out its timeout.
+/// Returns the encoded length, -1 bad args, -2 out_cap too small.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_upload_busy(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(
+        &fx_error("upload_busy", "the lamp has no room for this upload right now: try again in a moment"),
+        out,
+        out_cap,
+    )
+}
+
 /// Refill callback for [`lm_decode_upload_stream`]: fill up to `cap` bytes at
 /// `buf` from the caller's source (a LittleFS read), returning the count, or 0
 /// at EOF. Not called again after it returns 0 until a `rewind`.
