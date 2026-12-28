@@ -2376,8 +2376,8 @@ OTA_BUNDLE_JSON = json.encode({
 ) for sfx, _ in NETSTACK_VARIANTS if sfx]
 
 # The shipping OTA-layout bundle (the loader trusts --//firmware/ota:trust, release by
-# default). Release CI publishes it as esp32c6-netstack-<ver>.tar plus the signed
-# esp32c6-netstack-<ver>.ota (tools/ota_release.sh).
+# default). Release CI publishes it as esp32c6-ota-<ver>.tar plus the signed
+# esp32c6-netstack-<ver>.ota (tools/ota_release.py).
 ota_flash(
     name = "flash_esp32c6_ota",
     app = ":esp32c6_netstack",

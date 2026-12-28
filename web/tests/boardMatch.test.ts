@@ -32,7 +32,7 @@ function asset(name: string) {
 
 // Today's releases ship C6 assets only; #490 adds the P4 player from some release on.
 const index = releasesToFirmwareIndex([
-  { tag_name: "firmware-v1.15.0", draft: false, assets: [asset("esp32c6-ota-1.15.0.tar"), asset("esp32c6-netstack-1.15.0.tar")] },
+  { tag_name: "firmware-v1.15.0", draft: false, assets: [asset("esp32c6-ota-1.15.0.tar")] },
   {
     tag_name: "firmware-v1.14.0",
     draft: false,
@@ -137,10 +137,8 @@ const RELEASES: FirmwareIndex = {
   builtAt: null,
   entries: [
     entry("firmware-v2.0.0::ota", "esp32c6"),
-    entry("firmware-v2.0.0::netstack", "esp32c6"),
     entry("firmware-v2.0.0::player", "esp32p4"),
     entry("firmware-v1.9.0::ota", "esp32c6"), // before the P4 shipped
-    entry("firmware-v1.9.0::netstack", "esp32c6"),
   ],
 };
 const BUNDLED: FirmwareIndex = {
@@ -194,10 +192,10 @@ test("flash.json chip_rev is parsed (and ignored when malformed)", () => {
 });
 
 test("the selected image is kept when it's for the detected chip", () => {
-  const sel = RELEASES.entries[1]!; // v2.0.0 netstack
+  const sel = RELEASES.entries[0]!;
   assert.deepEqual(
     candidatesFor(RELEASES, sel, C6).map((e) => e.id),
-    ["firmware-v2.0.0::netstack", "firmware-v2.0.0::ota"],
+    ["firmware-v2.0.0::ota"],
   );
 });
 
@@ -206,10 +204,10 @@ test("a P4 on the cable with a C6 image selected: the same release's P4 image", 
     candidatesFor(RELEASES, RELEASES.entries[0]!, P4(302)).map((e) => e.id),
     ["firmware-v2.0.0::player"],
   );
-  // And the other way round: a C6 with the P4 image selected gets that release's C6 images.
+  // And the other way round: a C6 with the P4 image selected gets that release's C6 image.
   assert.deepEqual(
-    candidatesFor(RELEASES, RELEASES.entries[2]!, C6).map((e) => e.id),
-    ["firmware-v2.0.0::ota", "firmware-v2.0.0::netstack"],
+    candidatesFor(RELEASES, RELEASES.entries[1]!, C6).map((e) => e.id),
+    ["firmware-v2.0.0::ota"],
   );
 });
 

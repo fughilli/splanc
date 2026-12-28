@@ -2,10 +2,10 @@
  * GitHub-releases firmware source — enumerates flashable firmware from EVERY
  * published release rather than just the images this build bundles.
  *
- * We fetch `GET /repos/<slug>/releases`, keep each release's firmware assets
- * (`esp32c6-<variant>-<version>.tar`, produced by .github/workflows/release.yaml
- * on a `firmware-v*` tag), and present them as ordinary `FirmwareEntry`s — one per
- * release × variant — that the existing picker + flasher consume unchanged. Each
+ * We fetch `GET /repos/<slug>/releases`, keep each release's USB bundles (one per
+ * board, produced by .github/workflows/release.yaml on a `firmware-v*` tag), and
+ * present them as ordinary `FirmwareEntry`s — one per release × board — that the
+ * existing picker + flasher consume unchanged. Each
  * entry carries the asset's `tarUrl`; firmwareRepo.loadFlashRequestFromTar fetches
  * and untars it in the browser at flash time. GitHub serves both the API listing
  * and release-asset downloads with permissive CORS, so this all runs client-side.
@@ -16,31 +16,39 @@
  */
 
 import { REPO_SLUG } from "../buildInfo";
-import { getReleaseIndex, putReleaseIndex } from "./firmwareCache";
+import { getReleaseIndex, putReleaseIndex, tagOfId } from "./firmwareCache";
 import type { ChipFamily } from "./usb";
 import type { FirmwareEntry, FirmwareIndex } from "./manifest";
 
-/** Firmware asset names we publish, e.g. `esp32c6-netstack-1.2.0.tar` and
- * `esp32p4-player-1.2.0.tar`: the first capture group is the chip, the second the
- * variant shown in the picker. */
-// `ota`: the loader + app layout (docs/design/ota.md) — updates over Wi-Fi after a
-// one-time USB migration. Listed first within a release.
-// `player`: the ESP32-P4 player with its C6 front end (docs/design/p4-c6-split.md),
-// one image for both chips. Listed after the C6 images, which stay the default.
-const ASSET_RE = /^(?:(esp32c6)-(vendor|netstack|ota)|(esp32p4)-(player))-.+\.tar$/i;
-const VARIANT_LABEL: Record<string, string> = {
-  vendor: "Vendor Wi-Fi",
-  netstack: "Heapless netstack (legacy layout)",
-  ota: "Netstack + OTA loader",
-  player: "ESP32-P4 player (+ C6 front end)",
-};
-const VARIANT_ORDER: Record<string, number> = { ota: 0, netstack: 1, vendor: 2, player: 3 };
+/** The USB bundles the installer offers, one per board, in picker order:
+ * `esp32c6-ota-<version>.tar` (the player with its updater, docs/design/ota.md) and
+ * `esp32p4-player-<version>.tar` (one image for both chips, docs/design/p4-c6-split.md).
+ * Releases up to 1.19.x also carry `esp32c6-netstack-<version>.tar`, and very old ones
+ * `esp32c6-vendor-…`: the flash layout without an updater, which can't update over
+ * Wi-Fi. Those are never offered (#2031). `id` is the part after "::" in an entry id. */
+const BUNDLES = [
+  { asset: "esp32c6-ota-", id: "ota", chip: "esp32c6", board: "ESP32-C6" },
+  { asset: "esp32p4-player-", id: "player", chip: "esp32p4", board: "ESP32-P4" },
+] as const;
 
-/** The chip and variant of a firmware asset name, or null if it isn't one. */
-function parseAsset(name: string): { chip: string; variant: string } | null {
-  const m = ASSET_RE.exec(name);
-  if (!m) return null;
-  return { chip: (m[1] ?? m[3])!.toLowerCase(), variant: (m[2] ?? m[4])!.toLowerCase() };
+function bundleOfAsset(name: string): number {
+  const n = name.toLowerCase();
+  return n.endsWith(".tar") ? BUNDLES.findIndex((b) => n.startsWith(b.asset)) : -1;
+}
+
+/** What the picker calls a bundle. There is one per board, so version + board says it all. */
+function entryLabel(version: string, board: string): string {
+  return `${version} for ${board}`;
+}
+
+/** A release index stored by an older app may list bundles that are no longer offered
+ * (and name the layouts): keep today's, with today's labels. Null when none are left. */
+export function offeredIndex(index: FirmwareIndex | null): FirmwareIndex | null {
+  const entries = (index?.entries ?? []).flatMap((e) => {
+    const b = BUNDLES.find((x) => e.id.endsWith(`::${x.id}`));
+    return b ? [{ ...e, label: entryLabel(e.version ?? tagOfId(e.id), b.board) }] : [];
+  });
+  return index && entries.length > 0 ? { ...index, entries } : null;
 }
 
 /** The release asset holding an ESP32-P4 player's signed over-the-air package. */
@@ -104,26 +112,18 @@ export function releasesToFirmwareIndex(json: unknown): FirmwareIndex | null {
     const version = tag.replace(/^[a-z]+-v/i, "");
     const target = typeof r["target_commitish"] === "string" ? r["target_commitish"] : "";
     const commit = /^[0-9a-f]{40}$/i.test(target) ? target : undefined;
-    const assets = (Array.isArray(r["assets"]) ? [...r["assets"]] : []).sort((a, b) => {
-      const v = (x: unknown): number => {
-        const n = typeof x === "object" && x !== null ? (x as Record<string, unknown>)["name"] : "";
-        const m = typeof n === "string" ? parseAsset(n) : null;
-        return m ? (VARIANT_ORDER[m.variant] ?? 9) : 9;
-      };
-      return v(a) - v(b);
-    });
-    for (const a of assets) {
-      if (typeof a !== "object" || a === null) continue;
-      const asset = a as Record<string, unknown>;
-      const name = typeof asset["name"] === "string" ? asset["name"] : "";
-      const url = typeof asset["browser_download_url"] === "string" ? asset["browser_download_url"] : "";
-      const m = parseAsset(name);
-      if (!m || !url) continue;
-      const variant = m.variant;
+    const assets = (Array.isArray(r["assets"]) ? r["assets"] : [])
+      .filter((a): a is Record<string, unknown> => typeof a === "object" && a !== null)
+      .map((a) => ({ bundle: bundleOfAsset(String(a["name"] ?? "")), url: a["browser_download_url"] }))
+      .filter((a) => a.bundle >= 0)
+      .sort((a, b) => a.bundle - b.bundle);
+    for (const { bundle, url } of assets) {
+      if (typeof url !== "string" || !url) continue;
+      const b = BUNDLES[bundle]!;
       entries.push({
-        id: `${tag}::${variant}`, // unique across releases + variants (picker <option> value)
-        label: `${VARIANT_LABEL[variant] ?? variant} — ${tag}`,
-        chip: m.chip,
+        id: `${tag}::${b.id}`, // unique across releases + boards (picker <option> value)
+        label: entryLabel(version, b.board),
+        chip: b.chip,
         family: "esp" as ChipFamily,
         manifest: "flash.json", // lives inside the tar
         tarUrl: url,
@@ -135,7 +135,7 @@ export function releasesToFirmwareIndex(json: unknown): FirmwareIndex | null {
   if (entries.length === 0) return null;
   // Newest version first. The API orders releases by creation date, not version,
   // so it can't be trusted for this (1.10.0 must sort above 1.9.0). The sort is
-  // stable, so variants within one release keep their asset order.
+  // stable, so the boards within one release keep their asset order.
   entries.sort((x, y) => compareVersionsDesc(x.version ?? "", y.version ?? ""));
   return { revision: null, builtAt: null, entries };
 }
@@ -151,12 +151,12 @@ export async function loadReleaseFirmwareIndex(): Promise<FirmwareIndex | null> 
       headers: { Accept: "application/vnd.github+json" },
       cache: "no-cache",
     });
-    if (!res.ok) return getReleaseIndex(); // rate-limited / 5xx — use the last-cached list
+    if (!res.ok) return offeredIndex(await getReleaseIndex()); // rate-limited / 5xx — use the last-cached list
     const index = releasesToFirmwareIndex(await res.json());
     if (index) void putReleaseIndex(index); // persist for offline listing
-    return index ?? (await getReleaseIndex());
+    return index ?? offeredIndex(await getReleaseIndex());
   } catch {
     // Offline / DNS / CORS — fall back to the last release index we cached.
-    return getReleaseIndex();
+    return offeredIndex(await getReleaseIndex());
   }
 }

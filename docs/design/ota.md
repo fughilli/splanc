@@ -553,10 +553,12 @@ anything could copy them. The migration runs in **two phases**:
 - The bundle's `flash.json` carries an `ota` block (`app_offset`,
   `legacy_migration.phase1_below`, `wait_seconds`, `package`).
 - **Release assets:**
-  - `esp32c6-ota-<ver>.tar` is the new layout. Older web apps don't match that
-    name, so they can't single-phase it by accident.
-  - `esp32c6-netstack-<ver>.tar` is still published in the legacy layout. That
-    app runs and answers `get_ota_status` with `error=legacy_layout`.
+  - `esp32c6-ota-<ver>.tar` is the new layout, and the only one the app installs.
+  - `esp32c6-netstack-<ver>.tar`, the legacy layout, was published up to 1.19.x
+    (#2031). A board that still has it answers `get_ota_status` with
+    `error=legacy_layout`, and the app asks for one install over USB.
+  - `esp32c6-netstack-<ver>.ota` is **not** the old layout: it is the Wi-Fi update.
+    Installed agents and bridges download it by that name, so the name stays.
 
 ## Testing
 
