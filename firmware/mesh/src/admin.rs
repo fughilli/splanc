@@ -636,8 +636,12 @@ impl Sessions {
             ack_us: now_us,
             tries: 0,
         };
-        // Replace an empty slot, else the session expiring first.
-        let i = self.s.iter().position(|x| x.is_none()).unwrap_or_else(|| (0..SESSIONS).min_by_key(|&i| self.s[i].map_or(0, |s| s.not_after)).unwrap_or(0));
+        // An empty slot, else this gateway's last session (it has one at a time, so that one is
+        // over), else the session expiring first. (Going by the expiry alone, a dead session that
+        // expires last held its slot, and the live ones took turns in the other, with a signature
+        // check each, every time their gateways announced them.)
+        let empty = self.s.iter().position(|x| x.is_none());
+        let i = empty.or_else(|| self.s.iter().position(|x| x.is_some_and(|x| x.gateway == g.gateway))).unwrap_or_else(|| (0..SESSIONS).min_by_key(|&i| self.s[i].map_or(0, |s| s.not_after)).unwrap_or(0));
         self.s[i] = Some(s);
         Ok(Some(SessionMsg::Ack { session: s.session, node: me, key: dev.public_key(), nonce, mac: ack_mac(&key, s.session, me, nonce) }))
     }
@@ -1207,6 +1211,45 @@ mod tests {
         assert!(s.due_ack(50_100_000, 2, &m2).is_none(), "not due yet");
         assert!(s.due_ack(12_000_000, 2, &m2).is_some(), "the clock stepped back 38 s: due now");
         assert!(s.due_ack(12_100_000, 2, &m2).is_none(), "and paced again from there");
+    }
+
+    /// The app went from lamp to lamp and back (HITL, 2026-12-28): a gateway's last session, dead
+    /// but expiring latest, must not take the place of the two that are announced every 5 s.
+    #[test]
+    fn a_dead_session_does_not_push_out_a_live_one() {
+        let admin = AdminSigner::from_secret(b"0123456789abcdef", MESH);
+        let (a, c, me) = (HostKey::from_seed(1), HostKey::from_seed(3), HostKey::from_seed(2));
+        let mut rng = TestRng(5);
+        let mut s = Sessions::new();
+        let mut hears = |session, gateway: NodeId, key: &HostKey, not_after| {
+            let g = admin.grant(MESH, session, gateway, key.public_key(), not_after);
+            s.on_grant(0, 0, &g, Some(&admin.public()), &Revocations::default(), MESH, 2, &me, &mut rng).unwrap();
+            s.stats.grants_verified
+        };
+        hears(70, 3, &c, 4_542); // (its clock was 300 s ahead)
+        hears(71, 1, &a, 4_453);
+        assert_eq!(hears(72, 3, &c, 4_128), 3);
+        for _ in 0..10 {
+            hears(71, 1, &a, 4_453);
+            assert_eq!(hears(72, 3, &c, 4_128), 3, "both are held: nothing to verify again");
+        }
+        // And the other way round, with the same gateway's older one the first to expire.
+        assert_eq!(hears(73, 1, &a, 9_000), 4);
+        assert_eq!(hears(72, 3, &c, 4_128), 4);
+        // Both slots with one gateway's sessions, the dead one expiring last: the other gateway's
+        // may push out the live one, which then takes the dead one's place, and that is all.
+        let mut s = Sessions::new();
+        let mut hears = |session, gateway: NodeId, key: &HostKey, not_after| {
+            let g = admin.grant(MESH, session, gateway, key.public_key(), not_after);
+            s.on_grant(0, 0, &g, Some(&admin.public()), &Revocations::default(), MESH, 2, &me, &mut rng).unwrap();
+            s.stats.grants_verified
+        };
+        hears(70, 1, &a, 9_000);
+        hears(71, 1, &a, 4_000);
+        for _ in 0..10 {
+            hears(72, 3, &c, 4_128);
+            assert!(hears(71, 1, &a, 4_000) <= 4);
+        }
     }
 
     fn revoked(h: KeyHash) -> Revocations {
