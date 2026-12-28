@@ -65,6 +65,16 @@ pub const PEERS: usize = 8;
 pub const FIT_N: usize = 12;
 /// Fits with fewer samples are not used.
 pub const FIT_MIN: u8 = 3;
+/// The most two lamps' clocks drift apart, and so the steepest line a [`Fit`] may draw. A 40 MHz
+/// crystal is within 10 ppm when new (what Espressif asks for), typical parts move 20 ppm over
+/// -40..85 °C and 3 ppm a year (10 ppm is allowed for here): 40 ppm a lamp, 80 for two, and a
+/// quarter in reserve. It is also twice the 50 ppm Bluetooth allows a radio. A steeper line comes
+/// from late packets: one connection event (50 ms) over the first three readings (1 s) looks like
+/// tens of thousands of ppm, and lamps stepped to where such a line pointed.
+pub const MAX_DRIFT_PPM: i64 = 100;
+/// A reading this far from the last one is another clock: the neighbour restarted. (No packet is
+/// that late.) From four readings on, [`RESET_AFTER`] tells a restart too.
+const OTHER_CLOCK_US: i64 = 1_000_000;
 /// A neighbour not heard for this long is not a source.
 pub const PEER_STALE_US: i64 = 3_000_000;
 /// A completion stamp coarser than this (half-width) is not used: the poll that saw the
@@ -88,11 +98,13 @@ pub const FORM_US: i64 = 10_000_000;
 /// the aggregate's own step (a quorum, more than [`STEP_US`] off).
 pub const CONFIRM_US: i64 = 5_000;
 pub const CONFIRM_FIT: u8 = 6;
-/// About one BLE connection interval.
-pub const UNCONFIRMED_ERR_US: i64 = 50_000;
+/// One BLE connection interval (50 ms: `MESH_CONN_INTERVAL` in hci.rs) for a packet that missed
+/// its event, and [`crate::ble_leg::LINK_US`]. A link with a longer interval: that one
+/// ([`MeshTime::unconfirmed_err_us`]). Later packets are not used (`BleLeg::delivered`).
+pub const UNCONFIRMED_ERR_US: i64 = 50_000 + crate::ble_leg::LINK_US;
 /// What a time taken from peers may drift from theirs while none is heard: two ±50 ppm
 /// crystals apart.
-pub const HOLDOVER_PPM: i64 = 100;
+pub const HOLDOVER_PPM: i64 = MAX_DRIFT_PPM;
 /// How long another time in the mesh is heard before this node yields to it, alone on its time
 /// or with others; and how long before it yields to one that should have but does not.
 pub const YIELD_ALONE_US: i64 = 2_000_000;
@@ -104,6 +116,10 @@ pub const LISTEN_US: i64 = 1_500_000;
 /// error its samples carry.
 pub const DEFAULT_LATENCY_US: i64 = 0;
 pub const ONE_WAY_ERR_US: i64 = 1_000;
+/// The largest `L` taken for a link with no late packets (measured over Bluetooth: 0.06 to 0.3 ms;
+/// not measured over Wi-Fi). More than that and one direction is late. Up to this much the stated
+/// error may be too small.
+pub const LAT_CLEAN_US: i64 = 1_000;
 /// An `L` beyond this is not a link's delay.
 pub const LAT_MAX_US: i64 = 20_000;
 /// Reverse samples a beacon carries.
@@ -348,6 +364,12 @@ impl Fit {
         self.head = 0;
     }
     pub fn push(&mut self, t: i64, y: i64) {
+        if self.n > 0 {
+            let last = (self.head as usize + self.n as usize - 1) % FIT_N;
+            if (y - self.y[last]).abs() > OTHER_CLOCK_US {
+                self.clear();
+            }
+        }
         let i = (self.head as usize + self.n as usize) % FIT_N;
         self.t[i] = t;
         self.y[i] = y;
@@ -384,7 +406,8 @@ impl Fit {
                 sxy += dx * (self.y[i] - my);
             }
         }
-        Some((n, sxx, sxy, mx, my))
+        let steepest = sxx * MAX_DRIFT_PPM / 1000; // (sxy / sxx is in µs per ms)
+        Some((n, sxx, sxy.clamp(-steepest, steepest), mx, my))
     }
 
     /// The line's value at `at` (our clock), after dropping outliers (more than 5 MADs and
@@ -499,6 +522,9 @@ impl Peer {
         }
         let p = self.fit.predict(now_us)?;
         let (lat, lat_err) = match self.lat_us {
+            // `L` is the mean of two delays, neither below 0: if they differ, the clock is off by
+            // up to `L` ([`LAT_CLEAN_US`]).
+            Some(l) if i64::from(l).abs() > LAT_CLEAN_US => (i64::from(l), i64::from(l).abs()),
             Some(l) => (i64::from(l), 0),
             None => (DEFAULT_LATENCY_US, ONE_WAY_ERR_US),
         };
@@ -539,6 +565,8 @@ pub struct MeshTime {
     started_us: Option<i64>,
     pub err_us: i64,
     pub seq: u16,
+    /// The BLE link's connection interval (µs, 0: there was no link).
+    pub slot_us: u32,
     /// The beacon awaiting its completion stamp, and the newest stamp not yet sent.
     pending: Option<u16>,
     stamp: Option<Stamp>,
@@ -599,6 +627,7 @@ impl MeshTime {
             started_us: None,
             err_us: i64::from(u32::MAX),
             seq: 0,
+            slot_us: 0,
             pending: None,
             stamp: None,
             link_pending: None,
@@ -915,7 +944,7 @@ impl MeshTime {
     pub fn report_err_us(&self) -> i64 {
         let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us };
         if self.unconfirmed() {
-            e.max(UNCONFIRMED_ERR_US)
+            e.max(self.unconfirmed_err_us())
         } else {
             e
         }
@@ -985,6 +1014,12 @@ impl MeshTime {
     /// the mesh it steps to.
     pub fn take_yielded(&mut self) -> i64 {
         core::mem::take(&mut self.yielded_us)
+    }
+
+    /// The least error a time not confirmed yet has: a packet over the link may be one connection
+    /// event late.
+    fn unconfirmed_err_us(&self) -> i64 {
+        UNCONFIRMED_ERR_US.max(i64::from(self.slot_us) + crate::ble_leg::LINK_US)
     }
 
     /// Its time came from peers and is not confirmed yet ([`CONFIRM_US`]).
@@ -1206,7 +1241,7 @@ impl MeshTime {
             state: self.state,
             prev: self.stamp.take(),
             offset_us: self.clock.offset_us,
-            err_us: if self.unconfirmed() { self.err_us.max(UNCONFIRMED_ERR_US) } else { self.err_us }.clamp(0, u32::MAX as i64) as u32,
+            err_us: if self.unconfirmed() { self.err_us.max(self.unconfirmed_err_us()) } else { self.err_us }.clamp(0, u32::MAX as i64) as u32,
             epoch: self.epoch,
             rev,
             n_rev: n as u8,
@@ -1294,6 +1329,70 @@ mod tests {
         assert_eq!(p.used, FIT_N as u8 - 1, "the outlier is dropped");
         assert!((p.drift_ppb - 20_000).abs() < 2_000, "{p:?}");
         assert!(p.rms <= 10, "{p:?}");
+    }
+
+    /// Three or four readings with a late packet among them: the line may not point further than
+    /// the readings themselves (it pointed 109 ms away, and the lamp stepped there).
+    /// The two directions of a link differ (late packets one way): the clock taken from them says
+    /// how far off it may be.
+    #[test]
+    fn a_late_direction_counts_as_error() {
+        for (there, back) in [(100i64, 100), (0, 36_000), (12_000, 0), (3_000, 9_000)] {
+            let mut p = Peer::new(2);
+            for k in 0..12 {
+                p.fit.push(k * 500_000, 7_000 - there); // its clock is 7 ms ahead
+            }
+            p.lat_us = Some(((there + back) / 2) as i32);
+            let (theta, err) = p.theta(6_000_000).unwrap();
+            assert!((theta - 7_000).abs() <= err, "{there}/{back}: {theta} +- {err}");
+            assert!(there + back > 2_000 || err <= 2 * MIN_ERR_US, "a clean link stays precise: {err}");
+        }
+    }
+
+    #[test]
+    fn late_packets_do_not_tilt_the_line() {
+        for late in 1u32..8 {
+            let mut f = Fit::default();
+            for k in 0..3i64 {
+                f.push(k * 500_000, 1_000_000 - if late >> k & 1 == 1 { 50_000 } else { 0 });
+            }
+            for ahead in [0, 1_000_000, 3_000_000] {
+                let p = f.predict(1_000_000 + ahead).unwrap();
+                assert!((949_000..=1_001_000).contains(&p.y), "late {late:03b}, {ahead} us ahead: {p:?}");
+                assert!(p.drift_ppb.abs() <= MAX_DRIFT_PPM * 1_000, "{p:?}");
+            }
+        }
+    }
+
+    /// Two crystals at their worst, hot and cold and years old, stay inside the limit.
+    #[test]
+    fn the_worst_crystals_are_followed() {
+        for ppm in [-80i64, 80] {
+            let mut f = Fit::default();
+            for k in 0..FIT_N as i64 {
+                f.push(k * 500_000, 5_000 + k * 500_000 * ppm / 1_000_000);
+            }
+            let at = 8_000_000;
+            let p = f.predict(at).unwrap();
+            assert!((p.y - 5_000 - at * ppm / 1_000_000).abs() <= 2, "{ppm} ppm: {p:?}");
+        }
+    }
+
+    /// A neighbour that restarts after one or two readings starts over: readings of its old and
+    /// its new clock on one line pointed minutes away (HITL, power cuts, 2026-12-27).
+    #[test]
+    fn a_neighbour_that_restarts_early_starts_over() {
+        for before in 1..=3i64 {
+            let mut f = Fit::default();
+            for k in 0..before {
+                f.push(k * 500_000, 60_000_000);
+            }
+            for k in 0..3i64 {
+                f.push(3_000_000 + k * 500_000, 2_000_000);
+                let p = f.predict(3_500_000 + k * 500_000).unwrap();
+                assert_eq!((p.y, f.len()), (2_000_000, k as u8 + 1), "{before} readings before");
+            }
+        }
     }
 
     /// Two nodes with clocks a second apart and 30 ppm apart, beacons crossing with a

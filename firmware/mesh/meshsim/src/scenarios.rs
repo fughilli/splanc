@@ -3210,7 +3210,7 @@ fn ble_world_of(n: usize, seed: u64) -> World {
 /// more than it knows; back on a link it steps in at once instead of slewing for a minute.
 #[test]
 fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
-    use splanc_mesh::meshtime::SyncState;
+    use splanc_mesh::meshtime::{SyncState, LAT_CLEAN_US};
     let mut coarse = 0;
     for seed in 61..125 {
         let mut w = ble_world(seed);
@@ -3218,7 +3218,7 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
         w.nodes[GW].stack.watch_nearby(t, true);
         w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
         let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
-        w.ble.late = 0.5;
+        w.ble.late = 0.7;
         let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
         let t = w.local(GW);
         w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
@@ -3233,7 +3233,7 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
             w.run_ms(1_000);
             let time = &w.nodes[3].stack.time;
             let off = skew_us(&w, 3).abs();
-            assert!(off <= time.report_err_us(), "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
+            assert!(off <= time.report_err_us() + LAT_CLEAN_US, "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
             if off > 5_000 {
                 assert_ne!(time.state, SyncState::Synced, "seed {seed}, {s} s without a link: synced, {off} us off");
             }
@@ -3250,6 +3250,55 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
         assert!(skew_us(&w, 3).abs() < 5_000);
     }
     assert!(coarse >= 8, "the scenario must leave some first estimates coarse: {coarse} of 64");
+}
+
+/// However many connection events in a row a packet misses, and at a longer interval too, what a
+/// lamp states once it took its time from the others holds: while its link is up and after.
+#[test]
+fn what_a_lamp_states_holds_however_late_the_packets_are() {
+    use splanc_mesh::meshtime::LAT_CLEAN_US;
+    let mut bad = Vec::new();
+    for (interval_us, most, late) in [(50_000, 1, 0.5), (50_000, 2, 0.5), (50_000, 4, 0.5), (50_000, 8, 0.7), (100_000, 1, 0.5), (100_000, 4, 0.3)] {
+        let (mut worst, mut kept, mut dropped) = (0, 0, 0);
+        for seed in 0..24 {
+            let mut w = ble_world(seed);
+            (w.ble.interval_us, w.ble.late_most) = (interval_us, most);
+            let t = w.local(GW);
+            w.nodes[GW].stack.watch_nearby(t, true);
+            w.run_until(30_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+            let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+            w.ble.late = late;
+            let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+            let t = w.local(GW);
+            w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+            w.run_until(60_000, |w| is_member(w, 3)).expect("joined");
+            let mut took = false; // its time from the others (before that it only has its own)
+            for k in 0..500 {
+                if k == 150 {
+                    w.ble_drop(3);
+                    w.ble.range.retain(|&r, _| r != (2, 3) && r != (1, 3));
+                }
+                w.run_ms(100);
+                let time = &w.nodes[3].stack.time;
+                took |= time.unconfirmed();
+                if !took {
+                    continue;
+                }
+                let (off, says) = (skew_us(&w, 3).abs(), time.report_err_us());
+                worst = worst.max(off);
+                if off > says + LAT_CLEAN_US {
+                    bad.push((interval_us / 1000, most, seed, k, off, says));
+                    break;
+                }
+            }
+            for n in &w.nodes {
+                let c = n.stack.node.backhaul.ble.stats.confirmed;
+                (kept, dropped) = (kept + c[0] + c[1], dropped + c[2]);
+            }
+        }
+        eprintln!("{} ms, up to {most} events missed: at most {worst} us off, {kept} beacons confirmed within an interval, {dropped} later", interval_us / 1000);
+    }
+    assert!(bad.is_empty(), "{} runs (interval ms, events, seed, tenth, off, states): {:?}", bad.len(), &bad[..bad.len().min(12)]);
 }
 
 /// A synced lamp that is off and slewing back loses all its neighbours: it still says how far off

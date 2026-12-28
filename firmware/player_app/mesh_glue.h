@@ -182,8 +182,8 @@ uint32_t ns_mesh_ble_rx(void *m, const uint8_t *frame, uint32_t len, int64_t now
     __attribute__((weak));
 uint32_t ns_mesh_ble_order(void *m, uint8_t *addr) __attribute__((weak));
 uint32_t ns_mesh_ble_flush(void *m, int64_t now_us, int64_t anchor_us, int64_t interval_us,
-                           uint32_t (*send)(const uint8_t *, uint32_t), uint32_t (*ready)())
-    __attribute__((weak));
+                           uint32_t (*send)(const uint8_t *, uint32_t), uint32_t (*ready)(),
+                           bool confirms) __attribute__((weak));
 uint32_t ns_ble_mesh_event(uint8_t *addr) __attribute__((weak));
 uint32_t ns_ble_mesh_take_frame(uint8_t *out, uint32_t cap) __attribute__((weak));
 uint32_t ns_ble_mesh_connect(const uint8_t *addr, uint32_t gentle) __attribute__((weak));
@@ -201,6 +201,8 @@ void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
 // brought data began (esp_timer us, 0: none yet).
 void lm_ble_mesh_pump() __attribute__((weak));
 int64_t lm_ble_mesh_event_us() __attribute__((weak));
+void lm_ble_mesh_watch() __attribute__((weak));
+int64_t lm_ble_mesh_arrived_us() __attribute__((weak));
 // This lamp's kind for its beacon (0 C6 player; the P4's front end says 1).
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
@@ -707,6 +709,9 @@ void ble_pass_in(int64_t now) {
     if (!ev) break;
     ns_mesh_ble_event(g_mesh, ev, a, now);
   }
+  // The last time beacon arrived: its stamp holds, or came too late to be used.
+  const int64_t arrived = lm_ble_mesh_arrived_us ? lm_ble_mesh_arrived_us() : 0;
+  if (arrived) ns_mesh_ble_event(g_mesh, 4, nullptr, arrived);
   uint8_t f[320];  // a p2p frame with a full mesh body (blemesh FRAME_MAX); loopTask's stack
   for (int i = 0; i < 4; i++) {
     const uint32_t n = ns_ble_mesh_take_frame(f, sizeof f);
@@ -718,10 +723,13 @@ void ble_pass_in(int64_t now) {
 // What the tick queued for the link goes to the controller. A time beacon's departure is the
 // next connection event, predicted from the last one that brought data.
 void ble_flush(int64_t now) {
-  if (!ns_mesh_ble_flush(g_mesh, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0,
-                         (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send, ns_ble_mesh_ready))
-    return;
+  const bool confirms = lm_ble_mesh_pump && lm_ble_mesh_watch && lm_ble_mesh_arrived_us;
+  const uint32_t sent = ns_mesh_ble_flush(g_mesh, now, lm_ble_mesh_event_us ? lm_ble_mesh_event_us() : 0,
+                                          (int64_t)improv_ble_conn_interval() * 1250, ns_ble_mesh_send,
+                                          ns_ble_mesh_ready, confirms);
+  if (!sent) return;
   if (lm_ble_mesh_pump) lm_ble_mesh_pump();
+  if (sent >> 31) lm_ble_mesh_watch();
 }
 
 // After the tick: the leg's order to the BLE host (connect, close), then what the tick queued.

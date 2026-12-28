@@ -1305,6 +1305,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(st) = self.node.backhaul.ble_leg().and_then(|b| b.take_stamp()) {
             self.time.on_link_stamp(st.done_us, st.err_us);
         }
+        self.time.slot_us = self.node.backhaul.ble_leg().map_or(0, |b| b.slot_us);
         // 1. Receive: link frames into the mesh, plain frames to membership, time beacons
         // to mesh time. The backhaul queues only the sealed frames the guard can open (set
         // again after the tick, for a key installed meanwhile).

@@ -1035,7 +1035,7 @@ pub struct BleSim {
     /// Links up: (central, peripheral, connection-event phase µs).
     pub links: Vec<(usize, usize, i64)>,
     pending: Vec<(i64, usize, usize)>,
-    inflight: Vec<(i64, usize, Vec<u8>)>,
+    inflight: Vec<(i64, i64, usize, Vec<u8>)>,
     busy_until: Vec<i64>,
     /// Who asked for a BLE parent at the last plan (its beacon says so, and it scans).
     pub wants_parent: Vec<bool>,
@@ -1050,6 +1050,11 @@ pub struct BleSim {
     /// Share of link frames that leave a connection event later than their time stamp says
     /// (Wi-Fi held the radio): the first estimates over a link are this coarse on the C6.
     pub late: f64,
+    /// The most connection events in a row a packet misses, each with that chance.
+    pub late_most: i64,
+    pub interval_us: i64,
+    /// Time beacons on their way: (when the sender hears it arrived, who).
+    confirms: Vec<(i64, usize)>,
     pub stats: BleSimStats,
 }
 
@@ -1087,25 +1092,35 @@ struct Frames {
     now: i64,
     phase: i64,
     busy_until: i64,
-    out: Vec<(i64, Vec<u8>)>,
+    out: Vec<(i64, i64, Vec<u8>)>,
     depart: Option<i64>,
-    /// This flush's frames miss their connection event ([`BleSim::late`]).
-    late: bool,
+    interval_us: i64,
+    /// This flush's frames miss this many connection events ([`BleSim::late`]).
+    missed: i64,
+    /// When the last frame arrives, and when the last time beacon does.
+    arrives: i64,
+    beacon: std::cell::Cell<Option<i64>>,
 }
 impl BleTx for Frames {
     fn ready(&self) -> bool {
         self.busy_until - self.now < BLE_WINDOW_US
     }
     fn send(&mut self, f: &[u8]) -> bool {
-        let start = if self.busy_until >= self.now { self.busy_until } else { self.now + (self.phase - self.now).rem_euclid(BLE_INTERVAL_US) };
-        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS + if self.late { BLE_INTERVAL_US } else { 0 };
+        let start = if self.busy_until >= self.now { self.busy_until } else { self.now + (self.phase - self.now).rem_euclid(self.interval_us) };
+        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS + self.missed * self.interval_us;
         self.busy_until = done;
+        self.arrives = done;
         self.depart = Some(self.air.0.borrow().local(self.index, start));
-        self.out.push((done, f.to_vec()));
+        // Stamped, like the firmware's, with the start of the event that brought it.
+        self.out.push((done, start + self.missed * self.interval_us, f.to_vec()));
         true
     }
     fn departs_us(&self) -> Option<(i64, i64)> {
         self.depart.map(|t| (t, 30))
+    }
+    fn confirms(&self) -> Option<i64> {
+        self.beacon.set(Some(self.arrives));
+        Some(self.interval_us)
     }
 }
 
@@ -1142,7 +1157,7 @@ impl World {
     pub fn ble_drop(&mut self, i: usize) {
         if let Some(j) = self.ble.peer_of(i) {
             self.ble.links.retain(|&(c, p, _)| c != i && p != i);
-            self.ble.inflight.retain(|f| f.1 != i && f.1 != j);
+            self.ble.inflight.retain(|f| f.2 != i && f.2 != j);
             self.ble.stats.links_closed += 1;
             for k in [i, j] {
                 let t = self.local(k);
@@ -1160,9 +1175,6 @@ impl World {
         b.session.resize(n, false);
         b.busy_until.resize(n, 0);
         b.wants_parent.resize(n, false);
-        if b.rng == 0 {
-            b.rng = 0x9e37_79b9_7f4a_7c15;
-        }
         let online: Vec<bool> = (0..n).map(|k| self.air.0.borrow().st[self.nodes[k].index].online).collect();
         // Adverts: every lamp's beacon reaches the devices in range (a 3 % scan hears a
         // 200 ms advert within a few seconds; once a second here).
@@ -1222,37 +1234,57 @@ impl World {
                 continue;
             }
             let rssi = self.ble.rssi(c, p).unwrap_or(-70);
-            let phase = (self.ble.rand() % BLE_INTERVAL_US as u64) as i64;
+            let phase = (self.ble.rand() % self.ble.interval_us as u64) as i64;
             self.ble.links.push((c, p, phase));
             self.ble.stats.links_made += 1;
             let (lc, lp) = (self.local(c), self.local(p));
             self.nodes[c].stack.node.backhaul.ble.link_up(lc, LinkRole::Central, ble_addr(p), rssi);
             self.nodes[p].stack.node.backhaul.ble.link_up(lp, LinkRole::Peripheral, ble_addr(c), rssi);
         }
+        for (at, k) in std::mem::take(&mut self.ble.confirms) {
+            if at > now {
+                self.ble.confirms.push((at, k));
+            } else if self.ble.peer_of(k).is_some() {
+                let local = self.air.0.borrow().local(self.nodes[k].index, at);
+                self.nodes[k].stack.node.backhaul.ble.delivered(local);
+            }
+        }
         // Frames: each side sends at its link's next connection event, at the raw rate.
         for k in 0..n {
             let Some(peer) = self.ble.peer_of(k) else { continue };
             let local = self.local(k);
-            let late = self.ble.late > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.late;
-            let mut out = Frames { late, air: self.air.clone(), index: self.nodes[k].index, now, phase: self.ble.phase_of(k), busy_until: self.ble.busy_until[k], out: Vec::new(), depart: None };
+            let mut missed = 0;
+            while missed < self.ble.late_most && self.ble.late > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.late {
+                missed += 1;
+            }
+            let interval_us = self.ble.interval_us;
+            let mut out = Frames { interval_us, missed, arrives: 0, beacon: Default::default(), air: self.air.clone(), index: self.nodes[k].index, now, phase: self.ble.phase_of(k), busy_until: self.ble.busy_until[k], out: Vec::new(), depart: None };
             self.nodes[k].stack.node.backhaul.flush_ble(local, &mut out);
             self.ble.busy_until[k] = out.busy_until;
-            for (done, f) in out.out {
+            if let Some(at) = out.beacon.get() {
+                // The peripheral hears of it with the central's next packet: in the next event,
+                // or in the same one if the central had more to send (one in four).
+                let soon = self.ble.links.iter().any(|l| l.0 == k) || self.ble.rand() % 4 == 0;
+                self.ble.confirms.retain(|c| c.1 != k);
+                self.ble.confirms.push((if soon { at } else { at + interval_us }, k));
+            }
+            for (done, began, f) in out.out {
                 self.ble.stats.frames += 1;
                 self.ble.stats.bytes += f.len() as u64;
-                self.ble.inflight.push((done, peer, f));
+                self.ble.inflight.push((done, began, peer, f));
             }
         }
         let arrived: Vec<_> = self.ble.inflight.iter().filter(|f| f.0 <= now).cloned().collect();
         self.ble.inflight.retain(|f| f.0 > now);
-        for (_, to, f) in arrived {
+        for (_, began, to, f) in arrived {
             let lost = now < self.ble.mute_until || (self.ble.loss > 0.0 && (self.ble.rand() % 1_000_000) as f64 / 1e6 < self.ble.loss);
             if lost {
                 self.ble.stats.lost += 1;
                 continue;
             }
             let local = self.local(to);
-            self.nodes[to].stack.node.backhaul.on_ble(local, &f);
+            let rx_us = self.air.0.borrow().local(self.nodes[to].index, began);
+            self.nodes[to].stack.node.backhaul.on_ble_at(local, rx_us, &f);
         }
     }
 }
@@ -1278,7 +1310,8 @@ impl World {
             renewals: 0,
             admin: AdminSigner::from_secret(admin_secret, mesh_id),
             mesh_id,
-            ble: BleSim::default(),
+            // (Seeded, or every run would see the same packets on its links.)
+            ble: BleSim { rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, late_most: 1, interval_us: BLE_INTERVAL_US, ..BleSim::default() },
         }
     }
 

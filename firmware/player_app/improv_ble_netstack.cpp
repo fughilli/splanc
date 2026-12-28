@@ -240,6 +240,10 @@ uint8_t g_ble_addr[6] = {0};  // the advertising address (LE order), for mesh di
 // at its send (the controller completes a link's packets in order).
 volatile uint32_t g_acl_sent = 0, g_acl_done = 0;
 uint32_t g_acl_flushed = 0;  // sent on links that dropped before acking them (no NOCP)
+// The mesh link's last time beacon: the count that says it arrived, and when it did.
+volatile uint32_t g_time_mark = 0;
+volatile bool g_time_waits = false;
+volatile int64_t g_time_arrived_us = 0;
 
 #if !defined(LM_CHIP_ESP32C3)
 // ESP32-C6 controller bug (libble_app.a, r_ble_ll_ctrl_rx_chanmap_req): on an
@@ -324,6 +328,10 @@ int on_evt(uint8_t *evt, void *) {
     uint8_t nh = evt[2];
     for (uint8_t i = 0; i < nh && 3 + 4 * i + 3 < (uint32_t)evt[1] + 2; i++)
       g_acl_done += (uint32_t)(evt[3 + 4 * i + 2] | (evt[3 + 4 * i + 3] << 8));
+    if (g_time_waits && (int32_t)(g_acl_done + g_acl_flushed - g_time_mark) >= 0) {
+      g_time_arrived_us = esp_timer_get_time();
+      g_time_waits = false;
+    }
   }
   uint16_t n = (uint16_t)evt[1] + 2;
   uint32_t at;
@@ -768,6 +776,21 @@ void improv_ble_request_supervision_timeout(uint32_t ms) {
 uint32_t improv_ble_last_acl_ms() { return g_ble_last_acl_ms; }
 int64_t improv_ble_last_acl_us() { return g_ble_last_acl_us; }
 extern "C" int64_t lm_ble_mesh_event_us() { return g_ble_event_us; }
+// Report when everything handed to the controller so far has arrived: it was just handed the
+// time beacon, which leaves at a connection event more than a millisecond from now.
+extern "C" void lm_ble_mesh_watch() {
+  g_time_waits = false;
+  g_time_arrived_us = 0;
+  g_time_mark = g_acl_sent;
+  g_time_waits = true;
+}
+// That time, once (0: not yet). The callback writes it only while g_time_waits is set.
+extern "C" int64_t lm_ble_mesh_arrived_us() {
+  if (g_time_waits) return 0;
+  const int64_t t = g_time_arrived_us;
+  g_time_arrived_us = 0;
+  return t;
+}
 uint32_t improv_ble_conn_interval() { return ns_ble_conn_interval(); }
 
 // The heapless Improv service drives its own current-state/error characteristics
