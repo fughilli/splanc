@@ -1,8 +1,12 @@
 # Localization
 
 To move light across a sculpture, an effect has to know where each LED is. To move
-light across a room, it also has to know where each sculpture is. This page covers
-both, and what Splanc can and can't do for pieces that move.
+light across a room, it also has to know where each sculpture is.
+
+- **Fixed installations:** use your phone to locate them in a room.
+- **Pieces that move:** real-time localization can come from Vive trackers, or from our
+  own ranging over 2.4 GHz or UWB combined with motion sensors (IMUs). Our own ranging is
+  in development.
 
 ```{mermaid}
 flowchart LR
@@ -13,16 +17,16 @@ flowchart LR
     pose --> room
 ```
 
-## What you need
+## What works today
 
-| What is located                      | How                                   | Status                                                                          |
-| ------------------------------------ | ------------------------------------- | ------------------------------------------------------------------------------- |
-| Every LED of one piece               | Walk around it with a phone           | Released                                                                        |
-| Several pieces in one room, by hand  | Move them into place in the app       | Released                                                                        |
-| Several pieces in one room, by phone | Film them together                    | Released, but not yet working on real pieces ([see below](#film-them-together)) |
-| One moving piece                     | Vive tracker plugged into an ESP32-P4 | Released: ESP32-P4 firmware 1.19.5                                              |
-| Distance between pieces by radio     | The controllers' own Wi-Fi radio      | Experimental, off by default, not checked against real distances                |
-| Moving pieces by radio alone         |                                       | Not built                                                                       |
+| What is located                     | How                                          | Status                                                                          |
+| ----------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------- |
+| Every LED of one piece              | Walk around it with a phone                  | Released                                                                        |
+| Fixed pieces in one room, by hand   | Move them into place in the app on the phone | Released                                                                        |
+| Fixed pieces in one room, by camera | Film them together with the phone            | Released, but not yet working on real pieces ([see below](#film-them-together)) |
+| A moving piece, with a Vive tracker | The tracker plugs into an ESP32-P4           | Released: ESP32-P4 firmware 1.19.5                                              |
+| Moving pieces, by 2.4 GHz ranging   | The controllers' own radio, plus IMUs        | In development: measures distances, not positions yet; off by default           |
+| Moving pieces, by UWB ranging       | A UWB radio, plus IMUs                       | In development: a design so far; no Splanc board has UWB yet                    |
 
 ## The LEDs of one piece
 
@@ -35,7 +39,7 @@ explains how the
 positions are calculated, and the {doc}`quickstart <../docs/quickstart>` walks you
 through your first map.
 
-## Several pieces in one room
+## Fixed installations in a room
 
 Each piece has its own map with its own origin. A **pose** says where that map sits in
 the room: position, rotation and scale. The piece stores its pose, and effects then
@@ -75,9 +79,11 @@ record of a successful run on real pieces. Place pieces by hand until this is fi
 
 A pose is fixed. If you move a piece, place it again.
 
-## A piece that moves
+## Pieces that move
 
-Live position works today with a Vive Tracker 3.0 and SteamVR base stations. The
+### With a Vive tracker
+
+Real-time localization works today with a Vive Tracker 3.0 and SteamVR base stations. The
 tracker plugs into the USB port of an ESP32-P4 board, and effects read its position on every
 frame. The {doc}`Vive guide <../docs/guides/vive-tracker-lamp>` has the parts, the
 setup and example effects. The released ESP32-P4 firmware includes the tracker code. If you
@@ -87,11 +93,15 @@ If you only need to know how a piece is turned, tilted or shaken, a small motion
 sensor is enough. Effects read it through the `imu_*` uniforms
 ({doc}`sensor design <../docs/design/sensor-core>`).
 
-## Distance by radio
+### With our own ranging (in development)
 
-Controllers can measure how long a radio signal takes to reach another controller
-and back. This works on the ESP32-C6 without extra parts, but it is a research
-feature:
+The plan is to measure distances between pieces over 2.4 GHz or UWB, and to combine them
+with motion sensors (IMUs) into live positions. No Splanc board has a UWB radio yet, so
+that part is a design ({doc}`mesh design <../docs/design/mesh>`).
+
+What exists today is the 2.4 GHz distance measurement. Controllers can measure how long a
+radio signal takes to reach another controller and back. This works on the ESP32-C6
+without extra parts, but it is a research feature:
 
 - It is off unless you turn it on over the USB console (`MESH RANGE on`).
 - One measurement scatters by 0.3 to 0.8 m, and an average of 16 by 0.06 to
