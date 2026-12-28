@@ -28,7 +28,7 @@ import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
 import { bridgeHub } from "../../net/bridgeHub";
 import { bridgeDevices, isReachable } from "../app/lampList";
-import { bridgeStatus, openBridgeSheet } from "./bridgeSheet";
+import { bridgeStatus, liveViaBridgeButton, openBridgeSheet } from "./bridgeSheet";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
@@ -891,6 +891,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
         }
       }
       appendDisconnect(connectionActions);
+      if (status.state !== "connected") appendLiveViaBridge(lamp);
       return;
     }
     const bluetooth = isBleUrl(record.wssUrl);
@@ -917,6 +918,12 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
         onClick: () => bleRediscover(record),
       }));
     }
+    appendLiveViaBridge(lamp);
+  }
+  /** Behind an older bridge, this fixture may only work on that page. */
+  function appendLiveViaBridge(lamp: LivePlayer | undefined): void {
+    const open = lamp && liveViaBridgeButton(closeSummary);
+    if (open) connectionActions.append(open);
   }
   sync();
   const subscriptions = [appState, deviceStore, discovery, deviceProber, bridgeHub].map((source) => source.subscribe(sync));

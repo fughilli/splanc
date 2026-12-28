@@ -84,7 +84,7 @@ class DemoBridgeSocket implements LiveSocket {
       this.reply({
         t: "welcome",
         v: 1,
-        bridge: { id: "demo-bridge", ...(this.variant === "old" ? {} : { version: "1.24.0" }) },
+        bridge: { id: "demo-bridge", ...(this.variant === "old" ? {} : { version: "1.20.0" }) },
         ...(this.variant === "old" ? {} : { frames: 1 }),
         via: "relay",
         lan: this.variant === "" ? null : { url: "wss://192.168.1.40:8443/live", page: "https://192.168.1.40:8443/", sha256: "" },
