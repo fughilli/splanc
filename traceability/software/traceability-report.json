@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6061,
+    "test_cases": 6069,
     "test_cases_owned": 1052,
-    "test_cases_unowned": 5009,
+    "test_cases_unowned": 5017,
     "test_cases_quarantined": 0,
     "gaps": 106
   },
@@ -1570,6 +1570,15 @@
         "in_lane": true
       },
       "//firmware/player_app:frontend_stack_bound_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:fs_mount_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4267,7 +4276,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1738,
+        "cases": 1745,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -11163,6 +11172,16 @@
     {
       "case": "//firmware/player_app:frontend_stack_bound_test#[target]",
       "target": "//firmware/player_app:frontend_stack_bound_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:fs_mount_test#[target]",
+      "target": "//firmware/player_app:fs_mount_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -37102,6 +37121,76 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.AdapterSerialTests::test_ports_prefers_explicit_paths",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_serial_capture.AdapterSerialTests::test_ports_prefers_explicit_paths",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_failing_script_shows_its_traceback",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_failing_script_shows_its_traceback",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_paused_recorder_is_an_error_not_silence",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_paused_recorder_is_an_error_not_silence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_port_that_cannot_be_written_is_an_error",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_port_that_cannot_be_written_is_an_error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_silent_board_names_the_usual_cause",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_a_silent_board_names_the_usual_cause",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_an_older_line_is_no_answer",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_an_older_line_is_no_answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_no_recording_at_all_is_an_error",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_no_recording_at_all_is_an_error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_serial_capture.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_serial_capture.ConsoleTests::test_the_lamps_own_line_is_the_answer",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_serial_capture.ConsoleTests::test_the_lamps_own_line_is_the_answer",
       "owner": null,
       "via": null,
       "status": "passed",
