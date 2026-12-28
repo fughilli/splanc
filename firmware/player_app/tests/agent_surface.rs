@@ -4,7 +4,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_agent_manifest, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
+    lm_agent_manifest, lm_effect_saved_build, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
     lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info,
     lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
@@ -198,6 +198,17 @@ fn the_agent_surface() {
     assert!(lm_take_storage_reset() && !lm_take_storage_reset());
     lm_set_storage_lost(false);
     assert!(FEATURES.contains(&"storage_reset"));
+    // effect_saved: the push main.cpp sends once a deck-A effect's fx.pb is on the flash.
+    let mut out = [0u8; 128];
+    let id = b"fx-lantern";
+    let n = unsafe { lm_effect_saved_build(id.as_ptr(), id.len(), out.as_mut_ptr(), out.len()) };
+    assert!(n > 0);
+    let mut m = pb::ServerMessage::default();
+    m.decode_from_bytes(&out[..n as usize]).expect("decodes");
+    let Some(SMsg::EffectSaved(e)) = m.r#msg else { panic!("effect_saved") };
+    assert_eq!(e.r#effect_id.as_str(), "fx-lantern");
+    assert_eq!(unsafe { lm_effect_saved_build(id.as_ptr(), id.len(), out.as_mut_ptr(), 2) }, -2);
+    assert!(FEATURES.contains(&"effect_saved"));
 
     // mDNS: the service carries the player's live identity.
     let ip = [192u8, 168, 4, 23];

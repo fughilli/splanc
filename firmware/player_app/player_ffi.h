@@ -653,6 +653,10 @@ bool lm_fps_take_lag_notify(bool *lagging);
 // Encode the live FpsState into out. Returns the length, -1 bad args, -2
 // out_cap too small.
 int32_t lm_fps_build_state(uint8_t *out, size_t out_cap);
+// Deck A's effect id into out (its length; 0: none loaded). Loop task.
+size_t lm_deck_a_effect_id(uint8_t *out, size_t cap);
+// The effect_saved push for effect id[0..len) into out: its length, < 0 on error.
+int32_t lm_effect_saved_build(const uint8_t *id, size_t len, uint8_t *out, size_t cap);
 // -- Wi-Fi rejoin policy (wifi_ffi.rs, docs/design/wifi-rejoin-policy.md) ------
 // The config + protocol side (set_wifi_policy / get_wifi_policy / console "WIFI ...");
 // main.cpp applies it to the transport and persists it. Loop task only.

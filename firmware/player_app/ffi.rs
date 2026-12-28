@@ -4675,6 +4675,9 @@ macro_rules! features {
         "storage",
         // reset_storage: clear a storage that couldn't be read at boot (fs_mount.h).
         "storage_reset",
+        // effect_saved pushes: a deck-A effect is on the flash (main.cpp, once its fx.pb
+        // write is done; the load's reply means "loaded").
+        "effect_saved",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -8999,6 +9002,41 @@ pub unsafe extern "C" fn lm_fps_take_lag_notify(lagging: *mut bool) -> bool {
     }
     FPS_LAG_REPORTED = now;
     true
+}
+
+/// Deck A's effect id (what a deck-A save is about to persist) into `out`: its length, 0
+/// when none is loaded (the id is cut at `cap`).
+///
+/// # Safety
+/// `out` writable for `cap`. Loop task, right after the load's lm_player_handle.
+#[no_mangle]
+pub unsafe extern "C" fn lm_deck_a_effect_id(out: *mut u8, cap: usize) -> usize {
+    let d = &*addr_of!(DECK_A);
+    if out.is_null() || !d.loaded() {
+        return 0;
+    }
+    let id = d.effect_id().as_bytes();
+    let n = id.len().min(cap);
+    core::ptr::copy_nonoverlapping(id.as_ptr(), out, n);
+    n
+}
+
+/// Encode the effect_saved push for effect `id` (`len` bytes, UTF-8) into `out`: its length,
+/// -1 bad args, -2 `cap` too small.
+///
+/// # Safety
+/// `id` readable for `len`, `out` writable for `cap`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_effect_saved_build(id: *const u8, len: usize, out: *mut u8, cap: usize) -> i32 {
+    if out.is_null() || (id.is_null() && len > 0) {
+        return -1;
+    }
+    let mut e = pb::EffectSaved::default();
+    if len > 0 {
+        let s = core::str::from_utf8(core::slice::from_raw_parts(id, len)).unwrap_or("");
+        let _ = e.r#effect_id.push_str(s);
+    }
+    encode_reply(&pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::EffectSaved(e)) }, out, cap)
 }
 
 /// Encode the live FpsState into `out` (the unsolicited lag-change push).

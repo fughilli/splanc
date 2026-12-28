@@ -880,6 +880,7 @@ static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // the phone in between) instead of all of it at once: one save held a C6's loopTask for up
 // to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
 static void fs_wq_loop_pass();
+static void fs_effect_saved_push();
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -921,6 +922,11 @@ static uint32_t g_fx_gen = 0;
 // CRC-32 of the persisted deck-A effect's frame (fx.pb; 0: none), what a stored selection is
 // tagged with (fx_sel_tag.h): set at boot from the file, and by every effect save.
 static uint32_t g_fx_crc = 0;
+// effect_saved (feature): the id of the deck-A effect last persisted (loopTask), and set
+// (by whichever task wrote it) once fx.pb with that effect's frame (g_fx_crc) is on the flash.
+static char g_fx_saving_id[64];
+static size_t g_fx_saving_len = 0;
+static volatile bool g_fx_saved_due = false;
 // Render health and the member telemetry record (telemetry.h, telemetry_record.h; #1424).
 static lm_tm::Telemetry g_tm;
 // Who is dispatching now (telemetry_record.h LoadSource): this fixture's client unless a
@@ -962,6 +968,7 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
 
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
+  const size_t len0 = len;
   char tmp[64];
   int pn = snprintf(tmp, sizeof tmp, "%s.tmp", path);
   if (pn < 0 || (size_t)pn >= sizeof tmp) {
@@ -995,6 +1002,12 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
   // frames to flash writes with it).
   Log().printf("[fs] wrote %s %u B us=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0));
   g_fs_usage_stale = true;
+  // The newest deck-A effect is on the flash (not an older one still in flight): the app
+  // hears it (fs_effect_saved_push, next loop pass).
+  if (strcmp(path, kEffectPath) == 0 &&
+      esp_rom_crc32_le(esp_rom_crc32_le(0, data, len0), more, more_len) == g_fx_crc) {
+    g_fx_saved_due = true;
+  }
   return true;
 }
 
@@ -8523,6 +8536,7 @@ void loop() {
   if (fs_ok) {
     LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
     LOOP_TIMED("fs_wq", fs_wq_loop_pass());
+    fs_effect_saved_push();
   }
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
@@ -9068,6 +9082,23 @@ static void fs_wq_loop_pass() {
   }
 }
 
+// effect_saved: the newest deck-A effect reached the flash (fs_write_parts_): tell the open
+// sessions, so the app can drop its quiet "saving…" (the load's reply only means "loaded").
+static void fs_effect_saved_push() {
+  if (!g_fx_saved_due) return;
+  g_fx_saved_due = false;
+  const int32_t n = lm_effect_saved_build(reinterpret_cast<const uint8_t *>(g_fx_saving_id), g_fx_saving_len, tx,
+                                          sizeof tx);
+  Log().printf("[fs] effect saved: %.*s\n", (int)g_fx_saving_len, g_fx_saving_id);
+  if (n <= 0) return;
+#if defined(LM_NETSTACK)
+  if (netstack_ws_open()) netstack_ws_send(tx, (size_t)n);
+#else
+  if (ws_state == WsState::kOpen) ws_send_frame(WS_OP_BINARY, tx, (size_t)n);
+#endif
+  if (improv_ble_central_connected()) player_ble_push(tx, (size_t)n);
+}
+
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
 // the effect store), off loopTask. In place when the queue can't take them.
 static void fs_write_async(const char *path, const uint8_t *data, size_t len) {
@@ -9084,6 +9115,8 @@ static void fs_remove_async(const char *path) {
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
   if (lm_fx_a_is_black()) return;  // Show mode's: the boot effect stays what it was
   g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
+  g_fx_saved_due = false;  // (an older save landing now is not this one)
+  g_fx_saving_len = lm_deck_a_effect_id(reinterpret_cast<uint8_t *>(g_fx_saving_id), sizeof g_fx_saving_id);
   // The frame, then the old selection's removal. With no writer task both are on the flash
   // before the answer, in the same pass. A power cut between them can't put the old selection
   // on the new effect: a selection names the effect it was made for (fx_sel_tag.h).
