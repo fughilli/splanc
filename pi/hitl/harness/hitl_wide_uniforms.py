@@ -42,6 +42,7 @@ from urllib.parse import urlparse
 
 import hitl_ws
 import serial_capture
+from private_target import local_target
 from wide_osc_core import RESEND, judge, osc_counters
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
@@ -124,7 +125,8 @@ print("osc-sent", len(sys.argv) - 2)
 def osc_sender_cmd(ip: str, packets: list[bytes]) -> str:
     b64 = base64.b64encode(OSC_SENDER.encode()).decode()
     pk = " ".join(base64.b64encode(p).decode() for p in packets)
-    return f"echo {b64} | base64 -d > /tmp/osc_wide.py && python3 /tmp/osc_wide.py {ip} {pk}"
+    to = local_target(ip)
+    return f"echo {b64} | base64 -d > /tmp/osc_wide.py && python3 /tmp/osc_wide.py {to} {pk}"
 
 
 class Conn:

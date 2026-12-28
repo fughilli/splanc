@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 import mdns_rename_core as core
 import stable_identity_core as sic
+from private_target import local_target
 
 
 def _log(msg: str) -> None:
@@ -211,7 +212,7 @@ def run(args) -> int:
             secs = args.baseline + len(names) * args.window + 5
             q = base64.b64encode(sic.build_ptr_query()).decode()
             py = f"import base64,sys;exec(base64.b64decode({base64.b64encode(LISTEN_SCRIPT.encode()).decode()!r}))"
-            cmd = f"python3 -u -c {shlex.quote(py)} {ip} {secs:g} {q}"
+            cmd = f"python3 -u -c {shlex.quote(py)} {local_target(ip)} {secs:g} {q}"
 
             def listen() -> None:
                 try:
