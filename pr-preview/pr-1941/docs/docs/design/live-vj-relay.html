@@ -505,6 +505,12 @@ ideas with no protobuf arm;</p></li>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ping</span> <span class="pre">{id}</span></code></p></td>
 <td><p>→ <code class="docutils literal notranslate"><span class="pre">pong</span></code> (app ⇄ bridge round trip)</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">open</span> <span class="pre">{ch,</span> <span class="pre">to}</span></code> / <code class="docutils literal notranslate"><span class="pre">shut</span> <span class="pre">{ch}</span></code></p></td>
+<td><p>a lamp channel (below), when the welcome says <code class="docutils literal notranslate"><span class="pre">frames</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">f</span> <span class="pre">{f:</span> <span class="pre">[{c,</span> <span class="pre">d,</span> <span class="pre">r?}]}</span></code></p></td>
+<td><p>lamp frames of every channel, one message per tick</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -535,6 +541,34 @@ ideas with no protobuf arm;</p></li>
 </table>
 </div>
 <p>Nothing acknowledges a control: acks would be billed relay messages.</p>
+</section>
+<section id="lamp-frames">
+<h3>Lamp frames<a class="headerlink" href="#lamp-frames" title="Link to this heading">¶</a></h3>
+<p>The <code class="docutils literal notranslate"><span class="pre">c</span></code> and <code class="docutils literal notranslate"><span class="pre">q</span></code> messages above cover what the first live screen needed. For everything else the
+app talks the normal lamp protocol (<code class="docutils literal notranslate"><span class="pre">ledmapper.proto</span></code>) <strong>through</strong> the bridge: a channel is one
+app’s session with one player, and to the app it is a socket like wss or Bluetooth
+(<code class="docutils literal notranslate"><span class="pre">web/src/net/bridgeSocket.ts</span></code>), so maps, stored effects, keypoints, scenes and in-step previews
+need no arms of their own. <code class="docutils literal notranslate"><span class="pre">agent/src/bridge/frames.ts</span></code>:</p>
+<ul class="simple">
+<li><p><strong>Turns.</strong> Replies carry no owner, so frames that get one go one at a time per player, through
+the same session queue as agents’ calls and <code class="docutils literal notranslate"><span class="pre">c</span></code> controls. The app names the reply type it waits
+for (<code class="docutils literal notranslate"><span class="pre">r</span></code>). An upload in windows keeps its turn to the end (at most 5 s between windows).</p></li>
+<li><p><strong>Who gets what.</strong> A reply goes to the app that asked; <code class="docutils literal notranslate"><span class="pre">fps_state</span></code>, <code class="docutils literal notranslate"><span class="pre">perf_report</span></code>,
+<code class="docutils literal notranslate"><span class="pre">power_state</span></code>, <code class="docutils literal notranslate"><span class="pre">kiosk_status</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh</span></code> announcements go to every channel of the player. A
+welcome doesn’t: an app waiting for its own would take it for that.</p></li>
+<li><p><strong>Limits.</strong> Re-mapping, wiring and lamp firmware updates are refused (<code class="docutils literal notranslate"><span class="pre">direct_only</span></code>), also inside
+an <code class="docutils literal notranslate"><span class="pre">upload_chunk</span></code> or a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>; another app’s Show Mode lock refuses changes (<code class="docutils literal notranslate"><span class="pre">locked</span></code>) and
+lets reads through. A message this bridge can’t decode is refused, not passed on.</p></li>
+<li><p><strong>Drops.</strong> A player that restarted or was lost ends its channels (<code class="docutils literal notranslate"><span class="pre">shut</span></code>), and the app’s client
+reconnects and says hello again. An idle release doesn’t: the next frame reopens the session.</p></li>
+<li><p><strong>Changing path</strong> (relay to direct): the app waits until no lamp owes it an answer, then opens
+its channels on the new socket; the lamps’ sessions carry on.</p></li>
+<li><p><strong>Relay.</strong> Unchanged. All frames of a tick share one message in both directions, so any number
+of lamps stays under its 60 messages/s.</p></li>
+<li><p><strong>Compatibility.</strong> An app that doesn’t know frames never opens a channel. A bridge without
+<code class="docutils literal notranslate"><span class="pre">frames</span></code> in its welcome gets none: the app says that it needs its update.</p></li>
+</ul>
+<p>Tests: <code class="docutils literal notranslate"><span class="pre">//agent:live_frames_test</span></code>.</p>
 </section>
 <section id="coalescing-and-rate-limits">
 <h3>Coalescing and rate limits<a class="headerlink" href="#coalescing-and-rate-limits" title="Link to this heading">¶</a></h3>
@@ -832,6 +866,7 @@ slider → LED. Both targets hold with margin: ~10–35 ms direct, ~35–80 ms v
 <section id="not-done-yet-follow-ups">
 <h2>Not done yet / follow-ups<a class="headerlink" href="#not-done-yet-follow-ups" title="Link to this heading">¶</a></h2>
 <ul class="simple">
+<li><p>Lamp firmware updates over a channel.</p></li>
 <li><p>Show Mode (the direct-to-device screen) and MIDI mapping on top of the bridge client.</p></li>
 <li><p>iOS wrapper: pin the bridge certificate’s SHA-256 in the native socket (the value is
 already delivered over the relay).</p></li>
@@ -883,6 +918,7 @@ already delivered over the relay).</p></li>
 <li><a class="reference internal" href="#decisions">Decisions</a><ul>
 <li><a class="reference internal" href="#transport">Transport</a></li>
 <li><a class="reference internal" href="#protocol">Protocol</a></li>
+<li><a class="reference internal" href="#lamp-frames">Lamp frames</a></li>
 <li><a class="reference internal" href="#coalescing-and-rate-limits">Coalescing and rate limits</a></li>
 <li><a class="reference internal" href="#free-tier-cost-workers-free-checked-2026-10">Free-tier cost (Workers Free, checked 2026-10)</a></li>
 <li><a class="reference internal" href="#latency">Latency</a></li>

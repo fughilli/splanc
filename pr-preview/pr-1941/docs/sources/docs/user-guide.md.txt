@@ -372,7 +372,9 @@ previews run in step with each other and with the connected lamp.
 With nothing connected, you can still cue, adjust and crossfade: it all plays in the previews, on
 your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.
 
-Drag anywhere on the crossfader strip: it moves with your finger and never jumps.
+Drag anywhere on the crossfader strip: it moves with your finger and never jumps. An empty deck is
+black, so with nothing on the other deck you can fade an effect in from the dark, and out again. If
+you leave Show mode with the lights faded down, a bar under the header says so and brings them back.
 
 Each effect in the list shows its preview. To build a set, highlight an effect and tap the folder
 button. The folder tabs above the list then show one folder at a time. These are the same folders as
@@ -466,6 +468,13 @@ new device.
   Tap **I reset it — trust the new certificate** if you did; otherwise disconnect.
 - Devices updated from older firmware get their own certificate on the first start after the update;
   the app switches to it without a warning.
+
+#### If the browser asks about your local network
+
+Chrome, and browsers based on it, ask before a website may reach devices on your local network.
+Choose **Allow**: without it the app can't connect to your fixtures over Wi-Fi. If you blocked it
+earlier, the device sheet says so: open the browser's settings for this site (the icon next to the
+address) and allow local network access. Bluetooth works without it.
 
 ### Managing devices
 
