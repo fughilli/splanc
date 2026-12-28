@@ -47,3 +47,18 @@ rust_test(
     rustc_flags = ["-Copt-level=3"],
     deps = [":beat_mesh"],
 )
+
+# Audio to beat, end to end: the room as splanc.mini's mic heard it, knocks on the case,
+# through //firmware/audio's pipeline into the node (tests/audio_e2e.rs).
+rust_test(
+    name = "audio_e2e_test",
+    size = "medium",
+    srcs = ["tests/audio_e2e.rs"],
+    compile_data = glob(["tests/data/*.s16le"]),
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    deps = [
+        ":beat_mesh",
+        "//firmware/audio",
+    ],
+)
