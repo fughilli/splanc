@@ -82,7 +82,9 @@ SUSPEND_LINE = re.compile(
     r"\[flash\] auto-suspend (.*?) jedec=([0-9a-f]+)(?: sfdp=(-?\d+) trs_us=(\d+))?"
 )
 REBOOT = re.compile(r"ESP-ROM:|rst:0x")
-BOOTED = re.compile(r"Loaded app from partition at offset 0x([0-9a-f]+)")
+# The app's first line about its slots after a boot (the bootloader prints no "Loaded app"
+# line on these images).
+BOOTED = re.compile(r"\[ota\] layout=\S+ running=(\w+)")
 
 
 def log(msg: str) -> None:
@@ -361,7 +363,7 @@ def update_record(text: str, u: dict, booted: str) -> dict:
             erases=int(g[0]), longest_erase_ms=int(g[1]), suspends=int(g[2]), auto_suspend=g[3]
         )
     if m := BOOTED.search(booted):
-        rec["booted_slot"] = hex(int(m.group(1), 16))
+        rec["booted_slot"] = m.group(1)
     lat = sorted(u["lat"].values())
     if lat:
         rec["chunk_ms_median"] = round(statistics.median(lat), 1)
