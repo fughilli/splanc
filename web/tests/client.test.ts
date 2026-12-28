@@ -552,6 +552,43 @@ test("syncClock keeps the min-RTT sample", async () => {
   assert.equal(client.clock.toServerTime(3000), 3100);
 });
 
+/** A ServerMessage frame whose oneof arm is field `field` (length-delimited) carrying a
+ * message with one string field: what a newer lamp's push (e.g. effect_saved, field 87)
+ * looks like to an app built before that arm existed. */
+function unknownArmFrame(field: number, text: string): Uint8Array {
+  const varint = (n: number): number[] => {
+    const out: number[] = [];
+    while (n > 0x7f) {
+      out.push((n & 0x7f) | 0x80);
+      n >>>= 7;
+    }
+    out.push(n);
+    return out;
+  };
+  const inner = [0x0a, ...varint(text.length), ...new TextEncoder().encode(text)];
+  return new Uint8Array([...varint((field << 3) | 2), ...varint(inner.length), ...inner]);
+}
+
+// Apps already out there get pushes from newer firmware they have no arm for (#1933's
+// effect_saved). LedMapperClient.parse() turns such a frame into null and onmessage drops it:
+// no rejected request, no disconnect, and the reply it was waiting for still lands. The frame
+// still counts as a sign of life for the watchdog (noteRx runs before parse).
+test("a server message this app has no arm for is dropped, not an error", async () => {
+  const { client, sockets } = makeClient();
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+
+  const statusP = client.getStatus();
+  s.onmessage?.({ data: unknownArmFrame(4000, "fx1") }); // an arm no build will have
+  s.onmessage?.({ data: unknownArmFrame(4000, "fx1").buffer }); // ArrayBuffer, as a browser wss delivers
+  s.receive({ type: "status", identified: 5, total: 64, lowParallax: 2 });
+  assert.equal((await statusP).identified, 5);
+  assert.equal(s.readyState, 1, "the session stays open");
+});
+
 test("start/stop/status/pattern request-response", async () => {
   const { client, sockets } = makeClient();
   const p = client.connect();
