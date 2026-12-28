@@ -72,7 +72,7 @@ class PreviewTest(unittest.TestCase):
 
     def opts(self, **kw):
         logs = kw.pop("logs", [])
-        return P.Options(sleep=lambda s: None, log=logs.append, verify_delay=0, **kw)
+        return P.Options(sleep=lambda s: None, log=logs.append, **kw)
 
     def pages(self):
         """{path: text} of the gh-pages-next tip."""
@@ -162,7 +162,6 @@ class PreviewTest(unittest.TestCase):
                         base_delay=0.05,
                         max_delay=0.4,
                         attempts=30,
-                        verify_delay=0,
                         log=lambda s: None,
                     ),
                 )
@@ -180,25 +179,6 @@ class PreviewTest(unittest.TestCase):
             self.assertEqual(pages[f"pr-preview/pr-{10 + i}/index.html"], f"pr{10 + i}\n")
         self.assertEqual(pages["pr-preview/pr-1/index.html"], "pr1\n")
         self.assertEqual(pages["index.html"], "app\n")
-
-    def test_force_push_clobber_is_repaired(self):
-        """A force-pushing deploy (main site / release) lands right after ours
-        from an older base: the check after the push notices and re-applies."""
-        old = git(self.remote, "rev-parse", "gh-pages-next")
-        forcer = self.clone("forcer")
-        logs = []
-        done = []
-
-        def sleeper(_):
-            if not done:  # the verification wait: the clobber happens now
-                done.append(1)
-                git(forcer, "fetch", "-q", "origin", "gh-pages-next")
-                git(forcer, "push", "-q", "-f", "origin", f"{old}:refs/heads/gh-pages-next")
-
-        opts = P.Options(sleep=sleeper, log=logs.append, verify_delay=0)
-        P.publish(self.clone("a"), 2, self.site("s2", {"index.html": "pr2\n"}), opts)
-        self.assertEqual(self.pages()["pr-preview/pr-2/index.html"], "pr2\n")
-        self.assertTrue(any("force-push raced it" in s for s in logs), logs)
 
     def test_remove(self):
         repo = self.clone("a")
