@@ -67,6 +67,7 @@ pieces at once.
 Don't rely on this yet. In simulated rooms it is accurate: LEDs end up within 13 mm of
 their true place (median; 95 % within 33 mm). The one recorded try on real hardware,
 in November 2026 with two bright pieces of 1,260 LEDs each, found nothing.
+[Issue #2028](https://github.com/fughilli/splanc/issues/2028) tracks getting it to work.
 [Pull request #525](https://github.com/fughilli/splanc/pull/525) has the measurements and
 the likely cause: this capture doesn't adjust the camera to very bright, dense LEDs. We have no
 record of a successful run on real pieces. Place pieces by hand until this is fixed.
