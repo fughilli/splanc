@@ -5,7 +5,8 @@
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     lm_agent_manifest, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
-    lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_tls_info,
+    lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info,
+    lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -183,6 +184,20 @@ fn the_agent_surface() {
     lm_set_fs_usage(300_000, 1_441_792, 250_000);
     assert_eq!(storage(), (300_000, 1_441_792, 250_000));
     assert!(FEATURES.contains(&"storage"));
+
+    // reset_storage never clears a storage that works.
+    let reset = || handle(CMsg::ResetStorage(pb::ResetStorage::default()));
+    assert!(matches!(reset(), Some(SMsg::Error(e)) if e.r#code == "storage_ok"));
+    assert!(!lm_take_storage_reset());
+    // One that couldn't be read at boot: reported, saves refused, a reset accepted once.
+    lm_set_storage_lost(true);
+    assert!(matches!(handle(CMsg::GetStorage(pb::GetStorage::default())), Some(SMsg::StorageInfo(s)) if s.r#unavailable && !s.r#link_only));
+    let map = handle(CMsg::SubmitMap(pb::SubmitMap::default()));
+    assert!(matches!(map, Some(SMsg::Error(e)) if e.r#code == "storage_unavailable" && !e.r#message.is_empty()));
+    assert!(matches!(reset(), Some(SMsg::StorageInfo(s)) if s.r#unavailable));
+    assert!(lm_take_storage_reset() && !lm_take_storage_reset());
+    lm_set_storage_lost(false);
+    assert!(FEATURES.contains(&"storage_reset"));
 
     // mDNS: the service carries the player's live identity.
     let ip = [192u8, 168, 4, 23];

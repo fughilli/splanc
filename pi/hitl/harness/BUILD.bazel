@@ -1585,6 +1585,40 @@ py_test(
     ],
 )
 
+# A C6 whose storage can't be mounted (#2041): stays reachable, says so, refuses saves,
+# leaves the area untouched (app and update loader), has its map back once it reads again,
+# and works after reset_storage. Manual (bazel run), not in the tag-discovered hitl lane.
+py_test(
+    name = "storage_lost",
+    timeout = "eternal",
+    srcs = [
+        "hitl_c3_boot.py",
+        "hitl_device_cert.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_storage_lost.py",
+    ],
+    data = [
+        "ble_name_watch.py",
+        "hitl_improv.py",
+        "improv.py",
+        "//firmware/player_app:esp32c6_ota_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_storage_lost.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # The P4 board's C6 front end (the pure relay, relay_main.cpp) alone on a HITL C6 (no rig
 # has a P4): flash, Improv-provision, then over wss: get_tls_info / get_wifi_policy are
 # answered by the front end, hello / set_device_name answer error{player_unavailable};

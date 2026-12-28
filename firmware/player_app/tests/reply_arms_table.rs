@@ -103,6 +103,7 @@ cue_scene error
 store_scene error
 get_scenes error
 get_storage storage_info
+reset_storage error
 ";
 
 /// Replies no request of the table brings, and what writes them.
