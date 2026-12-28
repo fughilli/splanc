@@ -11,11 +11,18 @@ after three characters without a line end.
 So: echo off first, and every write starts with a line end. It finishes whatever is waiting;
 an empty line does nothing.
 
+In a test use `Reservation.console(line, expect)`: it writes the line and nothing else, reads the
+answer from the rig's own recording (serial_capture), and raises NoAnswer unless the lamp itself
+confirms. Never open the port to read it while the recorder runs: two readers split the bytes and
+one of them fails, which looks like a lamp that did nothing (#2057's memory test, a key-frame test).
+
 Pure string building, so the simulator backend (pyrite_backend._tty) reads the same commands."""
 
 from __future__ import annotations
 
+import re
 import shlex
+from typing import NamedTuple
 
 TTY = "/dev/ttyACM0"
 
@@ -46,3 +53,48 @@ def window_cmd(
         write = f"timeout {write_timeout:g} sh -c {shlex.quote(write)}"
     mark = f"echo $! > {pidfile}; " if pidfile else ""
     return f"{raw_cmd()}; timeout {seconds:g} cat {TTY} & {mark}sleep {lead:g}; {write}; wait"
+
+
+# A released C6 waits in its ROM loader (dut_park) until a flash or a reset starts the app.
+SILENT = "(nothing at all: was the board flashed or restarted in this reservation?)"
+
+
+class NoAnswer(RuntimeError):
+    """The lamp did not confirm a console command. Left alone it ends the test as failed."""
+
+
+class Answer(NamedTuple):
+    line: str  # the first line that matched, with the recorder's time stamp
+    since: int  # where the recording stood when the command went out (for console_wait)
+
+
+LIVE, SIZE = "@@@HITL-REC live", "@@@HITL-REC size "
+
+
+def dut_tty(dut: int = 0) -> str:
+    """The DUT's port as the reservation's shell names it (a P4's is not ttyACM0)."""
+    if dut:
+        return f'"${{HITL_TTY_{dut}:?no such DUT}}"'
+    return '"${HITL_TTY:-${HITL_ESP_PORT:-/dev/ttyACM0}}"'
+
+
+def recording_cmd(rec_dir: str, dut: int = 0, since: int | None = None) -> str:
+    """Whether the recorder runs, how long its log is and, with `since`, the log from there."""
+    log = shlex.quote(f"{rec_dir}/dut{dut}.log")
+    pid = shlex.quote(f"{rec_dir}/pid")
+    cmd = f'kill -0 "$(cat {pid})" 2>/dev/null && echo "{LIVE}"; '
+    cmd += f'n=$(wc -c < {log}) || exit 3; echo "{SIZE}"$n'
+    return cmd if since is None else cmd + f"; tail -c +{since + 1} {log}"
+
+
+def parse_recording(out: str) -> tuple[bool, int, list[str]]:
+    """(recorder running, log size, lines) of recording_cmd's output."""
+    head, _, rest = out.partition(SIZE)
+    size, _, text = rest.partition("\n")
+    if not size.strip().isdigit():
+        raise NoAnswer(f"the rig's serial recording can't be read: {out[-300:]!r}")
+    return LIVE in head, int(size), text.splitlines()
+
+
+def first_match(lines: list[str], expect: str) -> str | None:
+    return next((x for x in lines if re.search(expect, x)), None)
