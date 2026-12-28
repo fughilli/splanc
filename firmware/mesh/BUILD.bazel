@@ -16,7 +16,7 @@ Firmware-target build check (also in CI):
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+load("//firmware:rust_size.bzl", "TINY_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -111,7 +111,7 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
-    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    rustc_flags = TINY_CRATE_RUSTC_FLAGS,
     deps = [
         "//firmware/mesh/swarm:swarm_net_fw",
         "//firmware/netstack",

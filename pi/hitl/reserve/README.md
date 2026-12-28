@@ -79,7 +79,8 @@ bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-d --sku esp32p4-c6 
 Units are keyed by USB port (`/dev/serial/by-path/`) by default: the unit is whatever board
 sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` path pins one
 board by its serial number instead, for the cases that must follow a specific board.
-(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.)
+(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.) A new P4 board also needs its Wi-Fi
+MAC in [`nix/hitl-dutnet.nix`](../nix/hitl-dutnet.nix).
 
 rig-1 and rig-5 have two P4 + C6 boards each (2026-12-23), on rig-1's bus-3 hub and rig-5's
 bus-3 hub:

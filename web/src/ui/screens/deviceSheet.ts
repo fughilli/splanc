@@ -28,6 +28,7 @@ import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
 import { bridgeHub, lampUrl } from "../../net/bridgeHub";
 import { bridgeStatus, liveViaBridgeButton, openBridgeSheet } from "./bridgeSheet";
+import { LAN_PROMPT_TEXT, lanDeniedText, localNetwork } from "../../net/localNetwork";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
@@ -36,6 +37,7 @@ import {
   deviceDisambiguator,
   type KnownDevice,
 } from "../../store/deviceStore";
+import type { UnfinishedUpdate } from "../../store/lampRecovery";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, normalizeMac, wifiUrl, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
@@ -369,8 +371,41 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** A card's buttons: side by side, or below each other with room between them on a phone. */
+function buttonRow(...buttons: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.flexWrap = "wrap";
+  row.style.gap = "var(--sp-2)";
+  row.append(...buttons);
+  return row;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
+  // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
+  // another client is in the way then, so this replaces both of their texts.
+  const failing = status.certUrl !== null || (status.error !== null && status.state !== "connected");
+  const lanUrl = appState.client?.url ?? deviceStore.active()?.wssUrl;
+  // (Not in the way of a connection through the bridge.)
+  const lan = failing && !appState.throughBridge ? localNetwork.for(lanUrl) : "unknown";
+  if (lan === "denied") {
+    const card = document.createElement("div");
+    card.className = "k-card";
+    card.style.borderColor = "var(--warn)";
+    card.style.marginBottom = "var(--sp-3)";
+    const p = document.createElement("div");
+    p.className = "device-lan-text";
+    p.textContent = lanDeniedText(deviceStore.active()?.label);
+    p.style.marginBottom = "var(--sp-2)";
+    const retry = Button({
+      label: "Try again",
+      onClick: () => appState.connect(lanUrl!, undefined, { coldRetryLimit: 6 }),
+    });
+    card.append(p, buttonRow(retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() })));
+    wrap.append(card);
+    return;
+  }
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
   if (status.certUrl) {
@@ -381,6 +416,8 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     const p = document.createElement("div");
     p.className = "device-trust-text";
     p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
+    // The browser's own question, which may be on screen already: before the rest.
+    if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again";
     const btn = Button({
@@ -389,7 +426,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
     const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, btn, ble);
+    card.append(p, buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
@@ -435,7 +472,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     e.style.borderColor = "var(--err)";
     e.style.color = "var(--err)";
     e.style.marginBottom = "var(--sp-3)";
-    e.textContent = status.error;
+    e.textContent = lan === "prompt" ? `${LAN_PROMPT_TEXT} ${status.error}` : status.error;
     wrap.append(e);
   }
 }
@@ -504,9 +541,10 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
       found.matched.get(dev.id),
       hasLooked(dev),
     );
-  // Looked for and not found (not the connected one, not a Bluetooth-only one).
+  // Looked for and not found (not the connected one, not a Bluetooth-only one). A lamp whose
+  // update was interrupted stays in view: its row leads to the way back.
   const inactive = (dev: KnownDevice): boolean =>
-    dev.id !== activeId && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
+    dev.id !== activeId && !dev.unfinishedUpdate && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
 
   // Mesh members sit under their gateway's row, shown (each connects on its own; the field
   // missed them folded away); a group whose gateway is inactive is inactive as a whole.
@@ -695,6 +733,7 @@ function savedDeviceStatus(
   if (lamp?.new_identity) return { state: "error", text: "Was it reset?" };
   if (reachable) return { state: "reachable", text: ofBridge ? "Available" : "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
+  if (dev.unfinishedUpdate) return { state: "offline", text: "Update not finished" };
   return { state: "offline", text: !probed ? "Looking for it…" : ofBridge ? "Not answering" : "Can't reach it" };
 }
 
@@ -711,6 +750,13 @@ function connectionSubtitle(sheet: SheetHandle): (state: string, text: string) =
     const sentence = text.charAt(0).toUpperCase() + text.slice(1);
     if (label.textContent !== sentence) label.textContent = sentence;
   };
+}
+
+function unfinishedUpdateNote(u: UnfinishedUpdate): HTMLElement {
+  const d = document.createElement("div");
+  d.className = "k-card";
+  d.textContent = `The update to ${u.version || "new firmware"} didn't finish. The lamp may be waiting to continue it.`;
+  return d;
 }
 
 function appendDisconnect(host: HTMLElement): void {
@@ -910,11 +956,34 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
               location.hash = "#/effects";
             },
           }));
+        } else {
+          // Waiting in its updater: the one thing to do with it is to finish the update.
+          connectionActions.append(Button({
+            label: "Finish the update",
+            icon: "chip",
+            variant: "primary",
+            block: true,
+            onClick: () => {
+              closeSummary();
+              void import("./flashSheet").then((m) => m.openFlashSheet());
+            },
+          }));
         }
       }
       appendDisconnect(connectionActions);
       if (status.state !== "connected") appendLiveViaBridge(lamp);
       return;
+    }
+    if (record.unfinishedUpdate) {
+      notices.append(unfinishedUpdateNote(record.unfinishedUpdate));
+      connectionActions.append(Button({
+        label: "How to bring it back",
+        block: true,
+        onClick: () => {
+          closeSummary();
+          void import("./recoverLamp").then((m) => m.openRecoverLamp(record.id));
+        },
+      }));
     }
     const bluetooth = isBleUrl(record.wssUrl);
     // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a

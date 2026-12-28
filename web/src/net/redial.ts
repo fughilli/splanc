@@ -82,6 +82,9 @@ export type RedialResult =
        * certificate not yet trusted under that name looks like, so the trust prompt
        * should point there (https://<name>/). */
       nameUntrusted: string | null;
+      /** The lamp answered (its MAC) with a certificate other than the pinned one: only the
+       * user can say whether it was reset, so the caller asks. */
+      certChanged: { url: string; reported: string } | null;
     };
 
 export interface RedialDeps {
@@ -136,7 +139,8 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
   const mac = normalizeMac(dev.bleMac);
   const tried: RedialAttempt[] = [];
   let nameUntrusted: string | null = null;
-  if (!mac) return { kind: "not_found", tried, nameUntrusted };
+  let certChanged: { url: string; reported: string } | null = null;
+  if (!mac) return { kind: "not_found", tried, nameUntrusted, certChanged };
   for (const c of redialCandidates(dev, deps.found())) {
     if (deps.skipSaved && c.source === "saved") continue;
     const o = await deps.probe(c.url).catch((): ProbeOutcome => ({ kind: "failed" }));
@@ -147,6 +151,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
         a.mac = o.mac;
       } else if (decideCert(deps.pinFor(mac), o.certSha256 ? { certSha256: o.certSha256 } : null).kind === "changed") {
         a.rejected = "cert_changed";
+        certChanged ??= { url: c.url, reported: o.certSha256! };
       }
     }
     tried.push(a);
@@ -156,7 +161,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
     }
     if (c.source === "mdns_name" && o.kind === "failed") nameUntrusted = deviceHostKey(c.url);
   }
-  return { kind: "not_found", tried, nameUntrusted };
+  return { kind: "not_found", tried, nameUntrusted, certChanged };
 }
 
 /** Bound on reading the certificate report after the welcome (ms). */

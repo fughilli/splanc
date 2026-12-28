@@ -557,7 +557,7 @@ impl Reporter {
             list[k] = Some(d);
             k += 1;
         }
-        list[..k].sort_unstable_by_key(|d| core::cmp::Reverse(d.map(|d| d.rssi).unwrap_or(i8::MIN)));
+        crate::sort::by_key(&mut list[..k], |d| core::cmp::Reverse(d.map(|d| d.rssi).unwrap_or(i8::MIN)));
         for d in list[..k].iter().flatten().take(REPORT_MAX) {
             rep.e[rep.n as usize] = NearbyEntry::of(d, now_us);
             rep.n += 1;
@@ -696,7 +696,7 @@ impl<const N: usize> GatewayNearby<N> {
             all[n] = Some(l);
             n += 1;
         }
-        all[..n].sort_unstable_by_key(|l| l.map(|l| (!l.invitable_key(now_us), core::cmp::Reverse(l.e.rssi), l.e.node)));
+        crate::sort::by_key(&mut all[..n], |l| l.map(|l| (!l.invitable_key(now_us), core::cmp::Reverse(l.e.rssi), l.e.node)));
         let k = n.min(out.len());
         out[..k].copy_from_slice(&all[..k]);
         k

@@ -64,9 +64,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 WS="${BUILD_WORKSPACE_DIRECTORY:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)}"
-DEPLOY_KEY="$WS/pi/secrets/deploy_key"
-[ -f "$DEPLOY_KEY" ] || { echo "missing $DEPLOY_KEY (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
-SSH=(ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+# The host's own key (rig-keys.sh) when it has one, and the shared one until every host does.
+KEYS=()
+for k in "$WS/pi/secrets/deploy_key.${HOST%%.*}" "$WS/pi/secrets/deploy_key"; do
+  [ -f "$k" ] && KEYS+=(-i "$k")
+done
+[ ${#KEYS[@]} -gt 0 ] || { echo "missing $WS/pi/secrets/deploy_key (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
+SSH=(ssh "${KEYS[@]}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
 
 # Current remote file (or an empty array if it doesn't exist yet).
 CURRENT="$("${SSH[@]}" "root@$HOST" 'cat /var/lib/hitl/seeded-units.json 2>/dev/null || echo "[]"')"

@@ -61,6 +61,7 @@ import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../..
 import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
+import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
 import { deviceHasLog } from "../../net/deviceLog";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
@@ -195,6 +196,8 @@ class AppState {
   private setStatus(patch: Partial<ConnStatus>): void {
     const prev = this.status;
     this.status = { ...this.status, ...patch };
+    // No certificate helps while the browser blocks the local network.
+    if (this.status.text === "trust needed" && localNetwork.for(this.client?.url) === "denied") this.status.text = LAN_DENIED_STATUS;
     this.logStatus(prev);
     this.emit();
   }
@@ -216,6 +219,19 @@ class AppState {
     } catch {
       /* logging never breaks the connection state */
     }
+  }
+
+  /** Follow the browser's local network permission (net/localNetwork.ts): the device sheet
+   * shows it, and a connection it held back is made as soon as the user allows it. */
+  private followLocalNetwork(): void {
+    localNetwork.start(() => {
+      const url = this.client?.url;
+      if (url && !this.client?.isConnected && this.status.state !== "connected" && localNetwork.for(url) === "granted") {
+        this.connect(url, undefined, { coldRetryLimit: 6 });
+        return;
+      }
+      this.setStatus({}); // the text depends on it
+    });
   }
 
   /** Connect to a device by wss URL, tearing down any current client. Records
@@ -244,6 +260,7 @@ class AppState {
     },
   ): void {
     this.hookForeground();
+    this.followLocalNetwork();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
@@ -509,6 +526,7 @@ class AppState {
             fwGitDirty: w.fwGitDirty,
             fwVersion: w.fwVersion,
           });
+          if (!inLoader(w)) deviceStore.setUnfinishedUpdate(dev.id, null); // it runs its firmware
           const pending = deviceStore.takePending(dev.id);
           if (pending && pending !== w.deviceName) {
             await client
@@ -735,7 +753,7 @@ class AppState {
     }
     if (!beside) this.setStatus({ state: "connecting", text: "looking for it…", certUrl: null, error: lookingMessage(dev.label) });
     const factory = nativeSocketFactory();
-    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null };
+    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null, certChanged: null };
     try {
       const found = await discoverySnapshot();
       result = await findDevice(dev, {
@@ -775,6 +793,8 @@ class AppState {
     }
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
+    // It is there, with another certificate than before: ask, or the lamp just looks gone.
+    if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
     if (beside) {
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
@@ -787,6 +807,7 @@ class AppState {
     if (client) this.resume(devId, client);
     else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
     if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: "trust needed", ...this.movedTrust(devId) });
+    else if (result.certChanged) this.setStatus({ state: "connecting", text: "trust needed" });
   }
 
   /** Reopen the client a search paused (the lamp is at, or only reachable at, its saved
@@ -875,7 +896,7 @@ class AppState {
     old?.close(why);
     const wasActive = deviceStore.activeId();
     deviceStore.setActive(null);
-    this.setStatus({ state: "offline", text: "offline", certUrl: null, error: null });
+    this.setStatus({ state: "offline", text: "offline", certUrl: null, certChanged: null, error: null });
     return wasActive;
   }
 
@@ -980,20 +1001,32 @@ class AppState {
     const v = certPins.check(w.mac, info);
     if (v.kind === "changed") {
       const label = deviceStore.get(devId)?.label ?? w.deviceName ?? w.mac;
-      this.setStatus({
-        certChanged: { mac: w.mac, label, reported: v.reported, message: certChangedMessage(label) },
-      });
+      this.askCertChanged(w.mac, label, v.reported);
     } else {
       this.setStatus({ certChanged: null });
     }
   }
 
-  /** The user confirmed the device was factory-reset: accept its new certificate. */
+  /** Put the "certificate changed" question to the user (deviceSheet.ts shows it). */
+  private askCertChanged(mac: string, label: string, reported: string): void {
+    this.setStatus({ certChanged: { mac, label, reported, message: certChangedMessage(label) } });
+  }
+
+  /** The user confirmed the device was factory-reset: accept its new certificate. When a
+   * search found the lamp but couldn't adopt it, look again now that it can be. */
   retrustCert(): void {
     const c = this.status.certChanged;
     if (!c) return;
     certPins.retrust(c.mac, c.reported);
     this.setStatus({ certChanged: null });
+    const devId = deviceStore.activeId();
+    if (!devId || this.client?.isConnected || this.redialing !== null) return;
+    this.clearReconnectWatch();
+    const old = this.client;
+    this.client = null;
+    if (old) connectionRegistry.unregister(old);
+    old?.close("closed");
+    this.redialDevice(devId);
   }
 
   /** Expose the raw welcome (LED count seed etc.) when connected. */

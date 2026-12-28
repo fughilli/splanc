@@ -127,7 +127,7 @@ export const certPins = new CertPinStore();
 export function certChangedMessage(label: string): string {
   return (
     `${label}'s security certificate changed since you first connected. A device keeps one certificate for ` +
-    `life, so this is expected only if it was factory-reset (its flash erased). If you didn't reset it, ` +
+    `life, so this is expected only if it was factory-reset or lost its storage (its flash erased). If neither happened, ` +
     `another device may be answering as it — disconnect.`
   );
 }

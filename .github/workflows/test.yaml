@@ -216,7 +216,8 @@ jobs:
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c6_netstack \
             //firmware/player_app:esp32c6_netstack_elf \
-            //firmware/player_app:esp32c6_netstack_flashbundle
+            //firmware/player_app:esp32c6_netstack_flashbundle \
+            //firmware/player_app:esp32c6_ota_flashbundle
           # The mesh is in every C6 player (off by default), its dev-only site key never
           # (owner desk #67): the key's entry point exists only in the _meshdev HITL image.
           if grep -qa ns_mesh_dev_provision bazel-bin/firmware/player_app/esp32c6_netstack.elf; then
@@ -309,7 +310,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: esp32c6-flashbundle
-          path: bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
+          # _ota_: what a release installs (staged for the app's "This build" source).
+          # _netstack_: the same app without the updater, for the simulator (pi/hitl/sim).
+          path: |
+            bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar
+            bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
           retention-days: 3
           if-no-files-found: error
 
@@ -739,12 +744,12 @@ jobs:
         run: python3 tools/whatsnew/whatsnew_mirror.py --repo "$GITHUB_REPOSITORY" --out "$GITHUB_WORKSPACE/_whatsnew"
 
       - name: Stage site
-        # LEDMAPPER_FLASHBUNDLE(_NETSTACK) point stage_site.lib.sh at the downloaded
-        # flash bundles so both variants are staged under /firmware/ as the "This
-        # build (dev)" flash source (FUG-60); LEDMAPPER_DOCS_SITE points it at the
+        # LEDMAPPER_FLASHBUNDLE points stage_site.lib.sh at the downloaded flash
+        # bundle so it is staged under /firmware/ as the "This build (dev)" flash
+        # source (FUG-60); LEDMAPPER_DOCS_SITE points it at the
         # docs built above so they're staged under /docs/.
         env:
-          LEDMAPPER_FLASHBUNDLE_NETSTACK: ${{ github.workspace }}/_flashbundle/esp32c6_netstack_flashbundle.tar
+          LEDMAPPER_FLASHBUNDLE: ${{ github.workspace }}/_flashbundle/esp32c6_ota_flashbundle.tar
           LEDMAPPER_DOCS_SITE: ${{ github.workspace }}/docs/site/html
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"
@@ -791,10 +796,20 @@ jobs:
           name: site
           path: _site
 
+      # A PR can close while its site is still building: cleanup-preview has then already
+      # run, and a deploy now would leave the preview behind for good (#2066).
+      - name: Check that the PR is still open
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "state=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}" -q .state)" >> "$GITHUB_OUTPUT"
+
       - name: Deploy PR preview
+        if: steps.pr.outputs.state == 'open'
         run: python3 tools/ci/gh_pages_preview.py deploy --pr "${{ github.event.pull_request.number }}" --site _site
 
       - name: Comment with the preview link
+        if: steps.pr.outputs.state == 'open'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           # Same header as the earlier pr-preview-action comment: it updates in place.

@@ -146,6 +146,7 @@ export type { MeshShareOptions } from "./meshEffect";
 export type PulledMappingBundle = MappingBundle & { groupsHash: number };
 export { applyAt } from "./liveControl";
 import type { CaptureProfileFlat } from "../capture/captureProfile";
+import type { UpdateLink } from "./otaUpdate";
 import { normalizeWifiPolicy, wifiPolicyMessage, type WifiPolicy, type WifiPolicyRequest } from "./wifiPolicy";
 import {
   configToWire as ethConfigToWire,
@@ -1952,6 +1953,19 @@ export class LedMapperClient {
   /** The device's update state (needs the "ota" feature). */
   getOtaStatus(): Promise<OtaStatusMessage> {
     return this.ota({ type: "get_ota_status" });
+  }
+
+  /** For the update's Wi-Fi check (net/otaUpdate.ts updateWifiProblem). */
+  async updateLink(): Promise<UpdateLink> {
+    const bluetooth = this.url.startsWith("ble:");
+    if (!(this.welcome?.features ?? []).includes("wifi_policy")) return { bluetooth, wifi: null };
+    try {
+      const p = await this.getWifiPolicy();
+      return { bluetooth, wifi: p.state, ssid: p.ssid };
+    } catch (e) {
+      if (bluetooth) return { bluetooth, wifi: null }; // refused either way
+      throw e;
+    }
   }
 
   /** Offer a signed image (its 108-byte manifest). The app answers STATE_REBOOTING
