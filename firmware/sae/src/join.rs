@@ -300,6 +300,11 @@ impl Join {
         (sta_elements(mfpr, hash_to_element, out), mfp)
     }
 
+    /// Whether the next [`Join::poll`] has more of the password element to derive.
+    pub fn deriving(&self) -> bool {
+        matches!(self.phase, Phase::Pwe(_) | Phase::Commit)
+    }
+
     /// Whether the AP's Authentication frames are for [`Join::on_auth`].
     pub fn authenticating(&self) -> bool {
         matches!(self.phase, Phase::Auth { .. })
