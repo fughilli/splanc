@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh M7: real membership and signed admin sessions" href="mesh-m7.html"><link rel="prev" title="Mesh M5: gateway fan-out from the phone" href="mesh-m5.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh M6: effect sharing, scenes and catch-up - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -587,6 +587,10 @@ it arrives and keeps nothing per lamp:</p>
 (<code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, unused without <code class="docutils literal notranslate"><span class="pre">APPLY</span></code> until now), and every lamp stores that. A cue or a
 relayed control is stamped by each lamp when it arrives; changes at most 2 s apart
 can’t be ordered, and the gateway’s wins.</p></li>
+<li><p><strong>Nor the other way round.</strong> A lamp doesn’t take a catch-up of a change older than the one it
+knows (its gateway missed that), nor one stamped later than now: that gateway is on another
+mesh time still, as two parts of a mesh are for some seconds after they meet. Once they share
+one time, the stored times move along and the announcements settle it.</p></li>
 <li><p><strong>Repeats.</strong> Not within 10 s of a change; then at once, and again after 1, 2 and every
 10 minutes for as long as the lamp says it is behind. The next change starts afresh.</p></li>
 <li><p><strong>The power went on every lamp.</strong> Mesh time starts near 0 again, and the stored times are
