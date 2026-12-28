@@ -595,6 +595,7 @@ static int settle_flash(esp_flash_t *chip)
     // What the chip looked like before anything was sent (read-only), for the log. In IRAM:
     // code in flash must not run between spi1_start and spi1_end (the cache is off).
     read_status_iram(host, &s_settle.sr1_before, &s_settle.sr2_before);
+    lm_boot_substep(0x411);
     int idle = 0, windows = 0;
     const int max_windows = (LM_IDLE_TOTAL_MS * 1000) / LM_IDLE_WINDOW_US;
     while (!idle && windows < max_windows) {
@@ -607,6 +608,7 @@ static int settle_flash(esp_flash_t *chip)
     for (; windows < max_windows; windows++) vTaskDelay(pdMS_TO_TICKS(LM_IDLE_WINDOW_US / 1000));
     idle = 0;
 #endif
+    lm_boot_substep(0x412);
     s_settle.sr1_after = sr1;
     s_settle.sr2_after = sr2;
     s_settle.windows = (uint16_t)windows;
@@ -631,8 +633,12 @@ static int settle_flash(esp_flash_t *chip)
     return LM_FLASH_SUSPEND_ON;
 }
 
+// DIAG ONLY (#2012, never merged): sub-step marks in the boot mark (main.cpp).
+extern void lm_boot_substep(unsigned s);
+
 int lm_flash_auto_suspend_enable(uint32_t *chip_id)
 {
+    lm_boot_substep(0x401);
     esp_flash_t *chip = esp_flash_default_chip;
     if (chip == NULL || chip->chip_drv == NULL || chip->host == NULL || chip->os_func != &esp_flash_spi1_default_os_functions) {
         return LM_FLASH_SUSPEND_NO_CHIP;
@@ -646,16 +652,21 @@ int lm_flash_auto_suspend_enable(uint32_t *chip_id)
     if (efuse_hal_chip_revision() < 2) {
         return LM_FLASH_SUSPEND_OLD_CHIP;
     }
+    lm_boot_substep(0x402);
     if ((chip->chip_id >> 16) != 0x46 || chip->chip_drv->get_chip_caps == NULL ||
         (chip->chip_drv->get_chip_caps(chip) & SPI_FLASH_CHIP_CAP_SUSPEND) == 0 || chip->chip_drv->sus_setup == NULL) {
         return LM_FLASH_SUSPEND_UNSUPPORTED_FLASH;
     }
+    lm_boot_substep(0x410);
     const int settled = settle_flash(chip);
     if (settled != LM_FLASH_SUSPEND_ON) {
         return settled;  // the stock lock stays: slower writes, never a hang
     }
+    lm_boot_substep(0x403);
     // Pointers read here, with the cache on.
-    return suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup) == ESP_OK ? LM_FLASH_SUSPEND_ON : LM_FLASH_SUSPEND_SETUP_FAILED;
+    const esp_err_t e = suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup);
+    lm_boot_substep(0x404);
+    return e == ESP_OK ? LM_FLASH_SUSPEND_ON : LM_FLASH_SUSPEND_SETUP_FAILED;
 }
 
 int lm_flash_auto_suspend_on(void)

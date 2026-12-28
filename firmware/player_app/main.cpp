@@ -108,6 +108,7 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#include "esp_flash.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/planned_restart.h"
@@ -7430,6 +7431,8 @@ static inline void boot_step(uint16_t s) {
   if (s <= lm_bootmark::kLoop) g_boot_step_heap[s] = esp_get_free_heap_size();
   lm_bootmark::step(&g_boot_mark, s);
 }
+// DIAG ONLY (#2012, never merged): sub-steps of step 4, as step 0x400 + n in the boot mark.
+extern "C" void lm_boot_substep(unsigned s) { lm_bootmark::step(&g_boot_mark, (uint16_t)s); }
 // One line: the free heap at each step that was reached, "step:bytes".
 static void boot_step_heap_log() {
   char line[256];
@@ -7527,6 +7530,15 @@ void setup() {
     uint32_t jedec = 0;
     boot_step(lm_bootmark::kFlashSuspend);
     const int fs = lm_flash_auto_suspend_enable(&jedec);
+    {
+      // DIAG ONLY (#2012): the first flash operation in the new mode, on its own.
+      lm_boot_substep(0x405);
+      uint8_t b = 0;
+      esp_flash_read(esp_flash_default_chip, &b, 0x0, 1);
+      lm_boot_substep(0x406);
+      vTaskDelay(pdMS_TO_TICKS(200));  // 200 ms of the other tasks running from flash
+      lm_boot_substep(0x407);
+    }
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
     Log().printf("[flash] auto-suspend %s jedec=%06lx\n",

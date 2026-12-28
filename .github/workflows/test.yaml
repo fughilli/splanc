@@ -305,6 +305,23 @@ jobs:
               --platforms=@embedded//platforms:$p //firmware/mesh/...
           done
 
+      # THROWAWAY (#2012 diag, never merged): the OTA-layout bundle with step-4 sub-step marks.
+      - name: "TEST ONLY: #2012 diag image"
+        run: |
+          mkdir -p "$RUNNER_TEMP/fsd"
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            //firmware/player_app:esp32c6_ota_flashbundle //firmware/player_app:esp32c6_netstack_elf
+          cp -L bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/fsd/${FSD_NAME:-diagguard}.tar"
+          cp -L bazel-bin/firmware/player_app/esp32c6_netstack.elf "$RUNNER_TEMP/fsd/${FSD_NAME:-diagguard}.elf"
+          ls -la "$RUNNER_TEMP/fsd"
+      - name: "TEST ONLY: upload #2012 diag image"
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsdiag-images
+          path: ${{ runner.temp }}/fsd
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload flash bundle artifacts
         uses: actions/upload-artifact@v4
         with:
