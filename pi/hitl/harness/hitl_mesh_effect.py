@@ -53,8 +53,10 @@ from mesh_effect_core import (
     frame_aligned,
     glide_check,
     gw_apply,
+    in_fs_writes,
     late_frames,
     persists,
+    save_excused,
     scenes,
     verdict,
 )
@@ -177,7 +179,7 @@ def run(args: argparse.Namespace) -> int:
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
         mins = [r.get("fps_min") for r in p["render"].values() if r.get("fps_min") is not None]
         p["fps_min"] = min(mins) if mins else None
-        p["late"] = {d.label: late_frames(d.since(marks[d.label])) for d in duts}
+        p["late"] = {d.label: late_frames(d.since_timed(marks[d.label])) for d in duts}
         p["persists"] = {d.label: persists(d.since(marks[d.label])) for d in duts}
         _log(f"{name}: {json.dumps(p, default=str)[:1800]}")
 
@@ -594,7 +596,7 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 # A [late] line closes its 1 s [ft] window: wait for the one covering the end.
                 await asyncio.sleep(1.5)
-                late = {d.label: late_frames(d.since(gm[d.label])) for d in duts}
+                late = {d.label: late_frames(d.since_timed(gm[d.label])) for d in duts}
                 rows = {k: [x for x in v if x[0] >= at - 300] for k, v in samples.items()}
                 check = glide_check(rows, at, dur, frm, to, curve)
                 _log(f"glide {frm}->{to} {dur} ms: {json.dumps(check)}")
@@ -915,9 +917,13 @@ def run(args: argparse.Namespace) -> int:
         )
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
+        excused = save_excused(phases)
+        fs_lates = in_fs_writes(phases)
         record.update(
             {
                 "phases": phases,
+                "save_excused": excused,
+                "late_in_fs_writes": fs_lates,
                 "verdict": {"pass": ok, "reasons": why},
                 "elapsed_s": round(time.time() - t_start),
             }
@@ -937,7 +943,21 @@ def run(args: argparse.Namespace) -> int:
             )
         with open(os.path.join(args.out, "results.md"), "w") as f:
             f.write("\n".join(lines) + "\n")
-        _log(f"RESULT {'PASS' if ok else 'FAIL'} {why}")
+        _log(
+            f"RESULT {'PASS' if ok else 'FAIL'} {why} (save-time late frames excused: "
+            f"{excused['count']} ({excused['with_tls']} with a TLS handshake), longest "
+            f"{excused['longest_us']} us, limit {excused['limit_us']} us; late frames inside "
+            f"[fs] wrote spans, not excused: "
+            + (
+                ", ".join(
+                    f"{x['dut']} {x['phase']} {x['path']} write {x['write_us'] / 1000:.0f} ms "
+                    f"frame {x['max_us'] / 1000:.1f} ms"
+                    for x in fs_lates
+                )
+                or "none"
+            )
+            + ")"
+        )
         if not ok:
             for d in duts:
                 _log(f"serial log ({d.label}, {d.res._unit}): {d.log.name}")
