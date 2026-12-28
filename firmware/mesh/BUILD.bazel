@@ -63,6 +63,19 @@ rust_test(
     },
 )
 
+# A mesh clock record through a lamp's own clock into its schedules.
+rust_test(
+    name = "clock_chain_test",
+    size = "small",
+    srcs = ["tests/clock_chain.rs"],
+    edition = "2021",
+    deps = [
+        ":mesh",
+        "//firmware/clock",
+        "//firmware/schedule",
+    ],
+)
+
 # Open mode (guests, the follow stream) is compiled out until M7b (feature `open_mode`); this
 # keeps it building and tested.
 rust_test(
