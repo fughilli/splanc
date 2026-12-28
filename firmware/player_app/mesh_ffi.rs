@@ -495,9 +495,10 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 39,592: the test receive counters (MESH TESTRX, 888 B) on their own allocation, made by
 ///   MESH TESTRESET and freed at MESH OFF (`TestRxs`): -888 B. Room under the limit: 1,260 B,
 ///   kept as margin (not to be filled on purpose).
-/// - 39,520: when mesh time is confirmed, and which side gives way (`Dissent`, two flags and the
-///   step's size in `MeshTime`; two marks in `WallMesh`): +40 B. Each peer's receive times
-///   without padding and its latency in 32 bits: -112 B. The same heap class.
+/// - 39,560: when mesh time is confirmed, and which side gives way (`Dissent`, two flags and the
+///   step's size in `MeshTime`; two marks in `WallMesh`): +40 B. Late time beacons over Bluetooth
+///   (the wait for their arrival, the link's interval, three counters): +40 B. Each peer's receive
+///   times without padding and its latency in 32 bits: -112 B. The same heap class.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
