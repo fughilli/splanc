@@ -4101,7 +4101,7 @@ message ServerMessage {
     // Reply to get_storage.
     StorageInfo storage_info = 86;
     // A deck-A effect is on the flash (feature "effect_saved"; pushed, never a reply).
-    EffectSaved effect_saved = 87;
+    EffectSaved effect_saved = 91;
   }
 }
 
