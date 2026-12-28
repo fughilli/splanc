@@ -5,6 +5,9 @@
 // with lwIP macros otherwise.
 #include "serial_log.h"
 
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,7 +31,7 @@ constexpr EventBits_t kDone = 1 << 1;    // the scan's mDNS round finished
 constexpr EventBits_t kRunning = 1 << 2;
 
 portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-NetoutController s_found[WLED_DISCOVERY_MAX];
+NetoutController *s_found = nullptr;  // WLED_DISCOVERY_MAX of them, in PSRAM, from the first scan on
 size_t s_n = 0;
 EventGroupHandle_t s_ev = nullptr;
 TaskHandle_t s_task = nullptr;
@@ -67,7 +70,7 @@ void remember_seen(uint32_t ip, const char *instance) {
 // esp_http_client, whose transport links esp_tls and mbedtls's TLS layer: ~176 KB
 // of the P4's OTA slot that nothing else on the P4 uses.
 bool fetch_info(uint32_t ip, NetoutController *out) {
-  static char body[kInfoMax];
+  char body[kInfoMax];  // on this task's stack: PSRAM
   const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (fd < 0) return false;
   struct sockaddr_in sa = {};
@@ -175,10 +178,15 @@ void discovery_task(void *) {
 
 size_t wled_discover(uint32_t timeout_ms, NetoutController *out, size_t cap, const char **err) {
   if (err) *err = nullptr;
-  if (!s_ev) {
-    s_ev = xEventGroupCreate();
-    if (!s_ev || xTaskCreatePinnedToCore(discovery_task, "wled_disc", 6144, nullptr, 3, &s_task,
-                                         tskNO_AFFINITY) != pdPASS) {
+  if (!s_found)
+    s_found = static_cast<NetoutController *>(
+        heap_caps_calloc(WLED_DISCOVERY_MAX, sizeof *s_found, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!s_task) {
+    if (!s_ev) s_ev = xEventGroupCreate();
+    // Its stack in PSRAM: it only talks to the network, never to flash (p4_stack_bound_test).
+    if (!s_ev || !s_found ||
+        xTaskCreatePinnedToCoreWithCaps(discovery_task, "wled_disc", 9728, nullptr, 3, &s_task,
+                                                 tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
       if (err) *err = "no_ethernet";
       return 0;
     }

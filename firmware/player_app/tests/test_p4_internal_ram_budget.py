@@ -81,13 +81,15 @@ def load_stack(transport_cpp):
     return int(m.group(1))
 
 
-def items(profile, manifest, link_bytes, led_buffers=None, eth_reserve=None, mesh_load=0):
+def items(
+    profile, manifest, link_bytes, led_buffers=None, eth_reserve=None, mesh_load=0, dither=None
+):
     """The profile's (name, bytes) line items. `eth_reserve`: the image has reserves, and
     Ethernet's is that many bytes; None: an image from before them. `mesh_load`: the mesh
     load stack, for a profile in a mesh."""
     out = [
         ("LED buffers", led_bytes(led_buffers or manifest["led_buffers"], profile["leds"])),
-        ("dithering buffers", manifest["dither_bytes_per_led"] * profile["leds"]),
+        ("dithering buffers", (dither or manifest["dither_bytes_per_led"]) * profile["leds"]),
         ("setup", manifest["setup"]["bytes"]),
     ]
     if eth_reserve is None:
@@ -132,12 +134,12 @@ class P4InternalRamBudgetTest(unittest.TestCase):
         cls.eth_reserve = arena_const(cls.arena_h, "kNetArenaEthBytes")
         cls.link_reserve = arena_const(cls.arena_h, "kNetArenaLinkBytes")
 
-    def headroom(self, profile, heap_start, led_buffers=None, eth_reserve=None):
+    def headroom(self, profile, heap_start, led_buffers=None, eth_reserve=None, dither=None):
         mesh_load = self.mesh_load if eth_reserve is not None else 0
         return predicted(self.manifest, heap_start) - sum(
             b
             for _, b in items(
-                profile, self.manifest, self.link, led_buffers, eth_reserve, mesh_load
+                profile, self.manifest, self.link, led_buffers, eth_reserve, mesh_load, dither
             )
         )
 
@@ -200,7 +202,8 @@ class P4InternalRamBudgetTest(unittest.TestCase):
         """Images run on a board: the sign of the headroom is whether it worked there."""
         profiles = {p["name"]: p for p in self.manifest["profiles"]}
         for o in self.manifest["observed"]:
-            left = self.headroom(profiles[o["profile"]], int(o["heap_start"], 16), o["led_buffers"])
+            start, dither = int(o["heap_start"], 16), o["dither_bytes_per_led"]
+            left = self.headroom(profiles[o["profile"]], start, o["led_buffers"], dither=dither)
             self.assertEqual(left >= 0, o["worked"], "%s: headroom %d B" % (o, left))
 
 

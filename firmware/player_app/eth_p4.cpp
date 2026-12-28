@@ -285,10 +285,12 @@ const char *apply_now(const NetoutEthConfig &cfg) {
   return nullptr;
 }
 
+// What must stay free beside Ethernet's reserve when it is switched on while the lamp runs.
+size_t leave_free() { return kSharedHeapFloor + (s_stack_ready ? 0 : kEthSharedBytes); }
+
 void retry(void *) {
   if (s_error != kNoMemory) return;  // applied, or changed, since
-  if (!net_arena_ready(lm_arena::kEth) &&
-      heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) < kNetArenaEthBytes + lm_arena::kLine) {
+  if (!net_arena_ready(lm_arena::kEth) && !net_arena_eth_fits(leave_free())) {
     esp_timer_start_once(s_retry, kRetryUs);
     return;
   }
@@ -362,7 +364,8 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
   // never inside Ethernet's reserve. Made by the bring-up task they were routed there for
   // life, and on Ethernet's first switch-on after a boot without it the reserve then refused
   // 5,980 B (the tcpip task's 4,608 B stack first; #1791's fault test). Once per boot.
-  if (cfg.enabled && !s_stack_ready) {
+  // Not when the reserve won't fit beside it: this memory is never given back.
+  if (cfg.enabled && !s_stack_ready && (net_arena_ready(lm_arena::kEth) || net_arena_eth_fits(leave_free()))) {
     xSemaphoreTake(s_mu, portMAX_DELAY);
     ensure_stack();
     xSemaphoreGive(s_mu);
@@ -374,15 +377,16 @@ void eth_p4_apply(const NetoutEthConfig &cfg) {
     xSemaphoreGive(s_pend_mu);
     return;
   }
-  if (cfg.enabled && !net_arena_take_eth()) {
-    // Switched on after a boot without it, and the shared heap has no block that big left:
+  if (cfg.enabled && !net_arena_take_eth(leave_free())) {
+    // Switched on after a boot without it, and the shared heap has no block that big left, or too little would be left beside it:
     // tried again every kRetryUs; the next restart takes it before the LED buffers.
     s_last = cfg;
     s_error = kNoMemory;
     xSemaphoreGive(s_pend_mu);
-    Log().printf("[eth] not started: no %u B block of internal DMA memory for its reserve (largest %u)\n",
-                 (unsigned)kNetArenaEthBytes,
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    Log().printf("[eth] not started: its reserve needs a %u B block of internal DMA memory and %u B beside it "
+                 "(largest %u, free %u)\n",
+                 (unsigned)kNetArenaEthBytes, (unsigned)leave_free(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)dma_free());
     retry_later();
     return;
   }
