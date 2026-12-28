@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6097,
+    "test_cases": 6107,
     "test_cases_owned": 1094,
-    "test_cases_unowned": 5003,
+    "test_cases_unowned": 5013,
     "test_cases_quarantined": 0,
     "gaps": 142
   },
@@ -5348,7 +5348,7 @@
         "ran": true
       },
       "//web:deviceMapCard_test": {
-        "cases": 19,
+        "cases": 21,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6545,6 +6545,14 @@
       },
       "//web:pageTransition_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:partialMap_test": {
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -53308,6 +53316,16 @@
       "file": "web/dist-test/tests/deviceMapCard.test.js"
     },
     {
+      "case": "//web:deviceMapCard_test#deviceMapCard::a partial map from the lamp is marked partial: viewable, its missing LEDs not counted as interpolated",
+      "target": "//web:deviceMapCard_test",
+      "path": "deviceMapCard::a partial map from the lamp is marked partial: viewable, its missing LEDs not counted as interpolated",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceMapCard.test.js"
+    },
+    {
       "case": "//web:deviceMapCard_test#deviceMapCard::a prefix cut inside the header keeps what it could read; a non-bundle is rejected",
       "target": "//web:deviceMapCard_test",
       "path": "deviceMapCard::a prefix cut inside the header keeps what it could read; a non-bundle is rejected",
@@ -53331,6 +53349,16 @@
       "case": "//web:deviceMapCard_test#deviceMapCard::a small map not on this phone: unsaved, pulled once for counts, cached across visits",
       "target": "//web:deviceMapCard_test",
       "path": "deviceMapCard::a small map not on this phone: unsaved, pulled once for counts, cached across visits",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceMapCard.test.js"
+    },
+    {
+      "case": "//web:deviceMapCard_test#deviceMapCard::a whole map is never marked partial",
+      "target": "//web:deviceMapCard_test",
+      "path": "deviceMapCard::a whole map is never marked partial",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -64810,6 +64838,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/pageTransition.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a lamp's partial copy: full ledCount, the first LEDs listed",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a lamp's partial copy: full ledCount, the first LEDs listed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a partial copy exported to a file and imported is refused too",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a partial copy exported to a file and imported is refused too",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a partial copy round-trips the wire unchanged, so the check sees what a 1.19.6 lamp sends",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a partial copy round-trips the wire unchanged, so the check sees what a 1.19.6 lamp sends",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a partial pull is never stored",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a partial pull is never stored",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a partial pull of a map the library holds whole opens the whole copy, unchanged",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a partial pull of a map the library holds whole opens the whole copy, unchanged",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::a whole pull replaces a partial copy saved before this check",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::a whole pull replaces a partial copy saved before this check",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::the texts are plain: no memory or capacity talk",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::the texts are plain: no memory or capacity talk",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
+    },
+    {
+      "case": "//web:partialMap_test#partialMap::whole maps: every id below ledCount listed, with a position or as unmapped",
+      "target": "//web:partialMap_test",
+      "path": "partialMap::whole maps: every id below ledCount listed, with a position or as unmapped",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/partialMap.test.js"
     },
     {
       "case": "//web:partitionTable_test#partitionTable::a formatted littlefs is recognised by its superblock name",
