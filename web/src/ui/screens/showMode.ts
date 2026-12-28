@@ -307,7 +307,7 @@ export function ShowModeScreen(_router: Router): Screen {
         key, name: d.label, deviceId: deviceStore.get(d.id) ? d.id : null,
         reachable: isReachable(d) && canControl(d),
         room: c?.isConnected ? roomPlace(ownPose(c)) : undefined,
-        note: by ? `In use by ${by}` : state === "failed" ? "Can't play this" : state === "connecting" ? "Connecting…" : undefined,
+        note: by ? `In use by ${by}` : state === "failed" ? "Can't play this" : bridgePlayer(d)?.new_identity ? "Was it reset?" : state === "connecting" ? "Connecting…" : undefined,
       };
     });
   }
