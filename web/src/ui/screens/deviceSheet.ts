@@ -388,10 +388,12 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     if (other) {
       const alt = document.createElement("div");
       alt.className = "device-trust-other";
-      alt.style.marginTop = "var(--sp-2)";
       const link = document.createElement("a");
       link.href = other;
       link.textContent = new URL(other).host;
+      // As tall as a button: a line of text alone is easy to miss with a finger.
+      link.style.display = "inline-block";
+      link.style.padding = "12px 4px";
       link.addEventListener("click", (ev) => {
         ev.preventDefault();
         trustCert(other);
@@ -445,7 +447,8 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
   }, active?.label));
-  if (status.error) {
+  // The trust card of a lamp that worked here before already says that it isn't reachable.
+  if (status.error && !(status.certUrl && status.trustKind !== "first")) {
     const e = document.createElement("div");
     e.className = "k-card";
     e.style.borderColor = "var(--err)";
