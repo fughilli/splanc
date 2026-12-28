@@ -62,6 +62,7 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame);
 extern "C" void lm_mesh_staged_cancel();
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap);
+extern "C" uint32_t lm_mesh_effect_unread();
 extern "C" int32_t lm_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
 // main.cpp (LM_LINK): one player message from a front-end session, gated as connection
 // `src` (the P4's kiosk unlock is per session); the mesh's time base applied in one go
@@ -569,7 +570,14 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
       const uint32_t n = lm_mesh_effect_file(nullptr, 0);
       uint8_t *b = n ? static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;
       const uint32_t got = b ? lm_mesh_effect_file(b, n) : 0;
-      send_msg(LK_REPLY, session, b, got == n ? got : 0);
+      // fx.pb there but not readable now (no heap): one byte, never an effect frame (an
+      // envelope is longer), so the C6 asks again instead of taking it as "no effect".
+      static const uint8_t kUnread = 0;
+      if ((n == 0 && lm_mesh_effect_unread()) || got != n) {
+        send_msg(LK_REPLY, session, &kUnread, 1);
+      } else {
+        send_msg(LK_REPLY, session, b, got);
+      }
       free(b);
       return;
     }
