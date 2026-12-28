@@ -602,6 +602,11 @@ static int settle_flash(esp_flash_t *chip)
         windows++;
         if (!idle) vTaskDelay(1);  // the cache is on between windows: let the rest run
     }
+#if defined(LM_FLASH_SETTLE_FORCE) && LM_FLASH_SETTLE_FORCE == 1
+    // Test images only (#2012 board proof): the flash "stays busy" for the whole wait.
+    for (; windows < max_windows; windows++) vTaskDelay(pdMS_TO_TICKS(LM_IDLE_WINDOW_US / 1000));
+    idle = 0;
+#endif
     s_settle.sr1_after = sr1;
     s_settle.sr2_after = sr2;
     s_settle.windows = (uint16_t)windows;
@@ -610,7 +615,12 @@ static int settle_flash(esp_flash_t *chip)
     // ESP image magic), and the JEDEC id must still read back as the one probed at boot.
     uint8_t magic = 0;
     uint32_t id = 0;
-    if (esp_flash_read(chip, &magic, 0x0, 1) != ESP_OK || magic != 0xE9 ||
+#if defined(LM_FLASH_SETTLE_FORCE) && LM_FLASH_SETTLE_FORCE == 2
+    const uint8_t kMagic = 0x5A;  // test images only (#2012 board proof): the check fails
+#else
+    const uint8_t kMagic = 0xE9;
+#endif
+    if (esp_flash_read(chip, &magic, 0x0, 1) != ESP_OK || magic != kMagic ||
         esp_flash_read_id(chip, &id) != ESP_OK || id != chip->chip_id) {
         s_settle.magic = magic;
         s_settle.id = id;
