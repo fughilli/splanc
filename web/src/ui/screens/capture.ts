@@ -1211,7 +1211,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       if (isPartialMap(rec.map)) {
         // A lamp's partial copy: the fused map would be pushed and replace the full map
         // on the lamp (the missing LEDs would come back unmapped).
-        toast(PARTIAL_MAP_SEND_TEXT, { error: true });
+        toast(PARTIAL_MAP_SEND_TEXT, { error: true, ms: 9000 });
         go(`/map/${supplementId}`);
         return;
       }
