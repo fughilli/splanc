@@ -521,3 +521,67 @@ def test_tests_about_the_flash_or_the_boot_keep_the_second_boot():
         src = _repo_file(f"pi/hitl/harness/hitl_{f}.py")
         if src is not None:
             assert "HITL_FLASH_MONITOR=full" in src.read_text(), f
+
+
+# -- the storage rule (#2041): clear another firmware's storage area, never a lamp's --------
+
+TABLE = (
+    b"\xaa\x50\x01\x02"
+    + (0x9000).to_bytes(4, "little")
+    + (0x5000).to_bytes(4, "little")
+    + b"nvs".ljust(16, b"\0")
+    + bytes(4)
+    + b"\xaa\x50\x01\x82"
+    + (0x160000).to_bytes(4, "little")
+    + (0x60000).to_bytes(4, "little")
+    + b"spiffs".ljust(16, b"\0")
+    + bytes(4)
+    + b"\xff" * 64
+)
+
+
+def _head(block=None, fill=b"\x5a"):
+    h = bytearray(fill * 8192)
+    if block is not None:
+        h[block * 4096 + 8 : block * 4096 + 16] = b"littlefs"
+    return bytes(h)
+
+
+def test_the_storage_rule_keeps_every_lamps_data():
+    tb = _toolbox()
+    rule = tb["storage_before_install"]
+    assert tb["storage_area"](TABLE) == (0x160000, 0x60000)
+    assert tb["storage_area"](b"\xff" * 96) is None
+    assert rule(_head(0), _head(0)) == rule(_head(1), _head(1)) == "keep"
+    assert rule(_head(), _head(1)) == rule(_head(1), _head()) == "keep"  # one bad read
+    assert rule(_head(), _head()[:-1]) == rule(b"", b"") == "keep"
+    assert rule(_head(fill=b"\xff"), _head(fill=b"\xff")) == "keep"  # blank already
+    assert rule(_head(), _head()) == "erase"
+
+
+def _clear(monkeypatch, heads, rc=0):
+    import hitl_flash
+
+    ran = []
+
+    def call(cmd):
+        ran.append(cmd)
+        if "read-flash" in cmd:
+            if rc:
+                return rc
+            with open(cmd[-1], "wb") as f:
+                f.write(heads.pop(0))
+        return 0
+
+    monkeypatch.setattr(hitl_flash.subprocess, "call", call)
+    base = ["esptool", "--port", "p", "--after", "hard-reset"]
+    assert hitl_flash.clear_foreign_storage(base, True, (0x160000, 0x60000))
+    # The firmware on the board never runs between the reads, the erase and the write.
+    assert all(c[c.index("--after") + 1] == "no-reset" and c.count("--after") == 1 for c in ran)
+    return [c for c in ran if "erase-region" in c]
+
+
+def test_only_another_firmwares_storage_is_erased(monkeypatch):
+    assert _clear(monkeypatch, [_head(), _head()])[0][-2:] == ["0x160000", "0x60000"]
+    assert _clear(monkeypatch, [_head(0), _head(0)]) == []
+    assert _clear(monkeypatch, [], rc=2) == []  # a failed read erases nothing
