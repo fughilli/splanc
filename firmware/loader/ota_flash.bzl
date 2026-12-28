@@ -63,7 +63,7 @@ def _ota_flash_impl(ctx):
         ctx.file._storage_rule,
         ctx.file.partitions,
         tool,
-    ]] + ['"$@"'])
+    ]] + ["esp32c6", '"$@"'])
     ctx.actions.write(out, _RUNFILES_INIT + check + "\nexec " + " ".join(argv) + "\n", is_executable = True)
     files += [ctx.file._storage_check, ctx.file._storage_rule]
     runfiles = ctx.runfiles(files = files).merge(tool_rf)
