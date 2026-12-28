@@ -443,6 +443,25 @@ jobs:
       - name: Run lints (prek)
         run: prek run --all-files --show-diff-on-failure --color=always
 
+  # Private data (addresses, network names, fingerprints, keys) in what a PR adds. Warns
+  # only: by now the commits are public. The pre-push hook is what keeps them in
+  # (tools/privacy/privacy_check.py).
+  privacy:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Look for private data (warns only)
+        run: python3 tools/privacy/privacy_check.py --warn --base origin/main "$HEAD_SHA"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   # Requirements traceability report (FUG-89, via rules_requirements).
   #
   # The final action in the requirements-driven-development workflow: run the
