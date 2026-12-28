@@ -8,6 +8,7 @@
  */
 
 import { currentSelection, saveSelection, type ActiveSelection } from "./activeSelection";
+import { parseUnfinishedUpdate, parseWifiSetup, type UnfinishedUpdate, type WifiSetup } from "./lampRecovery";
 
 export interface KnownDevice {
   id: string;
@@ -57,6 +58,10 @@ export interface KnownDevice {
    * browser. A later failure there is then far likelier a busy or unreachable device
    * than a cert to trust (net/client.ts trustedBefore). */
   wssOkAt?: string;
+  /** This app gave the lamp its Wi-Fi (store/lampRecovery.ts). */
+  wifiSetup?: WifiSetup;
+  /** An update that was started and not seen to finish (store/lampRecovery.ts). */
+  unfinishedUpdate?: UnfinishedUpdate;
   /** ISO timestamp of the last successful connection. */
   lastSeen: string;
 }
@@ -137,6 +142,11 @@ function normalize(d: Partial<KnownDevice> & { id: string; wssUrl: string }): Kn
     ...(d.captureStride !== undefined ? { captureStride: d.captureStride } : {}),
     ...(d.lanUrl ? { lanUrl: d.lanUrl } : {}),
     ...(d.wssOkAt ? { wssOkAt: d.wssOkAt } : {}),
+    ...((): Pick<KnownDevice, "wifiSetup" | "unfinishedUpdate"> => {
+      const s = parseWifiSetup(d.wifiSetup);
+      const u = parseUnfinishedUpdate(d.unfinishedUpdate);
+      return { ...(s ? { wifiSetup: s } : {}), ...(u ? { unfinishedUpdate: u } : {}) };
+    })(),
     ...((): Pick<KnownDevice, "captureChannels"> => {
       const cc = sanitizeChannelCaptures(d.captureChannels);
       return cc ? { captureChannels: cc } : {};
@@ -405,6 +415,8 @@ class DeviceStore {
       if (!d.folder && dup.folder) d.folder = dup.folder;
       if (!d.bleId && dup.bleId) d.bleId = dup.bleId;
       if (!d.pendingName && dup.pendingName) d.pendingName = dup.pendingName;
+      if (dup.wifiSetup && dup.wifiSetup.at > (d.wifiSetup?.at ?? 0)) d.wifiSetup = dup.wifiSetup;
+      if (dup.unfinishedUpdate && !d.unfinishedUpdate) d.unfinishedUpdate = dup.unfinishedUpdate;
       // Capture settings set while reached over another path (e.g. LAN at home,
       // then BLE on site) belong to the same physical fixture.
       if (d.captureStride === undefined && dup.captureStride !== undefined) d.captureStride = dup.captureStride;
@@ -459,6 +471,23 @@ class DeviceStore {
     if (!bleId) return;
     this.mutate(this.idAt(wssUrl), (d) => {
       d.bleId = bleId;
+    });
+  }
+
+  /** This app just gave the lamp at `wssUrl` its Wi-Fi. */
+  setWifiSetup(wssUrl: string, setup: WifiSetup): void {
+    if (!setup.by) return;
+    this.mutate(this.idAt(wssUrl), (d) => {
+      d.wifiSetup = setup;
+    });
+  }
+
+  /** An update was handed to the lamp's updater, or (null) the lamp runs its firmware. */
+  setUnfinishedUpdate(id: string, update: UnfinishedUpdate | null): void {
+    if (!update && !this.get(id)?.unfinishedUpdate) return;
+    this.mutate(id, (d) => {
+      if (update) d.unfinishedUpdate = update;
+      else delete d.unfinishedUpdate;
     });
   }
 

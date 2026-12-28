@@ -29,6 +29,7 @@ import { prefs, type WifiCreds } from "../../store/prefs";
 import { savedNetworks } from "../../store/savedNetworks";
 import { wifiDraft } from "../../store/wifiDraft";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
+import { installId } from "../../store/lampRecovery";
 import { appState } from "../app/state";
 import { normalizeFixtureName, pendingName } from "../../store/newFixture";
 import { isNativePlatform } from "../../net/native";
@@ -415,6 +416,7 @@ async function provisionWithDevice(
   // Remember which physical Bluetooth device this record is, so a later
   // re-discover can warn if a different one is picked.
   if (device.id) deviceStore.setBleId(target, device.id);
+  deviceStore.setWifiSetup(target, { ssid: creds.ssid, at: Date.now(), by: installId() });
   toast("Device provisioned");
 }
 

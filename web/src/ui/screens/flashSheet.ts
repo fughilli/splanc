@@ -53,17 +53,20 @@ import {
 } from "../../flash/boardMatch";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
+import { deviceStore } from "../../store/deviceStore";
 import { pendingName } from "../../store/newFixture";
 import type { LedMapperClient } from "../../net/client";
 import {
   boardLabel,
   deviceBoard,
   inLoader,
+  keepPoweredText,
   maxManifestAsset,
   OtaError,
   pullsImage,
   updateFirmware,
   updatesInApp,
+  updateWifiProblem,
   type OtaProgress,
 } from "../../net/otaUpdate";
 
@@ -176,6 +179,7 @@ export async function openFlashSheet(): Promise<void> {
   }
 
   const sheet = Sheet("Flash firmware", { onClose: () => (openHandle = null) });
+  sheet.body.classList.add("flash-sheet");
   openHandle = sheet;
 
   if (demoFlash) {
@@ -358,6 +362,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       sheet.body.append(slot);
       const offer = (): void => {
         slot.replaceChildren(
+          note(keepPoweredText(board)),
           Button({
             label: `Update ${name} over Wi-Fi`,
             icon: "chip",
@@ -367,14 +372,39 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
           }),
         );
       };
+      const check = async (): Promise<void> => {
+        slot.replaceChildren(note(`Checking whether ${name} can update over Wi-Fi…`));
+        if ((await otaReadiness(target)) === "legacy") {
+          slot.replaceChildren(note(legacyLayoutText(name)));
+          return;
+        }
+        // Only a lamp with a separate updater depends on its Wi-Fi during the update. The
+        // update asks again when it starts, so an unanswered question still offers the button.
+        const problem =
+          board === "esp32c6"
+            ? await target.updateLink().then(updateWifiProblem, () => null)
+            : null;
+        if (!problem) return offer();
+        slot.replaceChildren(
+          note(problem),
+          ...(target.url.startsWith("ble:")
+            ? [Button({
+                label: "Set up Wi-Fi",
+                icon: "bluetooth",
+                block: true,
+                onClick: () => {
+                  // The lamp takes one Bluetooth connection: free it for the set-up.
+                  sheet.close();
+                  appState.disconnect();
+                  void import("./addDevice").then((m) => m.openAddDevice("ble"));
+                },
+              })]
+            : []),
+          Button({ label: "Check again", variant: "quiet", block: true, onClick: () => void check() }),
+        );
+      };
       if (inLoader(w)) offer();
-      else {
-        slot.append(note(`Checking whether ${name} can update over Wi-Fi…`));
-        void otaReadiness(target).then((ready) => {
-          if (ready === "legacy") slot.replaceChildren(note(legacyLayoutText(name)));
-          else offer();
-        });
-      }
+      else void check();
     }
   }
   if (usbBlocked) {
@@ -701,13 +731,19 @@ async function startOtaUpdate(
   bar.append(fill);
   const log = document.createElement("pre");
   log.className = "flash-log";
-  sheet.body.append(status, bar, log);
+  const keepOn = note(keepPoweredText(deviceBoard(client.welcome)));
+  sheet.body.append(status, bar, keepOn, log);
   const appendLog = (line: string): void => {
     log.textContent += line + "\n";
     log.scrollTop = log.scrollHeight;
   };
   let lastPhase = "";
   let lastKey = "";
+  const lampId = deviceStore.activeId();
+  /** The lamp runs its firmware (new or old): nothing is left to finish. */
+  const settled = (): void => {
+    if (lampId && client.isConnected && !inLoader(client.welcome)) deviceStore.setUnfinishedUpdate(lampId, null);
+  };
   try {
     status.textContent = "Downloading firmware…";
     const { pkg, keyEpoch } = pullsImage(client.welcome)
@@ -722,6 +758,9 @@ async function startOtaUpdate(
     );
     const result = await updateFirmware(client, pkg, {
       ...(keyEpoch ? { keyEpoch } : {}),
+      onLeavingApp: (ssid) => {
+        if (lampId) deviceStore.setUnfinishedUpdate(lampId, { version: entry.version ?? "", ssid, at: Date.now() });
+      },
       onProgress: (p) => {
         const pct = p.total > 0 ? Math.min(100, Math.round((p.sent / p.total) * 100)) : 0;
         fill.style.width = `${pct}%`;
@@ -747,6 +786,8 @@ async function startOtaUpdate(
     fill.classList.add("flash-bar-fill--done");
     status.textContent = "✓ Updated";
     status.classList.add("flash-status--ok");
+    keepOn.remove();
+    settled();
     appendLog(`Running version ${result.version} (sent in ${(result.transferMs / 1000).toFixed(0)} s, ${result.resumes} resume(s)).`);
     sheet.body.append(Button({ label: "Done", block: true, onClick: () => sheet.close() }));
     toast("Firmware updated");
@@ -756,7 +797,22 @@ async function startOtaUpdate(
     status.textContent = "Update failed.";
     status.classList.add("flash-status--err");
     fill.classList.add("flash-bar-fill--err");
+    if (err instanceof OtaError && err.code === "needs_wifi") keepOn.remove(); // it never started
     sheet.body.append(note(err instanceof OtaError && err.code === "legacy_layout" ? legacyLayoutText("This device") : msg));
+    settled();
+    const lamp = lampId ? deviceStore.get(lampId) : undefined;
+    if (lamp?.unfinishedUpdate) {
+      sheet.body.append(
+        Button({
+          label: "How to bring the lamp back",
+          block: true,
+          onClick: () => {
+            sheet.close();
+            void import("./recoverLamp").then((m) => m.openRecoverLamp(lamp.id));
+          },
+        }),
+      );
+    }
     sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
     toast(msg, { error: true });
   }

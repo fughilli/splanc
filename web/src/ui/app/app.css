@@ -4289,6 +4289,36 @@ body.is-locked {
   line-height: 1.4;
   margin: 0 0 var(--sp-3);
 }
+.flash-sheet .k-btn--block {
+  margin-bottom: var(--sp-3, 12px);
+}
+.recover-steps {
+  margin: 0;
+  padding-left: var(--sp-5, 24px);
+}
+.recover-steps > li {
+  margin-bottom: var(--sp-4, 16px);
+}
+.recover-steps > li > p {
+  margin: 0 0 var(--sp-3, 12px);
+}
+.recover-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.recover-row + .recover-row {
+  margin-top: var(--sp-3, 12px);
+}
+.recover-label {
+  min-width: 5.5em;
+  color: var(--text-dim);
+}
+.recover-value {
+  flex: 1 1 8em;
+  overflow-wrap: anywhere;
+}
 .flash-summary {
   display: flex;
   flex-direction: column;
