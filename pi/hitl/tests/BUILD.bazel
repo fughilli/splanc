@@ -63,6 +63,7 @@ py_test(
         "test_fast_rejoin_core.py",
         "test_flake_issues_core.py",
         "test_flash_render_core.py",
+        "test_flash_stop.py",
         "test_fpga_ws281x_core.py",
         "test_frontend_relay_core.py",
         "test_fx_bench.py",
