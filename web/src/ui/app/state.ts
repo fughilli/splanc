@@ -478,6 +478,7 @@ class AppState {
             fwGitDirty: w.fwGitDirty,
             fwVersion: w.fwVersion,
           });
+          if (!inLoader(w)) deviceStore.setUnfinishedUpdate(dev.id, null); // it runs its firmware
           const pending = deviceStore.takePending(dev.id);
           if (pending && pending !== w.deviceName) {
             await client

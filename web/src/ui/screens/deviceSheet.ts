@@ -33,6 +33,7 @@ import {
   deviceDisambiguator,
   type KnownDevice,
 } from "../../store/deviceStore";
+import type { UnfinishedUpdate } from "../../store/lampRecovery";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, normalizeMac, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
@@ -618,6 +619,13 @@ function connectionSubtitle(sheet: SheetHandle): (state: string, text: string) =
   };
 }
 
+function unfinishedUpdateNote(u: UnfinishedUpdate): HTMLElement {
+  const d = document.createElement("div");
+  d.className = "k-card";
+  d.textContent = `The update to ${u.version || "new firmware"} didn't finish. The lamp may be waiting to continue it.`;
+  return d;
+}
+
 function appendDisconnect(host: HTMLElement): void {
   if (appState.status.certChanged) return; // The certificate notice has its own Disconnect.
   const label = appState.status.state === "connected" ? "Disconnect" : "Cancel connection";
@@ -811,6 +819,17 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
       }
       appendDisconnect(connectionActions);
       return;
+    }
+    if (record.unfinishedUpdate) {
+      notices.append(unfinishedUpdateNote(record.unfinishedUpdate));
+      connectionActions.append(Button({
+        label: "How to bring it back",
+        block: true,
+        onClick: () => {
+          closeSummary();
+          void import("./recoverLamp").then((m) => m.openRecoverLamp(record.id));
+        },
+      }));
     }
     const bluetooth = isBleUrl(record.wssUrl);
     // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a

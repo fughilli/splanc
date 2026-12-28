@@ -61,6 +61,8 @@ import {
   type WifiPolicyRequest,
 } from "../../web/src/net/wifiPolicy";
 import {
+  deviceBoard,
+  keepPoweredText,
   OtaError,
   pullsImage,
   updateFirmware,
@@ -4104,6 +4106,7 @@ export class DeviceSession {
     let lastPhase: OtaPhase | null = null;
     let lastPct = -1;
     const t0 = Date.now();
+    progress(`${name}: ${keepPoweredText(deviceBoard(this.client.welcome))}`);
     try {
       const r = await this.run(() =>
         updateFirmware(this.client, pkg, {

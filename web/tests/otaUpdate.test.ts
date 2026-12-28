@@ -21,6 +21,7 @@ import {
   versionNumber,
   type OtaDevice,
   type OtaProgress,
+  type UpdateLink,
 } from "../src/net/otaUpdate";
 
 function u32le(n: number): number[] {
@@ -53,6 +54,10 @@ class FakeDevice implements OtaDevice {
   welcome: WelcomeMessage | null = this.makeWelcome();
   private listeners: ((w: WelcomeMessage) => void)[] = [];
   legacy = false;
+  link: UpdateLink = { bluetooth: false, wifi: "joined" };
+  updateLink(): Promise<UpdateLink> {
+    return Promise.resolve(this.link);
+  }
   failNextChunkAt = -1;
   maxChunk = 4096;
   /** An ESP32-P4 player: it takes the image in the app (welcome feature "ota_inapp")
@@ -716,4 +721,81 @@ test("the chunker: compressed slices fit the wire chunk; incompressible data goe
   const b = await chunker(noise, 4096, deflate)(0);
   assert.equal(b.inflatedLen, undefined, "plain");
   assert.equal(b.len, 4096);
+});
+
+test("no update starts unless the lamp is on its Wi-Fi and reached over it", async () => {
+  const image = compressibleImage(20_000);
+  const bad: UpdateLink[] = [
+    { bluetooth: true, wifi: null },
+    { bluetooth: true, wifi: "joined" },
+    ...(["unknown", "offline", "unprovisioned", "idle", "searching", "joining"] as const).map((wifi) => ({ bluetooth: false, wifi })),
+  ];
+  for (const link of bad) {
+    const dev = new FakeDevice();
+    dev.link = link;
+    await assert.rejects(updateFirmware(dev, pkg(image, 1_014_000), fast), (e) => e instanceof OtaError && e.code === "needs_wifi");
+    assert.equal(dev.handoffs, 0, "never sent to its updater");
+    assert.equal(dev.mode, "app");
+  }
+});
+
+test("a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do", async () => {
+  for (const bluetooth of [true, false]) {
+    const dev = new FakeDevice();
+    dev.link = { bluetooth, wifi: "unprovisioned", ssid: "" };
+    let left = false;
+    await assert.rejects(
+      updateFirmware(dev, pkg(compressibleImage(20_000), 1_020_000), { ...fast, onLeavingApp: () => (left = true) }),
+      (e) =>
+        e instanceof OtaError &&
+        e.code === "needs_wifi" &&
+        /has no Wi-Fi network set up/.test(e.message) &&
+        /Set up its Wi-Fi over Bluetooth, connect to it over Wi-Fi, then start the update/.test(e.message) &&
+        /Nothing was changed/.test(e.message),
+    );
+    assert.equal(dev.handoffs, 0, "never sent to its updater");
+    assert.equal(dev.mode, "app");
+    assert.equal(left, false, "nothing to bring back");
+  }
+});
+
+test("the app hears which network the lamp needs before it is sent to its updater", async () => {
+  const dev = new FakeDevice();
+  dev.link = { bluetooth: false, wifi: "joined", ssid: "HomeNet" };
+  const seen: [string, number][] = [];
+  await updateFirmware(dev, pkg(compressibleImage(20_000), 1_014_000), {
+    ...fast,
+    onLeavingApp: (ssid) => seen.push([ssid, dev.handoffs]),
+  });
+  assert.deepEqual(seen, [["HomeNet", 0]]);
+});
+
+test("a lamp that doesn't answer the Wi-Fi question isn't updated", async () => {
+  const dev = new FakeDevice();
+  dev.updateLink = () => Promise.reject(new Error("timed out"));
+  await assert.rejects(updateFirmware(dev, pkg(compressibleImage(20_000), 1_014_000), fast), (e) => e instanceof OtaError && e.code === "needs_wifi");
+  assert.equal(dev.handoffs, 0);
+});
+
+test("older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection", async () => {
+  const dev = new FakeDevice();
+  dev.link = { bluetooth: false, wifi: null };
+  assert.equal((await updateFirmware(dev, pkg(compressibleImage(20_000), 1_014_000), fast)).outcome, "ok");
+});
+
+test("a lamp already in its updater, and one that updates in its app, aren't asked", async () => {
+  for (const make of [
+    () => {
+      const d = new FakeDevice();
+      d.mode = "loader";
+      d.welcome = d.makeWelcome();
+      return d;
+    },
+    () => FakeDevice.inAppDevice(),
+  ]) {
+    const dev = make();
+    dev.updateLink = () => Promise.reject(new Error("must not be asked"));
+    const r = await updateFirmware(dev, pkg(compressibleImage(20_000), 1_014_000, true, dev.inApp ? 16 : 0), fast);
+    assert.equal(r.outcome, "ok");
+  }
 });
