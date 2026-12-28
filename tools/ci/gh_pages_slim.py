@@ -62,6 +62,8 @@ SW_ASSET = "const url = BASE + file;"
 SW_SHARED = """const own = file.startsWith("assets/compile-worker-");
       const url = BASE + (own ? "" : "../shared/") + file;"""
 COMPILER = re.compile(r"compile-worker-[\w-]+\.js")
+BATCH_FILES = 250
+BATCH_CHARS = 1_000_000
 IMAGE = (".png", ".gif", ".jpg", ".jpeg", ".webp", ".svg")
 
 Tree = dict[str, dict]
@@ -81,18 +83,32 @@ class Slim:
             raise RuntimeError(f"tree {sha} is too large to list")
         return {e["path"]: e for e in t["tree"] if not (deep and e["type"] == "tree")}
 
-    def write(self, tree: Tree) -> str:
-        out = []
+    def write(self, tree: Tree, old: Tree | None = None, base: str = "") -> str:
+        """Write a tree. With `old`, the files of the tree `base`, only what differs is sent.
+        In batches: GitHub answers 502 to a request with thousands of files."""
+        old = old or {}
+        changes = []
         for path, e in tree.items():
+            if path in old and old[path]["sha"] == e["sha"]:
+                continue
             new = {**entry(e), "path": path}
             if e["sha"] in self.texts:
                 del new["sha"]
                 new["content"] = self.texts[e["sha"]]
-            out.append(new)
-        sha = self.api("POST", "/git/trees", {"tree": out})["sha"]
+            changes.append(new)
+        changes += [{**entry(e), "sha": None} for path, e in old.items() if path not in tree]
+        batch: list[dict] = []
+        size = 0
+        for n, c in enumerate(changes, 1):
+            batch.append(c)
+            size += len(c.get("content", ""))
+            if n == len(changes) or len(batch) >= BATCH_FILES or size >= BATCH_CHARS:
+                body = {"tree": batch, **({"base_tree": base} if base else {})}
+                base = self.api("POST", "/git/trees", body)["sha"]
+                batch, size = [], 0
         for e in tree.values():
             self.texts.pop(e["sha"], None)
-        return sha
+        return base
 
     def text(self, e: dict) -> str:
         if e["sha"] in self.texts:
@@ -295,7 +311,12 @@ def slim(api: Api, limit: int = 20, attempts: int = 5, sleep=time.sleep, log=pri
         wanted = {f for u in keep.values() for f in u["files"]}
         shared = {p: e for p, e in s.shared.items() if p in wanted}
         shared[USED] = s.blob(json.dumps(keep, sort_keys=True))
-        at = {"path": SHARED, "mode": "040000", "type": "tree", "sha": s.write(shared)}
+        at = {
+            "path": SHARED,
+            "mode": "040000",
+            "type": "tree",
+            "sha": s.write(shared, there, umbrella[SHARED]["sha"] if there else ""),
+        }
         root[UMBRELLA]["sha"] = s.write({**umbrella, SHARED: at})
         message = "Store what previews share once: " + ", ".join("#" + n[3:] for n in todo)
         body = {"message": message, "tree": s.write(root), "parents": [tip]}
