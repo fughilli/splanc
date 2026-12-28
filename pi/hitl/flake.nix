@@ -39,7 +39,7 @@
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
     # #52 (a reservation's container only reaches its own boards, --dut-net-filter, and
-    # #54 knows a P4 by its USB serial, --board-mac; both set in nix/hitl-dutnet.nix; on d0080ab: #51 aborted analyzer captures say so; on
+    # #55 counts only CI bookings towards the Wi-Fi-down alarm; #54 knows a P4 by its USB serial, --board-mac; both set in nix/hitl-dutnet.nix; on d0080ab: #51 aborted analyzer captures say so; on
     # eb59a70: #49 an AP grant whose client went silent is not
     # demand: a cancelled CI job's unprovisioned DUTs no longer take a healthy AP
     # down; on 8df5993: #46 a reservation is bound to each board's USB
@@ -59,7 +59,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/319440516e8718555e9fc0737aa1ca5197a93e36";
+      url = "github:fughilli/hitl-reserve/bc15aa30cac8526bd8dcdc252e0cca2a70ac0177";
       flake = false;
     };
   };
