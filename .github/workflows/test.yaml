@@ -311,9 +311,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/fsg"
           b() { bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" "$@" \
-                  //firmware/player_app:esp32c6_ota_flashbundle //firmware/player_app:esp32c6_netstack.elf; }
+                  //firmware/player_app:esp32c6_ota_flashbundle //firmware/player_app:esp32c6_netstack_elf; }
           cp_out() { cp -L bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/fsg/$1.tar"
-                     cp -L bazel-bin/firmware/player_app/esp32c6_netstack.elf "$RUNNER_TEMP/fsg/$1.elf"; }
+                     cp -L "$(bazel cquery -c opt --output=files //firmware/player_app:esp32c6_netstack_elf 2>/dev/null | head -1)" "$RUNNER_TEMP/fsg/$1.elf"; }
           FSG_NAME=sizeflags; b && cp_out $FSG_NAME
           if [ -z "${FSG_NAME:-}" ]; then
             for k in 1 2; do
