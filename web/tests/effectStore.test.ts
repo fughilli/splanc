@@ -82,6 +82,7 @@ test("detail line, feature flag, error wording", () => {
   assert.ok(!deviceHasEffectStore({ features: ["effects"] }));
   assert.ok(!deviceHasEffectStore(null));
   assert.match(storeErrorText({ code: "store_full" }), /full/);
+  assert.match(storeErrorText({ code: "no_memory" }), /enough free memory/);
   assert.match(storeErrorText(new Error("boom")), /boom/);
 });
 

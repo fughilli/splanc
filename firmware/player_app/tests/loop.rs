@@ -15,7 +15,7 @@ use ledmapper_player_ffi::clock_ffi::{lm_clock_test_set_mono_us, lm_clock_tick};
 use ledmapper_player_ffi::effect_store::lm_fxs_set_store;
 use ledmapper_player_ffi::loop_ffi::{
     lm_loop_boot_run, lm_loop_boot_slot, lm_loop_file_for, lm_loop_file_slot, lm_loop_finish, lm_loop_handle,
-    lm_loop_load, lm_loop_owns, lm_loop_resolve, lm_loop_run_record, lm_loop_start, lm_loop_status_line, lm_loop_test_age_manual,
+    lm_loop_load, lm_loop_no_memory, lm_loop_owns, lm_loop_resolve, lm_loop_run_record, lm_loop_start, lm_loop_status_line, lm_loop_test_age_manual,
     lm_loop_test_reset, lm_loop_tick, RECORD_LEN, SLOT_TMP, TICK_NEED_FILE, TICK_RECORD,
 };
 use ledmapper_player_ffi::sched_ffi::lm_sched_effect_slot;
@@ -118,7 +118,7 @@ fn arm(msg: CMsg, now_ms: i64) -> pb::LoopState {
     let frame = encode(msg);
     let slot = unsafe { lm_loop_file_for(frame.as_ptr(), frame.len()) };
     let file = loop_file(slot);
-    let mut next = vec![0u8; 4096];
+    let mut next = vec![0u8; (file.len() + frame.len()).min(4096)]; // as main.cpp sizes it
     let (mut nlen, mut wslot, mut rm) = (0usize, 0i32, 0u32);
     let mut out = vec![0u8; 4096];
     let n = unsafe {
@@ -467,4 +467,12 @@ fn loops_end_to_end() {
     let st = arm(CMsg::DeleteLoop(pb::DeleteLoop { id: 2, all: false }), 143_500);
     assert!(st.now().is_none());
     assert!(!LOOPS.lock().unwrap().as_ref().unwrap().contains_key(&1));
+
+    // -- main.cpp's answer when it gets no buffer: an error the app has words for ----------
+    let mut out = vec![0u8; 256];
+    let n = unsafe { lm_loop_no_memory(out.as_mut_ptr(), out.len()) };
+    match decode(&out[..n as usize]) {
+        Some(SMsg::Error(e)) => assert_eq!(e.code.as_str(), "no_memory"),
+        _ => panic!("not an error reply"),
+    }
 }

@@ -944,6 +944,8 @@ int32_t lm_loop_file_for(const uint8_t *frame, size_t len);
 int32_t lm_loop_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t flen, uint8_t *new_file,
                        size_t new_cap, size_t *new_len, int32_t *write_slot, uint32_t *remove_mask,
                        int64_t now_ms, uint8_t *out, size_t cap);
+// The answer instead when there is no heap for either buffer (error "no_memory").
+int32_t lm_loop_no_memory(uint8_t *out, size_t cap);
 // TICK_PUSH: the loop_state push (0 = none) for the subscribed connections.
 int32_t lm_loop_build_push(int64_t now_ms, uint8_t *out, size_t cap);
 bool lm_loop_subscribed(uint32_t src);
