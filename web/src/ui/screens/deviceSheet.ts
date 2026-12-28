@@ -37,7 +37,7 @@ import {
   type KnownDevice,
 } from "../../store/deviceStore";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
-import { discovery, normalizeMac, type FoundFixture } from "../../net/discovery";
+import { discovery, normalizeMac, wifiUrl, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { LivePlayer } from "../../net/liveProtocol";
 import type { Screen } from "../app/router";
@@ -919,7 +919,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
     // A Wi-Fi fixture not heard lately still gets a way in: the background probe can miss a
     // busy or just-restarted fixture, and a summary with nothing to tap was a dead end
     // (field, 2026-12-23: a mesh member that "wouldn't let me connect").
-    const url = found?.url ?? (bluetooth ? record.lanUrl : record.wssUrl);
+    const url = wifiUrl(record, found, (u) => deviceStore.wssTrusted(u));
     if (url) {
       connectionActions.append(Button({
         label: bluetooth ? "Connect over Wi-Fi" : reachable ? "Connect" : "Try to connect",
