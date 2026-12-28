@@ -421,6 +421,9 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.ServerMessage.schedule_state",
             ".ledmapper.v1.ServerMessage.scene_state",
             ".ledmapper.v1.ServerMessage.board_power_state",
+            ".ledmapper.v1.ServerMessage.telemetry_subscription",
+            ".ledmapper.v1.ServerMessage.audio_pcm",
+            ".ledmapper.v1.ServerMessage.beat_debug",
         ] {
             g.configure(arm, Config::new().skip(true));
         }

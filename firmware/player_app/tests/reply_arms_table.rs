@@ -106,6 +106,7 @@ get_storage storage_info
 set_board_power board_power_state
 get_board_power board_power_state
 get_audio audio_state
+subscribe_telemetry telemetry_subscription
 ";
 
 /// Replies no request of the table brings, and what writes them.
@@ -126,4 +127,6 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("loop_state", "loop_ffi.rs"),
     ("device_log", "devlog_wire.h"),
     ("scene_state", "scene_ffi.rs"),
+    ("audio_pcm", "telemetry_ffi.rs pushes it"),
+    ("beat_debug", "telemetry_ffi.rs pushes it"),
 ];

@@ -28,10 +28,12 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use ledmapper_audio::ring::HopRing;
 use ledmapper_audio::{Hop, Pipeline, BANDS, BAND_EDGES_HZ, FS, HOP};
 
-use super::{client_arm, write_arm, CArm, PbOut};
+use super::{client_arm, heap_spare, write_arm, CArm, PbOut};
 
 /// ServerMessage.audio_state.
 const ARM_AUDIO_STATE: u32 = 79;
+/// ServerMessage.audio_pcm (raw samples; telemetry_ffi.rs).
+const ARM_AUDIO_PCM: u32 = 88;
 /// Hops in flight between the capture task and the loop task (160 ms).
 const RING: usize = 16;
 /// get_audio history (640 ms).
@@ -212,10 +214,24 @@ pub unsafe extern "C" fn lm_audio_feed(slots: *const i32, n: usize, t_read_us: i
     let c0 = b.cycles.map(|f| f());
     let mut made = 0u32;
     let ring = &b.ring;
-    b.pipe.feed(core::slice::from_raw_parts(slots, n), Some(t_read_us), |h| {
-        ring.push(h);
-        made += 1;
-    });
+    let pcm = pcm_enter();
+    b.pipe.feed_tapped(
+        core::slice::from_raw_parts(slots, n),
+        Some(t_read_us),
+        |h| {
+            ring.push(h);
+            made += 1;
+        },
+        |s| {
+            if let Some(r) = pcm {
+                pcm_put(r, s);
+            }
+        },
+    );
+    if let Some(r) = pcm {
+        pcm_anchor(r, t_read_us);
+        pcm_leave();
+    }
     if let (Some(f), Some(c0)) = (b.cycles, c0) {
         let dc = f().wrapping_sub(c0);
         let s = b.cycles_sum.load(Ordering::Relaxed).wrapping_add(dc);
@@ -463,6 +479,218 @@ fn write_state(w: &mut PbOut, b: Option<&Block>, since: u32, now_us: i64) {
     w.uint(35, dropped as u64);
 }
 
+/// A telemetry push (telemetry_ffi.rs): audio_state with the hops after `since`, and the
+/// newest seq (the next push's `since`). (0, since) when there is no microphone or no new
+/// hop.
+///
+/// # Safety
+/// Loop task, player mutex held.
+pub(crate) unsafe fn push_audio(since: u32, now_us: i64, out: *mut u8, out_cap: usize) -> (i32, u32) {
+    let Some(b) = block() else { return (0, since) };
+    let seq = b.lp.seq;
+    if since != 0 && seq == since {
+        return (0, since);
+    }
+    let b = &*b;
+    (write_arm(out, out_cap, ARM_AUDIO_STATE, |w| write_state(w, Some(b), since, now_us)), seq)
+}
+
+// -- raw samples (telemetry_ffi's audio_pcm pushes; the agent's record_audio) ---------
+
+/// Raw-sample ring: 0.5 s at FS, mu-law. On the heap only while an app streams raw samples
+/// ([`pcm_enable`]). The capture task writes; the loop task reads. Slots the producer has
+/// lapped are detected and skipped (the reader re-checks `head` after copying), so a slow
+/// reader sees a gap, never mixed data. Zeroed is a fresh stream.
+const PCM_N: u32 = 8192;
+struct PcmRing {
+    buf: core::cell::UnsafeCell<[u8; PCM_N as usize]>,
+    /// Samples written since streaming started (producer).
+    head: AtomicU32,
+    /// Samples read (consumer).
+    tail: AtomicU32,
+    /// Where the stream is in time: after the capture task's last read, `head` stood at
+    /// `anchor_idx` and the read returned at local µs `anchor_t` (low 32 bits; the reader
+    /// restores the rest from its own clock). A seqlock pairs the two.
+    anchor_seq: AtomicU32,
+    anchor_idx: AtomicU32,
+    anchor_t: AtomicU32,
+}
+
+/// The ring, published to the capture task. Loop task: made, retired and freed.
+static PCM: AtomicPtr<PcmRing> = AtomicPtr::new(core::ptr::null_mut());
+/// A retired ring the capture task was still inside: freed by a later [`pcm_reap`].
+static PCM_OLD: AtomicPtr<PcmRing> = AtomicPtr::new(core::ptr::null_mut());
+/// The capture task is inside the ring.
+static PCM_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// The capture task's ring for one read: null while nothing streams. Sequentially consistent
+/// against [`pcm_reap`]: either this sees no ring, or that sees the flag.
+fn pcm_enter<'a>() -> Option<&'a PcmRing> {
+    PCM_BUSY.store(true, Ordering::SeqCst);
+    // SAFETY: not freed while PCM_BUSY.
+    let p = unsafe { PCM.load(Ordering::SeqCst).as_ref() };
+    if p.is_none() {
+        PCM_BUSY.store(false, Ordering::SeqCst);
+    }
+    p
+}
+fn pcm_leave() {
+    PCM_BUSY.store(false, Ordering::SeqCst);
+}
+
+/// G.711 mu-law of a 16-bit sample (the standard encoder: bias 0x84, clip 32635).
+pub fn mulaw(s: i16) -> u8 {
+    const BIAS: i32 = 0x84;
+    let mut x = s as i32;
+    let sign = if x < 0 { 0x80 } else { 0 };
+    if x < 0 {
+        x = -x;
+    }
+    x = x.min(32635) + BIAS;
+    let exp = (31 - (x as u32).leading_zeros()) as i32 - 7; // 0..=7
+    let mant = (x >> (exp + 3)) & 0x0f;
+    !(sign | (exp << 4) | mant) as u8
+}
+
+/// Its inverse (tests; the host decoders mirror it).
+pub fn mulaw_decode(u: u8) -> i16 {
+    let u = !u as i32;
+    let exp = (u >> 4) & 7;
+    let mant = u & 0x0f;
+    let x = (((mant << 3) + 0x84) << exp) - 0x84;
+    (if u & 0x80 != 0 { -x } else { x }) as i16
+}
+
+#[inline]
+fn pcm_put(r: &PcmRing, s: i16) {
+    let h = r.head.load(Ordering::Relaxed);
+    // SAFETY: the producer's slot (one producer, the capture task; one consumer, the loop
+    // task, which discards it if it read it mid-write).
+    unsafe { (*r.buf.get())[(h % PCM_N) as usize] = mulaw(s) };
+    r.head.store(h.wrapping_add(1), Ordering::Release);
+}
+
+fn pcm_anchor(r: &PcmRing, t_read_us: i64) {
+    let s = r.anchor_seq.load(Ordering::Relaxed);
+    r.anchor_seq.store(s.wrapping_add(1), Ordering::Release);
+    r.anchor_idx.store(r.head.load(Ordering::Relaxed), Ordering::Relaxed);
+    r.anchor_t.store(t_read_us as u32, Ordering::Relaxed);
+    r.anchor_seq.store(s.wrapping_add(2), Ordering::Release);
+}
+
+/// Local µs of sample `idx` (from the last anchor), or None mid-write on every try.
+fn pcm_time_of(r: &PcmRing, idx: u32, now_us: i64) -> Option<i64> {
+    for _ in 0..4 {
+        let s = r.anchor_seq.load(Ordering::Acquire);
+        if s & 1 != 0 {
+            continue;
+        }
+        let (ai, at) = (r.anchor_idx.load(Ordering::Relaxed), r.anchor_t.load(Ordering::Relaxed));
+        if r.anchor_seq.load(Ordering::Acquire) != s {
+            continue;
+        }
+        let t_anchor = now_us - (now_us as u32).wrapping_sub(at) as i64;
+        // The newest sample of a read is ~its return time; earlier ones are 1/FS apart.
+        return Some(t_anchor - (ai.wrapping_sub(idx) as i32 as i64) * 1_000_000 / FS as i64);
+    }
+    None
+}
+
+/// Start (from the next sample, counting from 0) or stop streaming raw samples. False: the
+/// heap can't spare the ring (heap_spare.rs), nothing streams. Loop task.
+pub(crate) fn pcm_enable(on: bool) -> bool {
+    let p = PCM.load(Ordering::Relaxed);
+    if !p.is_null() {
+        // At most one waits: a new ring is made only once the last one is freed.
+        PCM_OLD.store(p, Ordering::Relaxed);
+        PCM.store(core::ptr::null_mut(), Ordering::SeqCst);
+    }
+    pcm_reap();
+    if !on {
+        return true;
+    }
+    if !PCM_OLD.load(Ordering::Relaxed).is_null() || !heap_spare::room_for::<PcmRing>(true) {
+        return false;
+    }
+    let p = heap_spare::alloc::<PcmRing>();
+    if p.is_null() {
+        return false;
+    }
+    // SAFETY: a fresh block; all-zero is a valid ring.
+    unsafe { core::ptr::write_bytes(p, 0, 1) };
+    PCM.store(p, Ordering::SeqCst);
+    true
+}
+
+/// Free a retired ring once the capture task is out of it. Loop task, every pass.
+pub(crate) fn pcm_reap() {
+    let p = PCM_OLD.load(Ordering::Relaxed);
+    if !p.is_null() && !PCM_BUSY.load(Ordering::SeqCst) {
+        PCM_OLD.store(core::ptr::null_mut(), Ordering::Relaxed);
+        // SAFETY: unpublished, and nobody is inside it.
+        unsafe { heap_spare::free(p) };
+    }
+}
+
+/// An audio_pcm push of the samples not yet sent (at most what fits): its length and the
+/// tail to commit once sent ([`pcm_commit`]); (0, _) with nothing new.
+///
+/// # Safety
+/// Loop task; `out` writable for `out_cap`.
+pub(crate) unsafe fn push_pcm(out: *mut u8, out_cap: usize) -> (i32, u32) {
+    const MAX: u32 = 1600; // 100 ms, 1.6 KB: inside the 2 KB reply buffer and TCP window
+    let Some(ring) = PCM.load(Ordering::Relaxed).as_ref() else { return (0, 0) };
+    let mut tmp = [0u8; MAX as usize];
+    let h = ring.head.load(Ordering::Acquire);
+    let mut t = ring.tail.load(Ordering::Relaxed);
+    if h.wrapping_sub(t) > PCM_N {
+        t = h.wrapping_sub(PCM_N);
+    }
+    let n = h.wrapping_sub(t).min(MAX);
+    if n == 0 {
+        return (0, t);
+    }
+    let buf = &*ring.buf.get();
+    for i in 0..n {
+        tmp[i as usize] = buf[(t.wrapping_add(i) % PCM_N) as usize];
+    }
+    // Anything the producer lapped while we copied is suspect: drop it from the front.
+    let h2 = ring.head.load(Ordering::Acquire);
+    let skip = h2.wrapping_sub(PCM_N).wrapping_sub(t);
+    let skip = if (skip as i32) > 0 { skip.min(n) } else { 0 };
+    let first = t.wrapping_add(skip);
+    let end = t.wrapping_add(n);
+    if skip == n {
+        return (0, end);
+    }
+    let body = &tmp[skip as usize..n as usize];
+    let t_mesh = pcm_time_of(ring, first, super::clock_ffi::raw_mono_us()).map(super::beat_ffi::mesh_time_us);
+    (
+        write_arm(out, out_cap, ARM_AUDIO_PCM, |w| {
+            w.uint(1, first as u64);
+            w.uint(2, FS as u64);
+            w.bytes(3, body);
+            if let Some(t) = t_mesh {
+                w.uint(5, t as u64);
+            }
+        }),
+        end,
+    )
+}
+
+/// The push [`push_pcm`] built was sent: advance past it.
+pub(crate) fn pcm_commit(end: u32) {
+    // SAFETY: the loop task's; only it frees the ring.
+    if let Some(r) = unsafe { PCM.load(Ordering::Relaxed).as_ref() } {
+        r.tail.store(end, Ordering::Relaxed);
+    }
+}
+
+/// Whether this board has a microphone (the audio core was started).
+pub(crate) fn has_mic() -> bool {
+    block().is_some()
+}
+
 /// get_audio -> audio_state, zero-copy into `out`. `now_us`: local µs.
 ///
 /// # Safety
@@ -474,4 +702,60 @@ pub(crate) unsafe fn handle_get_audio(frame: &[u8], now_us: i64, out: *mut u8, o
     };
     let b = block().map(|b| &*b);
     write_arm(out, out_cap, ARM_AUDIO_STATE, |w| write_state(w, b, since, now_us))
+}
+
+#[cfg(test)]
+mod pcm_ring_tests {
+    use super::*;
+
+    /// The ring exists only while streaming, and is freed only with the capture task out of it.
+    #[test]
+    fn lives_while_streaming_and_outlives_a_capture_in_progress() {
+        let have = || !PCM.load(Ordering::Relaxed).is_null();
+        assert!(!have() && pcm_enter().is_none());
+
+        heap_spare::TEST_ROOM.store(false, Ordering::Relaxed);
+        assert!(!pcm_enable(true) && !have(), "no room: refused");
+        heap_spare::TEST_ROOM.store(true, Ordering::Relaxed);
+
+        assert!(pcm_enable(true) && have());
+        let r = pcm_enter().expect("streaming");
+        pcm_put(r, 1000);
+        // Stopped during a capture read: unpublished, kept until the read is over.
+        assert!(pcm_enable(false) && !have());
+        pcm_put(r, -1000);
+        assert_eq!(r.head.load(Ordering::Relaxed), 2);
+        assert!(!pcm_enable(true), "not while the old one is in use");
+        assert!(!PCM_OLD.load(Ordering::Relaxed).is_null());
+        pcm_leave();
+        pcm_reap();
+        assert!(PCM_OLD.load(Ordering::Relaxed).is_null());
+
+        // A new stream counts from 0.
+        assert!(pcm_enable(true));
+        assert_eq!(pcm_enter().unwrap().head.load(Ordering::Relaxed), 0);
+        pcm_leave();
+        assert!(pcm_enable(false) && !have() && PCM_OLD.load(Ordering::Relaxed).is_null());
+    }
+}
+
+#[cfg(test)]
+mod mulaw_tests {
+    use super::{mulaw, mulaw_decode};
+
+    #[test]
+    fn mulaw_round_trips_within_its_step() {
+        // G.711 reference points.
+        assert_eq!(mulaw(0), 0xff);
+        assert_eq!(mulaw(-1), 0x7f);
+        assert_eq!(mulaw(32767), 0x80);
+        assert_eq!(mulaw(-32768), 0x00);
+        for s in (-32768i32..=32767).step_by(7) {
+            let s = s as i16;
+            let d = mulaw_decode(mulaw(s)) as i32;
+            // The step doubles per segment: 1/16 of the magnitude plus the bias region.
+            let tol = (s as i32).abs() / 16 + 8;
+            assert!((d - s as i32).abs() <= tol.max(8) + 4, "{s} -> {d}");
+        }
+    }
 }

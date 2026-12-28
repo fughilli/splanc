@@ -385,6 +385,17 @@ unsafe fn run(p: *mut Beat, now_local: i64, hop: Option<(i64, f32, f32, f32)>) {
     }
 }
 
+/// The node's debug view now, and the mesh offset (mesh - local µs) it is taken under. Loop
+/// task; None without a node.
+pub fn debug_peek() -> Option<(splanc_beat::node::DebugView, i64)> {
+    let p = BEAT.load(Ordering::Relaxed);
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: the loop task's block.
+    unsafe { (*p).applied_off.map(|off| ((*p).node.0.debug_view(raw_mono_us() + off), off)) }
+}
+
 // -- the render task ------------------------------------------------------------------------
 
 /// The beat at this frame (render task, under the player mutex): None while there is none.

@@ -6107,6 +6107,32 @@ static void poll_clock() {
 // A mesh invite held for a physical confirm (mesh_glue.h; netstack images only).
 extern "C" uint32_t lm_mesh_invite_held() __attribute__((weak));
 extern "C" uint32_t lm_mesh_confirm_touch() __attribute__((weak));
+// -- Telemetry pushes (telemetry_ffi.rs) -------------------------------------------------
+// The wss session's subscribe_telemetry: each due push (sensor_state, audio_state,
+// board_power_state, audio_pcm, beat_debug) is built under the player mutex and sent outside it, best-effort
+// (netstack_ws_send drops a frame the send window can't hold; it is retried next pass).
+static void poll_telemetry() {
+#if defined(LM_NETSTACK)
+  const bool open = netstack_ws_open();
+  lm_telemetry_tick(open);
+  if (!open || !lm_telemetry_active()) return;
+  for (uint32_t kind = 0; kind < 5; kind++) {
+    // Raw audio (kind 3) drains its backlog: up to 8 pushes (400 ms) a pass.
+    for (int rep = 0; rep < (kind == 3 ? 8 : 1); rep++) {
+      const uint32_t now = millis();
+      if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;  // a busy frame: next pass
+      const int32_t n = lm_telemetry_build(kind, now, tx, sizeof tx);
+      xSemaphoreGive(player_mutex);
+      if (n <= 0) break;
+      const bool ok = netstack_ws_send(tx, (size_t)n);
+      lm_telemetry_sent(kind, now, ok);
+      if (!ok) break;
+    }
+  }
+#else
+  lm_telemetry_tick(false);
+#endif
+}
 
 static void poll_power() {
   uint32_t now = millis();
@@ -8368,6 +8394,7 @@ void loop() {
 #endif
   LOOP_TIMED("upload_file_gc", upload_file_gc());
   LOOP_TIMED("power", poll_power());
+  LOOP_TIMED("telemetry", poll_telemetry());
 #if defined(LM_SENSORS)
   // The hardware RTC: I2C without the mutex, before the clock tick that consumes its
   // reading and decides a write-back (the write happens on a later pass).
