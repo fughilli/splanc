@@ -90,6 +90,8 @@ class TimeDut(MeshDut):
     def __init__(self, *a, **kw) -> None:
         super().__init__(*a, **kw)
         self.stamped: list[Line] = []
+        # Each entry of self.lines' rig-clock stamp in µs (None: an unstamped line), same index.
+        self.line_us: list[int | None] = []
 
     def start(self, seconds: float) -> None:  # the --abs bridge
         since = self.mark()
@@ -119,13 +121,24 @@ class TimeDut(MeshDut):
             self.log.flush()
             head, _, text = raw.partition(" ")
             now = time.monotonic()
+            try:
+                us: int | None = int(head)
+            except ValueError:
+                us = None
             with self.cv:
                 self.lines.append((now, text))
-                try:
-                    self.stamped.append(Line(int(head), text, int(now * 1e6)))
-                except ValueError:
-                    pass
+                self.line_us.append(us)
+                if us is not None:
+                    self.stamped.append(Line(us, text, int(now * 1e6)))
                 self.cv.notify_all()
+
+    def since_timed(self, i: int) -> list[tuple[float | None, str]]:
+        """(rig-clock seconds or None, text) of every line from mark `i` on."""
+        with self.cv:
+            return [
+                (None if u is None else u / 1e6, t)
+                for (_, t), u in zip(self.lines[i:], self.line_us[i:])
+            ]
 
     def window(self, t0: float, t1: float | None = None) -> list[Line]:
         a, b = int(t0 * 1e6), int((t1 or 1e18) * 1e6)

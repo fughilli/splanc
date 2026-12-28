@@ -48,15 +48,8 @@ def test_late_frames_attributed():
         FT,
         "[late] n=1 max=26000 ago_ms=400",
         FT,
-        "[late] n=1 max=30000 ago_ms=100",
-        "[mesh] shared effect persisted ok 3100 B us=48000",
-        FT,
-        "[late] n=1 max=30000 ago_ms=100",
     ]
-    lf = late_frames(lines)
-    assert [x["effect_load"] for x in lf] == [True, False, False]
-    # The write logged after the second [late] line ended in that window: attributed too.
-    assert [x["save_us"] for x in lf] == [None, 0, 0]
+    assert [x["effect_load"] for x in late_frames(lines)] == [True]
     # The gateway staging a cued effect (seen in CI: one 19.5 ms frame) is a load.
     cue = [FT, "[mesh] gw cue apply op=306 at=90818 cued_ms=2575 local=staged", FT]
     cue += ["[late] n=1 max=19514 ago_ms=183"]
@@ -64,6 +57,80 @@ def test_late_frames_attributed():
     assert not late_frames([FT, "[mesh] gw cue apply op=1 at=2 cued_ms=3 local=none", FT, cue[-1]])[
         0
     ]["effect_load"]
+
+
+def test_save_excuse_needs_the_writes_own_span():
+    # The late frame started at 100.0 - 0.1 = 99.9 s.
+    late = (100.0, "[late] n=1 max=30000 ago_ms=100")
+    # A state save logged at 100.01 that ran 126 ms (99.884 .. 100.01) covers it; one of
+    # 50 ms (99.96 .. 100.01) does not.
+    assert late_frames([late, (100.01, "[mesh] state saved ok us=126000")])[0]["save_us"] == 126000
+    assert late_frames([late, (100.01, "[mesh] state saved ok us=50000")])[0]["save_us"] is None
+    # The shared-effect persist line's own duration counts as its span too.
+    lf = late_frames([(99.94, "[mesh] shared effect persisted ok 3100 B us=48000"), late])
+    assert lf[0]["save_us"] == 48000
+    # The writer's own [fs] wrote line excuses nothing (#1932's writes): reported with it.
+    lf = late_frames([late, (101.0, "[fs] wrote /lfs/fx.pb 2880 B us=1580000")])
+    assert lf[0]["save_us"] is None
+    assert lf[0]["fs_write"] == {"path": "/lfs/fx.pb", "us": 1580000}
+    # No time, or a save line without a duration: no excuse.
+    assert (
+        late_frames(["[late] n=1 max=30000 ago_ms=100", "[mesh] state saved ok us=9000000"])[0][
+            "save_us"
+        ]
+        is None
+    )
+    assert late_frames([late, (100.0, "[mesh] state erased ok")])[0]["save_us"] is None
+
+
+def test_late_frames_in_fs_writes_are_listed():
+    from mesh_effect_core import in_fs_writes
+
+    x = {
+        "n": 1,
+        "max_us": 74600,
+        "save_us": None,
+        "fs_write": {"path": "/lfs/fx.pb", "us": 1581101},
+    }
+    assert in_fs_writes({"share": {"late": {"b": [x, {**x, "fs_write": None}]}}}) == [
+        {
+            "phase": "share",
+            "dut": "b",
+            "path": "/lfs/fx.pb",
+            "write_us": 1581101,
+            "max_us": 74600,
+            "n": 1,
+        }
+    ]
+
+
+def test_save_excuse_has_a_limit():
+    import mesh_effect_core as core
+
+    x = {
+        "n": 1,
+        "max_us": core.SAVE_LATE_LIMIT_US + 1,
+        "effect_load": False,
+        "save_us": 9,
+        "tls": False,
+    }
+    y = {**x, "max_us": core.SAVE_LATE_LIMIT_US}
+    good = {
+        "share": {"rounds": [_round()], "late": {"b": [y]}},
+        "late_joiner": {"caught_up": True, "uniforms_match": True},
+        "reboot": {"caught_up": True, "resets": 1},
+    }
+    assert verdict(good, 5.0) == (True, [])
+    assert core.save_excused(good) == {
+        "count": 1,
+        "longest_us": core.SAVE_LATE_LIMIT_US,
+        "limit_us": core.SAVE_LATE_LIMIT_US,
+        "with_tls": 0,
+    }
+    over = {**good, "share": {"rounds": [_round()], "late": {"b": [x]}}}
+    ok, why = verdict(over, 5.0)
+    assert not ok and "late frame" in why[0]
+    assert core.save_excused(over)["count"] == 0
 
 
 def _round(**kw):
@@ -123,39 +190,25 @@ def test_skew_on_the_ap_clock():
 
 def test_save_logged_after_its_late_line():
     lines = [
-        FT,
-        "[mesh] joined epoch=1",
-        FT,
-        "[late] n=1 max=34362 ago_ms=35",
-        "[mesh] state saved ok us=126133",
-        FT,
+        (10.0, FT),
+        (10.5, "[mesh] joined epoch=1"),
+        (11.0, FT),
+        (12.0, "[late] n=1 max=34362 ago_ms=35"),
+        (12.01, "[mesh] state saved ok us=126133"),
+        (12.02, FT),
     ]
-    assert late_frames(lines)[0]["save_us"] == 0
+    assert late_frames(lines)[0]["save_us"] == 126133
 
 
-def test_sharded_upload_windows_are_flash_writes():
+def test_upload_decode_span_and_untimed_windows():
     lines = [
-        FT,
-        "[upload] kind 2 id 1: first window 1024 B",
-        FT,
-        "[late] n=1 max=21000 ago_ms=57",
-        "[mesh] gw share op=65a len=1999 heap=40764",
-        FT,
-        "[late] n=3 max=22931 ago_ms=895",
-        FT,
-        "[late] n=1 max=30000 ago_ms=5",
+        (10.0, "[upload] kind 2 id 1: first window 1024 B"),
+        (10.5, "[late] n=1 max=21000 ago_ms=57"),
+        (12.0, "[late] n=1 max=21000 ago_ms=57"),
+        (12.1, "[upload] MAP: 9000 B in 3 windows, decoded in 200 ms: reply 9 B (arm 2)"),
     ]
-    assert [x["save_us"] for x in late_frames(lines)] == [0, 0, None]
-
-
-def test_ram_upload_is_not_a_flash_write():
-    lines = [
-        FT,
-        "[upload] kind 2 id 1: first window 1024 B (ram)",
-        FT,
-        "[late] n=1 max=21000 ago_ms=57",
-    ]
-    assert late_frames(lines)[0]["save_us"] is None
+    # The window line carries no duration: excuses nothing. The decode ran 11.9 .. 12.1.
+    assert [x["save_us"] for x in late_frames(lines)] == [None, 200000]
 
 
 def test_tls_handshake_late_frames_are_reported_not_gated():
