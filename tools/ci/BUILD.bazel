@@ -15,7 +15,7 @@ py_test(
     deps = [":nix_tmp_sweep"],
 )
 
-# PR preview publisher for gh-pages (test.yaml deploy-preview / cleanup-preview):
+# PR previews onto gh-pages-next (test.yaml deploy-preview / cleanup-preview):
 # safe under parallel PR deploys. Stdlib only; the test drives real git against a
 # scratch bare repository.
 py_library(
@@ -31,7 +31,7 @@ py_test(
     deps = [":gh_pages_preview"],
 )
 
-# Hourly gh-pages upkeep (gh-pages-upkeep.yaml): removes closed PRs' previews and raises an
+# Pages upkeep, run by gh-pages-publish.yaml: removes closed PRs' previews and raises an
 # issue when Pages stops publishing. The test uses a fake GitHub API.
 py_library(
     name = "gh_pages_upkeep",
@@ -44,6 +44,36 @@ py_test(
     size = "small",
     srcs = ["gh_pages_upkeep_test.py"],
     deps = [":gh_pages_upkeep"],
+)
+
+# Stores what the PR previews have in common once (gh-pages-publish.yaml).
+py_library(
+    name = "gh_pages_slim",
+    srcs = ["gh_pages_slim.py"],
+    imports = ["."],
+    deps = [":gh_pages_upkeep"],
+)
+
+py_test(
+    name = "gh_pages_slim_test",
+    size = "small",
+    srcs = ["gh_pages_slim_test.py"],
+    deps = [":gh_pages_slim"],
+)
+
+# Publishes what collected on gh-pages-next, one Pages build at a time (gh-pages-publish.yaml).
+py_library(
+    name = "gh_pages_publish",
+    srcs = ["gh_pages_publish.py"],
+    imports = ["."],
+    deps = [":gh_pages_upkeep"],
+)
+
+py_test(
+    name = "gh_pages_publish_test",
+    size = "small",
+    srcs = ["gh_pages_publish_test.py"],
+    deps = [":gh_pages_publish"],
 )
 
 # The macOS /nix volume setup of .github/actions/install-nix: Spotlight (mdutil) is

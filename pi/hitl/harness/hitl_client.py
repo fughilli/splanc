@@ -41,6 +41,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import dut_console
 import dut_park
 import esptool_reset
 import hitl_metrics
@@ -683,6 +684,10 @@ def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
     able to run all `need` at once (capacity after caps), with room for all of them
     now. A plain request has need 1; a shaped one, its member count."""
     return [s for s in slots if not s.cordoned and s.capacity >= need and s.room >= need]
+
+
+# The rig AP's {"ssid", "psk"}, as a file in a reservation's container.
+WIFI_FILE = "/run/hitl/wifi.json"
 
 
 def serves_ap(status: dict) -> bool:
@@ -1691,15 +1696,24 @@ class Reservation:
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
-        res = subprocess.run(
-            argv,
-            check=False,
-            timeout=timeout,
-            capture_output=capture,
-            text=capture or None,
-            encoding="utf-8" if capture else None,
-            errors="replace" if capture else None,
-        )
+        writes_flash = is_flash_write(remote_cmd)
+        try:
+            with flash_guard(writes_flash, getattr(self, "_unit", None)):
+                res = subprocess.run(
+                    argv,
+                    check=False,
+                    timeout=timeout,
+                    capture_output=capture,
+                    text=capture or None,
+                    encoding="utf-8" if capture else None,
+                    errors="replace" if capture else None,
+                    # Not in our process group: a group-wide SIGTERM (bazel's test timeout, a
+                    # cancelled CI job) would kill the ssh, and the flash with it.
+                    start_new_session=writes_flash,
+                )
+        except subprocess.TimeoutExpired as e:
+            e.cmd = f"ssh {self.user}@{self.host}"  # not the whole script in the test log
+            raise
         if res.returncode == 255:  # ssh itself failed (connection), not the command
             self._raise_if_lost()
         return res
@@ -1781,6 +1795,67 @@ class Reservation:
         )
         wrapped = f"python3 -c {shlex.quote(py)} {b64}"
         return self.ssh(wrapped, capture=capture, timeout=timeout, _raw=True)
+
+    # --- the DUT's console ------------------------------------------------
+    def _recording(self, dut: int, since: int | None = None) -> tuple[int, list[str]]:
+        if not self._serial_on:
+            raise dut_console.NoAnswer(
+                "no serial recording in this reservation to read answers from"
+            )
+        cmd = dut_console.recording_cmd(self._serial_dir(), dut, since)
+        p = self.ssh(cmd, capture=True, timeout=60, _raw=True)
+        live, size, lines = dut_console.parse_recording((p.stdout or "") + (p.stderr or ""))
+        if not live:
+            raise dut_console.NoAnswer("the serial recorder isn't running (paused or stopped)")
+        return size, lines
+
+    def console(
+        self, line: str, expect: str, timeout: float = 15, dut: int = 0
+    ) -> dut_console.Answer:
+        """Send `line` to the DUT's console and return the lamp's first line after it that
+        matches the regex `expect`; NoAnswer when there is none within `timeout` s.
+
+        Writes only: the recorder keeps reading, holds the port open (so this does not restart
+        the board) and its log is where the answer is read. `expect` must be a line the lamp
+        prints because of this command, not one it prints anyway. Never sends twice."""
+        since, _ = self._recording(dut)
+        write = dut_console.write_cmd(line, dut_console.dut_tty(dut))
+        # _raw: the port's name must not pause the recorder
+        p = self.ssh(f"timeout 10 sh -c {shlex.quote(write)}", capture=True, timeout=60, _raw=True)
+        if p.returncode:
+            raise dut_console.NoAnswer(
+                f"console: {line!r} was not written (rc {p.returncode}): {(p.stderr or '')[-300:]}"
+            )
+        return dut_console.Answer(self.console_wait(expect, since, timeout, dut, line), since)
+
+    def console_wait(
+        self, expect: str, since: int, timeout: float, dut: int = 0, sent: str = ""
+    ) -> str:
+        """The first recorded line after `since` (Answer.since) matching `expect`, waiting up
+        to `timeout` s; NoAnswer, with the last lines, when none comes."""
+        end = time.monotonic() + timeout
+        while True:
+            _, lines = self._recording(dut, since)
+            hit = dut_console.first_match(lines, expect)
+            if hit is not None:
+                return hit
+            if time.monotonic() >= end:
+                after = f" after {sent!r}" if sent else ""
+                raise dut_console.NoAnswer(
+                    f"console: no line matching {expect!r}{after} within {timeout:g} s. Last lines:\n"
+                    + "\n".join(lines[-20:] or [dut_console.SILENT])
+                )
+            time.sleep(0.5)
+
+    def run_python(self, source: str, timeout: float) -> str:
+        """Run a Python script in the reservation; its output. A failing script raises with
+        everything it printed, so its traceback can't get lost."""
+        cmd = "python3 - <<'PYEOF'\n" + source.rstrip("\n") + "\nPYEOF"
+        p = self.ssh_serialized(cmd, capture=True, timeout=timeout)
+        out = (p.stdout or "") + (p.stderr or "")
+        if p.returncode:
+            raise RuntimeError(f"the script in the reservation failed (rc {p.returncode}):\n{out}")
+        return out
 
     # Well-known container path of the per-rig "AP-exclusive bandwidth" lock dir — the
     # airtime twin of the flash/BLE-adapter locks. Every DUT on a rig shares ONE AP on
@@ -1986,15 +2061,28 @@ class Reservation:
     def wifi(self) -> tuple[str, str] | None:
         """The rig's provisioning-network creds as (ssid, psk), or None if it runs
         none. Lets the e2e provision the DUT onto the rig's own AP with no external
-        network — the daemon serves the creds via /status.provisioning."""
+        network. From /status if it has both, else from the file in the reservation's
+        container (WIFI_FILE)."""
         try:
-            st = _get(f"{self.server}/status")
+            p = _get(f"{self.server}/status").get("provisioning")
         except Exception:  # noqa: BLE001
             return None
-        p = st.get("provisioning")
         if not p or not p.get("ssid"):
             return None
-        return (p["ssid"], p.get("psk", ""))
+        if p.get("psk"):
+            return (p["ssid"], p["psk"])
+        r = self.ssh(f"cat {WIFI_FILE}", capture=True, timeout=60)
+        try:
+            w = json.loads(r.stdout) if r.returncode == 0 else {}
+        except ValueError:
+            w = {}
+        if not isinstance(w, dict) or not w.get("ssid") or not w.get("psk"):
+            # The network is there, so None ("runs none") would mislead.
+            raise ReserveError(
+                f"{self.host}: the rig serves {p['ssid']} but its container has no usable "
+                f"{WIFI_FILE} (exit {r.returncode})"
+            )
+        return (w["ssid"], w["psk"])
 
     def wifi_stations(self, dut_ip: str | None = None) -> dict:
         """The rig AP's per-station link stats for THIS reservation's DUT(s).
@@ -2317,6 +2405,85 @@ def quote(base: str, body: dict, timeout: float = 10.0) -> float | None:
 # HITL_HOLD_MAX watchdog): release() then reports outcome=cancelled.
 _TERMINATING = False
 
+# --- a stop never cuts a flash off -------------------------------------------------
+# A P4's bundle flash erases the whole chip, then writes the bootloader, the partition
+# table and app0 only (app1 stays blank). Stopped part way, the board is left with no
+# bootable app, rebooting forever (#1925 p4-c, 12-28 13:29Z: a SIGTERM 32 s into the
+# flash). So a SIGTERM that arrives while a flash runs waits for it to finish, up to
+# FLASH_STOP_LIMIT_S, and only then stops the test. Past the limit it stops anyway and
+# says the board needs flashing (FLASH_NEEDED_MARK), so the next holder knows.
+FLASH_STOP_LIMIT_S = float(os.environ.get("HITL_FLASH_STOP_LIMIT_S", "420"))
+FLASH_NEEDED_MARK = "[flash] NEEDS-FLASHING"
+_FLASH_WRITE = re.compile(
+    r"(?:^|[\s'\"(;])hitl-flash\b"
+    r"|(?:^|[\s'\"(;/])esptool(?:\.py|5)?\b[^;|&]*\b(?:write[-_]flash|erase[-_]flash|erase[-_]region)\b"
+)
+_FLASHING: list[str] = []  # the unit of each flash running now
+_TERM_AT: float | None = None  # when a SIGTERM arrived during a flash
+_FLASH_TIMER: threading.Timer | None = None
+
+
+def is_flash_write(cmd: str) -> bool:
+    """A rig command that erases or writes a DUT's flash (a stop must not cut it off)."""
+    return bool(_FLASH_WRITE.search(cmd))
+
+
+def _flash_stop_expired() -> None:
+    # Re-deliver the stop: the handler sees the limit passed and ends the test.
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _term_during_flash() -> bool:
+    """For the SIGTERM handler: True = deferred (a flash runs, inside the limit)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not _FLASHING:
+        return False
+    now = time.monotonic()
+    if _TERM_AT is None:
+        _TERM_AT = now
+        print(
+            f"[flash] SIGTERM during a flash of {', '.join(_FLASHING)}: finishing it first"
+            f" (up to {FLASH_STOP_LIMIT_S:g} s), then stopping",
+            flush=True,
+        )
+        _FLASH_TIMER = threading.Timer(FLASH_STOP_LIMIT_S, _flash_stop_expired)
+        _FLASH_TIMER.daemon = True
+        _FLASH_TIMER.start()
+        return True
+    if now - _TERM_AT < FLASH_STOP_LIMIT_S:
+        return True  # a repeated stop inside the limit changes nothing
+    print(
+        f"{FLASH_NEEDED_MARK} {', '.join(_FLASHING)}: the flash was still running"
+        f" {FLASH_STOP_LIMIT_S:g} s after the stop; it was cut off and the board may not boot",
+        flush=True,
+    )
+    return False
+
+
+@contextmanager
+def flash_guard(active: bool = True, unit: str | None = None):
+    """Around a command that writes a DUT's flash: a SIGTERM inside it is deferred until
+    it ends (see FLASH_STOP_LIMIT_S), then stops the test as SystemExit(143)."""
+    global _TERM_AT, _FLASH_TIMER
+    if not active:
+        yield
+        return
+    _FLASHING.append(unit or "the DUT")
+    try:
+        yield
+    finally:
+        _FLASHING.pop()
+        if not _FLASHING and _TERM_AT is not None:
+            if _FLASH_TIMER is not None:
+                _FLASH_TIMER.cancel()
+                _FLASH_TIMER = None
+            _TERM_AT = None
+            print("[flash] the flash finished; stopping now (SIGTERM during the flash)", flush=True)
+            global _TERMINATING
+            _TERMINATING = True
+            raise SystemExit(128 + signal.SIGTERM)
+
+
 # --- failure hooks: print the DUT serial tail when the test is failing ------------
 # [label, text, dumped] for every log fetched in this process.
 _SERIAL_LOGS: list[list] = []
@@ -2369,6 +2536,8 @@ def _install_failure_hooks() -> None:
 
                 def _term(signum, _frame):
                     global _TERMINATING
+                    if _term_during_flash():
+                        return
                     _TERMINATING = True
                     print("[serial] SIGTERM (test timeout?) — releasing", flush=True)
                     raise SystemExit(128 + signum)

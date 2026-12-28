@@ -1676,6 +1676,14 @@ body.is-locked {
     grid-column: 2;
     max-width: 4.125rem;
   }
+  /* Two narrow columns: the title gets its own line, so Save isn't cut off. */
+  .show-adjust .kp-head {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .show-adjust .kp-title {
+    flex-basis: 100%;
+  }
 }
 /* Only what is above it needs a line between. */
 .show-adjust > [hidden] + .kp-strip {
@@ -4164,8 +4172,32 @@ body.is-locked {
 .device-dot[data-state="error"] {
   background: var(--err);
 }
+/* Available, not connected: a hollow ring (amber would look like a fault). */
 .device-dot[data-state="reachable"] {
-  background: var(--warn);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--ok);
+}
+.device-url::first-letter {
+  text-transform: uppercase;
+}
+/* The bridge and its fixtures take the row; the fixtures sit side by side where there's room. */
+.device-bridge-list > .device-mesh {
+  grid-column: 1 / -1;
+}
+.screen--devices-lib .device-bridge-list > .device-mesh > .device-mesh-group > .device-mesh-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
+}
+.device-bridge-icon {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+.bridge-pair-error {
+  margin: 0;
+  color: var(--err);
 }
 
 .device-library-card {
@@ -4804,6 +4836,27 @@ body.is-locked {
   height: 1px;
   margin: var(--sp-1) 0;
   background: rgb(255 255 255 / 14%);
+}
+
+/* --- why the lamp is dark, after Show Mode (showDarkNotice.ts) --- */
+.show-dark-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  z-index: 51;
+}
+.show-dark-notice[hidden],
+.shell--overlay .show-dark-notice {
+  display: none;
+}
+.show-dark-notice .k-btn {
+  flex: 0 0 auto;
 }
 
 /* --- dismissible install banner (first load) --- */
@@ -5867,4 +5920,61 @@ body.is-locked {
   min-height: 1.2em;
   font: 12px var(--font-mono);
   color: var(--text-dim);
+}
+/* Show Mode's Fixtures sheet. */
+.show-lamps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.show-lamp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.show-lamp-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+}
+.show-lamp-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.show-lamp-name,
+.show-lamp-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show-lamp-sub {
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.show-lamp-room {
+  padding-inline: var(--sp-3);
+}
+.show-lamp-room h3,
+.show-lamp-lock span {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--f-body);
+}
+.show-lamp-lock {
+  padding-inline: var(--sp-3);
+}
+.show-lamp [hidden],
+.show-lamp-line [hidden] {
+  display: none;
+}
+.show-lamp .k-slider {
+  margin: 0;
 }

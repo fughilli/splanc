@@ -14,11 +14,14 @@ import {
   type ClientOptions,
   type LitPattern,
   type SocketFactory,
+  type SocketLike,
 } from "../../net/client";
 import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
-import { deviceStore } from "../../store/deviceStore";
+import { bridgeHub } from "../../net/bridgeHub";
+import { LampPath, type LampPathName } from "../../net/lampPath";
+import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
@@ -42,6 +45,7 @@ setAppLogRedaction(() => {
   }
   return known;
 });
+import { noteCertLost } from "./storageAsked";
 import { certChangedMessage, certPins } from "../../net/deviceTrust";
 import { deviceProber } from "../../net/deviceProber";
 import { confirmDialog, toast, type PillState } from "../kit";
@@ -55,11 +59,12 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
+import { findDevice, mdnsHostName, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
+import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
 import { deviceHasLog } from "../../net/deviceLog";
-import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
+import { closeLogData, closeSummary, durationLabel, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
 export interface ConnStatus {
   state: PillState;
@@ -70,8 +75,9 @@ export interface ConnStatus {
    * its cert most likely needs trusting; "again" = it did (or the user just trusted
    * it), so the failure is far likelier the device being busy with another client
    * (it serves one Wi-Fi session) or unreachable — the sheet says so and the client
-   * keeps retrying by itself (#444). */
-  trustKind?: "first" | "again" | "moved";
+   * keeps retrying by itself (#444). "moved": as "again", with the page of the lamp's own
+   * name. "renewed": it did, but the lamp has a new certificate since (KnownDevice.certNew). */
+  trustKind?: "first" | "again" | "moved" | "renewed";
   /** Last server/connection error detail (surfaced in the device sheet). */
   error: string | null;
   /** The connected device reported a DIFFERENT certificate than the one first seen
@@ -94,6 +100,23 @@ class AppState {
    * null from firmware that doesn't report it. */
   boot: BootInfo | null = null;
 
+  /** The ways to the connected lamp, when the paired bridge knows it too. */
+  private path: LampPath | null = null;
+  /** Stops waiting for the bridge to come back (watchBridge). */
+  private bridgeWatch: (() => void) | null = null;
+
+  /** The lamp is used through the bridge: re-mapping, wiring and firmware updates need a
+   * direct connection ({@link connectDirect}). */
+  get throughBridge(): boolean {
+    return this.client !== null && this.path?.current === "bridge";
+  }
+
+  /** Connect to the current lamp at its own address, not through the bridge. */
+  connectDirect(): void {
+    const dev = deviceStore.active();
+    if (dev) this.connect(dev.wssUrl, dev.label, { path: "direct" });
+  }
+
   private connTimer: number | null = null;
 
   /** The client whose lamp is being looked for at a new address (redial), if any. */
@@ -104,6 +127,21 @@ class AppState {
    * answering with a certificate this browser doesn't trust yet (the trust prompt then
    * points there, so the trust survives later address changes). */
   private readonly redialTrust = new Map<string, string>();
+  /** Lamps whose saved address refused the last attempt, instead of not answering: something
+   * is there, so most likely the lamp itself with a certificate not trusted yet. */
+  private readonly savedRefused = new Set<string>();
+  /** The changed certificate was met under the lamp's own name (see {@link retrustCert}). */
+  private certChangedAtName = false;
+  /** When a lamp's link went, by device id; until it is connected again. */
+  private readonly lostAt = new Map<string, number>();
+
+  /** The short state of a lamp that worked here before and now doesn't answer. "trust needed"
+   * only once it is known to answer with another certificate. */
+  private unreachableText(devId: string, refused = !!this.status.certUrl): string {
+    if (this.status.certChanged || (refused && deviceStore.get(devId)?.certNew)) return "trust needed";
+    const at = this.lostAt.get(devId);
+    return unreachableStatus(at === undefined ? null : Date.now() - at);
+  }
 
   /** Multi-step flows that keep the lamp's session (flowHold.ts). */
   readonly flows = new FlowHoldPolicy();
@@ -175,6 +213,8 @@ class AppState {
   private setStatus(patch: Partial<ConnStatus>): void {
     const prev = this.status;
     this.status = { ...this.status, ...patch };
+    // No certificate helps while the browser blocks the local network.
+    if ((this.status.text === "trust needed" || this.status.text.startsWith(UNREACHABLE)) && localNetwork.for(this.client?.url) === "denied") this.status.text = LAN_DENIED_STATUS;
     this.logStatus(prev);
     this.emit();
   }
@@ -198,6 +238,19 @@ class AppState {
     }
   }
 
+  /** Follow the browser's local network permission (net/localNetwork.ts): the device sheet
+   * shows it, and a connection it held back is made as soon as the user allows it. */
+  private followLocalNetwork(): void {
+    localNetwork.start(() => {
+      const url = this.client?.url;
+      if (url && !this.client?.isConnected && this.status.state !== "connected" && localNetwork.for(url) === "granted") {
+        this.connect(url, undefined, { coldRetryLimit: 6 });
+        return;
+      }
+      this.setStatus({}); // the text depends on it
+    });
+  }
+
   /** Connect to a device by wss URL, tearing down any current client. Records
    * it in the known-devices list and marks it active. Reconnect + cert-trust
    * are handled here so the pill/sheet reflect them everywhere. */
@@ -218,9 +271,13 @@ class AppState {
        * this address (its lease went to another fixture) is not adopted: the app closes
        * it and stays on the chosen lamp, shown not answering (F5). */
       expectMac?: string;
+      /** Only this way to the lamp. Default: its own address or the paired bridge
+       * (net/lampPath.ts). */
+      path?: LampPathName;
     },
   ): void {
     this.hookForeground();
+    this.followLocalNetwork();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
@@ -257,7 +314,9 @@ class AppState {
     // native this is undefined and the client uses the browser WebSocket.
     // An explicit factory (BLE transport — connect over Bluetooth, offline) wins
     // over the native cert-pinning bridge; both make cert-trust meaningless.
-    const factory = opts?.socketFactory ?? nativeSocketFactory();
+    const path = opts?.socketFactory || opts?.path === "direct" ? null : this.lampPath(dev.id, wssUrl, opts?.trustedBefore === true);
+    this.path = path;
+    const factory = opts?.socketFactory ?? path?.factory ?? nativeSocketFactory();
     // Reached over Wi-Fi in this browser before (or just trusted): a failure is then
     // not presumed to be the cert (ClientOptions.trustedBefore).
     const trustedBefore = !factory && (opts?.trustedBefore === true || deviceStore.wssTrusted(wssUrl));
@@ -270,10 +329,14 @@ class AppState {
     // The retries ended at "trust needed" (reset on welcome): a refused attempt after
     // that may also start a search (at most once a minute), beside the slow retries.
     let gaveUp = false;
-    const redialable = !opts?.socketFactory && !isBleUrl(wssUrl);
+    // Attempts keep failing with no sign of a certificate problem: the lamp is "not
+    // reachable" (reset on welcome), not "trust needed": most often it is just off.
+    let unreachable = false;
+    const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
+    if (path) clientOpts.idleCheck = path.idleCheck;
     if (factory) {
       clientOpts.socketFactory = factory;
       // …and tell the client the trust affordance is meaningless on this
@@ -312,20 +375,29 @@ class AppState {
       onConnecting: (attempt) =>
         this.setStatus({
           state: "connecting",
-          text: attempt <= 1 ? "connecting…" : `connecting (${attempt})…`,
+          text: unreachable ? this.unreachableText(dev.id) : attempt <= 1 ? "connecting…" : `connecting (${attempt})…`,
           // Keep a standing reason (not answering / refused) visible across retries.
           error: attempt <= 1 ? null : this.status.error,
         }),
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
+        if (kind === "failed") this.savedRefused.add(dev.id);
+        else if (kind === "timeout") this.savedRefused.delete(dev.id);
         if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
         if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
+        if (this.client === client && path) {
+          const noBridge = bridgeHub.state === "offline" || (bridgeHub.state === "live" && !bridgeHub.passesFrames);
+          if (!path.hasDirect && noBridge) this.withoutBridge(wssUrl, label);
+          else this.setStatus({ error: `${name()} isn't answering. Retrying…` });
+          return;
+        }
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
-          this.setStatus({ ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
+          unreachable = true;
+          this.setStatus({ text: this.unreachableText(dev.id, false), ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
         } else if ((trustedBefore || client.everConnected) && !this.status.certUrl) {
           this.setStatus({ error: refusedMessage(name()) });
         }
@@ -370,6 +442,8 @@ class AppState {
         }
         timeouts = 0;
         gaveUp = false;
+        unreachable = false;
+        this.lostAt.delete(dev.id);
         this.redialTrust.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
@@ -411,6 +485,7 @@ class AppState {
         }, 2500);
       },
       onDisconnected: () => {
+        if (!this.lostAt.has(dev.id)) this.lostAt.set(dev.id, Date.now());
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome
@@ -443,11 +518,13 @@ class AppState {
       onCertTrustNeeded: (url) => {
         const warm = client.everConnected || trustedBefore;
         const moved = warm ? this.redialTrust.get(dev.id) : undefined;
+        unreachable = warm;
         this.setStatus({
           state: "connecting",
-          text: "trust needed",
-          certUrl: moved ?? certApprovalUrl(url),
-          trustKind: moved ? "moved" : warm ? "again" : "first",
+          text: warm ? this.unreachableText(dev.id, true) : "trust needed",
+          ...(moved
+            ? this.movedTrust(dev.id)
+            : { certUrl: certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
           error: null,
         });
         if (warm && redialable) {
@@ -518,6 +595,7 @@ class AppState {
         // A fixture in a mesh this app administers: unlock this connection with the stored
         // admin key, so mesh control and administration work at once (mesh M7).
         if (!updater && deviceHasMesh(client.welcome)) unlockMeshOnConnect(client, () => this.client === client);
+        void noteCertLost(client, deviceStore.activeId());
       } catch (e) {
         // Drop a PROVISIONAL BLE entry that never learned an identity (no welcome
         // MAC). It's keyed on an ephemeral Web Bluetooth device.id, so a failed or
@@ -578,7 +656,7 @@ class AppState {
         if (timedOut || (trustedBefore && !client.hasGivenUp)) {
           this.setStatus({
             state: "connecting",
-            text: "retrying…",
+            text: unreachable ? this.unreachableText(dev.id) : "retrying…",
             ...this.movedTrust(dev.id),
             error: timedOut ? notAnsweringMessage(name(), hostOf(wssUrl)) : refusedMessage(name()),
           });
@@ -593,10 +671,10 @@ class AppState {
         const certUrl = factory ? null : certApprovalUrl(wssUrl);
         this.setStatus({
           state: certUrl ? "connecting" : "error",
-          text: certUrl ? "trust needed" : "connection failed",
+          text: !certUrl ? "connection failed" : trustedBefore ? this.unreachableText(dev.id, true) : "trust needed",
           certUrl,
-          trustKind: trustedBefore ? "again" : "first",
-          error: certUrl ? null : "connection failed — retrying",
+          trustKind: !trustedBefore ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again",
+          error: certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
         });
         // Watch for a background reconnect in BOTH cases. A cert-trust target whose
         // client was given a retry budget (the trust flow / the HITL journey pass
@@ -654,6 +732,7 @@ class AppState {
           // A fixture in a mesh this app administers: unlock this connection too (a first
           // connect that only got through on a background retry, or any reconnect).
           if (!inLoader(c.welcome) && deviceHasMesh(c.welcome)) unlockMeshOnConnect(c, () => this.client === c);
+          if (devId !== undefined) void noteCertLost(c, deviceStore.activeId());
         })();
       }
     }, 600);
@@ -691,7 +770,7 @@ class AppState {
 
   /** The search itself (see net/redial.ts), then reconnect: at the address where the
    * lamp's welcome carried its MAC (the record follows it there), else at the saved one. */
-  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false): Promise<void> {
+  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false, nameConfirmed = false): Promise<void> {
     const dev = deviceStore.get(devId)!;
     this.redialing = { devId, client, beside };
     const from = hostOf(dev.wssUrl);
@@ -713,6 +792,7 @@ class AppState {
         found: () => found,
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
+        nameConfirmed,
         onAttempt: (a) =>
           logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
             device: opaque,
@@ -746,11 +826,16 @@ class AppState {
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
     // It is there, with another certificate than before: ask, or the lamp just looks gone.
-    if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
+    if (result.certChanged) this.certChangedAtName = deviceHostKey(result.certChanged.url) === mdnsHostName(dev.bleMac);
+    const ask = (): void => {
+      if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
+    };
     if (beside) {
+      ask();
+      if (result.certChanged && client && !client.isConnected) this.setStatus({ text: "trust needed" });
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
-        this.setStatus(this.movedTrust(devId));
+        this.setStatus({ text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
       }
       return;
     }
@@ -758,7 +843,8 @@ class AppState {
     // there), with the prompt to trust it under its name standing meanwhile.
     if (client) this.resume(devId, client);
     else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
-    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: "trust needed", ...this.movedTrust(devId) });
+    ask(); // after connect(), which drops an open question
+    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
     else if (result.certChanged) this.setStatus({ state: "connecting", text: "trust needed" });
   }
 
@@ -776,13 +862,31 @@ class AppState {
    * search found its mDNS name with a certificate not trusted yet); else no prompt. */
   private movedTrust(devId: string): Pick<ConnStatus, "certUrl" | "trustKind"> | { certUrl: null } {
     const url = this.redialTrust.get(devId);
-    return url ? { certUrl: url, trustKind: "moved" } : { certUrl: null };
+    if (!url) return { certUrl: null };
+    const dev = deviceStore.get(devId);
+    // It said so itself at its saved address, or something refuses there: that page first.
+    if (dev?.certNew) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "renewed" };
+    if (dev && this.savedRefused.has(devId)) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "again" };
+    return { certUrl: url, trustKind: "moved" };
+  }
+
+  /** The other page the active lamp's certificate can be trusted at, while a trust prompt
+   * stands: its saved address or its own name. A browser can't tell a name this network
+   * doesn't look up (many phones) from an untrusted certificate, so neither page is sure
+   * to open. Null when there is only one. */
+  trustAlternative(): string | null {
+    const dev = deviceStore.active();
+    const shown = this.status.certUrl;
+    const named = dev && this.redialTrust.get(dev.id);
+    if (!dev || !shown || !named) return null;
+    const other = shown === named ? certApprovalUrl(dev.wssUrl) : named;
+    return other === shown ? null : other;
   }
 
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
    * prompt, which disconnected to free the lamp's TLS slot): look for it now, instead
    * of redialing the saved address it stopped answering at. */
-  redialDevice(devId: string): void {
+  redialDevice(devId: string, nameConfirmed = false): void {
     const dev = deviceStore.get(devId);
     if (!dev) return;
     if (!dev.bleMac || isBleUrl(dev.wssUrl) || this.redialing !== null || this.client !== null) {
@@ -791,7 +895,7 @@ class AppState {
     }
     deviceStore.setActive(devId);
     this.redialAt.set(devId, Date.now());
-    void this.redial(devId, null, "trusted under its name", false);
+    void this.redial(devId, null, nameConfirmed ? "trusted under its name" : "its new certificate was accepted", false, nameConfirmed);
   }
 
   disconnect(): void {
@@ -802,9 +906,71 @@ class AppState {
     if (wasActive) void deviceProber.probeNow(wasActive);
   }
 
+  /** The ways to a lamp the paired bridge knows too; null: there is only its own address. */
+  private lampPath(devId: string, wssUrl: string, trusted: boolean): LampPath | null {
+    if (isBleUrl(wssUrl)) return null;
+    const ref = { mac: deviceStore.get(devId)?.bleMac, url: wssUrl };
+    const lamp = bridgeHub.lamp(ref);
+    if (!lamp || !bridgeHub.usable(lamp)) return null;
+    const native = nativeSocketFactory();
+    const direct = native ?? (trusted || deviceStore.wssTrusted(wssUrl) ? (u: string) => new WebSocket(u) as unknown as SocketLike : null);
+    return new LampPath({
+      direct,
+      bridge: () => bridgeHub.socket(lamp.id),
+      // Not when the bridge has the lamp in use, or when it was just looked for in vain.
+      directFirst: () => !bridgeHub.holds(ref) && (!deviceProber.hasProbed(devId) || deviceProber.isReachable(devId)),
+    });
+  }
+
+  /** Another lamp beside the current one (Show Mode's others), its best way first; it
+   * reconnects by itself. Null: nothing here can reach it without asking the user. */
+  openPeer(dev: Pick<KnownDevice, "id" | "wssUrl">, changed: () => void): { client: LedMapperClient; close: () => void } | null {
+    const trusted = deviceStore.wssTrusted(dev.wssUrl);
+    const path = this.lampPath(dev.id, dev.wssUrl, trusted);
+    const factory = path?.factory ?? nativeSocketFactory();
+    if ((!factory && !trusted) || isBleUrl(dev.wssUrl)) return null;
+    const client = new LedMapperClient(dev.wssUrl, {
+      ...(factory ? { socketFactory: factory, certTrustPossible: false } : { trustedBefore: true }),
+      ...(path ? { idleCheck: path.idleCheck } : {}),
+    });
+    client.events = { onConnected: changed, onDisconnected: changed };
+    // This lamp alone, not its mesh.
+    client.setMeshTargets([]);
+    connectionRegistry.register(client);
+    void client.connect().catch(() => undefined);
+    return {
+      client,
+      close: () => {
+        client.events = {};
+        connectionRegistry.unregister(client);
+        client.close();
+      },
+    };
+  }
+
+  /** The bridge can't be reached and this browser hasn't used the lamp's own address yet:
+   * try that (it may ask to trust the lamp), and return to the bridge once it is back. */
+  private withoutBridge(wssUrl: string, label?: string): void {
+    this.connect(wssUrl, label, { path: "direct" });
+    const client = this.client;
+    const release = bridgeHub.use();
+    const unsub = bridgeHub.subscribe(() => {
+      if (bridgeHub.state !== "live" || !bridgeHub.passesFrames || this.client !== client || client?.isConnected) return;
+      // (Connecting would take the question about a changed certificate off the screen.)
+      if (this.status.certChanged) return;
+      this.connect(wssUrl, label);
+    });
+    this.bridgeWatch = () => {
+      unsub();
+      release();
+    };
+  }
+
   /** Close the connection and clear the active device; returns the device it freed. */
   private detach(why: AppCloseCause = "closed"): string | null {
     this.clearReconnectWatch();
+    this.bridgeWatch?.();
+    this.bridgeWatch = null;
     const old = this.client;
     this.boot = null;
     // Detach first: closing fires onDisconnected, which must not treat this
@@ -944,7 +1110,7 @@ class AppState {
     this.client = null;
     if (old) connectionRegistry.unregister(old);
     old?.close("closed");
-    this.redialDevice(devId);
+    this.redialDevice(devId, this.certChangedAtName);
   }
 
   /** Expose the raw welcome (LED count seed etc.) when connected. */
@@ -1051,6 +1217,13 @@ export function playerFailedMessage(name: string): string {
   );
 }
 
+/** The short state of a lamp that can't be reached (saved devices, header). */
+export const UNREACHABLE = "not reachable";
+/** ...with how long, once it is a minute or more and this session saw the link go. */
+export function unreachableStatus(sinceMs: number | null): string {
+  return sinceMs === null || sinceMs < 60_000 ? UNREACHABLE : `${UNREACHABLE} (${durationLabel(sinceMs)})`;
+}
+
 /** Status detail while nothing answers a connect attempt (the client keeps retrying). */
 export function notAnsweringMessage(name: string, host: string): string {
   return (
@@ -1080,14 +1253,14 @@ export function lostPatternNotice(name: string, lost: LitPattern): { title: stri
   };
 }
 
-/** Status detail when a device this browser has reached before refuses or drops
- * the connection: the netstack player serves ONE Wi-Fi session and refuses a
- * second client while it is live (#444). */
+/** Status detail when connecting to a device this browser has reached before fails at once.
+ * A browser can't tell why: the lamp may be off, or busy (the netstack player serves ONE
+ * Wi-Fi session and refuses a second client while it is live, #444). */
 export function refusedMessage(name: string): string {
   return (
-    `${name} refused the connection. It serves one Wi-Fi connection at a time and hands an ` +
-    "idle one over, so another client (the Splanc agent, another phone or browser tab) is " +
-    "actively using it — stop or close that. Retrying…"
+    `${name} isn't reachable. It may be switched off, restarting or on another network. It also ` +
+    "serves one Wi-Fi connection at a time: if another client (the Splanc agent, another phone " +
+    "or browser tab) is using it, close that. Retrying…"
   );
 }
 

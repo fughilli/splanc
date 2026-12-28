@@ -39,6 +39,7 @@ import {
   type LanInfo,
   type LivePlayer,
   type LiveReach,
+  type PlayerFrame,
   type PerPlayer,
   type QueryMsg,
   type UniformInput,
@@ -51,6 +52,7 @@ import { LOCK_KEEPALIVE_MS, ToolError, type DeviceSession } from "../session";
 import { currentByName, describe, parseManifest, resolve, type ManifestUniform } from "../uniforms";
 import { fromHex, toHex } from "../../../web/src/net/meshKeys";
 import type { BridgeMesh } from "./mesh";
+import { FrameMux, type FrameOwner } from "./frames";
 
 /** One app connection, whichever path it came by. */
 export interface LiveConn {
@@ -75,6 +77,8 @@ export interface TicketMinter {
 export interface LiveMuxOptions {
   hub: Hub;
   bridgeId: () => string;
+  /** The bridge's software version, for the app. */
+  version?: string;
   /** The direct LAN endpoint, when enabled. */
   lan?: () => LanInfo | null;
   tickets?: TicketMinter;
@@ -107,6 +111,9 @@ interface ConnState {
   lastPlayers: string;
   /** (player|code) -> last time this error was sent. */
   errAt: Map<string, number>;
+  /** Its lamp-frame channels (bridge/frames.ts), and frames for it waiting to go together. */
+  frames: FrameOwner;
+  outbox: PlayerFrame[];
 }
 
 interface Pending {
@@ -142,6 +149,10 @@ interface CachedManifest {
 const NO_LOCK = {};
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+/** Frames for one app go together at most this often (each message costs at the relay). */
+const FRAMES_EVERY_MS = 8;
+/** One message to an app carries at most about this much. */
+const FRAMES_MAX_CHARS = 128 * 1024;
 /** An `err` for the same player + code at most this often per connection. */
 const ERR_EVERY_MS = 1000;
 
@@ -199,6 +210,7 @@ export class LiveMux {
   }
   private readonly log: (...a: unknown[]) => void;
   private readonly hub: Hub;
+  private readonly frames: FrameMux;
 
   /** Frames flushed to players (tests and the design doc's numbers). */
   readonly stats = { controls: 0, flushes: 0, uniformsSent: 0 };
@@ -206,6 +218,7 @@ export class LiveMux {
   constructor(private readonly opts: LiveMuxOptions) {
     this.hub = opts.hub;
     this.log = opts.log ?? (() => undefined);
+    this.frames = new FrameMux(this.hub, {}, this.log);
   }
 
   /** Live connections now (the status file's `live.clients`). */
@@ -221,15 +234,30 @@ export class LiveMux {
   // -- connections -----------------------------------------------------------------------
 
   attach(conn: LiveConn): void {
-    this.conns.get(conn.id)?.conn.close(1000, "replaced");
-    this.conns.set(conn.id, {
+    const old = this.conns.get(conn.id);
+    if (old) {
+      old.conn.close(1000, "replaced");
+      this.frames.shutAll(old.frames);
+    }
+    const cs: ConnState = {
       conn,
       clientId: conn.clientId ?? conn.id,
       name: conn.label,
       hello: false,
       lastPlayers: "",
       errAt: new Map(),
-    });
+      outbox: [],
+      frames: {
+        frame: (f) => this.queueFrame(cs, f),
+        shut: (ch, code, reason) => {
+          this.flushFrames(cs);
+          this.send(cs, { t: "shut", ch, code, reason });
+        },
+        lockedBy: (pid) => this.lockedOut(pid, cs)?.by ?? null,
+        used: (pid) => this.noteUse([pid]),
+      },
+    };
+    this.conns.set(conn.id, cs);
     this.log(`live: ${conn.via} session ${conn.id.slice(0, 8)} opened (${conn.label})`);
     if (!this.timer) {
       this.timer = setInterval(() => void this.poll(), this.opts.pollMs ?? 2000);
@@ -241,6 +269,7 @@ export class LiveMux {
     const cs = this.conns.get(id);
     if (!cs) return;
     this.conns.delete(id);
+    this.frames.shutAll(cs.frames);
     this.log(`live: session ${id.slice(0, 8)} closed`);
     const still = [...this.conns.values()].some((c) => c.clientId === cs.clientId);
     if (!still) {
@@ -306,6 +335,18 @@ export class LiveMux {
       await this.control(cs, m);
       return;
     }
+    if (m.t === "f") {
+      for (const f of Array.isArray(m.f) ? m.f : []) this.frames.push(cs.frames, f);
+      return;
+    }
+    if (m.t === "open") {
+      this.frames.open(cs.frames, m.ch, m.to);
+      return;
+    }
+    if (m.t === "shut") {
+      this.frames.shut(cs.frames, m.ch);
+      return;
+    }
     if (m.t === "q") {
       let reply: Record<string, unknown>;
       try {
@@ -317,6 +358,26 @@ export class LiveMux {
       return;
     }
     this.err(cs, "bad_message", `unknown message type ${JSON.stringify((m as { t?: unknown }).t)}`);
+  }
+
+  private queueFrame(cs: ConnState, f: PlayerFrame): void {
+    cs.outbox.push(f);
+    if (cs.outbox.length === 1) setTimeout(() => this.flushFrames(cs), FRAMES_EVERY_MS);
+  }
+
+  private flushFrames(cs: ConnState): void {
+    let batch: PlayerFrame[] = [];
+    let size = 0;
+    for (const f of cs.outbox.splice(0)) {
+      if (batch.length && size + f.d.length > FRAMES_MAX_CHARS) {
+        this.send(cs, { t: "f", f: batch });
+        batch = [];
+        size = 0;
+      }
+      batch.push(f);
+      size += f.d.length;
+    }
+    if (batch.length) this.send(cs, { t: "f", f: batch });
   }
 
   private send(cs: ConnState, msg: unknown): void {
@@ -350,7 +411,7 @@ export class LiveMux {
     this.send(cs, {
       t: "welcome",
       v: LIVE_VERSION,
-      bridge: { id: this.opts.bridgeId() },
+      bridge: { id: this.opts.bridgeId(), ...(this.opts.version ? { version: this.opts.version } : {}) },
       via: cs.conn.via,
       lan,
       ...(lan && cs.conn.via === "relay" && this.opts.tickets
@@ -359,6 +420,7 @@ export class LiveMux {
       players: players.players,
       rooms: players.rooms,
       tick_ms: cs.conn.via === "lan" ? TICK_LAN_MS : TICK_RELAY_MS,
+      frames: 1,
       ...(this.opts.mesh ? { mesh: this.opts.mesh.summary() } : {}),
     });
     if (!this.hub.registry.list().length) void this.hub.ready().catch(() => undefined);
@@ -396,7 +458,9 @@ export class LiveMux {
         // The hub's view: a session whose heartbeat declared it dead is not connected,
         // even before its socket notices.
         connected,
+        ...(s?.released === "idle" ? { idle: true as const } : {}),
         ...reach,
+        ...(p.trust?.kind === "changed" ? { new_identity: true as const } : {}),
         ...(p.lastSeen > 0 ? { last_seen: p.lastSeen } : {}),
         ...(p.fw || s?.client.welcome?.fwVersion ? { fw: s?.client.welcome?.fwVersion || p.fw } : {}),
         features: feats,
@@ -849,6 +913,31 @@ export class LiveMux {
         };
       case "identify":
         return { results: await this.each(cs, m, (s, _p, key) => s.asLive(key, () => s.identify())) };
+      case "trust": {
+        // Only lamps named one by one: nobody confirms a reset of "all".
+        if (!Array.isArray(m.to) || m.to.length === 0) throw new ToolError("say which fixtures were reset");
+        const players = await this.hub.select(this.sel(m));
+        const said = new Map<string, string>();
+        const accept = (): boolean => {
+          let some = false;
+          for (const p of players) {
+            const v = this.hub.registry.get(p.id)?.trust;
+            // Only the certificate it had when the user said so.
+            if (v?.kind !== "changed" || (said.has(p.id) && said.get(p.id) !== v.presented)) continue;
+            if (!said.has(p.id)) this.log(`live: ${cs.name} confirmed that ${p.name} was reset; its new certificate is trusted`);
+            said.set(p.id, v.presented);
+            this.hub.registry.retrust(p.id);
+            some = true;
+          }
+          return some;
+        };
+        accept();
+        let results = await this.each(cs, m, async () => ({ trusted: true }), false);
+        // A dial that was under way still judged it by the old certificate: once more.
+        if (results.some((r) => !r.ok) && accept()) results = await this.each(cs, m, async () => ({ trusted: true }), false);
+        for (const c of this.conns.values()) this.pushPlayers(c);
+        return { results };
+      }
       case "group_capture":
         return this.groupCapture(cs, m);
       default:

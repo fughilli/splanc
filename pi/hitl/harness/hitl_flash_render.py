@@ -8,7 +8,8 @@ over 1.5 frame periods) in each phase from the DUT serial log:
 
 1. setup (not gated): erase-fs flash, wire-provision, a 60-LED map, an effect running;
 2. effect_store: store four effects (submit_effect{store}, ~0.1-4 KiB records), delete one;
-3. map: submit_map twice (a 150-LED map, then the 60-LED one: /lfs/map.pb);
+3. map: submit_map twice (a 150-LED map, then the 60-LED one: /lfs/map.pb; --map-repeat N
+   pairs for a bench);
 4. keypoints: save three (one littlefs file each);
 5. settings: committed uniforms (/lfs/fx.pb), color correction (the LUT record), a device
    rename (NVS);
@@ -83,7 +84,9 @@ async def rpc(c, flat: dict, timeout: float = hitl_ws.RPC_TIMEOUT) -> dict:
     return c.pw.decode_server(await asyncio.wait_for(c.sock.recv(), timeout))
 
 
-async def drive(url: str, fx: dict[str, bytes], leds: int, phases: dict) -> None:
+async def drive(
+    url: str, fx: dict[str, bytes], leds: int, phases: dict, map_repeat: int = 1
+) -> None:
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
 
     def mark(name: str, t0: float) -> None:
@@ -118,10 +121,11 @@ async def drive(url: str, fx: dict[str, bytes], leds: int, phases: dict) -> None
         mark("effect_store", t0)
 
         t0 = time.time()
-        await c.call(line_map(150), "result_ready")
-        await asyncio.sleep(2.5)
-        await c.call(line_map(leds), "result_ready")
-        await asyncio.sleep(2.5)
+        for _ in range(map_repeat):
+            await c.call(line_map(150), "result_ready")
+            await asyncio.sleep(2.5)
+            await c.call(line_map(leds), "result_ready")
+            await asyncio.sleep(2.5)
         mark("map", t0)
 
         t0 = time.time()
@@ -211,7 +215,7 @@ def run(args) -> int:
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
-            asyncio.run(drive(f"wss://localhost:{lp}/ws", fx, args.leds, phases))
+            asyncio.run(drive(f"wss://localhost:{lp}/ws", fx, args.leds, phases, args.map_repeat))
     except Exception as e:  # noqa: BLE001
         bench = f"{type(e).__name__}: {e}"
         _log(f"[flr] driver: {bench}")
@@ -281,6 +285,12 @@ def main() -> int:
         "--fx-compile", default=_rlocation("_main/fx_compiler/fx_compile") or "fx_compile"
     )
     ap.add_argument("--leds", type=int, default=60)
+    ap.add_argument(
+        "--map-repeat",
+        type=int,
+        default=1,
+        help="map phase: this many 150-then-60-LED pairs (2 map writes each; #2071 bench)",
+    )
     ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
     ap.add_argument(
         "--allow-no-suspend",

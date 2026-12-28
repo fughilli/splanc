@@ -1291,6 +1291,24 @@ cc_test(
     deps = [":ble_retire"],
 )
 
+# Mounting the storage without erasing it by mistake (#2041): retries, and a format only of a
+# blank area. fs_mount.h is the pure rule, fs_mount_idf.h the device's flash behind it.
+cc_library(
+    name = "fs_mount",
+    hdrs = [
+        "fs_mount.h",
+        "fs_mount_idf.h",
+    ],
+    visibility = ["//firmware:__subpackages__"],
+)
+
+cc_test(
+    name = "fs_mount_test",
+    srcs = ["fs_mount_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [":fs_mount"],
+)
+
 # The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
 # drain before a planned reboot. Header-only; main.cpp includes it.
 cc_test(
@@ -1356,6 +1374,18 @@ cc_test(
     srcs = [
         "cache_lock.h",
         "cache_lock_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# splanc.mini power path (mini_power.h): PD objects, INA226/TMP117 formats, the eFuse port
+# retry policy, the 5/12 V rail sequencer and the power budget. Header-only; mini_board.cpp
+# (the LM_BOARD_SPLANC_MINI build) drives it.
+cc_test(
+    name = "mini_power_test",
+    srcs = [
+        "mini_power.h",
+        "mini_power_test.cc",
     ],
     copts = ["-UNDEBUG"],
 )
@@ -1730,6 +1760,20 @@ NETSTACK_VARIANTS = [
         "_meshdev",
         ["LM_MESH_DEVKEY=1"],
     ),
+    # splanc.mini (hardware/splanc.mini) bring-up: the board's LED data pins (IO0/IO1)
+    # as the defaults, in place of the SuperMini's GPIO20/14 (GPIO20 is the Mini's mic input).
+    # The sensor bus (the driver VM's, the agent's scan_i2c) is the Qwiic port (IO2 SDA / IO3
+    # SCL, 2k pull-ups on the port side); the on-board parts are mini_board.cpp's, on the LP
+    # I2C controller (IO6/IO7).
+    (
+        "_splancmini",
+        [
+            "LM_BOARD_SPLANC_MINI=1",
+            "LM_SENSOR_SDA=2",
+            "LM_SENSOR_SCL=3",
+            "LM_SENSOR_INT=-1",
+        ],
+    ),
 ]
 
 # Players whose transport is a twin of :netstack_transport (same defines).
@@ -1908,6 +1952,24 @@ cc_library(
     alwayslink = True,
 )
 
+# A panic while the flash can't be read ends in a clean reset, with its first exception kept
+# (panic_nest.c, #2109): the vector's two IRAM stubs, wrapped.
+cc_library(
+    name = "panic_nest",
+    srcs = ["panic_nest.c"],
+    hdrs = ["panic_nest.h"],
+    linkopts = [
+        "-Wl,--wrap=xt_unhandled_exception",
+        "-Wl,--wrap=panicHandler",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 # Stubs for the two references that pull the IDF core-dump writer into the players
 # (coredump_off.c): nothing reads a core dump, and the OTA layout has no partition for one.
 # arduino_unused_off.c: the same for the RMT driver, which only the Arduino core's digitalWrite
@@ -1960,6 +2022,9 @@ cc_library(
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "sensor_bus.h",
         "console_watch.h",
         "devlog.h",
@@ -2010,6 +2075,7 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":board_caps_res",
         ":board_caps_xiao_res",
         ":color_correction",
@@ -2038,6 +2104,7 @@ cc_library(
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
             ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
+            ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
             ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
@@ -2157,8 +2224,10 @@ cc_binary(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":device_cert",
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
+        ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
         ":mesh_grid",
         ":improv_ble_netstack",
@@ -2396,6 +2465,13 @@ flash_bundle(
 esptool_flash(
     name = "flash_esp32c6_netstack_ctrltrace",
     app = ":esp32c6_netstack_ctrltrace",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "flash_esp32c6_netstack_splancmini",
+    app = ":esp32c6_netstack_splancmini",
     partitions = "@embedded//libs/vendor:partitions_huge_app",
     tags = ["manual"],
 )
@@ -2650,6 +2726,9 @@ P4_PLAYER_MODULES = select({
         "link_stubs.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "net_output.cpp",
         "net_output.h",
         "netout_app.cpp",
@@ -2709,6 +2788,7 @@ P4_PLAYER_MODULES = select({
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
@@ -2926,6 +3006,7 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
@@ -3026,6 +3107,7 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
@@ -3645,6 +3727,28 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Nothing that may run while the flash can't be read lies in flash (#2012, #2109): the
+# cache-off windows of the flash auto-suspend setup, the panic vector's wrapped stubs, tick
+# hooks and IRAM interrupt handlers, followed call by call on the linked image, so a
+# compiler-flag change or a new hook that reaches flash fails here, not on a lamp.
+py_test(
+    name = "cache_off_iram_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
+    # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The per-frame render path stays pinned at the start of .flash.text (ld/
 # esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
 # is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
@@ -3667,6 +3771,18 @@ py_test(
     # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
+)
+
+# ...and how that gate reads the code: a table a pinned function reads fails it, a loop counter
+# objdump mistakes for an address doesn't.
+py_test(
+    name = "frame_path_refs_test",
+    srcs = [
+        "tests/test_frame_path_pinned.py",
+        "tests/test_frame_path_refs.py",
+    ],
+    imports = ["tests"],
+    main = "tests/test_frame_path_refs.py",
 )
 
 # No big, mostly-zero static in the image's .data (flash + RAM) instead of .bss (RAM):
@@ -3852,6 +3968,39 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Every permitted combination of LED counts, Ethernet and the tracker on that heap, in every
+# order: what is left at the lowest point.
+py_test(
+    name = "p4_reachable_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+        "tests/test_p4_reachable.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "main.cpp",
+        "net_arena.h",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",
+        "//firmware/p4/tracker:usb_tracker.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+        "USB_TRACKER_H": "$(rlocationpath //firmware/p4/tracker:usb_tracker.h)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_reachable.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
 # roots, the P4 mask ROM's frames, and the vendor code only it links).
 py_test(
@@ -3913,6 +4062,9 @@ py_test(
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "main.cpp",
+        "mini_board.cpp",
+        "mini_board.h",
+        "mini_power.h",
         "pdm.h",
         "planned_restart.h",
         "player_module.h",

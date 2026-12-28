@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 #include "esp_timer.h"
 #include "eth_p4.h"
 #include "freertos/FreeRTOS.h"
@@ -55,7 +56,7 @@ int s_sock = -1;
 // DDP output arrives (the P4 release gate's receive check: p4-c sends, p4-d counts). Its own
 // low-priority task, idle in recvfrom: nothing on the render or send path.
 constexpr uint16_t kDdpPort = 4048;
-constexpr uint32_t kRxStackBytes = 2048;
+constexpr uint32_t kRxStackBytes = 5120;  // PSRAM; stack_bound_p4.json "ddp_rx"
 volatile uint32_t s_rx_frames = 0;
 volatile uint64_t s_rx_bytes = 0;
 portMUX_TYPE s_rx_mux = portMUX_INITIALIZER_UNLOCKED;  // s_rx_bytes is 64-bit
@@ -74,10 +75,10 @@ void ddp_rx_task(void *) {
   if (sock < 0 || lwip_bind(sock, reinterpret_cast<sockaddr *>(&addr), sizeof addr) < 0) {
     Log().printf("[net] DDP receive counter: no socket on udp/%u (errno %d)\n", (unsigned)kDdpPort, errno);
     if (sock >= 0) lwip_close(sock);
-    vTaskDelete(nullptr);
+    vTaskDeleteWithCaps(nullptr);
     return;
   }
-  static uint8_t buf[1500];  // one Ethernet MTU; the payload is only counted
+  uint8_t buf[1500];  // one Ethernet MTU; the payload is only counted
   for (;;) {
     const int n = lwip_recvfrom(sock, buf, sizeof buf, 0, nullptr, nullptr);
     if (n < 0) {
@@ -225,8 +226,8 @@ bool net_output_begin(uint32_t max_leds) {
     Log().printf("[net] sender task FAILED\n");
     return false;
   }
-  if (xTaskCreatePinnedToCore(ddp_rx_task, "ddp_rx", kRxStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr,
-                              tskNO_AFFINITY) != pdPASS) {
+  if (xTaskCreatePinnedToCoreWithCaps(ddp_rx_task, "ddp_rx", kRxStackBytes, nullptr, tskIDLE_PRIORITY + 1, nullptr,
+                                      tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
     Log().printf("[net] DDP receive counter task FAILED\n");  // the outputs still work
   }
   Log().printf("[net] output ready: up to %u LEDs, 3 x %u B\n", (unsigned)max_leds, (unsigned)s_cap_bytes);

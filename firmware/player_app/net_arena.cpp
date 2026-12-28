@@ -145,8 +145,15 @@ bool net_arena_init(lm_arena::Id id, void *mem, size_t bytes) {
   return true;
 }
 
-bool net_arena_take_eth(void) {
+bool net_arena_eth_fits(size_t leave) {
+  constexpr uint32_t kCaps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+  constexpr size_t kBlock = kNetArenaEthBytes + lm_arena::kLine;
+  return heap_caps_get_largest_free_block(kCaps) >= kBlock && heap_caps_get_free_size(kCaps) >= kBlock + leave;
+}
+
+bool net_arena_take_eth(size_t leave) {
   if (s_arena[lm_arena::kEth].heap) return true;
+  if (leave && !net_arena_eth_fits(leave)) return false;
   void *mem = __real_heap_caps_aligned_alloc(lm_arena::kLine, kNetArenaEthBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   if (!mem) return false;
   if (net_arena_init(lm_arena::kEth, mem, kNetArenaEthBytes)) return true;

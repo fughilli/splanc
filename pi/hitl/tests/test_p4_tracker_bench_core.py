@@ -1,3 +1,7 @@
+import os
+import re
+
+import p4_tracker_bench_core
 from p4_tracker_bench_core import read, verdict
 
 
@@ -27,6 +31,15 @@ def boot(placement, taken, pose_quiet, pose_loaded, fps_quiet, fps_loaded, locke
         lines += [cpu(pose_loaded), ft(fps_loaded)]
     lines.append("[fs] flash load done: 590 saves queued")
     return "\n".join(lines) + extra
+
+
+def test_the_firmwares_start_line_is_the_one_read_here():
+    root = os.path.join(os.path.dirname(p4_tracker_bench_core.__file__), "../../..")
+    with open(os.path.join(root, "firmware/p4/tracker/tracker_service.cpp"), encoding="utf-8") as f:
+        fmt = re.search(r'printf\("(\[tracker\] task started[^"]*)\\n"', f.read())[1]
+    values = iter([" on the synthetic tracker", "12288", "internal RAM", "73000", "60668"])
+    r = read(re.sub(r"%[su]", lambda _: next(values), fmt))
+    assert (r.stack, r.placement, r.internal_taken) == (12288, "internal RAM", 73000 - 60668)
 
 
 def test_psram_as_fast_as_internal_passes():

@@ -33,7 +33,7 @@ class Fake:
         return {"path": path, "mode": mode, "type": kind, "sha": sha or f"sha-{path}", "size": 1}
 
     def __call__(self, method, path, body=None):
-        if path == "/git/ref/heads/gh-pages":
+        if path == f"/git/ref/heads/{U.NEXT}":
             return {"object": {"sha": self.tip}}
         if m := re.fullmatch(r"/git/trees/(.+)", path):
             sha = self.commits[m[1]]["tree"] if m[1] in self.commits else m[1]
@@ -51,16 +51,16 @@ class Fake:
             sha = f"c{len(self.commits)}"
             self.commits[sha] = body
             return {"sha": sha}
-        if path == "/git/refs/heads/gh-pages":
+        if path == f"/git/refs/heads/{U.NEXT}":
             self.patches.append(body)
             if self.race:
                 self.race -= 1
                 raise U.ApiError(422, "Update is not a fast forward")
             self.tip = body["sha"]
             return {}
-        if path.startswith("/actions/runs?"):
+        if path.startswith(f"/actions/runs?branch={U.LIVE}&"):
             return {"workflow_runs": [{"head_sha": self.live}] if self.live else []}
-        if path.startswith("/commits?"):
+        if path.startswith(f"/commits?sha={U.NEXT}&"):
             n = int(re.search(r"&page=(\d+)", path)[1])
             log = self.log[(n - 1) * 100 : n * 100]
             return [{"sha": s, "commit": {"committer": {"date": d}}} for s, d in log]

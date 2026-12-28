@@ -118,7 +118,7 @@ flash-first: .text._ZL16fx_cache_lock_doN13lm_cache_lock6Prober6ActionE .text._Z
 # auto-suspend a cache miss during an erase waits for a suspend + resume, so a cache-set
 # collision that is harmless otherwise becomes a dropped frame (docs/design/
 # flash-auto-suspend.md, "Code layout"). Pinned here; its callees outside main.cpp are above.
-flash-first: .text._ZL11render_taskPv .text._ZL8cc_applyPKh .text._ZL9xmit_taskPv .text._ZN5lm_tm7Cadence3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv
+flash-first: .text._ZL11render_taskPv .text._ZL8cc_applyPKh .text._ZL9xmit_taskPv .text._ZN10mini_board8limit_q8Ev .text._ZN5lm_tm7Cadence3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv
 
 # --- the frame's read-only data, pinned FIRST in .flash.rodata ---------------------------------
 # The fx_vm interpreter reads its jump table (`run`'s match, 804 B) per opcode and the
@@ -145,7 +145,7 @@ rodata-first: .rodata._ZN12_GLOBAL__N_1L8kSamplesE .rodata._ZN12_GLOBAL__N_1L7kS
 # update, a crash-loop recovery, a rollback). What must survive that is pinned at the start,
 # in name order: .rtc_noinit.lm_kept.0_boot_mark (main.cpp), 1_incident (incident.cpp, the
 # incident ring), 2_safe (safe_start.cpp), 3_clock (main.cpp, the clock carry), 4_closes
-# (devlog.h, the close store): 1,216 B. The retained device log (devlog.h g_keep_store, 3 KB)
+# (devlog.h, the close store), 5_panic (panic_nest.c, the last panic): 1,236 B. The retained device log (devlog.h g_keep_store, 3 KB)
 # does not fit and follows them; across a loader stay it is lost (its crc rejects it).
 # Gate: //firmware/player_app:rtc_keep_test.
 rtc-first: SORT_BY_NAME(.rtc_noinit.lm_kept.*)

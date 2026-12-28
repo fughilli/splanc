@@ -89,8 +89,10 @@ No `ledmapper.proto` change, so no field-number collisions with other branches.
 | --- | --- |
 | `hello {v, client_id, name}` | first; `client_id` is stable per install (lock ownership) |
 | `c {to, deck?, u?, commit?, xf?, bri?, kb?}` | continuous controls, fire-and-forget, last value wins |
-| `q {id, op, to?, …}` | `players`, `effect`, `deploy`, `set_effect`, `keypoints`, `align`, `lock`, `probe`, `identify` → one `r` |
+| `q {id, op, to?, …}` | `players`, `effect`, `deploy`, `set_effect`, `keypoints`, `align`, `lock`, `probe`, `identify`, `trust` (the user reset these lamps: accept their new certificates) → one `r` |
 | `ping {id}` | → `pong` (app ⇄ bridge round trip) |
+| `open {ch, to}` / `shut {ch}` | a lamp channel (below), when the welcome says `frames` |
+| `f {f: [{c, d, r?}]}` | lamp frames of every channel, one message per tick |
 
 | bridge → app | |
 | --- | --- |
@@ -101,6 +103,34 @@ No `ledmapper.proto` change, so no field-number collisions with other branches.
 | `relay {bridge: offline\|online}` / `relay {error}` | from the relay itself |
 
 Nothing acknowledges a control: acks would be billed relay messages.
+
+### Lamp frames
+
+The `c` and `q` messages above cover what the first live screen needed. For everything else the
+app talks the normal lamp protocol (`ledmapper.proto`) **through** the bridge: a channel is one
+app's session with one player, and to the app it is a socket like wss or Bluetooth
+(`web/src/net/bridgeSocket.ts`), so maps, stored effects, keypoints, scenes and in-step previews
+need no arms of their own. `agent/src/bridge/frames.ts`:
+
+- **Turns.** Replies carry no owner, so frames that get one go one at a time per player, through
+  the same session queue as agents' calls and `c` controls. The app names the reply type it waits
+  for (`r`). An upload in windows keeps its turn to the end (at most 5 s between windows).
+- **Who gets what.** A reply goes to the app that asked; `fps_state`, `perf_report`,
+  `power_state`, `kiosk_status` and `mesh` announcements go to every channel of the player. A
+  welcome doesn't: an app waiting for its own would take it for that.
+- **Limits.** Re-mapping, wiring and lamp firmware updates are refused (`direct_only`), also inside
+  an `upload_chunk` or a `mesh_send`; another app's Show Mode lock refuses changes (`locked`) and
+  lets reads through. A message this bridge can't decode is refused, not passed on.
+- **Drops.** A player that restarted or was lost ends its channels (`shut`), and the app's client
+  reconnects and says hello again. An idle release doesn't: the next frame reopens the session.
+- **Changing path** (relay to direct): the app waits until no lamp owes it an answer, then opens
+  its channels on the new socket; the lamps' sessions carry on.
+- **Relay.** Unchanged. All frames of a tick share one message in both directions, so any number
+  of lamps stays under its 60 messages/s.
+- **Compatibility.** An app that doesn't know frames never opens a channel. A bridge without
+  `frames` in its welcome gets none: the app says that it needs its update.
+
+Tests: `//agent:live_frames_test`.
 
 ### Coalescing and rate limits
 
@@ -286,6 +316,7 @@ Coalescing (same test): a 200-move burst over ~100 ms became ≤ 10 app frames a
 
 ## Not done yet / follow-ups
 
+- Lamp firmware updates over a channel.
 - Show Mode (the direct-to-device screen) and MIDI mapping on top of the bridge client.
 - iOS wrapper: pin the bridge certificate's SHA-256 in the native socket (the value is
   already delivered over the relay).

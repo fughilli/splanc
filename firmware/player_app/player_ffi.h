@@ -68,6 +68,12 @@ int32_t lm_agent_manifest(uint8_t *out, size_t cap, const uint8_t *cert_sha256,
 // littlefs usage (bytes) for get_storage: in use, the filesystem's size, and the space a
 // saved effect must leave free (ffi.rs FS_USAGE).
 void lm_set_fs_usage(uint32_t used, uint32_t total, uint32_t reserve);
+// The storage didn't mount at boot and was left untouched (fs_mount.h): saves are refused with
+// "storage_unavailable" (_reply encodes that error), and reset_storage is accepted (_take_reset
+// is true once per accepted request; the caller formats and restarts).
+void lm_set_storage_lost(bool lost);
+bool lm_take_storage_reset(void);
+int32_t lm_storage_unavailable_reply(uint8_t *out, size_t cap);
 void lm_set_tls_info(const uint8_t *state, size_t state_len, const uint8_t *sha,
                      size_t sha_len, bool persisted);
 // mDNS (_splanc._tcp, firmware/mdns): answer one UDP:5353 datagram from src_port.
@@ -168,6 +174,7 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // FX decks (docs/design/uniform-keypoints.md): the deck the effect arm just
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
+bool lm_fx_a_is_black(void);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an

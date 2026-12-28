@@ -35,7 +35,7 @@ import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { Button, Chip, IconButton, Sheet, EmptyState, confirmDialog, toast, icon } from "../kit";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
-import { deviceStore } from "../../store/deviceStore";
+import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { midiStore } from "../../store/midiStore";
 import {
   midiManager,
@@ -74,10 +74,18 @@ import {
   roomPlace,
   type ReportedPose,
   connectedFixtures, meshTargets, previewFixtures, savedMeshPick, savedPreviewPick, saveMeshPick, savePreviewPick, togglePick,
-  type MeshPick, type ShowFixture, type ShowMember,
+  otherFixtures, savedLampPick, saveLampPick,
+  type MeshPick, type OtherLamp, type ShowFixture, type ShowMember,
 } from "./showFixtures";
+import { ShowPeers } from "./showPeers";
+import { openShowFixtures, type ShowFixturesSheet } from "./showFixturesSheet";
+import { allLamps, bridgePlayer, canControl, isReachable } from "../app/lampList";
+import { bridgeHub } from "../../net/bridgeHub";
+import { deviceProber } from "../../net/deviceProber";
 import { DeckControls } from "./showDeckControls";
+import { BLACK_ID, BLACK_SOURCE, EmptyDecks, startsWithoutBlack } from "./showEmptyDeck";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
+import { setShowDark } from "../../store/showDark";
 import { LAMP_CLOCK_FEATURE, LampShowClock } from "./lampShowClock";
 import type { FxUniform } from "../../fx/preview";
 import type { UniformValueFlat } from "../../net/proto";
@@ -115,6 +123,8 @@ const PLACE_POLLS = 8;
 
 const ownPose = (c: LedMapperClient): ReportedPose | undefined =>
   (c.welcome as unknown as { pose?: ReportedPose } | null)?.pose;
+/** After the values of a deck stopped moving to a keypoint, how long to go on reading them. */
+const CHASE_MS = 900;
 /** After a cue or a pause, how long the lamp may still answer with what it played before (a
  * mesh switches once every member has the effect). */
 const SETTLE_MS = 15_000;
@@ -153,7 +163,88 @@ export function ShowModeScreen(_router: Router): Screen {
   // fast drag or a MIDI fader never queues up behind itself.
   function pushCrossfade(): void {
     previews.setFader(crossfade, mode);
+    peers.setFader(crossfade, mode);
     if (connected()) appState.client?.sendCrossfade(crossfade, mode);
+  }
+
+  /** Black on the decks nothing plays on, so the other fades from and to the dark. */
+  const empties = new EmptyDecks({
+    load: async (deck) => {
+      const c = appState.client;
+      const r = await compiler.compile(BLACK_SOURCE);
+      if (!r.ok || !c?.isConnected) throw new Error("no lamp to black out");
+      // Something may play there that this screen hasn't read yet.
+      const id = await lampEffect(c, deck);
+      if (id === BLACK_ID) return;
+      if (id !== null) throw new Error("the deck isn't empty");
+      // The position on screen may not have been sent yet (see restFader).
+      c.sendCrossfade(crossfade, mode);
+      await c.submitEffect(BLACK_ID, r.bytecode, true, deck);
+    },
+    onChange: () => {
+      showBlack();
+      noteDark();
+    },
+  });
+  /** Whether an empty `deck` can be black: always B, and A on firmware that won't start
+   * with it (every member's: they get the black too). */
+  function canBlack(deck: 0 | 1): boolean {
+    return deck === 1 || !connected() ||
+      startsWithoutBlack(appState.client?.welcome?.fwVersion, others.map((o) => o.firmware));
+  }
+  /** `deck` reaches the lights: by the fader, or alone beside a deck that can't be black. */
+  function isLive(deck: 0 | 1): boolean {
+    const other = deck === 0 ? 1 : 0;
+    return deckIsLive(deck, crossfade) || (isEmpty(other) && !canBlack(other));
+  }
+  /** Remember that the lights are faded down to an empty deck: outside Show Mode the app
+   * then says why they are dark (ui/app/showDarkNotice.ts). */
+  function noteDark(): void {
+    const c = appState.client;
+    if (!c?.isConnected || unread[0] || unread[1]) return;
+    const deck = ([0, 1] as const).find((d) => empties.isBlack(d) && deckIsLive(d, crossfade) && decks[d === 0 ? 1 : 0].playing);
+    const members = c.meshTargetNodes.length > 0 ? c.meshTargetNodes : others.length > 0 && pick === "all" ? "all" : null;
+    setShowDark(deviceStore.activeId(), deck === undefined ? null : { deck, members });
+    for (const f of fixtures) {
+      if (f.lamp && f.on && f.deviceId && peers.state(f.lamp) === "on") setShowDark(f.deviceId, deck === undefined ? null : { deck, members: null });
+    }
+  }
+  /** What plays on a deck of the lamp now. */
+  async function lampEffect(c: LedMapperClient, deck: 0 | 1): Promise<string | null> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return (await c.getEffectUniforms(undefined, deck, 1500)).effectId || null;
+      } catch (err) {
+        if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
+        if (tries >= 20 || !c.isConnected) throw err;
+        await new Promise((r) => setTimeout(r, 50)); // the poll is asking the same thing
+      }
+    }
+  }
+  function showBlack(): void {
+    for (const deck of [0, 1] as const) {
+      previews.setBlack(deck, !connected() || empties.isBlack(deck));
+      mirror(deck);
+    }
+  }
+  const isEmpty = (deck: 0 | 1): boolean => decks[deck].effectId === null;
+
+  /** The other lamps play what the connected one does. */
+  function mirror(deck: 0 | 1): void {
+    const { effectId, source, playing } = decks[deck];
+    peers.setDeck(deck, effectId === null
+      ? empties.isBlack(deck) ? { effectId: BLACK_ID, source: BLACK_SOURCE, playing: true } : null
+      : source === null ? null : { effectId, source, playing });
+  }
+
+  /** A lamp shows a lone deck at full wherever its fader is: put ours on that deck, or
+   * the first touch would jump. Not sent, since nothing changes on the lamp. */
+  function restFader(): void {
+    const lone = ([0, 1] as const).find((d) => decks[d].playing && isEmpty(d === 0 ? 1 : 0) && !empties.isBlack(d === 0 ? 1 : 0));
+    if (lone === undefined || crossfade === lone) return;
+    showFader(lone);
+    previews.setFader(crossfade, mode);
+    peers.setFader(crossfade, mode);
   }
 
   // -- fixtures and previews --------------------------------------------------
@@ -166,6 +257,66 @@ export function ShowModeScreen(_router: Router): Screen {
   let fixtures: ShowFixture[] = [];
   /** The client this screen set targets on, to hand back to the Mesh switch on leaving. */
   let targeted: LedMapperClient | null = null;
+
+  // -- the lamps beside the connected one and its mesh --------------------------
+
+  let lampPick = savedLampPick();
+  /** The app's lamps by their key (OtherLamp), as last listed. */
+  let lampOf = new Map<string, KnownDevice>();
+  const lampKey = (d: KnownDevice): string => d.bleMac.toUpperCase() || d.id;
+  const peerClients = new Map<string, LedMapperClient>();
+  const peers = new ShowPeers({
+    open: (key, changed) => {
+      const dev = lampOf.get(key);
+      const link = dev ? appState.openPeer(dev, changed) : null;
+      if (!link) return null;
+      peerClients.set(key, link.client);
+      return {
+        client: link.client,
+        close: () => {
+          if (peerClients.get(key) === link.client) peerClients.delete(key);
+          link.close();
+        },
+      };
+    },
+    compile: async (source) => {
+      const r = await compiler.compile(source);
+      return r.ok ? r.bytecode : null;
+    },
+    onChange: () => {
+      if (mounted) syncFixtures();
+    },
+    now: () => performance.now(),
+  });
+
+  /** Who holds this lamp for themselves, if somebody else does (at the bridge). */
+  function lockedBy(dev: KnownDevice | undefined): string | null {
+    const lock = dev && bridgePlayer(dev)?.lock;
+    return lock && !lock.mine ? lock.by : null;
+  }
+
+  function otherLamps(): OtherLamp[] {
+    const devs = allLamps();
+    lampOf = new Map(devs.map((d) => [lampKey(d), d]));
+    return devs.map((d) => {
+      const key = lampKey(d);
+      const c = peerClients.get(key);
+      const by = lockedBy(d);
+      const state = peers.state(key);
+      return {
+        key, name: d.label, deviceId: deviceStore.get(d.id) ? d.id : null,
+        reachable: isReachable(d) && canControl(d),
+        room: c?.isConnected ? roomPlace(ownPose(c)) : undefined,
+        note: by ? `In use by ${by}` : state === "failed" ? "Can't play this" : bridgePlayer(d)?.new_identity ? "Was it reset?" : state === "connecting" ? "Connecting…" : undefined,
+      };
+    });
+  }
+
+  /** The client that controls a fixture itself (not through its mesh). */
+  function clientOf(f: ShowFixture): LedMapperClient | null {
+    const c = f.connected ? appState.client : f.lamp ? peerClients.get(f.lamp) : null;
+    return c?.isConnected ? c : null;
+  }
 
   const previews = new ShowPreviews(
     createThumbnailWorker,
@@ -183,8 +334,8 @@ export function ShowModeScreen(_router: Router): Screen {
     const f = fixtures.find((x) => x.key === key);
     if (!f) return null;
     if (f.sampleMapId) return (await loadSceneLayout(f.sampleMapId)) ?? null;
-    const c = appState.client;
-    if (f.connected && c?.isConnected) {
+    const c = clientOf(f);
+    if (c) {
       const { deviceMaps } = await import("./deviceMapCard");
       const own = await deviceMaps.probe(c);
       if (own.kind === "none") return null;
@@ -207,6 +358,8 @@ export function ShowModeScreen(_router: Router): Screen {
     decks[deck] = next;
     if (here) changedAt[deck] = performance.now();
     showDeck(deck);
+    mirror(deck);
+    if (cued) peers.restart(deck);
     void loadAdjust(deck, cued);
     render();
   }
@@ -216,11 +369,13 @@ export function ShowModeScreen(_router: Router): Screen {
   const adjust = ([0, 1] as const).map((deck) => new DeckControls(deck, {
     onChange: (slot, value) => {
       previews.setValues(deck, adjust[deck].values());
+      peers.setValues(deck, adjust[deck].values());
       // A paused deck isn't running on the lamp: it gets its values when it plays again.
       if (connected() && decks[deck].playing) appState.client?.live.setUniform(slot, value, deck);
     },
     onCommit: () => {
       if (connected()) appState.client?.live.commit(deck);
+      peers.commit(deck);
     },
     onToggle: (open) => adjust[deck === 0 ? 1 : 0].setOpen(open),
   })) as [DeckControls, DeckControls];
@@ -248,6 +403,7 @@ export function ShowModeScreen(_router: Router): Screen {
     if (!r?.ok || !mounted || adjusting[deck] !== program) return;
     adjust[deck].load(r.uniforms);
     adjust[deck].follow(lampValues[deck], performance.now());
+    if (lampValues[deck].length > 0) peers.setValues(deck, lampValues[deck]);
   }
 
   /** Send a deck's values again, to a lamp that just (re)started its effect. */
@@ -282,13 +438,26 @@ export function ShowModeScreen(_router: Router): Screen {
       } else {
         releaseTargets();
       }
+      const others_ = otherFixtures(otherLamps(), mac?.toUpperCase() || deviceStore.activeId() || "", deviceStore.activeId(),
+        cannot === null ? others.map((m) => m.node) : [], lampPick);
+      peers.setLamps(others_.filter((f) => f.on).map((f) => f.lamp!));
       fixtures = connectedFixtures(
         { key: `lamp:${pickKey()}`, name: c.welcome?.deviceName || deviceStore.active()?.label || "This fixture", deviceId: deviceStore.activeId(), room: roomPlace(ownPose(c)) },
         others, pick, cannot,
-      );
+      ).concat(others_);
     } else {
+      peers.setLamps([]);
       fixtures = previewFixtures(deviceStore.list(), deviceStore.lastId(), previewPick);
+      // One that is there can be controlled: a tap connects to it.
+      const near = otherLamps().filter((l) => l.reachable);
+      if (near.length > 0) fixtures = fixtures.filter((f) => !f.sampleMapId);
+      for (const l of near) {
+        const f = fixtures.find((x) => x.deviceId !== null && x.deviceId === l.deviceId);
+        if (f) Object.assign(f, { lamp: l.key, note: "Tap to connect" });
+        else fixtures.push({ key: `lamp:${l.key}`, name: l.name, deviceId: l.deviceId, on: false, fixed: null, lamp: l.key, note: "Tap to connect" });
+      }
     }
+    sheet?.update();
     const shown = fixtures.filter((f) => f.on);
     previews.setFixtures(shown);
     decksRow.classList.toggle("show-decks--one", shown.length === 1);
@@ -309,6 +478,18 @@ export function ShowModeScreen(_router: Router): Screen {
   function toggleFixture(f: ShowFixture): void {
     if (f.fixed !== null) {
       toast(f.fixed);
+      return;
+    }
+    if (f.lamp !== undefined && !connected()) {
+      const dev = lampOf.get(f.lamp);
+      if (dev) appState.connect(dev.wssUrl, dev.label);
+      return;
+    }
+    if (f.lamp !== undefined) {
+      const key = f.lamp;
+      lampPick = f.on ? lampPick.filter((k) => k !== key) : [...lampPick, key];
+      saveLampPick(lampPick);
+      syncFixtures();
       return;
     }
     if (f.node === undefined) {
@@ -333,8 +514,9 @@ export function ShowModeScreen(_router: Router): Screen {
     if (!c?.isConnected) return;
     try {
       for (const deck of [0, 1] as const) {
-        const { effectId, source, playing } = decks[deck];
-        if (!effectId || source === null || !playing) continue;
+        const on = decks[deck];
+        const { effectId, source } = empties.isBlack(deck) ? { effectId: BLACK_ID, source: BLACK_SOURCE } : on;
+        if (!effectId || source === null || (!on.playing && effectId !== BLACK_ID)) continue;
         const r = await compiler.compile(source);
         if (!r.ok) continue;
         await c.meshShareEffect(effectId, r.bytecode, { deck, nodes: [node], skipGateway: true });
@@ -382,7 +564,7 @@ export function ShowModeScreen(_router: Router): Screen {
       const canvas = f.on ? previews.output(f.key) : null;
       if (out!.firstChild !== canvas) out!.replaceChildren(...(canvas ? [canvas] : []));
       nm!.textContent = f.name;
-      sub!.textContent = f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : !f.on ? "Off" : canvas ? "On" : "On, not previewed";
+      sub!.textContent = f.note ? f.note : f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : !f.on ? "Off" : canvas ? "On" : "On, not previewed";
       btn.setAttribute("aria-pressed", String(f.on));
       btn.setAttribute("aria-disabled", String(f.fixed !== null));
       btn.title = f.fixed ?? (sub!.textContent === "No map" ? "No saved map for this fixture, so it is drawn as a sample shape" : "");
@@ -409,6 +591,7 @@ export function ShowModeScreen(_router: Router): Screen {
    * their values, and who is in its mesh. */
   async function poll(): Promise<void> {
     const c = appState.client;
+    if (!c?.isConnected) syncFixtures();
     if (polling || document.hidden || !c?.isConnected) return;
     polling = true;
     const gone = (): boolean => !mounted || appState.client !== c || !c.isConnected;
@@ -427,8 +610,10 @@ export function ShowModeScreen(_router: Router): Screen {
         if (gone()) return;
         mesh = meshSectionModel(state, rec, c.welcome?.deviceName ?? "");
         const bridges = new Set((state.members ?? []).filter((m) => isBridgeFirmware(m.firmware)).map((m) => m.node));
+        const firmware = new Map((state.members ?? []).map((m) => [m.node, m.firmware]));
         others = mesh.members.filter((m) => !m.self && !bridges.has(m.node)).map((m) => ({
           node: m.node, name: m.name, deviceId: rec?.members.find((x) => x.node === m.node)?.deviceId || null,
+          firmware: firmware.get(m.node),
           room: roomPlace(places.get(m.node), ownPose(c)),
         }));
       } else {
@@ -437,7 +622,8 @@ export function ShowModeScreen(_router: Router): Screen {
       }
       syncFixtures();
       // A member's map may be saved or learned meanwhile (not the connected one: that asks it).
-      previews.retryLayouts(fixtures.filter((f) => f.on && !f.connected).map((f) => f.key));
+      previews.retryLayouts(fixtures.filter((f) => f.on && !f.connected && (!f.lamp || clientOf(f))).map((f) => f.key));
+      const first = unread[0];
       for (const deck of [0, 1] as const) {
         const asked = performance.now();
         const r = await c.getEffectUniforms(undefined, deck, 1500).catch((err: unknown) => {
@@ -445,9 +631,20 @@ export function ShowModeScreen(_router: Router): Screen {
           throw err;
         });
         if (gone()) return;
-        followDeck(deck, r?.effectId || null, r?.current ?? [], asked, unread[deck]);
+        const id = r?.effectId || null;
+        empties.read(deck, id, asked);
+        followDeck(deck, id === BLACK_ID ? null : id, id === BLACK_ID ? [] : r?.current ?? [], asked, unread[deck]);
         unread[deck] = false;
       }
+      if (first) restFader();
+      if (peers.holding) {
+        // What the show plays is known now: the other lamps may join.
+        peers.setFader(crossfade, mode);
+        peers.hold(false);
+        syncFixtures();
+      }
+      peers.sync();
+      noteDark();
       await followClock(c);
     } catch {
       // A missed read keeps what is shown; the next one catches up.
@@ -467,6 +664,8 @@ export function ShowModeScreen(_router: Router): Screen {
     for (const sync of read) {
       // Not the state from before a cue or a pause made here meanwhile.
       if (!sync.lamp || asked > changedAt[sync.lamp.deck as 0 | 1]) previews.follow(sync);
+      // (The other lamps' clocks are read against performance.now.)
+      if (!sync.lamp) peers.setOrigin(sync.origin - performance.timeOrigin);
     }
   }
 
@@ -479,7 +678,10 @@ export function ShowModeScreen(_router: Router): Screen {
       // Not the values from before a cue or a change made here.
       if (asked < changedAt[deck]) return;
       lampValues[deck] = values;
-      if (d.playing && adjust[deck].follow(values, asked)) previews.setValues(deck, values);
+      if (d.playing && adjust[deck].follow(values, asked)) {
+        previews.setValues(deck, values);
+        peers.setValues(deck, values);
+      }
       return;
     }
     // Something changed here since, and the lamp may not have caught up.
@@ -494,7 +696,34 @@ export function ShowModeScreen(_router: Router): Screen {
     lampValues[deck] = values;
     setDeck(deck, { effectId: id, name: e?.name ?? "An effect not in this library", playing: true, source: e?.source ?? null }, false);
     previews.setValues(deck, values);
+    peers.setValues(deck, values);
     void strips[deck].refresh();
+  }
+
+  /** Keypoints are saved on the connected lamp, which blends to them by itself: read its
+   * values while they move, for the other lamps and the sliders. */
+  const chasing: [number, number] = [0, 0];
+  async function chase(deck: 0 | 1): Promise<void> {
+    if (!fixtures.some((f) => f.lamp && f.on)) return;
+    const fresh = chasing[deck] === 0;
+    chasing[deck] = performance.now();
+    if (!fresh) return;
+    const c = appState.client;
+    let last = "";
+    try {
+      while (mounted && c?.isConnected && appState.client === c && performance.now() - chasing[deck] < CHASE_MS) {
+        await new Promise((r) => setTimeout(r, 120));
+        const asked = performance.now();
+        const r = await c.getEffectUniforms(undefined, deck, 1500).catch(() => null);
+        if (!r || r.effectId !== decks[deck].effectId) continue;
+        const now = JSON.stringify(r.current);
+        if (now !== last) chasing[deck] = asked;
+        last = now;
+        followDeck(deck, r.effectId, r.current ?? [], asked, false);
+      }
+    } finally {
+      chasing[deck] = 0;
+    }
   }
 
   /** On connect: take over the lamp's crossfader position, and read the rest. */
@@ -509,19 +738,22 @@ export function ShowModeScreen(_router: Router): Screen {
       showBlend();
       previews.setFader(crossfade, mode);
     }
+    peers.hold(true);
+    empties.reset();
+    showBlack();
     unread.fill(true);
     void poll();
   }
 
   const strips = [0, 1].map((d) =>
-    KeypointStrip({ deck: d as 0 | 1, client: () => appState.client }),
+    KeypointStrip({ deck: d as 0 | 1, client: () => appState.client, onApplied: () => void chase(d as 0 | 1) }),
   ) as [ReturnType<typeof KeypointStrip>, ReturnType<typeof KeypointStrip>];
 
   const cueSeq: [number, number] = [0, 0];
   /** The open question about cueing to a deck that is on the lights. */
   let asking: { deck: 0 | 1; id: string; answer: (ok: boolean) => void } | null = null;
   async function sureToCue(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
-    if (!getAppearance().confirmLiveCue || !deckIsLive(deck, crossfade)) return true;
+    if (!getAppearance().confirmLiveCue || !isLive(deck)) return true;
     if (asking?.deck === deck && asking.id === e.id) {
       asking.answer(true); // the same MIDI button again: the first cue goes ahead
       return false;
@@ -529,10 +761,13 @@ export function ShowModeScreen(_router: Router): Screen {
     asking?.answer(false);
     const letter = deck === 0 ? "A" : "B";
     const alone = !deckIsLive(deck === 0 ? 1 : 0, crossfade);
+    const lone = !deckIsLive(deck, crossfade);
     let mine: typeof asking = null;
     const ok = await confirmDialog({
       title: `Cue “${e.name}” to Deck ${letter}?`,
-      message: alone
+      message: lone
+        ? `Nothing plays on Deck ${deck === 0 ? "B" : "A"}, so this changes the lights right away.`
+        : alone
         ? `The crossfader is on Deck ${letter}, so this changes the lights right away.`
         : `The crossfader is between the decks (${crossfadeLabel()}), so this changes the lights right away.`,
       confirmLabel: `Cue to ${letter}`,
@@ -565,7 +800,9 @@ export function ShowModeScreen(_router: Router): Screen {
     };
     try {
       groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
-      await c.submitEffect(e.id, r.bytecode, true, deck);
+      const other = deck === 0 ? 1 : 0;
+      if (isEmpty(other) && canBlack(other)) await empties.fill(other); // or this deck shows at full until then
+      await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck));
       cued();
       return true;
     } catch (err) {
@@ -627,10 +864,19 @@ export function ShowModeScreen(_router: Router): Screen {
 
   function setCrossfade(v: number, fromUser = false): void {
     if (fromUser) cancelAnimationFrame(fadeRaf);
+    showFader(v);
+    pushCrossfade();
+    if (!connected()) return;
+    for (const deck of [0, 1] as const) {
+      if (isEmpty(deck) && canBlack(deck) && !unread[deck] && decks[deck === 0 ? 1 : 0].playing) void empties.fill(deck);
+    }
+  }
+
+  function showFader(v: number): void {
     crossfade = Math.min(1, Math.max(0, v));
     fader.value = String(crossfade);
     xfReadout.textContent = crossfadeLabel();
-    pushCrossfade();
+    noteDark();
   }
 
   function toggleMode(): void {
@@ -781,7 +1027,21 @@ export function ShowModeScreen(_router: Router): Screen {
   fixturesRow.setAttribute("role", "group");
   const topLine = document.createElement("div");
   topLine.className = "show-top";
-  topLine.append(fixturesRow, midiBtn);
+  let sheet: ShowFixturesSheet | null = null;
+  const fixturesBtn = IconButton("device", { title: "Fixtures", className: "show-midi-btn", onClick: () => {
+    sheet ??= openShowFixtures({
+      fixtures: () => fixtures,
+      connected,
+      toggle: toggleFixture,
+      client: clientOf,
+      player: (f) => {
+        const dev = f.lamp ? lampOf.get(f.lamp) : f.connected ? deviceStore.active() : undefined;
+        return dev && bridgeHub.usable(bridgePlayer(dev)) ? bridgePlayer(dev) : undefined;
+      },
+      onClose: () => { sheet = null; },
+    });
+  } });
+  topLine.append(fixturesRow, fixturesBtn, midiBtn);
 
   // Deck cards: built once and updated in place, so a render can't interrupt a drag in one.
   function deckCard(deck: 0 | 1): { card: HTMLElement; update: () => void } {
@@ -800,7 +1060,7 @@ export function ShowModeScreen(_router: Router): Screen {
     card.append(title, previews.decks[deck]);
     const update = (): void => {
       const d = decks[deck];
-      name.textContent = d.effectId ? d.name : "— empty —";
+      name.textContent = d.effectId ? d.name : "Empty";
       name.title = d.effectId ? d.name : "";
       name.classList.toggle("show-deck-name--empty", !d.effectId);
     };
@@ -1507,6 +1767,7 @@ export function ShowModeScreen(_router: Router): Screen {
   let appearanceUnsub: (() => void) | null = null;
   let mounted = false;
   let sceneUnsub: (() => void) | null = null;
+  let lampsUnsub: (() => void) | null = null;
 
   async function loadLibrary(): Promise<void> {
     const effects = await effectStore.list({ sort: "updated" });
@@ -1535,6 +1796,9 @@ export function ShowModeScreen(_router: Router): Screen {
       pollTimer = setInterval(() => void poll(), POLL_MS);
       setListKind(/[?&]list=scenes\b/.test(location.hash) ? "scenes" : "effects");
       sceneUnsub = sceneStore.subscribe(() => void loadScenes());
+      const lampsMoved = [bridgeHub.subscribe(syncFixtures), deviceProber.subscribe(syncFixtures)];
+      if (bridgeHub.paired) lampsMoved.push(bridgeHub.use());
+      lampsUnsub = () => lampsMoved.forEach((stop) => stop());
       // Route hardware MIDI into the show transport (no permission prompt here —
       // it only receives if MIDI was already enabled from the MIDI settings).
       if (midiManager.enabled) midiUnsub = midiManager.onControl(dispatchMidi);
@@ -1555,8 +1819,10 @@ export function ShowModeScreen(_router: Router): Screen {
           client = appState.client;
           mesh = null;
           others = [];
+          peers.hold(true);
           syncFixtures();
           if (wasConnected) onConnected();
+          else showBlack();
           void loadScenes();
           void strips[0].refresh();
           void strips[1].refresh();
@@ -1575,7 +1841,21 @@ export function ShowModeScreen(_router: Router): Screen {
       appearanceUnsub = null;
       tiles.dispose();
       clearInterval(pollTimer);
+      // Off the lamp again where that shows no change; else the app says why it is dark.
+      noteDark();
+      for (const deck of [0, 1] as const) {
+        if (connected() && empties.isBlack(deck) && !deckIsLive(deck, crossfade)) {
+          void appState.client?.setEffect("", deck).catch(() => undefined);
+        }
+      }
       releaseTargets();
+      sheet?.close();
+      const locked = fixtures.map((f) => f.lamp ? lampOf.get(f.lamp) : f.connected ? deviceStore.active() : undefined)
+        .map((d) => d && bridgePlayer(d)).filter((p) => p?.lock?.mine).map((p) => p!.id);
+      void bridgeHub.lock(false, locked).catch(() => undefined);
+      peers.dispose(([0, 1] as const).filter((d) => empties.isBlack(d) && !deckIsLive(d, crossfade)));
+      lampsUnsub?.();
+      lampsUnsub = null;
       previews.dispose();
       for (const a of adjust) a.dispose();
       midiUnsub?.();

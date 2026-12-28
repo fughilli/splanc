@@ -43,6 +43,32 @@ Any other flash or chip keeps the stock behaviour (the boot line says why):
 Each littlefs write is timed in the log (`[fs] wrote <path> <bytes> B us=<µs>`), and the
 render task reports late frames (`[late]`, #594).
 
+## What runs while the flash can't be read (#2109)
+
+Whenever auto-suspend is off (a flash it doesn't support, a chip below v0.2, or the switch-on
+itself), every flash operation suspends the cache. Interrupts that are allowed then (tick
+hooks, handlers allocated with `ESP_INTR_FLAG_IRAM`) still run, so nothing they reach may lie
+in flash.
+
+- **The clock check** (`cw::tick_hook`, clock_watch.h, #815) runs from flash. It used to test
+  `spi_flash_cache_enabled()`, which stays set while a flash operation has the cache
+  suspended. The fetch faulted, and so did the panic handler after it. On rig boards,
+  the first start after a fresh flash with auto-suspend still off fell back to the update
+  loader 7 times in 8. The hook now reads the cache's bus-shut bits
+  (`EXTMEM_L1_CACHE_CTRL`, #1372). With that, 8 of 8 fresh starts stayed up.
+- **`cache_off_iram_test`** checks the linked image. From the cache-off windows, the
+  panic stubs, every registered tick hook and the listed IRAM interrupt handlers, every call
+  must stay in IRAM or ROM, with no flash constant. The only exception is a flash call made
+  after reading that cache register (`GUARDED`).
+- **The panic handler proper lies in flash** (`CONFIG_ESP_PANIC_HANDLER_IRAM` is off in the
+  prebuilt SDK; turning it on would cost about 4.5 KB of internal RAM). `panic_nest.c` wraps
+  the vector's two IRAM stubs (`--wrap`). The first entry notes `mepc`, `mcause` and `mtval`
+  in loader-kept RTC memory and hands over to the stock handler. An entry while that handler
+  runs means it faulted, so the chip resets at once, as a panic. The next start logs
+  `[panic] last panic: mcause= mepc= mtval=`. That note found #2109. #2012 (a rare death
+  at the switch-on, about 1 start in 300) is not reproduced: holding the switch-on window
+  open for 20 ms with the tick firing does not fail. The note will catch its next occurrence.
+
 ## Handlers that write under the player mutex
 
 The render task holds the player mutex for each frame, and a message handler holds it while

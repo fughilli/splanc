@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the gh-pages branch small enough to publish, and say so when publishing stops.
+"""Keep the published site small enough to publish, and say so when publishing stops.
 
     gh_pages_upkeep.py sweep    remove the previews of every closed PR
     gh_pages_upkeep.py check    open an issue when nothing was published for hours
@@ -29,7 +29,9 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
-BRANCH = "gh-pages"
+# GitHub serves LIVE; changes collect on NEXT until gh_pages_publish.py publishes them.
+LIVE = "gh-pages"
+NEXT = "gh-pages-next"
 UMBRELLA = "pr-preview"
 ALERT_TITLE = "GitHub Pages: nothing published for hours"
 ALERT_HOURS = 4.0
@@ -75,7 +77,7 @@ def open_prs(api: Api) -> set[int]:
 def sweep(api: Api, attempts: int = 8, sleep=time.sleep, log=print) -> list[int]:
     """Remove the previews of closed PRs. Returns their numbers."""
     for attempt in range(attempts):
-        tip = api("GET", f"/git/ref/heads/{BRANCH}")["object"]["sha"]
+        tip = api("GET", f"/git/ref/heads/{NEXT}")["object"]["sha"]
         root = api("GET", f"/git/trees/{tip}")["tree"]
         umbrella = next((e for e in root if e["path"] == UMBRELLA and e["type"] == "tree"), None)
         if umbrella is None:
@@ -96,8 +98,8 @@ def sweep(api: Api, attempts: int = 8, sleep=time.sleep, log=print) -> list[int]
             log("no preview of a closed PR")
             return []
         names = {f"pr-{n}" for n in gone}
-        kept = [_entry(e) for e in listing["tree"] if e["path"] not in names]
-        tree = [_entry(e) for e in root if e["path"] != UMBRELLA]
+        kept = [entry(e) for e in listing["tree"] if e["path"] not in names]
+        tree = [entry(e) for e in root if e["path"] != UMBRELLA]
         if kept:
             sub = api("POST", "/git/trees", {"tree": kept})["sha"]
             tree.append({"path": UMBRELLA, "mode": "040000", "type": "tree", "sha": sub})
@@ -111,19 +113,19 @@ def sweep(api: Api, attempts: int = 8, sleep=time.sleep, log=print) -> list[int]
             },
         )["sha"]
         try:
-            api("PATCH", f"/git/refs/heads/{BRANCH}", {"sha": commit, "force": False})
+            api("PATCH", f"/git/refs/heads/{NEXT}", {"sha": commit, "force": False})
         except ApiError as e:
             if e.status not in (409, 422):  # not a fast-forward any more: someone pushed
                 raise
-            log(f"{BRANCH} moved (attempt {attempt + 1}), starting again")
+            log(f"{NEXT} moved (attempt {attempt + 1}), starting again")
             sleep(min(30, 2 * 2**attempt))
             continue
         log(f"removed {len(gone)} previews: {sorted(gone)}")
         return gone
-    raise RuntimeError(f"{BRANCH} kept moving; gave up after {attempts} attempts")
+    raise RuntimeError(f"{NEXT} kept moving; gave up after {attempts} attempts")
 
 
-def _entry(e: dict) -> dict:
+def entry(e: dict) -> dict:
     return {k: e[k] for k in ("path", "mode", "type", "sha")}
 
 
@@ -133,11 +135,11 @@ def _time(s: str) -> datetime.datetime:
 
 def waiting_hours(api: Api, now: datetime.datetime) -> float:
     """How long the oldest unpublished commit has been waiting (0: all published)."""
-    ok = api("GET", f"/actions/runs?branch={BRANCH}&status=success&per_page=1")["workflow_runs"]
+    ok = api("GET", f"/actions/runs?branch={LIVE}&status=success&per_page=1")["workflow_runs"]
     live = ok[0]["head_sha"] if ok else None
     waiting = None
     for page in range(1, 11):  # a busy day has 100 commits in a few hours
-        commits = api("GET", f"/commits?sha={BRANCH}&per_page=100&page={page}")  # newest first
+        commits = api("GET", f"/commits?sha={NEXT}&per_page=100&page={page}")  # newest first
         for c in commits:
             if c["sha"] == live:
                 break
@@ -167,11 +169,12 @@ def check(api: Api, now: datetime.datetime, log=print) -> bool:
             "/issues",
             {
                 "title": ALERT_TITLE,
-                "body": f"A commit on `{BRANCH}` has been waiting for {hours:.0f} hours. The public "
+                "body": f"A commit on `{NEXT}` has been waiting for {hours:.0f} hours. The public "
                 "docs, the traceability report and the PR previews are out of date.\n\n"
                 f"See the [Pages builds](https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}"
-                f"/actions?query=branch%3A{BRANCH}): failed ones ran out of disk space in #2066; "
-                "cancelled ones were overtaken by the next push.\n\n"
+                f"/actions?query=branch%3A{LIVE}): failed ones ran out of disk space in #2066; "
+                "cancelled ones were overtaken by another push. Only `gh-pages-publish.yaml` should "
+                f"push to `{LIVE}`.\n\n"
                 "This issue closes by itself once everything is published.",
             },
         )

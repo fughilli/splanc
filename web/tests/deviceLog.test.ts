@@ -336,6 +336,11 @@ test("incident line: readable, the owner's example shape", () => {
   assert.equal(incidentLine(restart, "Lamp's P4"), "Lamp's P4: restarting");
   const stall = decodeIncident(incidentBytes({ kind: 9, tag: "loop", arg: 1800, heapFree: 40_000 }));
   assert.match(incidentLine(stall), /^Lamp: main loop stalled 1\.8 s · heap 39 KB free/);
+  const line = (r: Parameters<typeof incidentBytes>[0]): string => incidentLine(decodeIncident(incidentBytes(r)));
+  assert.match(line({ kind: 5, tag: "tracker", arg: 0 }), /^Lamp: the Vive tracker could not start yet\. The lamp keeps trying/);
+  assert.match(line({ kind: 10, tag: "boot@wifi" }), /^Lamp: stopped while starting, then started again/);
+  assert.match(line({ kind: 11, tag: "storage" }), /^Lamp: the storage could not be read/);
+  assert.match(line({ kind: 11, tag: "storage-c6" }), /^Lamp: the Wi-Fi chip's storage could not be read/);
 });
 
 test("close records and counters in words", () => {

@@ -4,6 +4,7 @@
  * and bottom dock. The router mounts screens into the shell's outlet.
  */
 
+import { showDarkNotice } from "./showDarkNotice";
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
 import { DetailsMotion } from "./detailsMotion";
 import { attachEdgeFade } from "./edgeFade";
@@ -171,7 +172,7 @@ export class Shell {
     this.page.className = "shell-page";
     const content = document.createElement("div");
     content.className = "shell-page-content";
-    content.append(this.appBar, this.outlet, this.bottomDock);
+    content.append(this.appBar, showDarkNotice(), this.outlet, this.bottomDock);
     this.page.append(this.rail, content, this.details);
     this.root.append(this.page, this.menuLayer);
     this.detailsMotion = new DetailsMotion({ root: this.root, page: this.page, home: this.detailsHome });
