@@ -91,7 +91,45 @@ export interface PingMsg {
   id: number;
 }
 
-export type AppMsg = HelloMsg | ControlMsg | QueryMsg | PingMsg;
+/** Lamp frames (the bridge's welcome says `frames`): the app's session with one player,
+ * carried over this socket. `ch` is the app's own number for it. */
+export interface OpenMsg {
+  t: "open";
+  ch: number;
+  /** The player's id. */
+  to: string;
+}
+
+/** Ends a channel, either side. `code` is a WebSocket close code (4001: another client took
+ * the lamp over; 4404: no such fixture). */
+export interface ShutMsg {
+  t: "shut";
+  ch: number;
+  code?: number;
+  reason?: string;
+}
+
+/** One lamp-protocol message from the app: `d` its bytes (base64), `r` the reply type the
+ * app waits for, if any. */
+export interface AppFrame {
+  c: number;
+  d: string;
+  r?: string;
+}
+
+/** One from the player. */
+export interface PlayerFrame {
+  c: number;
+  d: string;
+}
+
+/** Every frame of a tick, over all channels, in one message (the relay counts messages). */
+export interface FramesMsg {
+  t: "f";
+  f: AppFrame[];
+}
+
+export type AppMsg = HelloMsg | ControlMsg | QueryMsg | PingMsg | OpenMsg | ShutMsg | FramesMsg;
 
 // -- bridge -> app --------------------------------------------------------------------
 
@@ -181,6 +219,9 @@ export interface WelcomeMsg {
   rooms: Record<string, string[]>;
   /** The coalescing tick the bridge suggests for this path. */
   tick_ms: number;
+  /** The bridge passes lamp frames on (absent: an older bridge, which needs its update
+   * before its fixtures work everywhere in the app). */
+  frames?: number;
 }
 
 export interface PlayersMsg {
@@ -240,7 +281,12 @@ export interface RelayNotice {
   error?: string;
 }
 
-export type BridgeMsg = WelcomeMsg | PlayersMsg | ReplyMsg | PongMsg | ErrMsg | FpsMsg | RelayNotice;
+export interface PlayerFramesMsg {
+  t: "f";
+  f: PlayerFrame[];
+}
+
+export type BridgeMsg = ShutMsg | PlayerFramesMsg | WelcomeMsg | PlayersMsg | ReplyMsg | PongMsg | ErrMsg | FpsMsg | RelayNotice;
 
 /** Live-relevant firmware features, as listed in LivePlayer.features. */
 export const LIVE_FEATURES = ["decks", "crossfade", "keypoints", "time_base", "uniform_commit"];
