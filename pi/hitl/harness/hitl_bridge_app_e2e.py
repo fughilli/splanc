@@ -81,6 +81,7 @@ from provision import ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "ab"
+QUIET = "#/about"  # sends the lamp nothing (Effects and Show mode poll it: never idle)
 SEARCH_ROUNDS = 5
 SEARCH_JS = """([relay, token]) => new Promise((done, fail) => {
   const w = new WebSocket(relay.replace(/^http/, "ws") + "/live", ["splanc-live.v1", "bearer." + token]);
@@ -569,7 +570,7 @@ def run(args: argparse.Namespace) -> int:
             need("pair")
 
             with step("idle") as s:
-                app.go("#/effects")
+                app.go(QUIET)
                 page.wait_for_timeout(IDLE_S * 1000)  # unused: any newcomer may take the lamp
                 app.go("#/devices")
                 page.wait_for_timeout(8000)
@@ -583,7 +584,7 @@ def run(args: argparse.Namespace) -> int:
                 # a tap. Round 2 is the bridge's own (every 5 minutes), the others the same
                 # search on request. Losses are over a minute apart: the app doesn't fight
                 # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
-                app.go("#/effects")
+                app.go(QUIET)
                 s["rounds"] = rounds = []
                 for n in range(SEARCH_ROUNDS):
                     page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
@@ -595,6 +596,8 @@ def run(args: argparse.Namespace) -> int:
                         page.wait_for_timeout(500)
                     page.wait_for_timeout(12_000)
                     r = lost_and_back(duts[0].since_timed(m)) or {}
+                    if not r:
+                        raise RuntimeError(f"round {n + 1}: not lost and served again")
                     r["own"] = n == 1
                     r["connected"] = page.evaluate(PILL_JS).startswith("connected")
                     rounds.append(r)
