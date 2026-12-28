@@ -22,6 +22,7 @@ after(() => mock.timers.reset());
 
 import { discovery } from "../src/net/discovery";
 import { certPins } from "../src/net/deviceTrust";
+import { SELECTION_KEY } from "../src/store/activeSelection";
 import { deviceEvents } from "../src/store/deviceEvents";
 import { deviceStore } from "../src/store/deviceStore";
 import { REDIAL_COOLDOWN_MS, appState } from "../src/ui/app/state";
@@ -444,4 +445,48 @@ test("another lamp at the last address is not adopted while the name isn't found
   assert.equal(deviceStore.list().find((d) => d.bleMac === MAC_A)?.wssUrl, `wss://${name}/ws`);
   assert.equal(appState.status.certUrl, `https://${name}/`);
   assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+});
+
+/** Chrome was closed before it had written the device list to disk: only the selection,
+ * which is written at once (store/activeSelection.ts), is still there. */
+async function reopenedWithoutDeviceList(name: string): Promise<void> {
+  appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(5_000, 100);
+  assert.equal(appState.status.state, "connected");
+  const chosen = localStorage.getItem(SELECTION_KEY)!;
+  appState.disconnect();
+  await settle();
+  localStorage.clear();
+  localStorage.setItem(SELECTION_KEY, chosen);
+  lan.players.get(name)!.mode = "refuse"; // the name isn't found any more
+}
+
+test("reopened without its device list, a lamp whose name isn't found is reached at its last address", async () => {
+  const name = await namedLamp();
+  await reopenedWithoutDeviceList(name);
+  lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  await appState.restoreActive();
+  await advance(5_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
+  assert.equal(deviceStore.list().length, 1);
+});
+
+test("the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects", async () => {
+  const name = await namedLamp();
+  await reopenedWithoutDeviceList(name);
+  const lamp = lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.mode = "refuse";
+  await appState.restoreActive();
+  await advance(20_000, 100);
+  assert.equal(appState.status.certUrl, `https://${name}/`);
+  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+
+  const id = deviceStore.activeId()!;
+  appState.disconnect();
+  lamp.mode = "answer";
+  appState.redialDevice(id, true);
+  await advance(5_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
 });

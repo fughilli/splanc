@@ -574,7 +574,7 @@ class DeviceStore {
    * id changed since. Re-saved when the active lamp's MAC becomes known. */
   private saveSelection(id: string | null): void {
     const d = id ? this.get(id) : undefined;
-    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "" });
+    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "", lastAddr: d?.lastAddr ?? "" });
   }
 
   /** The saved record a selection points at: by its id, else (the id changed: a MAC
@@ -590,6 +590,22 @@ class DeviceStore {
       .filter((d) => d.bleMac && sameMac(d.bleMac, sel.mac))
       .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
     return byMac ? { dev: byMac, by: "mac" } : undefined;
+  }
+
+  /** The selected lamp's record was lost with the device list and is made anew from the
+   * selection. It also knows who the lamp is and, saved under its name, its last address:
+   * without those a name this phone doesn't find would be the only way to it. */
+  rebuild(sel: Pick<ActiveSelection, "mac" | "label" | "url" | "lastAddr">): KnownDevice {
+    const dev = this.upsert(sel.url, sel.label || undefined);
+    return (
+      this.mutate(dev.id, (d) => {
+        if (sel.mac && !d.bleMac) d.bleMac = sel.mac;
+        if (sel.lastAddr && isLocalName(d.wssUrl)) {
+          d.lastAddr = sel.lastAddr;
+          d.wssOkAt ??= new Date().toISOString(); // it was reached there (readdress)
+        }
+      }) ?? dev
+    );
   }
 
   /** Set the display name. Shown immediately (optimistic) and queued as a

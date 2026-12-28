@@ -1036,7 +1036,7 @@ class AppState {
     if (!hit && sel.url && !isBleUrl(sel.url)) {
       // Its record was lost with the uncommitted device list (chosen for the first time
       // right before the kill): the selection itself says where the lamp was.
-      const dev = deviceStore.upsert(sel.url, sel.label || undefined);
+      const dev = deviceStore.rebuild(sel);
       hit = { dev, by: "id" };
     }
     if (!hit) {
