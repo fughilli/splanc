@@ -8,13 +8,14 @@ uniform float speed : 0.05 .. 2.0 = 0.4;
 uniform float glow  : 0.0 .. 1.0 = 0.25;
 uniform vec3  core  : color = 0.0, 0.15, 0.6;
 
-state float fill;   // the fill front, in cycles (0..1)
-state float breath; // the core's breathing phase (0..1)
+shared state float fill;   // the fill front, in cycles (0..1)
+shared state float breath; // the core's breathing phase (0..1)
 
 void update() {
-  // Rate knobs are integrated, never `time * speed`.
-  fill = fract(fill + dt * speed);
-  breath = fract(breath + dt * 0.2);
+  // Rate knobs are integrated, never `time * speed`; shared + phase_sync keeps every
+  // fixture running this in step.
+  phase_sync(fill, speed);
+  phase_sync(breath, 0.2);
 }
 
 vec3 shade(Led led) {

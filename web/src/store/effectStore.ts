@@ -68,10 +68,12 @@ function normTags(tags: string[]): string[] {
 export const BLANK_EFFECT_SOURCE = `uniform float speed : 0.0 .. 2.0 = 0.25;
 uniform float low : 0.0 .. 1.0 = 0.08;
 uniform vec3 tint : color = 0.2, 0.6, 1.0;
-state float phase;
+
+// Shared and synced: every lamp in a mesh breathes together.
+shared state float phase;
 
 // A rate knob is integrated here, never time * speed (that jumps when it moves).
-void update() { phase = fract(phase + dt * speed); }
+void update() { phase_sync(phase, speed); }
 
 vec3 shade(Led led) {
   float b = 0.5 - 0.5 * cos(phase * 6.2832);
