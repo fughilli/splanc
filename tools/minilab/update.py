@@ -5,6 +5,16 @@
     bazel run //tools/minilab:update -- install --host 192.0.2.7 --package /path/x.ota
     bazel run //tools/minilab:update -- join --host 192.0.2.7
 
+    bazel run //tools/minilab:update -- ranges --host 192.0.2.7 --out run-01/ranges.jsonl
+    bazel run //tools/minilab:update -- restart --host 192.0.2.7 --times 20 --every 120
+
+ranges: every 10 s, what the lamp at --host knows of the whole mesh: each pair's range as each
+end measured it, and how long each lamp has been running. One lamp is enough, also for pairs it
+is not part of (the lamps tell each other every 10 s). Changes nothing. Until Ctrl-C or --seconds.
+
+restart: a plain restart of the app, needs the lab image from its restart command on. Stops at
+the first lamp that doesn't come back.
+
 install: the lamp restarts into its recovery program, takes the package, starts it, and this
 waits until the lamp says the new firmware is healthy. If it doesn't become healthy the lamp
 goes back to the recovery program, which stays on the Wi-Fi: run install again with a good
@@ -135,20 +145,108 @@ async def join(lamp: Lamp, keyfile: str) -> dict:
         await lamp.close()
 
 
+async def mesh(lamp: Lamp) -> dict:
+    """Everybody's ranges and uptime as one lamp knows them (it stays connected)."""
+    pairs, up, at = [], {}, 0
+
+    def links(node: int, ns, age_ms: int) -> None:
+        for n in ns:
+            if n.HasField("range_m"):
+                pairs.append(
+                    {
+                        "from": "%04x" % node,
+                        "to": "%04x" % n.node,
+                        "m": round(n.range_m, 3),
+                        "sigma_m": round(n.range_sigma_m, 3),
+                        "phase": [n.range_phase_self, n.range_phase_peer],
+                        "age_ms": age_ms,
+                    }
+                )
+
+    while True:
+        ask = pb.GetMesh(topology=True, topology_from=at)
+        s = (await oc.rpc(lamp, oc.client(get_mesh=ask), "mesh")).state
+        if at == 0:
+            links(s.node, s.neighbours, 0)
+        for m in s.members:
+            up["%04x" % m.node] = {"s": m.uptime_s, "age_ms": m.seen_ms_ago, "heap_min": m.heap_min}
+            if m.neighbours:
+                links(m.node, m.neighbours, m.topology_ms_ago)
+        if s.topology_next <= at:
+            return {"me": "%04x" % s.node, "channel": s.channel, "pairs": pairs, "members": up}
+        at = s.topology_next
+
+
+async def ranges(lamp: Lamp, out: str | None, every: float, seconds: float) -> None:
+    end = time.monotonic() + seconds if seconds else float("inf")
+    f = open(out, "a", encoding="utf-8") if out else None
+    while time.monotonic() < end:
+        try:
+            if lamp.sock is None:
+                await lamp.open(time.monotonic() + 60)
+            r = {"t": time.time(), **await mesh(lamp)}
+        except (oc.OtaError, TimeoutError, OSError) as e:
+            r = {"t": time.time(), "error": str(e)[:120]}
+            await lamp.close()
+        if f:
+            f.write(json.dumps(r) + "\n")
+            f.flush()
+        show = ["%s>%s %.2f m" % (p["from"], p["to"], p["m"]) for p in r.get("pairs", [])]
+        print(
+            time.strftime("%H:%M:%S"),
+            "  ".join(show) or r.get("error", "no ranges yet"),
+            flush=True,
+        )
+        await asyncio.sleep(every)
+
+
+async def restart(lamp: Lamp, times: int, every: float) -> int:
+    for i in range(times):
+        t = time.time()
+        await lamp.open(time.monotonic() + 60)
+        try:
+            ask = pb.OtaReboot(target=pb.OtaReboot.TARGET_APP)
+            s = await oc.rpc(lamp, oc.client(ota_reboot=ask))
+        finally:
+            await lamp.close()
+        if s.state != pb.OtaStatus.STATE_REBOOTING:
+            print("not restarted: %s" % (s.error or "this image has no restart command"))
+            return 1
+        await asyncio.sleep(5)
+        x = await status(lamp, 180)
+        back = time.time() - t
+        ok = not x["recovery_program"]
+        word = "back" if ok else "in the RECOVERY PROGRAM"
+        print("restart %d at %.3f: %s after %.0f s" % (i + 1, t, word, back), flush=True)
+        if not ok:
+            return 1
+        if i + 1 < times:
+            await asyncio.sleep(max(0.0, every - back))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("what", choices=("status", "install", "join"))
+    ap.add_argument("what", choices=("status", "install", "join", "ranges", "restart"))
     ap.add_argument("--host", required=True, help="the lamp's address")
     ap.add_argument("--port", type=int, default=443, help=argparse.SUPPRESS)
     ap.add_argument("--package", help="install: the signed .ota file")
     ap.add_argument("--key", default=KEYFILE, help=argparse.SUPPRESS)
+    ap.add_argument("--out", help="ranges: also append to this file")
+    ap.add_argument("--seconds", type=float, default=0, help="ranges: stop after this long")
+    ap.add_argument("--times", type=int, default=1, help="restart: this often")
+    ap.add_argument("--every", type=float, help="seconds (ranges: 10; restart: 120)")
     a = ap.parse_args()
     lamp = Lamp(a.host, a.port)
     try:
         if a.what == "status":
             print(json.dumps(asyncio.run(status(lamp)), indent=1, default=str))
+        elif a.what == "ranges":
+            asyncio.run(ranges(lamp, a.out, a.every or 10, a.seconds))
+        elif a.what == "restart":
+            return asyncio.run(restart(lamp, a.times, a.every or 120))
         elif a.what == "join":
             r = asyncio.run(join(lamp, os.path.expanduser(a.key)))
             print("joined" if r["error"] == 0 else "refused: %s" % r)
@@ -167,6 +265,8 @@ def main() -> int:
     except (oc.OtaError, TimeoutError, OSError) as e:
         print("FAILED: %s" % e)
         return 1
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
