@@ -157,6 +157,19 @@ export function mergeDiscovered(known: readonly KnownDevice[], found: readonly F
   return { matched, fresh };
 }
 
+/** The Wi-Fi address to connect a known device at (undefined: none known). Where it was heard
+ * now, unless this browser trusts the lamp only at the saved address: the found one would be
+ * refused there. (A saved address the lamp has left is handled by the redial.) Pure. */
+export function wifiUrl(
+  dev: Pick<KnownDevice, "wssUrl" | "lanUrl">,
+  found: Pick<FoundFixture, "url"> | undefined,
+  trusted: (url: string) => boolean,
+): string | undefined {
+  const saved = dev.wssUrl.startsWith("wss://") ? dev.wssUrl : dev.lanUrl;
+  if (!found || (saved && trusted(saved) && !trusted(found.url))) return saved;
+  return found.url;
+}
+
 // -- the live discovery service ---------------------------------------------
 
 /** Bridge answers are a snapshot: forget them if not refreshed for this long. */
