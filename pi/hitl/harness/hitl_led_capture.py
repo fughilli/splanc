@@ -65,7 +65,7 @@ from typing import Dict, List, Tuple
 import hitl_ws
 from hardware_config_pattern import expected_decoded_pixels
 from hitl_client import Reservation, ReserveError, daemon_call
-from led_capture_core import acquisition_aborted
+from led_capture_core import aborted_twice, acquisition_aborted, reacquired_note
 from led_pattern import (
     best_structural_capture,
     counting_message,
@@ -334,6 +334,9 @@ def capture_via_daemon(server: str, device: str, samples: int) -> List[Tuple[int
         headers={"Content-Type": "application/json"},
     )
     res_json = _daemon_json(lambda: urllib.request.urlopen(req, timeout=90))
+    note = reacquired_note(res_json)
+    if note:
+        print(note, flush=True)
     return [(p["r"], p["g"], p["b"]) for p in (res_json.get("pixels") or [])]
 
 
@@ -352,6 +355,11 @@ def capture(res: Reservation, device: str, samples: int) -> List[Tuple[int, int,
         # An empty acquisition (led_capture_core.acquisition_aborted) is the analyzer's
         # fault, not the DUT's: acquire once more. A trigger that never fired "after Ns"
         # is a wire finding and fails at once, as does a second abort.
+        if aborted_twice(out):
+            raise SystemExit(
+                "[capture] the logic analyzer returned no samples twice (the broker acquired"
+                f" again itself): an analyzer failure, not a finding about the lamp\n{out[-2000:]}"
+            )
         if attempt == 1 and acquisition_aborted(out):
             print("[capture] analyzer acquisition aborted (empty capture); again", flush=True)
             continue
@@ -361,6 +369,9 @@ def capture(res: Reservation, device: str, samples: int) -> List[Tuple[int, int,
     if not line:
         raise SystemExit(f"[capture] no JSON from hitl-capture:\n{out[-2000:]}")
     res_json = json.loads(line)
+    note = reacquired_note(res_json)
+    if note:
+        print(note, flush=True)
     return [(p["r"], p["g"], p["b"]) for p in (res_json.get("pixels") or [])]
 
 
