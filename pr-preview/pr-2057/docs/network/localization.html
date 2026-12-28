@@ -375,8 +375,13 @@
           <section id="localization">
 <h1>Localization<a class="headerlink" href="#localization" title="Link to this heading">¶</a></h1>
 <p>To move light across a sculpture, an effect has to know where each LED is. To move
-light across a room, it also has to know where each sculpture is. This page covers
-both, and what Splanc can and can’t do for pieces that move.</p>
+light across a room, it also has to know where each sculpture is.</p>
+<ul class="simple">
+<li><p><strong>Fixed installations:</strong> use your phone to locate them in a room.</p></li>
+<li><p><strong>Pieces that move:</strong> real-time localization can come from Vive trackers, or from our
+own ranging over 2.4 GHz or UWB combined with motion sensors (IMUs). Our own ranging is
+in development.</p></li>
+</ul>
 <pre  class="mermaid">
         flowchart LR
     led[&quot;Each LED&lt;br/&gt;in its piece&lt;br/&gt;&lt;code&gt;led.pos&lt;/code&gt;&quot;]
@@ -384,8 +389,8 @@ both, and what Splanc can and can’t do for pieces that move.</p>
     room[&quot;Each LED&lt;br/&gt;in the room&lt;br/&gt;&lt;code&gt;led.room&lt;/code&gt;&quot;]
     led --&gt; room
     pose --&gt; room
-    </pre><section id="what-you-need">
-<h2>What you need<a class="headerlink" href="#what-you-need" title="Link to this heading">¶</a></h2>
+    </pre><section id="what-works-today">
+<h2>What works today<a class="headerlink" href="#what-works-today" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -399,25 +404,25 @@ both, and what Splanc can and can’t do for pieces that move.</p>
 <td><p>Walk around it with a phone</p></td>
 <td><p>Released</p></td>
 </tr>
-<tr class="row-odd"><td><p>Several pieces in one room, by hand</p></td>
-<td><p>Move them into place in the app</p></td>
+<tr class="row-odd"><td><p>Fixed pieces in one room, by hand</p></td>
+<td><p>Move them into place in the app on the phone</p></td>
 <td><p>Released</p></td>
 </tr>
-<tr class="row-even"><td><p>Several pieces in one room, by phone</p></td>
-<td><p>Film them together</p></td>
+<tr class="row-even"><td><p>Fixed pieces in one room, by camera</p></td>
+<td><p>Film them together with the phone</p></td>
 <td><p>Released, but not yet working on real pieces (<a class="reference internal" href="#film-them-together">see below</a>)</p></td>
 </tr>
-<tr class="row-odd"><td><p>One moving piece</p></td>
-<td><p>Vive tracker plugged into an ESP32-P4</p></td>
+<tr class="row-odd"><td><p>A moving piece, with a Vive tracker</p></td>
+<td><p>The tracker plugs into an ESP32-P4</p></td>
 <td><p>Released: ESP32-P4 firmware 1.19.5</p></td>
 </tr>
-<tr class="row-even"><td><p>Distance between pieces by radio</p></td>
-<td><p>The controllers’ own Wi-Fi radio</p></td>
-<td><p>Experimental, off by default, not checked against real distances</p></td>
+<tr class="row-even"><td><p>Moving pieces, by 2.4 GHz ranging</p></td>
+<td><p>The controllers’ own radio, plus IMUs</p></td>
+<td><p>In development: measures distances, not positions yet; off by default</p></td>
 </tr>
-<tr class="row-odd"><td><p>Moving pieces by radio alone</p></td>
-<td><p></p></td>
-<td><p>Not built</p></td>
+<tr class="row-odd"><td><p>Moving pieces, by UWB ranging</p></td>
+<td><p>A UWB radio, plus IMUs</p></td>
+<td><p>In development: a design so far; no Splanc board has UWB yet</p></td>
 </tr>
 </tbody>
 </table>
@@ -433,8 +438,8 @@ explains how the
 positions are calculated, and the <a class="reference internal" href="../docs/quickstart.html"><span class="doc">quickstart</span></a> walks you
 through your first map.</p>
 </section>
-<section id="several-pieces-in-one-room">
-<h2>Several pieces in one room<a class="headerlink" href="#several-pieces-in-one-room" title="Link to this heading">¶</a></h2>
+<section id="fixed-installations-in-a-room">
+<h2>Fixed installations in a room<a class="headerlink" href="#fixed-installations-in-a-room" title="Link to this heading">¶</a></h2>
 <p>Each piece has its own map with its own origin. A <strong>pose</strong> says where that map sits in
 the room: position, rotation and scale. The piece stores its pose, and effects then
 read <code class="docutils literal notranslate"><span class="pre">led.room</span></code>, the LED’s position in the room. For a piece without a pose, <code class="docutils literal notranslate"><span class="pre">led.room</span></code> is the
@@ -461,6 +466,7 @@ pieces at once.</p>
 <p>Don’t rely on this yet. In simulated rooms it is accurate: LEDs end up within 13 mm of
 their true place (median; 95 % within 33 mm). The one recorded try on real hardware,
 in November 2026 with two bright pieces of 1,260 LEDs each, found nothing.
+<a class="reference external" href="https://github.com/fughilli/splanc/issues/2028">Issue #2028</a> tracks getting it to work.
 <a class="reference external" href="https://github.com/fughilli/splanc/pull/525">Pull request #525</a> has the measurements and
 the likely cause: this capture doesn’t adjust the camera to very bright, dense LEDs. We have no
 record of a successful run on real pieces. Place pieces by hand until this is fixed.</p>
@@ -468,9 +474,11 @@ record of a successful run on real pieces. Place pieces by hand until this is fi
 <p>A pose is fixed. If you move a piece, place it again.</p>
 </section>
 </section>
-<section id="a-piece-that-moves">
-<h2>A piece that moves<a class="headerlink" href="#a-piece-that-moves" title="Link to this heading">¶</a></h2>
-<p>Live position works today with a Vive Tracker 3.0 and SteamVR base stations. The
+<section id="pieces-that-move">
+<h2>Pieces that move<a class="headerlink" href="#pieces-that-move" title="Link to this heading">¶</a></h2>
+<section id="with-a-vive-tracker">
+<h3>With a Vive tracker<a class="headerlink" href="#with-a-vive-tracker" title="Link to this heading">¶</a></h3>
+<p>Real-time localization works today with a Vive Tracker 3.0 and SteamVR base stations. The
 tracker plugs into the USB port of an ESP32-P4 board, and effects read its position on every
 frame. The <a class="reference internal" href="../docs/guides/vive-tracker-lamp.html"><span class="doc">Vive guide</span></a> has the parts, the
 setup and example effects. The released ESP32-P4 firmware includes the tracker code. If you
@@ -479,11 +487,14 @@ build the firmware yourself, you have to turn it on.</p>
 sensor is enough. Effects read it through the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> uniforms
 (<a class="reference internal" href="../docs/design/sensor-core.html"><span class="doc">sensor design</span></a>).</p>
 </section>
-<section id="distance-by-radio">
-<h2>Distance by radio<a class="headerlink" href="#distance-by-radio" title="Link to this heading">¶</a></h2>
-<p>Controllers can measure how long a radio signal takes to reach another controller
-and back. This works on the ESP32-C6 without extra parts, but it is a research
-feature:</p>
+<section id="with-our-own-ranging-in-development">
+<h3>With our own ranging (in development)<a class="headerlink" href="#with-our-own-ranging-in-development" title="Link to this heading">¶</a></h3>
+<p>The plan is to measure distances between pieces over 2.4 GHz or UWB, and to combine them
+with motion sensors (IMUs) into live positions. No Splanc board has a UWB radio yet, so
+that part is a design (<a class="reference internal" href="../docs/design/mesh.html"><span class="doc">mesh design</span></a>).</p>
+<p>What exists today is the 2.4 GHz distance measurement. Controllers can measure how long a
+radio signal takes to reach another controller and back. This works on the ESP32-C6
+without extra parts, but it is a research feature:</p>
 <ul class="simple">
 <li><p>It is off unless you turn it on over the USB console (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">RANGE</span> <span class="pre">on</span></code>).</p></li>
 <li><p>One measurement scatters by 0.3 to 0.8 m, and an average of 16 by 0.06 to
@@ -494,6 +505,7 @@ feature:</p>
 <p>So use it to experiment, not to place anything. The <a class="reference internal" href="../docs/design/mesh-ftm.html"><span class="doc">ranging note</span></a> has the
 measurements. Positions from these distances, and pieces that track each other as they
 move, are not built.</p>
+</section>
 </section>
 <section id="going-deeper">
 <h2>Going deeper<a class="headerlink" href="#going-deeper" title="Link to this heading">¶</a></h2>
@@ -564,15 +576,18 @@ when it is rejected.</p></li>
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">Localization</a><ul>
-<li><a class="reference internal" href="#what-you-need">What you need</a></li>
+<li><a class="reference internal" href="#what-works-today">What works today</a></li>
 <li><a class="reference internal" href="#the-leds-of-one-piece">The LEDs of one piece</a></li>
-<li><a class="reference internal" href="#several-pieces-in-one-room">Several pieces in one room</a><ul>
+<li><a class="reference internal" href="#fixed-installations-in-a-room">Fixed installations in a room</a><ul>
 <li><a class="reference internal" href="#place-them-by-hand">Place them by hand</a></li>
 <li><a class="reference internal" href="#film-them-together">Film them together</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#a-piece-that-moves">A piece that moves</a></li>
-<li><a class="reference internal" href="#distance-by-radio">Distance by radio</a></li>
+<li><a class="reference internal" href="#pieces-that-move">Pieces that move</a><ul>
+<li><a class="reference internal" href="#with-a-vive-tracker">With a Vive tracker</a></li>
+<li><a class="reference internal" href="#with-our-own-ranging-in-development">With our own ranging (in development)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#going-deeper">Going deeper</a></li>
 </ul>
 </li>

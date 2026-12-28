@@ -156,7 +156,15 @@ unlock does not re-enable it; disable the kiosk first.
   fixture is in a mesh). The primary
   advertisement (the Improv service UUID phones filter on) is unchanged. Advertising
   stops while a central is connected, so "busy" is seen only by a scanner that caught
-  the last advertisement.
+  the last advertisement. Since the mesh presence beacon (firmware-v1.19.4,
+  mesh-discovery-invite.md §5.1) the primary advertisement also carries company id
+  0xFFFF ('P'). A scanner that keeps one manufacturer entry per company id (BlueZ, so
+  bleak and Chrome on Linux) holds whichever of the two arrived last, so a scanner
+  must look at every report in its window, not a snapshot at the end. The apps do:
+  the native scan keeps a fixture's marker once any report showed it
+  (`nativeBlePlayer.ts`), and Chrome's chooser lists a device once any report matched
+  the 'K' filter. Android merges the advertisement and its scan response into one
+  record, in which the scan response's 'K' comes last and wins.
 - **The mesh group (D-720).** With `visitor_mesh` (default on), a visitor's `mesh_send`
   plays the whole group (`visitor_mesh_group`, 0 = every member):
   - the gateway lamp (the one the phone is connected to) needs no gateway session: its

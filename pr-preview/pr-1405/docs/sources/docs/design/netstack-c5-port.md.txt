@@ -87,6 +87,7 @@ same, and the RX side is unchanged:
 | Crypto engine ctrl, key slots | 0x600A_4800/04/10/14, 0x600A_5800+40·n | same | `hal_crypto_init/enable`, `hal_crypto_clr_key_entry` |
 | TXQ PLCP0 (`desc − SRAM_BASE \| 0xC000_0000`) | 0x600A_4D6C − 0x10·q | same | `hal_mac_txq_enable`, `hal_mac_set_txq_invalid` |
 | TXQ state / clear | 0x600A_4CB0 / 4CAC | same | `hal_mac_get_txq_state`, `hal_mac_clr_txq_state` |
+| Hung-queue recovery (`tx::txq_unstick`, #1590): CCA override, timeout state/clear | 0x600A_4C5C, 4CB0 / 4CAC bit 16+q | same | `hal_mac_tx_set_cca`, `hal_mac_clr_txq_state`, `hal_mac_set_txq_invalid`, `hal_mac_txq_disable`, `lmacProcessTxTimeout` are instruction-identical; `lmacDisableTransmit` differs only in a struct stride. Not yet exercised on C5 silicon |
 | **`mac_txrx_init` sequence** (`lmac.rs` `SEQ`, 16 entries) | as reversed | the 0x40F8..0x4114 words (6 of 16) sit **one register higher**, 0x40FC..0x4118; the rest is unchanged | full diff of C5 vs C6 `mac_txrx_init`: only those `addi` offsets differ (+4). An earlier set-based diff read this as 0x40F8 → 0x4108; corrected in M2, and on silicon the moved words hold `mac_txrx_init`'s values |
 | **Per-queue TX PHY block** (rate, PLCP1/2, length) | base ≈0x600A_5488, stride 0x74 | **re-laid out, stride 0x78**: one word inserted at 0x54BC (HE HT-control, `hal_he_set_htc`); PLCP1/W2/W3 +0x28 (0x5488 → 0x54B0), PWR and everything after +0x2C (PWR 0x54D8, PLCP2 0x54E8, status 0x550C, PMD 0x5514, FTM 0x551C). Bit layouts identical. M2: the vendor's own probe-request words read back at these addresses | `mac_tx_set_plcp2`: 0x54BC → 0x54E8, stride `li -116` → `li -120`; `dbg_read_tx_sig`: 0x5488 → 0x54B0, 0x54A0 → 0x54CC, 0x54A4 → 0x54D0; `hal_mac_get_txq_complete`: 0x54D0/54E0/54F4 → 0x54FC/550C/5520 |
 | **TSF timer** | 0x600A_D000 block (`D014` latch, `D020` count) | **0x600A_D800** block (`D814`, `D820`) | `hal_mac_tsf_get_time`, `tsf_hal_get_counter_value` and every other TSF accessor (69 functions): +0x800, some fields +0x808 |
@@ -347,6 +348,9 @@ Netstack-side terms the refactor can count on (measured in M1–M5):
 3. **Transport.** The player's netstack transport takes the per-chip constants already
    proven in M1–M3 (RX vector, TX block map, PCR offsets, CRYPTO_CTRL0) and M5's band and
    OFDM-rate selection.
+   Two places still assume the C6 and are not built for the C5 today: the stamp settle
+   (`ftm::settle_stamps`, #1419/#1551) reads bytes 76–80 of a 92 B RX vector, which on the
+   C5 are frame bytes, and `netstack_transport.cpp`'s TX dumps read `0x600A_54E0..54F4`.
 4. **HITL.** `e2e_netstack` and `loaded_tls` with `sku=esp32c5`, on the rig AP (2.4 GHz)
    and on the M5 test AP (5 GHz). BLE Improv, DHCP, wss :443, a session.
 5. **Gate.** M4 lands when the C5 boots with ≥ 151,864 B of heap at 1024+1024 LEDs.
