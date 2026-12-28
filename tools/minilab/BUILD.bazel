@@ -26,3 +26,12 @@ py_test(
     srcs = ["update_start_test.py"],
     data = [":update"],
 )
+
+py_test(
+    name = "settle_test",
+    size = "small",
+    srcs = [
+        "minilab.py",
+        "settle_test.py",
+    ],
+)

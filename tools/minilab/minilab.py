@@ -6,7 +6,10 @@
     python3 minilab.py check [PORT ...]
 
 check: tries the console and one restart over USB on each board, with any Splanc firmware;
-changes nothing on it.
+changes nothing on it. A freshly flashed board first has to mark its firmware as valid (about
+20 s, at most 2 minutes); a restart before that sends it to the recovery program. check waits
+for it, up to 2 minutes per board. Don't unplug or restart a fresh board by hand before that
+either.
 
 record: opens every board's console (default: all /dev/cu.usbmodem*), puts the boards into one
 mesh with a key made on this computer, switches ranging on and writes every console line with
@@ -872,6 +875,33 @@ def summary(out: str, bpm: float = 0) -> int:
     return 0
 
 
+# A fresh install is marked valid from 20 s on and given up at 120 s (firmware/ota/src/boot.rs
+# HEALTHY_AFTER_MS, HEALTH_DEADLINE_MS): after that long without a restart it is settled.
+SETTLE_S = 125.0
+
+
+def settle(p, limit: float = SETTLE_S, clock=time.monotonic) -> str:
+    """Waits until a restart can't end an unproven install: "valid" (the board said so), "old"
+    (it ran for `limit` seconds without a restart) or "recovery" (the recovery program runs)."""
+    tail, t0, end = b"", clock(), clock() + 3 * limit
+    while clock() < end:
+        b = p.read()
+        if b is None:
+            raise OSError("port lost")
+        buf = tail + b
+        *lines, tail = buf.split(b"\n")
+        for x in lines:
+            if b"marked valid" in x:
+                return "valid"
+            if b"[loader] " in x:
+                return "recovery"
+            if b"[boot] reset_reason=" in x:
+                t0 = clock()
+        if clock() - t0 >= limit:
+            return "old"
+    raise OSError("the board keeps restarting")
+
+
 def check(ports: list) -> int:
     ports = ports or sorted(glob.glob("/dev/cu.usbmodem*"))
     if not ports:
@@ -906,6 +936,26 @@ def check(ports: list) -> int:
         print("%s the console answers" % ("PASS" if ok else "FAIL"))
         print("%s opening the port leaves the board running" % ("FAIL" if started else "PASS"))
         bad += (not ok) + started
+        print(
+            "waiting until the firmware is marked valid (at most 2 minutes, don't unplug)",
+            flush=True,
+        )
+        try:
+            how = settle(p)
+        except OSError as e:
+            how = str(e)
+        if how not in ("valid", "old"):
+            print(
+                "FAIL no restart tried: %s"
+                % ("the recovery program runs" if how == "recovery" else how)
+            )
+            bad += 1
+            p.close()
+            continue
+        print(
+            "PASS %s"
+            % ("marked valid" if how == "valid" else "running for 2 minutes without a restart")
+        )
         t0, lost, ok, started = time.monotonic(), 0, False, False
         try:
             p.restart()
