@@ -55,7 +55,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
+import { findDevice, mdnsHostName, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
 import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
@@ -109,6 +109,8 @@ class AppState {
   /** Lamps whose saved address refused the last attempt, instead of not answering: something
    * is there, so most likely the lamp itself with a certificate not trusted yet. */
   private readonly savedRefused = new Set<string>();
+  /** The changed certificate was met under the lamp's own name (see {@link retrustCert}). */
+  private certChangedAtName = false;
   /** When a lamp's link went, by device id; until it is connected again. */
   private readonly lostAt = new Map<string, number>();
 
@@ -789,8 +791,12 @@ class AppState {
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
     // It is there, with another certificate than before: ask, or the lamp just looks gone.
-    if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
+    if (result.certChanged) this.certChangedAtName = deviceHostKey(result.certChanged.url) === mdnsHostName(dev.bleMac);
+    const ask = (): void => {
+      if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
+    };
     if (beside) {
+      ask();
       if (result.certChanged && client && !client.isConnected) this.setStatus({ text: "trust needed" });
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
@@ -802,6 +808,7 @@ class AppState {
     // there), with the prompt to trust it under its name standing meanwhile.
     if (client) this.resume(devId, client);
     else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
+    ask(); // after connect(), which drops an open question
     if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
     else if (result.certChanged) this.setStatus({ state: "connecting", text: "trust needed" });
   }
@@ -1006,7 +1013,7 @@ class AppState {
     this.client = null;
     if (old) connectionRegistry.unregister(old);
     old?.close("closed");
-    this.redialDevice(devId);
+    this.redialDevice(devId, this.certChangedAtName);
   }
 
   /** Expose the raw welcome (LED count seed etc.) when connected. */

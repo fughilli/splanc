@@ -99,8 +99,8 @@ export interface RedialDeps {
   /** Don't dial the saved address (the app's own client keeps retrying it). */
   skipSaved?: boolean;
   /** The user just confirmed the certificate under the lamp's own name: try that first, and
-   * a few times. The page they confirmed it on, or a try at the saved address, may still
-   * hold the lamp's one connection, and a refused socket looks like an untrusted one. */
+   * a few times. The browser keeps spare connections to the page they confirmed it on, and
+   * each holds the lamp's one connection for seconds: a try is refused or not answered. */
   nameConfirmed?: boolean;
 }
 
@@ -154,7 +154,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
   for (const c of list) {
     if (deps.skipSaved && c.source === "saved") continue;
     let o = await look(c.url);
-    for (let i = 1; deps.nameConfirmed && c.source === "mdns_name" && o.kind === "failed" && i < NAME_TRIES; i++) {
+    for (let i = 1; deps.nameConfirmed && c.source === "mdns_name" && (o.kind === "failed" || o.kind === "timeout") && i < NAME_TRIES; i++) {
       await new Promise((done) => setTimeout(done, NAME_RETRY_MS));
       o = await look(c.url);
     }
