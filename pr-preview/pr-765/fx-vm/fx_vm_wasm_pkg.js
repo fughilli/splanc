@@ -511,8 +511,8 @@ async function __wbg_init(module_or_path) {
         }
     }
 
-    if (module_or_path === undefined) {
-        module_or_path = new URL('fx_vm_wasm_pkg_bg.wasm', import.meta.url);
+    {
+        module_or_path = new URL('../../shared/files/68b3c82023c6e1d43ad5.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 

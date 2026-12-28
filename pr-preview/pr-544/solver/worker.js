@@ -44,7 +44,7 @@ self.onmessage = async (ev) => {
     if (data.cmd === "init") {
       const base = data.baseUrl ?? "/solver";
       const mod = await import(`${base}/solver_wasm_pkg.js`);
-      const resp = await fetch(`${base}/solver_wasm_pkg_bg.wasm`);
+      const resp = await fetch(`${base}/../../shared/files/0d16ec40b620d0e684c4.wasm`);
       if (!resp.ok) throw new Error(`solver wasm: HTTP ${resp.status}`);
       const bytes = await resp.arrayBuffer();
       let wasmSha256 = null;

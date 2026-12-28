@@ -296,8 +296,8 @@ async function __wbg_init(module_or_path) {
         }
     }
 
-    if (module_or_path === undefined) {
-        module_or_path = new URL('solver_wasm_pkg_bg.wasm', import.meta.url);
+    {
+        module_or_path = new URL('../../shared/files/5d717034b17a3796aeaa.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
