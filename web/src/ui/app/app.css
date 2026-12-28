@@ -2049,6 +2049,8 @@ body.is-locked {
 .show-list-wrap > .maps-list--tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--tile-size, 5.75rem), 1fr));
+  /* Or a short pane squeezes the rows under the tiles instead of scrolling. */
+  grid-auto-rows: max-content;
   gap: var(--sp-2);
   align-content: start;
 }
@@ -2058,6 +2060,7 @@ body.is-locked {
 .show-tile {
   container-type: inline-size;
   position: relative;
+  align-self: start;
   aspect-ratio: 1;
   min-width: 0;
   overflow: hidden;
