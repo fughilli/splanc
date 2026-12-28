@@ -85,6 +85,7 @@ test("blocked by the browser: says so and how to allow it, not 'another client' 
   assert.doesNotMatch(sheet, /one Wi-Fi connection at a time|self-signed|trust it/i);
   assert.ok(button("Try again"));
   assert.ok(button("Connect over Bluetooth"));
+  assert.equal(appState.status.text, "blocked by the browser");
 
   player.mode = "answer";
   b.set("granted");

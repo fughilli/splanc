@@ -58,7 +58,7 @@ import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../..
 import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
-import { localNetwork } from "../../net/localNetwork";
+import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
 import { deviceHasLog } from "../../net/deviceLog";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
@@ -176,6 +176,8 @@ class AppState {
   private setStatus(patch: Partial<ConnStatus>): void {
     const prev = this.status;
     this.status = { ...this.status, ...patch };
+    // No certificate helps while the browser blocks the local network.
+    if (this.status.text === "trust needed" && localNetwork.for(this.client?.url) === "denied") this.status.text = LAN_DENIED_STATUS;
     this.logStatus(prev);
     this.emit();
   }
@@ -208,7 +210,7 @@ class AppState {
         this.connect(url, undefined, { coldRetryLimit: 6 });
         return;
       }
-      this.emit();
+      this.setStatus({}); // the text depends on it
     });
   }
 

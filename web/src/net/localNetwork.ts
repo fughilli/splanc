@@ -87,6 +87,9 @@ export const localNetwork = new LocalNetworkPermission(
   () => (typeof location !== "undefined" ? location.hostname : ""),
 );
 
+/** The connection's short state (saved devices, header) in that case: not "trust needed". */
+export const LAN_DENIED_STATUS = "blocked by the browser";
+
 /** The browser refuses the connection: the one thing that helps, and how. */
 export function lanDeniedText(name?: string): string {
   return (
