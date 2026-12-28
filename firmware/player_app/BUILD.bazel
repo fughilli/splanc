@@ -260,6 +260,66 @@ rust_library(
     ],
 )
 
+# The same against the FIRMWARE profile of the bindings (fewer reply arms, small containers),
+# for :reply_arms_fw_test.
+rust_library(
+    name = "player_ffi_host_fwpb",
+    srcs = [
+        "clock_ffi.rs",
+        "driver_ffi.rs",
+        "effect_store.rs",
+        "ffi.rs",
+        "fx_smp.rs",
+        "fxdbg.rs",
+        "gm.rs",
+        "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
+        "power_ffi.rs",
+        "rtc_ffi.rs",
+        "scene_ffi.rs",
+        "sched_ffi.rs",
+        "sensor_ffi.rs",
+        "sntp_ffi.rs",
+        "uniform_pool.rs",
+        "wifi_ffi.rs",
+    ],
+    # The host tests never allocate the per-LED store: lm_player_init binds a
+    # static one for the whole cap (the firmware sizes its own at boot).
+    crate_features = ["host_store"],
+    crate_name = "ledmapper_player_ffi",
+    crate_root = "ffi.rs",
+    edition = "2021",
+    # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
+    rustc_env = led_cap_rustc_env(),
+    deps = [
+        "//firmware/arena",
+        "//firmware/bss",
+        "//firmware/clock",
+        "//firmware/fps",
+        "//firmware/fx_jit",
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+        "//firmware/mdns",
+        "//firmware/netout",
+        "//firmware/osc",
+        "//firmware/ota",
+        "//firmware/player:player_fw",
+        "//firmware/power",
+        "//firmware/rtc",
+        "//firmware/schedule",
+        "//firmware/sensor",
+        "//firmware/sntp",
+        "//firmware/store",
+        "//firmware/sysmode",
+        "//shared/protocol/rust:ledmapper_pb_fw",
+        "//shared/protocol/rust:ledmapper_view",
+        "@crates//:micropb",
+        "@pbview",
+    ],
+)
+
 # The same ffi.rs for the desktop host player's firmware effects engine
 # (//pi/player_rs:player_host --engine firmware): the host store, at the host
 # player's capacity profile (64Ki LEDs on one channel, 16 MiB FX arena, 1 MiB
@@ -3026,6 +3086,34 @@ rr_rust_test(
         "@rules_requirements//rust:rr",
     ],
 )
+
+# Which reply each request gets, read off the raw bytes: the same table through the host
+# profile and the firmware profile of the bindings, so leaving a reply's generated encoder
+# out of the image (//shared/protocol/rust gen_main.rs) can't lose the reply.
+[rust_test(
+    name = name,
+    srcs = [
+        "tests/reply_arms.rs",
+        "tests/reply_arms_table.rs",
+    ],
+    aliases = {lib: "ffi"},
+    args = ["--test-threads=1"],
+    crate_root = "tests/reply_arms.rs",
+    data = [
+        "//shared/protocol/proto:ledmapper.proto",
+        "//shared/protocol/rust:gen_main.rs",
+    ],
+    edition = "2021",
+    env = {
+        "GEN": "$(rootpath //shared/protocol/rust:gen_main.rs)",
+        "PROTO": "$(rootpath //shared/protocol/proto:ledmapper.proto)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [lib],
+) for name, lib in [
+    ("reply_arms_test", ":player_ffi_host"),
+    ("reply_arms_fw_test", ":player_ffi_host_fwpb"),
+]]
 
 # Runaway-effect guards: per-call instruction-budget aborts, update-outcome +
 # overrun notification, switch-off (+ an untraced deadline-flag mechanism case).
