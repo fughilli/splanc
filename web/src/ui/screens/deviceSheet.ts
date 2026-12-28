@@ -373,11 +373,17 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.style.marginBottom = "var(--sp-3)";
     const p = document.createElement("div");
     p.className = "device-trust-text";
-    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
+    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label);
     // The browser's own question, which may be on screen already: before the rest.
     if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again";
+    if (status.trustKind === "again" || status.trustKind === "moved") {
+      const second = document.createElement("div");
+      second.textContent = again ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
+      second.style.marginTop = "var(--sp-2)";
+      p.append(second);
+    }
     const btn = Button({
       label: again ? "Trust again & connect" : "Trust & connect",
       onClick: () => trustCert(status.certUrl!),
@@ -1184,27 +1190,31 @@ function deviceFact(label: string, value: string, fw?: FirmwareCardFields): HTML
   return row;
 }
 
+/** Under the "not reachable" text of the trust card, for a device that worked here before. */
+export const TRUST_AGAIN_TEXT =
+  "If it is on and still can't be reached, its certificate may need confirming again: after the " +
+  "lamp was reset, or if this browser forgot it.";
+
+/** The same for a lamp its own name may still find ("moved"). */
+export function movedText(certUrl: string): string {
+  return (
+    "If it is on, it may have a new address (after a power cut or a router restart). Trust it once " +
+    `under its own name, ${new URL(certUrl).host}, and it stays reachable when its address changes.`
+  );
+}
+
 /** The trust card's explanation (#444). A browser WebSocket can't tell an untrusted
  * certificate from a device refusing a second client — the netstack player serves
  * ONE Wi-Fi session and refuses others while it is live — so the card names both
- * causes and what to do about each, leading with the likelier one. */
-export function trustText(kind: "first" | "again" | "moved", name?: string, certUrl?: string): string {
+ * causes and what to do about each, leading with the likelier one. A device that worked
+ * here before is most often just off: its certificate comes second ({@link TRUST_AGAIN_TEXT}, {@link movedText}). */
+export function trustText(kind: "first" | "again" | "moved", name?: string): string {
   const who = name || "This device";
-  if (kind === "moved") {
-    const host = certUrl ? new URL(certUrl).host : "its own name";
+  if (kind !== "first") {
     return (
-      `${who} isn't answering at its saved address: it may have a new one (after a power cut ` +
-      `or a router restart). Trust it once under its own name, ${host}, and it stays reachable ` +
-      "when its address changes. If another client (the Splanc agent, another phone or browser " +
-      "tab) is using it, close that and this reconnects by itself."
-    );
-  }
-  if (kind === "again") {
-    return (
-      `Couldn't connect to ${who} over Wi-Fi. It serves one Wi-Fi connection at a time: if the ` +
-      "Splanc agent, another phone or another browser tab is connected to it, close that and " +
-      "this reconnects by itself. If this browser forgot its certificate (or the device was " +
-      "reset), trust it again."
+      `${who} isn't reachable over Wi-Fi. It may be switched off, restarting or on another ` +
+      "network. It serves one Wi-Fi connection at a time, so close the Splanc agent, another " +
+      "phone or browser tab that may be using it. Once it answers, this reconnects by itself."
     );
   }
   return (

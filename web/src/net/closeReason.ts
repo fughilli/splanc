@@ -229,7 +229,7 @@ export function nextLabel(info: Pick<SocketCloseInfo, "attempt" | "retryInMs" | 
   const att = info.attempt > 0 ? `Attempt ${info.attempt}, ` : "";
   if (info.stopped === "cert_trust") {
     return info.retryInMs !== null
-      ? `${att}gave up (certificate?); slow retry in ${durationLabel(info.retryInMs)}`
+      ? `${att}not reachable; slow retry in ${durationLabel(info.retryInMs)}`
       : `${att}gave up (certificate needs trusting)`;
   }
   if (info.retryInMs !== null) return `${att}retrying in ${durationLabel(info.retryInMs)}`;
