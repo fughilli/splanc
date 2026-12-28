@@ -55,6 +55,8 @@ class Rule:
     unix_ms: float
     rig_ms: float
     utc_ms: float
+    #: The error the lamp stated for its clock at that moment (None: it printed none).
+    err_ms: float | None = None
 
 
 @dataclass
@@ -68,6 +70,18 @@ class Lamp:
 
 _TAKEN = re.compile(r"\[mt\] clock taken .*zone_changed=1")
 _CLOCK = re.compile(r'\[clock\] valid=1 .*?unix_ms=(\d+) .*?tz="([^"]*)"')
+
+
+_CLOCK_ERR = re.compile(r"\[clock\] valid=1 .*?err_ms=(\d+)")
+
+
+def stated_err_ms(lines: Sequence[tuple[float, str]], at_ms: float) -> float | None:
+    """The clock error a lamp stated around `at_ms` (rig clock): the smaller one of its `[clock]`
+    lines before and after."""
+    err = [(t, int(m[1])) for t, x in lines if (m := _CLOCK_ERR.search(x))]
+    before = [e for t, e in err if t <= at_ms]
+    after = [e for t, e in err if t > at_ms]
+    return min(before[-1:] + after[:1]) if before else None
 
 
 def own_off_ms(lines: Sequence[str]) -> float | None:
@@ -213,7 +227,8 @@ def judge(m: Meeting) -> tuple[list[str], list[str]]:
                 why.append(f"{name}: rule {rule} applied {len(got)} times")
                 continue
             off = got[0].unix_ms - target
-            slack = m.clock_err_ms + CLOCK_SLACK_MS
+            err = got[0].err_ms
+            slack = (m.clock_err_ms if err is None else err) + CLOCK_SLACK_MS
             if not -slack <= off <= FRAME_MS + slack:
                 why.append(f"{name}: rule {rule} {off:+.0f} ms off on its own clock")
             if abs(got[0].utc_ms - target) > ARRIVE_S * 1e3:

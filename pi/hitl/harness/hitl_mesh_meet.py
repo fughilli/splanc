@@ -72,6 +72,9 @@ PLANS = [
 ]
 
 
+#: The capture starts this long before the return: a lamp can jump within a second of it, and
+#: the frames `core.AROUND_S` before the jump count.
+LEAD_IN_S = 3.0
 TRIES = 3  # per meeting: lamps that find each other before the planned return are parted again
 
 
@@ -112,11 +115,12 @@ def rules_of(d: TimeDut, t0: float) -> list[core.Rule]:
     """Every rule applied since `t0` (harness monotonic s)."""
     utc = time.time() * 1e3 - time.monotonic() * 1e3
     out = []
+    clock = [(x.host_us / 1e3, x.text) for x in d.window(0.0) if "[clock]" in x.text]
     for ln in d.window(t0):
+        rig = ln.host_us / 1e3
         for ap in applied(ln.text):
-            out.append(
-                core.Rule(ap.rule, ap.unix_ms, ln.host_us / 1e3, (ln.arrive_us or 0) / 1e3 + utc)
-            )
+            err = core.stated_err_ms(clock, rig)
+            out.append(core.Rule(ap.rule, ap.unix_ms, rig, (ln.arrive_us or 0) / 1e3 + utc, err))
     return out
 
 
@@ -170,14 +174,14 @@ async def meet(
     await until(gw, time.time() + 3.0)  # 7 s: past PEER_STALE_US: nobody pulls anyone back
     for d in gone:
         d.send(f"MESH TIMESTEP {p.ahead_us}")
-    await until(gw, first + MINUTE - p.lead_s - 1.0)
+    await until(gw, first + MINUTE - p.lead_s - LEAD_IN_S)
     apart = {n: core.steps_count(d.since(marks[n])) for n, d in duts.items()}
     injected = [t for d in gone for t in d.since(marks[d.label]) if "ok timestep" in t]
     if len(injected) != len(gone):
         raise RuntimeError(f"{p.name}: MESH TIMESTEP answered {len(injected)} of {len(gone)} times")
-    early = core.early_jumps({n: d.since(marks[n]) for n, d in duts.items()}, p.left)
     cap = Capture(args.server, duts[p.tap].res._unit, args.capture_s)
-    await asyncio.sleep(1.0)
+    await asyncio.sleep(LEAD_IN_S)
+    early = core.early_jumps({n: d.since(marks[n]) for n, d in duts.items()}, p.left)
     t_back = time.monotonic()
     back = {n: d.mark() for n, d in duts.items()}
     for d in gone:

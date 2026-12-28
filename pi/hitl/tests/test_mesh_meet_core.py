@@ -66,6 +66,23 @@ def test_schedule_problems() -> None:
     assert "on its own clock" in broken(lambda x: x.rules.__setitem__(1, off))
 
 
+def test_the_error_a_lamp_states_for_its_clock_counts() -> None:
+    # HITL run 3: the gateway's clock had moved on by 35 ms while the lamp was away.
+    def line(t, e):
+        return (t, f'[clock] valid=1 src=mesh unix_ms=1 local=x off=0 err_ms={e} age_s=0 tz="UTC0"')
+
+    lines = [line(100, 20), line(5_000, 61), (6_000, "[mt] step 5 us"), line(9_000, 56)]
+    assert core.stated_err_ms(lines, 7_000) == 56
+    assert core.stated_err_ms(lines, 4_000) == 20
+    assert core.stated_err_ms(lines, 9_500) == 56
+    assert core.stated_err_ms(lines, 50) is None
+    for err, off, bad in ((56, -41, False), (56, -67, True), (20, -41, True), (None, -41, True)):
+        m = meeting()
+        rule = m.lamps["c"].rules[1]
+        m.lamps["c"].rules[1] = dataclasses.replace(rule, unix_ms=T[2] + off, err_ms=err)
+        assert bool(core.judge(m)[0]) == bad, (err, off)
+
+
 def test_the_effect_through_the_jump() -> None:
     m = meeting()
     m.lamps["a"].loads = ["[mesh] fx applied x"]
