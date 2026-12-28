@@ -69,8 +69,12 @@ curl    host.docker.internal:8090/ports       # list candidate serial devices
 
 `/flash` runs `bazel run -c opt //firmware/player_app:flash_esp32c6 -- --port
 <auto>` on the host; `/logs` opens the port and streams what the board prints
-(`?seconds=N`, `?reset=1`, `?port=`, `?baud=`). A `/flash` preempts an active
-`/logs` stream so they never fight over the port. Then:
+(`?seconds=N`, `?reset=1`, `?port=`, `?baud=`), its deferred-log records decoded
+to text (strings from the board, or from `--tables`; `?raw=1` for the bytes as
+they came). A `/flash` preempts an active `/logs` stream so they never fight over
+the port. With the board on your own machine, `tools/logstrings.py monitor <port>`
+is the decoding serial monitor (a plain terminal shows the records as binary).
+Then:
 
 1. Provision over BLE (above), or join the fallback AP: SSID `ledmapper`,
    password `ledmapper` (device is `192.168.4.1`; serial prints a

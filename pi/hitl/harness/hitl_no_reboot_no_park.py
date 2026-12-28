@@ -32,7 +32,6 @@ import asyncio
 import base64
 import json
 import os
-import shlex
 import sys
 import threading
 import time
@@ -40,6 +39,7 @@ import uuid
 from contextlib import ExitStack
 from urllib.parse import urlparse
 
+import dut_console
 import hitl_ws
 import no_reboot_no_park_core as core
 
@@ -65,18 +65,10 @@ def _console_window(res, seconds: float, prov: tuple[str, str] | None = None) ->
     once the reader is attached). Same tty recipe as provision.wire_provision_dut: a
     write to the port wakes the C6's CDC TX, and the Reservation's background capture
     is paused around this command (ssh_serialized)."""
-    if prov:
-        line = "printf 'PROV %s %s\\n' {} {} > /dev/ttyACM0".format(
-            shlex.quote(prov[0]), shlex.quote(prov[1])
-        )
-    else:
-        line = "printf '\\n' > /dev/ttyACM0"  # unmatched console input is ignored
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds:g} cat /dev/ttyACM0 & sleep 0.5; "
-        + line
-        + "; wait"
-    )
+    # Decoded (dut_console): the player's log lines are deferred records. With no PROV a
+    # bare newline (unmatched console input is ignored).
+    line = f"PROV {prov[0]} {prov[1]}" if prov else ""
+    cmd = dut_console.exchange_cmd(line, seconds, lead=0.5)
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 

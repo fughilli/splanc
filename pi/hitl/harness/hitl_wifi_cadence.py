@@ -79,20 +79,12 @@ ARM_S = 0.5
 
 def _console_window(res, seconds: float, line: str | None) -> str:
     """Capture the console for LEAD_S + `seconds`, writing `line` LEAD_S after the reader
-    attached (the same tty recipe as provision.wire_provision_dut). The lead keeps the
-    console attach itself (USB CDC line-state change + the buffered log flush) out of the
-    analyzer window, which starts 1 s after the attach."""
-    write = (
-        "printf '%s\\n' {} > /dev/ttyACM0".format(shlex.quote(line))
-        if line
-        else "printf '\\n' > /dev/ttyACM0"
-    )
-    cmd = (
-        "stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null; "
-        + f"timeout {seconds + LEAD_S:g} cat /dev/ttyACM0 & sleep {LEAD_S:g}; "
-        + write
-        + "; wait"
-    )
+    attached (a bare newline when None, as before: it wakes the C6's CDC TX). The lead
+    keeps the console attach itself (USB CDC line-state change + the buffered log flush)
+    out of the analyzer window, which starts 1 s after the attach. Decoded (dut_console):
+    the [ft] lines are deferred records; their strings are asked once per build and
+    cached in the reservation, so the graded windows after the first carry no LOGSTR."""
+    cmd = dut_console.exchange_cmd(line or "", seconds + LEAD_S, lead=LEAD_S)
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 

@@ -22,6 +22,7 @@ import sys
 import time
 from urllib.parse import urlparse
 
+import dut_console
 import hitl_metrics
 import phase_timer
 from ble_lock_core import PROVISION_LOCK_WAIT_S
@@ -478,25 +479,15 @@ def _wire_provision_dut(
     if " " in ssid:
         raise HarnessError(f"wired provisioning can't carry an SSID with a space: {ssid!r}")
     print(f"[wire] provisioning DUT over serial -> ssid={ssid!r}", flush=True)
-    # printf's format is a single-quoted literal; the creds ride in as %s args. `stty raw`
-    # keeps the tty from mangling the line; `timeout … cat` bounds the capture window.
-    prov = "printf 'PROV %s %s\\n' {} {} > /dev/ttyACM0".format(
-        shlex.quote(ssid), shlex.quote(password)
-    )
-    # Attach the reader BEFORE writing the PROV: a board already on this network (it
-    # rejoined from its stored credentials) answers at once with "PROV re-received at IP
-    # <ip>", which a reader started after the write would miss.
-    # Wait for the tty first: right after a flash the C6's USB-serial re-enumerates,
-    # and for a few seconds /dev/ttyACM0 answers ENXIO ("No such device or address"),
-    # so the PROV write and the reader both failed (android_journeys, PR #523). The
-    # `stty` that configures the tty is the probe — no extra open on the happy path
-    # (every open toggles DTR).
-    cmd = (
-        "for _ in $(seq 60); do stty -F /dev/ttyACM0 raw -echo 115200 2>/dev/null && break; "
-        + "sleep 0.5; done; "
-        + f"timeout {timeout:g} cat /dev/ttyACM0 & sleep 0.5; "
-        + prov
-        + "; wait"
+    # dut_console reads the console (deferred-log records decoded) for `timeout` s and
+    # writes the PROV 0.5 s in: the reader is attached BEFORE the write, since a board
+    # already on this network (it rejoined from its stored credentials) answers at once
+    # with "PROV re-received at IP <ip>", which a reader started after the write would
+    # miss. wait_tty: right after a flash the C6's USB-serial re-enumerates and for a few
+    # seconds /dev/ttyACM0 answers ENXIO, so the PROV write and the reader both failed
+    # (android_journeys, PR #523); the reader keeps trying to open it for 30 s.
+    cmd = dut_console.exchange_cmd(
+        f"PROV {ssid} {password}", timeout, lead=0.5, port="/dev/ttyACM0", wait_tty=30.0
     )
     # The capture used to run its whole `timeout` (60-240 s) even though the join takes
     # ~4-8 s from the PROV; it now ends WIRE_JOINED_GRACE_S after the board reports it

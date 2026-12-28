@@ -9,11 +9,15 @@ wired `PROV <ssid> <pass>` line and captures the full association attempt so we 
 the EXACT stall + deauth reason code (scan-latch / assoc status / 4-way / GTK / DHCP).
 
 Diagnostic only: it provisions over the wire (no BLE, no phone) and prints everything.
+The firmware's `Log().printf` lines (deferred-log records on the wire) are printed as
+text: deflog_live, staged beside this file with tools/logstrings.py, decodes them
+(asking the board for their strings). Without it the console is printed raw.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 import time
 
@@ -21,6 +25,11 @@ import serial  # pyserial (nix pyEnv)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import serial_discovery  # noqa: E402
+
+try:
+    from deflog_live import Reader  # noqa: E402
+except ImportError:  # not staged: print the console raw
+    Reader = None
 
 
 def _ts(t0: float) -> str:
@@ -117,11 +126,23 @@ def main() -> int:
     t0 = time.monotonic()
     saw_any = False
 
+    def ask(data: bytes) -> None:
+        sp.write(data)
+        sp.flush()
+
+    rd = Reader(ask, clock=time.monotonic) if Reader is not None else None
+
     def pump(deadline: float) -> None:
         nonlocal saw_any
         buf = b""
         while time.monotonic() < deadline:
             chunk = sp.read(4096)
+            if rd is not None:
+                saw_any = saw_any or bool(chunk)
+                for t, line in rd.feed(chunk, time.monotonic()):
+                    sys.stdout.write(f"[+{t - t0:6.2f}s] {line}\n")
+                    sys.stdout.flush()
+                continue
             if chunk:
                 saw_any = True
                 buf += chunk
@@ -129,8 +150,9 @@ def main() -> int:
                     line, buf = buf.split(b"\n", 1)
                     sys.stdout.write(_ts(t0) + line.decode("utf-8", "replace") + "\n")
                     sys.stdout.flush()
-        if buf:
-            sys.stdout.write(_ts(t0) + buf.decode("utf-8", "replace") + "\n")
+        last = rd.partial() if rd is not None else buf.decode("utf-8", "replace")
+        if last:
+            sys.stdout.write(_ts(t0) + last + "\n")
             sys.stdout.flush()
 
     if args.app_reset:
@@ -161,7 +183,15 @@ def main() -> int:
         sp.write(line.encode("utf-8"))
         sp.flush()
         print(f"[diag] capturing association for {args.seconds:g}s…", flush=True)
-    pump(time.monotonic() + args.seconds)
+    # A SIGTERM (ios_reservation's pkill) ends the capture with what the decoder holds.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        pump(time.monotonic() + args.seconds)
+    finally:
+        if rd is not None:
+            for t, line in rd.close(time.monotonic()):
+                sys.stdout.write(f"[+{t - t0:6.2f}s] {line}\n")
+            sys.stdout.flush()
     print(f"[diag] done (saw_any_output={saw_any})", flush=True)
     sp.close()
     return 0

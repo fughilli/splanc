@@ -25,6 +25,10 @@ otherwise; it is copied in by the harness).
 Before the reset it requires a wss baseline (TLS + upgrade + hello -> welcome) on --ip;
 after it, it waits for the reset to show on the console, then polls wss on the lease
 IP the new boot prints (or the old IP until it prints one) until a welcome arrives.
+The console's `Log().printf` lines arrive as deferred-log records; deflog_live (shipped
+beside this file by Reservation.scp_to, with tools/logstrings.py) renders them, asking
+the board for their strings (LOG ID / LOGSTR). Without it the console is read raw.
+
 Prints one `PROBE_JSON {...}` line (all times in seconds from the reset trigger, host
 clock) followed by the boot's serial capture between `----- serial -----` markers.
 """
@@ -42,6 +46,11 @@ import subprocess
 import sys
 import threading
 import time
+
+try:
+    from deflog_live import Reader
+except ImportError:  # read raw (the records' lines won't match)
+    Reader = None
 
 # The ROM banner, or the firmware's own first line (a chip reset re-enumerates the USB
 # port, and the reader is often back only after the ROM has printed).
@@ -154,6 +163,10 @@ class Console:
         self.paused = threading.Event()
         self.stop = threading.Event()
         self._partial = b""
+        self.wlock = threading.Lock()
+        self.reader = (
+            Reader(self._send, clock=time.monotonic) if Reader is not None else None
+        )
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -188,16 +201,38 @@ class Console:
                 self._close()
                 time.sleep(0.05)
                 continue
+            now = time.monotonic()
+            if self.reader is not None:
+                self._keep(self.reader.feed(chunk, now))
+                continue
             if not chunk:
                 continue
-            now = time.monotonic()
             data = self._partial + chunk
             *full, self._partial = data.split(b"\n")
             with self.lock:
                 for ln in full:
                     self.lines.append((now, ln.decode("utf-8", "replace").rstrip("\r")))
 
+    def _keep(self, lines: list[tuple[float, str]]) -> None:
+        if lines:
+            with self.lock:
+                self.lines.extend(lines)
+
+    def _send(self, data: bytes) -> None:
+        """The decoder's questions to the board (from the reader thread)."""
+        s = self.ser
+        if s is None:
+            return
+        try:
+            with self.wlock:
+                s.write(data)
+                s.flush()
+        except Exception:
+            pass
+
     def _close(self) -> None:
+        if self.reader is not None:
+            self._keep(self.reader.lost(time.monotonic()))
         if self.ser is not None:
             try:
                 self.ser.close()
@@ -210,8 +245,9 @@ class Console:
             s = self.ser
             if s is not None:
                 try:
-                    s.write(data)
-                    s.flush()
+                    with self.wlock:
+                        s.write(data)
+                        s.flush()
                     return True
                 except Exception:
                     pass
@@ -226,6 +262,13 @@ class Console:
 
     def resume(self) -> None:
         self.paused.clear()
+
+    def finish(self) -> None:
+        """Stop reading; what the decoder still holds comes out (as undecoded records)."""
+        self.stop.set()
+        self.thread.join(timeout=1.0)
+        if self.reader is not None:
+            self._keep(self.reader.close(time.monotonic()))
 
     def snapshot(self, since: float = 0.0) -> list[tuple[float, str]]:
         with self.lock:
@@ -368,7 +411,7 @@ def main() -> int:
     )
     # Let the tail of the boot log land, then report.
     time.sleep(1.0)
-    con.stop.set()
+    con.finish()
     lines = con.snapshot(t0 - 2.0)
     text = "\n".join(f"{ts - t0:+9.3f} {ln}" for ts, ln in lines)
     if a.log:

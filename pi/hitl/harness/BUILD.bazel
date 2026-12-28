@@ -21,6 +21,10 @@ load(":hitl_test.bzl", "hitl_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# The live-port decoder layer, also baked into the rig image's hitl-monitor
+# (//pi/hitl:flake_srcs, nix/container.nix).
+exports_files(["deflog_live.py"])
+
 # The HITL driver scripts and verdict cores, for //pi/hitl/tests' checks that no
 # driver turns a failed reservation (a down rig), flash or provisioning into a SKIP,
 # or ignores hitl-flash's exit status.
@@ -160,8 +164,10 @@ py_library(
         "connect_render_core.py",
         "ctrl_budget_core.py",
         "ctrl_budget_probe.py",
+        "deflog_live.py",
         "deploy_sync_core.py",
         "device_cert_core.py",
+        "dut_console.py",
         "dut_park.py",
         "e2e_phases.py",
         "effect_store_core.py",
@@ -193,6 +199,7 @@ py_library(
         "led_pattern.py",
         "live_latency_core.py",
         "loaded_tls_core.py",
+        "log_text_smoke_core.py",
         "loop_core.py",
         "map_upload_core.py",
         "mapping_trigger_core.py",
@@ -238,8 +245,12 @@ py_library(
         "wifi_cadence_core.py",
     ],
     imports = ["."],
-    # board_caps parses the BoardCapabilities textproto via the generated py proto.
-    deps = ["//shared/protocol/proto:ledmapper_py_proto"],
+    deps = [
+        # board_caps parses the BoardCapabilities textproto via the generated py proto.
+        "//shared/protocol/proto:ledmapper_py_proto",
+        # The deferred-log decoder: serial_capture / dut_console ship its source to the rig.
+        "//tools:logstrings_lib",
+    ],
 )
 
 # hitl_e2e.py as a library, so //pi/hitl/tests can drive run() offline with fakes
@@ -1012,6 +1023,35 @@ py_test(
     },
     imports = ["."],
     main = "hitl_improv_fresh_join.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# The single gate for the firmware's on-device text formatting (every other HITL test keeps
+# the console in its default deferred-record mode, decoded on the rig): LOG BENCH (record
+# encode vs vsnprintf vs the device renderer, renderer == vsnprintf), then LOG TEXT gives
+# plain-text status lines with no frames and LOG BIN brings the frames back. Pure logic and
+# bounds: log_text_smoke_core.
+py_test(
+    name = "log_text_smoke",
+    timeout = "eternal",
+    srcs = ["hitl_log_text_smoke.py"],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_log_text_smoke.py",
     tags = [
         "hitl",
         "manual",

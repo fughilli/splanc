@@ -17,6 +17,11 @@ commands (`PROV`, `MESH INFO`) and performs the topology events that are DUT act
 
 Ports are found by the board's MAC (serial_discovery), so a re-enumeration after a
 reset or a download-mode bounce is followed to the port's new name.
+
+Lines are the decoded text: the firmware's `Log().printf` lines (deferred-log records on
+the wire) are rendered by deflog_live, staged beside this file with tools/logstrings.py,
+which asks the board for their strings; a line keeps its bytes' arrival stamp. Without
+it the console is logged raw.
 """
 
 from __future__ import annotations
@@ -25,6 +30,11 @@ import os
 import re
 import threading
 import time
+
+try:
+    from deflog_live import Reader
+except ImportError:  # not staged: log the console raw
+    Reader = None
 
 BOOT_RE = re.compile(r"SPI_FAST_FLASH_BOOT|rst:0x[0-9a-f]+ \(")
 DOWNLOAD_RE = re.compile(r"waiting for download|DOWNLOAD\(USB/UART0\)|boot:0x[0-9a-f]+ \(DOWNLOAD")
@@ -65,6 +75,17 @@ class DutConsole:
         self.stop = threading.Event()
         self.gaps: list[tuple[float, float]] = []  # (t_lost, t_back): port gone (reset)
         self.t = threading.Thread(target=self._run, name=f"dut-{label}", daemon=True)
+        self.rd = Reader(self._ask) if Reader is not None else None
+
+    def _ask(self, data: bytes) -> None:
+        """The decoder's questions to the board (LOG ID / LOGSTR), from the reader."""
+        with self.port_lock:
+            try:
+                if self.sp is not None:
+                    self.sp.write(data)
+                    self.sp.flush()
+            except Exception:  # noqa: BLE001 — the port went away: re-asked after reopen
+                pass
 
     def start(self) -> "DutConsole":
         self.sp = _open(self.mac, 20.0)
@@ -93,6 +114,9 @@ class DutConsole:
                 chunk = sp.read(4096)
             except Exception:  # noqa: BLE001  (reset: the port went away)
                 t_lost = time.time()
+                if self.rd is not None:
+                    for t, s in self.rd.lost(t_lost):
+                        self._add(t, s)
                 with self.port_lock:
                     try:
                         if self.sp:
@@ -111,6 +135,10 @@ class DutConsole:
                 )
                 if self.sp is None:
                     time.sleep(1.0)
+                continue
+            if self.rd is not None:
+                for t, s in self.rd.feed(chunk, time.time()):
+                    self._add(t, s)
                 continue
             if not chunk:
                 continue

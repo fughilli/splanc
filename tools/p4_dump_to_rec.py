@@ -5,7 +5,8 @@ esp32p4_tracker_dump) into lhd's .rec.gz format, for lh_replay / lh_protocheck.
 
 Resets the P4 so the recording starts with the device handshake (the feature
 reads lh_replay needs), then keeps F/R lines (see usb_tracker.h) and echoes the
-'#' lines.
+'#' lines. The banner goes through logstrings' deferred-log decoder (the tracker image
+sends plain text today, which passes through unchanged).
 """
 
 import argparse
@@ -14,6 +15,11 @@ import sys
 import time
 
 import serial
+
+try:
+    import logstrings  # tools/logstrings.py, beside this file
+except ImportError:
+    logstrings = None
 
 IFACE = {0: "IMU", 1: "Lightcap", 2: "Buttons"}
 
@@ -36,7 +42,10 @@ def main():
     buf = b""
     while time.time() < t_end and b"raw dump at" not in buf:
         buf += s.read(256)
-    sys.stdout.write(buf.decode("utf-8", "replace"))
+    if logstrings is not None:
+        sys.stdout.write("".join(logstrings.Decoder().feed(buf)))
+    else:
+        sys.stdout.write(buf.decode("utf-8", "replace"))
     s.baudrate = 2000000
 
     t0 = None

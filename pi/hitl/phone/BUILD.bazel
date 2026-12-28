@@ -336,6 +336,25 @@ py_test(
     ],
 )
 
+# The phone lanes' C6 console readers (mac_dut, ios_serial_diag, ctrl_soak_dut, the
+# Linux journey capture) decode deferred-log records, against a fake console.
+py_test(
+    name = "console_decode_test",
+    srcs = [
+        "android_journeys.py",
+        "console_decode_test.py",
+        "ctrl_soak.py",
+    ],
+    imports = ["."],
+    main = "console_decode_test.py",
+    deps = [
+        ":ctrl_soak_lib",
+        ":phone",
+        "//pi/hitl/harness",
+        "//pi/hitl/tests:deflog_fake",
+    ],
+)
+
 # mac_dut: the Mac bench's esptool argv, boot evidence and TX attenuation, offline.
 py_test(
     name = "mac_dut_test",
