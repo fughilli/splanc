@@ -25,13 +25,13 @@ flowchart LR
 
 ## Status
 
-| Part                                     | Status                                              |
-| ---------------------------------------- | --------------------------------------------------- |
-| The board                                | First version, tried on the bench. Not for sale     |
-| Its firmware                             | Not in a release yet                                |
-| Power, LED outputs, motion sensor, Qwiic | Measured on real boards                             |
-| Compass and air pressure                 | Working firmware; calibration checked in simulation |
-| Microphone and beat                      | Working firmware; accuracy checked in simulation    |
+| Part                                     | Status                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| The board                                | First version, tried on the bench. Not for sale                                 |
+| Its firmware                             | Not in a release yet                                                            |
+| Power, LED outputs, motion sensor, Qwiic | Measured on real boards                                                         |
+| Compass and air pressure                 | Checked in simulation; no recorded run on a board                               |
+| Microphone and beat                      | The microphone has recorded on a real board; the beat was checked in simulation |
 
 ```{warning}
 On the first version, the four buttons are wired incorrectly: a fitted button permanently connects its
