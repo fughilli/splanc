@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 6261,
+    "test_cases": 6266,
     "test_cases_owned": 1112,
-    "test_cases_unowned": 5149,
+    "test_cases_unowned": 5154,
     "test_cases_quarantined": 0,
     "gaps": 176
   },
@@ -4273,7 +4273,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1745,
+        "cases": 1750,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -28504,6 +28504,56 @@
         "PR-41"
       ],
       "file": "pi/hitl/tests/test_flash_render_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_stop.FlashStopTests::test_a_group_wide_stop_does_not_kill_the_flash",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_stop.FlashStopTests::test_a_group_wide_stop_does_not_kill_the_flash",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_flash_stop.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_stop.FlashStopTests::test_a_stop_waits_for_the_flash_then_ends_the_test",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_stop.FlashStopTests::test_a_stop_waits_for_the_flash_then_ends_the_test",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_flash_stop.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_stop.FlashStopTests::test_past_the_limit_it_stops_and_says_the_board_needs_flashing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_stop.FlashStopTests::test_past_the_limit_it_stops_and_says_the_board_needs_flashing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_flash_stop.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_stop.WhichCommandsTests::test_flash_writes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_stop.WhichCommandsTests::test_flash_writes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_flash_stop.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_flash_stop.WhichCommandsTests::test_not_flash_writes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_flash_stop.WhichCommandsTests::test_not_flash_writes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_flash_stop.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fpga_ws281x_core::test_a_corrupt_complete_frame_fails_even_after_a_good_one",
