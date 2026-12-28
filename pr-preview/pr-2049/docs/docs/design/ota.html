@@ -1139,9 +1139,7 @@ before it copies.</p></li>
 <li><p><strong>No old filesystem:</strong> one pass. A storage area without a littlefs superblock,
 left by other firmware, is cleared, because the firmware formats only a blank
 area (#2041). An area with one is left alone, so a reinstall keeps the map.</p></li>
-<li><p><strong>The old area can’t be read, or two reads differ:</strong> nothing is written.</p></li>
-<li><p><strong>ESP32-P4:</strong> only the storage rule (clear foreign bytes, keep a filesystem). Its
-storage never moved, and lies where an old C6 has its own.
+<li><p><strong>The old area can’t be read, or two reads differ:</strong> nothing is written.
 <code class="docutils literal notranslate"><span class="pre">web/tests/installSteps.test.ts</span></code> runs these steps against a simulated lamp, with the
 power cut after every write and a second install after each cut.</p></li>
 </ul>

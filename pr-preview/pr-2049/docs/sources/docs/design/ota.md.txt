@@ -557,8 +557,6 @@ anything could copy them. The migration runs in **two phases**:
     left by other firmware, is cleared, because the firmware formats only a blank
     area (#2041). An area with one is left alone, so a reinstall keeps the map.
   - **The old area can't be read, or two reads differ:** nothing is written.
-  - **ESP32-P4:** only the storage rule (clear foreign bytes, keep a filesystem). Its
-    storage never moved, and lies where an old C6 has its own.
   `web/tests/installSteps.test.ts` runs these steps against a simulated lamp, with the
   power cut after every write and a second install after each cut.
 - The bundle's `flash.json` carries an `ota` block (`app_offset`,
