@@ -17,10 +17,10 @@
 // Deferred (deflog.h, docs/design/device-log.md "Deferred records"): Log().printf keeps
 // the line as a record — the format string's offset in the image and the raw arguments,
 // no formatting — so a log line costs the caller an encode of a few bytes, not a printf.
-// The console shows text: the drain task renders each record. `LOG BIN` switches it to the
-// records themselves, as frames (0x02, record, crc8) that a host decoder
+// The console carries the records as frames (0x02, record, crc8) that a host decoder
 // (tools/logstrings.py) turns back into text with the image's string table, or strings
-// the board looks up (`LOGSTR`); `LOG TEXT` back. print()/write() text, and a line that can't
+// the board looks up (`LOGSTR`). `LOG TEXT` switches the console to text the drain task
+// renders (a bare terminal, and the P4's default), `LOG BIN` back. print()/write() text, and a line that can't
 // be deferred (its format string in RAM, an argument too long), are text records.
 #ifndef FIRMWARE_PLAYER_APP_SERIAL_LOG_H_
 #define FIRMWARE_PLAYER_APP_SERIAL_LOG_H_
@@ -381,9 +381,12 @@ class RingLog : public Print {
   size_t pend_off_ = 0;
   char *long_ = nullptr;             // a line line_ can't hold, until it is written out
   size_t text_n_ = 0, text_i_ = 0;  // the rendered line's length, and what pend_ has had of it
-  // Text until every console reader decodes records (the P4 for good: its log goes to its
-  // UART and over the link to a front end of another image). `LOG BIN` switches.
+#if defined(LM_LINK)
+  // The P4's log goes to its UART and over the link to a front end of another image: text.
   volatile bool text_ = true;
+#else
+  volatile bool text_ = false;
+#endif
   lm_devlog::KeepRing *keep_ = nullptr;
   SemaphoreHandle_t mux_;
 };

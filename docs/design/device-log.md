@@ -108,7 +108,7 @@ is `(base, size, crc)` of the read-only data (`_rodata_start` … `_rodata_end`)
 - `crc` is CRC-32 of those bytes after the first 256. Those 256 hold the app
   descriptor, whose ELF hash the image tool writes into the `.bin` after linking.
 - The device prints it at boot and on `LOG ID`:
-  `[log] build=421f0020:252788:94fa5cee (text; LOG BIN for records)`.
+  `[log] build=421f0020:252788:94fa5cee (records; LOG TEXT for text)`.
 - `DeviceLog.build` and `LogStrings.build` carry it as 12 little-endian bytes.
 - The keep ring records it too: a ring from another image is cleared at boot.
 
@@ -134,14 +134,13 @@ strings), the device sheet reads TEXT instead.
 
 ### Serial console
 
-- Default: text, rendered by the drain task, until every reader decodes records.
-- `LOG BIN`: records, each framed as `0x02, record, crc8` (poly 0x07). Everything else on
+- Default: records, each framed as `0x02, record, crc8` (poly 0x07). Everything else on
   the port stays plain text: ROM and loader output, direct `Serial.printf`, panic dumps.
 - `tools/logstrings.py decode -t <table> capture.raw` decodes a capture.
   `tools/logstrings.py monitor <port>` decodes a live port, asking the board for strings
   it has no table for.
 - Console commands:
-  - `LOG TEXT` / `LOG BIN`: device-rendered text / records. The P4 stays on text.
+  - `LOG TEXT` / `LOG BIN`: device-rendered text / records. The P4 defaults to text.
   - `LOG ID`: the build line, the ring's high-water mark and its drops.
   - `LOGSTR <off>...`: strings by offset.
   - `LOG BENCH [iters]`: the costs above, plus a check that the device renderer prints
