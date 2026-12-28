@@ -188,6 +188,11 @@ export interface SocketLike {
    * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
    * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
   readonly uploadWindow?: { bytes: number; depth: number } | undefined;
+  /** A transport that must know which reply a message waits for (bridgeSocket.ts) has this;
+   * the client sets it right before `send`. */
+  nextReply?: string | null;
+  /** Live-control updates that may be under way at once (default 1). */
+  readonly controlDepth?: number;
 }
 
 export type SocketFactory = (url: string) => SocketLike;
@@ -519,6 +524,8 @@ export interface ClientEvents {
    * long the session was up, what was sent last and still awaited, and what the client
    * does next. Exactly once per socket. */
   onSocketClosed?: (info: SocketCloseInfo) => void;
+  /** Every message as it arrived, before the client handles it (the bridge passes them on). */
+  onFrame?: (data: unknown) => void;
 }
 
 /** WS close code a player sends when a new client took over its idle session (#444;
@@ -820,7 +827,7 @@ export class LedMapperClient {
         renderFps: () => this.renderFps_,
         bufferedAmount: () => this.bufferedAmount,
       },
-      { now: this.now, schedule: this.schedule },
+      { now: this.now, schedule: this.schedule, maxInFlight: () => this.sock?.controlDepth ?? 1 },
     );
   }
 
@@ -997,6 +1004,7 @@ export class LedMapperClient {
         if (this.sock === sock) {
           this.rxCount++;
           this.noteRx();
+          this.events.onFrame?.(ev.data);
         }
         const msg = this.parse(ev.data);
         if (msg === null) return;
@@ -3041,6 +3049,18 @@ export class LedMapperClient {
     }
   }
 
+  /** Put an already encoded message on the wire (the bridge passing an app's on). */
+  sendFrame(frame: Uint8Array): boolean {
+    if (!this.isConnected) return false;
+    try {
+      this.sock!.send(frame);
+      this.bytesQueued += frame.length;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private send(msg: ClientMessage): boolean {
     if (this.sock === null || this.sock.readyState !== SOCKET_OPEN) return false;
     try {
@@ -3056,6 +3076,7 @@ export class LedMapperClient {
       if (route.kind !== "direct") this.noteRecent(msg);
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       const bytes = encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg);
+      if (this.sock.nextReply !== undefined) this.sock.nextReply = this.sendingFor;
       this.sock.send(bytes);
       this.bytesQueued += bytes.length;
       this.noteSent(msg.type as string);

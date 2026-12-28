@@ -251,7 +251,9 @@ async function runBridge(p: Parsed, root: string): Promise<void> {
   // it runs (the image sets SPLANC_MESH_SOCKET; a manual install may have the socket).
   const stateDir = flag(p, "state-dir") ?? defaultStateDir();
   const mesh = process.env["SPLANC_MESH_SOCKET"] || BridgeMesh.present() ? new BridgeMesh({ stateDir, log }) : null;
+  const version = (readBundleInfo(root) as { version?: string } | null)?.version;
   const bridge = new LanBridge({
+    ...(version ? { version } : {}),
     link,
     hub,
     root,
@@ -264,7 +266,7 @@ async function runBridge(p: Parsed, root: string): Promise<void> {
     // file_bug files directly through this bridge's relay, signed as this bridge.
     bugs: { surface: "bridge", relay, signer: bridgeSigner(identity, relay) },
     compileTelemetry: localCompileTelemetry({
-      version: (readBundleInfo(root) as { version?: string } | null)?.version ?? "dev",
+      version: version ?? "dev",
       relay,
       signer: bridgeSigner(identity, relay),
       stateDir,
