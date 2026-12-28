@@ -299,6 +299,24 @@ jobs:
               --platforms=@embedded//platforms:$p //firmware/mesh/...
           done
 
+      # THROWAWAY (#2061 proof, never merged): the 1.19.5 OTA bundles with the test key and
+      # the release key, built from the firmware-v1.19.5 tag, for the 1.19.x-loader fault test.
+      - name: "TEST ONLY: 1.19.5 testkey + release-key OTA bundles"
+        run: |
+          mkdir -p "$RUNNER_TEMP/v1195"
+          P=firmware/player_app
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" //$P:esp32c6_ota_testkey_flashbundle //$P:esp32c6_ota_flashbundle
+          cp -L bazel-bin/$P/esp32c6_ota_testkey_flashbundle.tar "$RUNNER_TEMP/v1195/v1195_testkey.tar"
+          cp -L bazel-bin/$P/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/v1195/v1195_releasekey.tar"
+          ls -la "$RUNNER_TEMP/v1195"
+      - name: "TEST ONLY: upload 1.19.5 bundles"
+        uses: actions/upload-artifact@v4
+        with:
+          name: v1195-bundles
+          path: ${{ runner.temp }}/v1195
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload flash bundle artifacts
         uses: actions/upload-artifact@v4
         with:
