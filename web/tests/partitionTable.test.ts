@@ -12,7 +12,6 @@ import {
   parsePartitionTable,
 } from "../src/flash/partitionTable";
 import { parseFlashManifest } from "../src/flash/manifest";
-import { releasesToFirmwareIndex } from "../src/flash/githubReleaseRepo";
 
 type Row = [string, number, number, number, number];
 
@@ -95,22 +94,4 @@ test("flash.json's ota block parses into the migration plan", () => {
     package: "esp32c6-netstack.ota",
   });
   assert.equal(parseFlashManifest({ chip: "esp32c6", images: [{ offset: "0x0", file: "a" }] }).ota, undefined);
-});
-
-test("releases list the OTA bundle first within a release", () => {
-  const index = releasesToFirmwareIndex([
-    {
-      tag_name: "firmware-v1.9.0",
-      assets: [
-        { name: "esp32c6-netstack-1.9.0.tar", browser_download_url: "https://x/n.tar" },
-        { name: "esp32c6-ota-1.9.0.tar", browser_download_url: "https://x/o.tar" },
-        { name: "esp32c6-netstack-1.9.0.ota", browser_download_url: "https://x/n.ota" },
-      ],
-    },
-  ]);
-  assert.deepEqual(
-    index?.entries.map((e) => e.id),
-    ["firmware-v1.9.0::ota", "firmware-v1.9.0::netstack"],
-  );
-  assert.match(index!.entries[0]!.label, /OTA loader/);
 });

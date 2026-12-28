@@ -123,7 +123,7 @@ export async function resolvePackage(src: PackageSource, fetchImpl: Fetch = fetc
       throw new Error(
         src.p4
           ? `firmware ${version} has no ESP32-P4 player package (HTTP ${res.status} for ${url})`
-          : `firmware ${version} has no over-the-air package (HTTP ${res.status} for ${url}); releases before the OTA loader need a USB flash`,
+          : `firmware ${version} has no over-the-air package (HTTP ${res.status} for ${url}); install a release this old over USB`,
       );
     }
     bytes = new Uint8Array(await res.arrayBuffer());
