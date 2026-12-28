@@ -49,13 +49,18 @@ rust_static_library(
         "improv_ble_none.cpp",
         "loader_main.cpp",
         "ota_kat.h",
+        "radio_quiesce.cpp",
         ":build_info_h",
     ],
     # (The mbedtls config arrives with @embedded's mbedtls_src as a propagated define.)
     copts = ["-fno-rtti"],
     # Two no_std Rust staticlibs (the netstack's wifi_sta_ffi + loader_ffi) each define
     # the panic handler / compiler-builtins; take the first (as the player does).
-    linkopts = ["-Wl,--allow-multiple-definition"],
+    # radio_quiesce.cpp: reset the modem before the heap exists (wraps esp_perip_clk_init).
+    linkopts = [
+        "-Wl,--allow-multiple-definition",
+        "-Wl,--wrap=esp_perip_clk_init",
+    ],
     target_compatible_with = _ESP,
     deps = [
         ":loader_ffi",

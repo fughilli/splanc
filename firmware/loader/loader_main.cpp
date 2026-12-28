@@ -8,7 +8,8 @@
 //   decide (firmware/ota boot.rs loader_decide) from the app slot's state, the
 //   resume record, the app's handoff note and the reset reason:
 //   - boot the app (select ota_0 -> it boots pending verify), or
-//   - retry an app the power cut rolled back (once), or
+//   - retry an app a reset rolled back during its verify window (up to 3 times per
+//     install, whatever the reset: counted in NVS before the app is selected), or
 //   - recovery: join the network with the stored credentials (BLE Improv
 //     provisioning if there are none), serve wss :443 with the device's own TLS
 //     identity, and take an image: ota_begin (signed manifest) -> ota_chunk... ->
@@ -69,6 +70,9 @@ Preferences g_ota;
 bool g_fs_ok = false;
 const esp_partition_t *g_app = nullptr;
 bool g_app_bootable = false;
+// The slot holds an image (bootable, or rolled back by a reset or by the app): recovery
+// with nothing to do gives it another go after the idle timeout, if it verifies.
+bool g_app_returnable = false;
 uint32_t g_app_version = 0;     // NVS app_ver: the manifest version installed (0 unknown)
 const char *g_reason = "";      // loader_reason
 char g_last[24] = "";           // last_result
@@ -349,6 +353,7 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
     return reply_refusal("flash_error");
   }
   g_app_bootable = false;  // the slot is now the transfer's
+  g_app_returnable = false;
   g_idle_deadline = 0;
   g_error = nullptr;
   log_line("begin version=%lu size=%lu at offset %lu", (unsigned long)ota_session_version(),
@@ -745,9 +750,10 @@ void setup() {
   in.update_incomplete = g_ota.getBytes("job", rec, sizeof rec) == sizeof rec;
   in.handoff = g_ota.getUChar("handoff", OTA_HANDOFF_NONE);
   in.reset = reset_class();
-  in.retry_spent = g_ota.getUChar("retry", 0) != 0;
+  in.retries = g_ota.getUChar("retry", 0);
   g_ota.putUChar("handoff", OTA_HANDOFF_NONE);  // one-shot
   g_app_bootable = in.app == 1;
+  g_app_returnable = in.app != 0;
 
   bool kat = crypto_self_test();
   load_key_state();
@@ -774,8 +780,10 @@ void setup() {
   }
   if (act == 0) boot_app(false);
   if (act == 1) {
-    log_line("app rolled back by a power cut during its verify window: retrying it once");
-    g_ota.putUChar("retry", 1);
+    // Counted before the app is selected: a reset during the try can't hand out another one.
+    log_line("app rolled back in its verify window (reset=%u): try %u of %u", in.reset,
+             (unsigned)in.retries + 1, (unsigned)OTA_MAX_APP_RETRIES);
+    g_ota.putUChar("retry", (uint8_t)(in.retries + 1));
     boot_app(false);
   }
   g_reason = reason;
@@ -814,8 +822,8 @@ void loop() {
   }
   if (g_idle_deadline != 0 && !ota_session_active() && (int32_t)(now - g_idle_deadline) >= 0) {
     g_idle_deadline = 0;
-    if (g_app_bootable && app_image_valid()) {
-      log_line("no update arrived: returning to the app");
+    if (g_app_returnable && app_image_valid()) {
+      log_line("no update arrived: returning to the app (reason=%s)", g_reason);
       boot_app(netstack_leased());
     }
   }

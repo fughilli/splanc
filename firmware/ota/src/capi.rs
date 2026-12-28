@@ -547,7 +547,8 @@ pub struct OtaLoaderInputsC {
     pub update_incomplete: bool,
     pub handoff: u8,
     pub reset: u8,
-    pub retry_spent: bool,
+    /// Retries of the aborted app already given for this install (NVS `retry`).
+    pub retries: u8,
 }
 
 fn reset_of(v: u8) -> Reset {
@@ -561,7 +562,7 @@ fn reset_of(v: u8) -> Reset {
     }
 }
 
-/// 0 = boot the app, 1 = retry the aborted app once, 2 = recovery (`reason`
+/// 0 = boot the app, 1 = retry the aborted app (count it first), 2 = recovery (`reason`
 /// and `idle_timeout_ms`, 0 = none, filled).
 ///
 /// # Safety
@@ -587,7 +588,7 @@ pub unsafe extern "C" fn ota_loader_decide(
         update_incomplete: i.update_incomplete,
         handoff: Handoff::from_u8(i.handoff),
         reset: reset_of(i.reset),
-        retry_spent: i.retry_spent,
+        retries: i.retries,
     };
     match boot::loader_decide(&inputs) {
         LoaderAction::BootApp => 0,
