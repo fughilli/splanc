@@ -390,11 +390,8 @@ _TEST_SOURCE_DATA = {
     "tests/rollingStride.test.ts": [
         ":kernel_golden_stride_rolling",
     ],
-    # The canonical splash motion and the logo the startup splash plays (both hash-pinned).
-    "tests/splashMotion.test.ts": [
-        SPLASH_FRAMES,
-        "public/icons/splanc.svg",
-    ],
+    # The canonical splash motion the startup splash plays (hash-pinned).
+    "tests/splashMotion.test.ts": [SPLASH_FRAMES],
     # The canonical TTP223 touch driver touchDriverSource() must reproduce.
     "tests/touchDriver.test.ts": [":drivers_ttp223_touch"],
     # Real diffused-rope frames + exact LED centres (tests/tools/build_diffuse_dataset.py).
