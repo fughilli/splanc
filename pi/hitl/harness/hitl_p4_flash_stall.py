@@ -57,7 +57,6 @@ import serial_capture
 from hitl_client import Reservation
 from hitl_p4_big_lamp import RESTART_S
 from hitl_p4_eth_ddp import _effect
-from hitl_p4_eth_runtime import flash
 from hitl_p4_frontend_area import (
     BIG,
     _arm,
@@ -68,7 +67,7 @@ from hitl_p4_frontend_area import (
     provision,
     since,
 )
-from provision import HarnessError, dut_target
+from provision import HarnessError, dut_target, ensure_booted
 
 SLOTS = (0x010000, 0x400000)
 SFDP_LINE = re.compile(r"SFDP\[(\d+)\.\.(\d+)\]:[ \t]*((?:(?:0x)?[0-9A-Fa-f]{2}[ \t]*)+)")
@@ -89,6 +88,21 @@ BOOTED = re.compile(r"\[ota\] layout=\S+ running=(\w+)")
 
 def log(msg: str) -> None:
     print(msg, flush=True)
+
+
+def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
+    """hitl_p4_eth_runtime.flash with room for the 16 MB --erase-all: it took 236 s of that
+    helper's 240 s, and 255 s once (both runs on p4-d, 12-28)."""
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
+    cmd = f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}"
+    t0 = time.monotonic()
+    proc = res.ssh_serialized(cmd, capture=True, timeout=monitor_seconds + 480)
+    out = (proc.stdout or "") + (proc.stderr or "")
+    log(f"[flash] {time.monotonic() - t0:.0f} s, rc {proc.returncode}")
+    if proc.returncode != 0:
+        raise HarnessError(f"hitl-flash exited {proc.returncode}: {out[-1500:]}")
+    return ensure_booted(res, out, monitor_seconds)
 
 
 # -- SFDP (read-only, esptool) ----------------------------------------------------------
