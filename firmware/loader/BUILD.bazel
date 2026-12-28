@@ -17,6 +17,7 @@ package(default_visibility = ["//visibility:public"])
 exports_files([
     "ota_kat.h",
     "partitions_ota.csv",
+    "storage_check.py",  # ota_flash.bzl
 ])
 
 _ESP = select({
