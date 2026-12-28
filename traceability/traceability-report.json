@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 1,
     "requirements": 54,
-    "requirements_verified": 28,
-    "requirements_under_verified": 5,
+    "requirements_verified": 25,
+    "requirements_under_verified": 8,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 7,
     "requirements_incomplete": 14,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 6,
+    "risks_mitigated": 5,
     "mitigations": 16,
-    "mitigations_verified": 6,
-    "test_cases": 6107,
+    "mitigations_verified": 5,
+    "test_cases": 6115,
     "test_cases_owned": 1088,
-    "test_cases_unowned": 5019,
+    "test_cases_unowned": 5027,
     "test_cases_quarantined": 0,
-    "gaps": 91
+    "gaps": 94
   },
   "attribution": {
     "mode": "model",
@@ -4069,7 +4069,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1737,
+        "cases": 1738,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -4458,6 +4458,14 @@
         "ran": true
       },
       "//tools/jinja:golden_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//tools/privacy:privacy_check_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6961,6 +6969,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:showEmptyDeck_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:showFolders_test": {
         "cases": 8,
         "owned": 0,
@@ -6978,7 +6994,7 @@
         "ran": true
       },
       "//web:showPreviewMode_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -36627,6 +36643,16 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_ssh_timeout_names_the_host_not_the_script",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_ssh_timeout_names_the_host_not_the_script",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_codes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_root_login::test_exit_codes",
@@ -43033,6 +43059,16 @@
     {
       "case": "//tools/jinja:golden_test#[target]",
       "target": "//tools/jinja:golden_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/privacy:privacy_check_test#[target]",
+      "target": "//tools/privacy:privacy_check_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -67426,6 +67462,56 @@
       "file": "web/dist-test/tests/showDeckControls.test.js"
     },
     {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::a lamp that refuses black still gets its cue, and stale answers are ignored",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::a lamp that refuses black still gets its cue, and stale answers are ignored",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::an effect fades in from a black deck",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::an effect fades in from a black deck",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::black never lands on top of a cue, and uploads go one at a time",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::black never lands on top of a cue, and uploads go one at a time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::cueing beside an empty deck blacks that one out first, once",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::cueing beside an empty deck blacks that one out first, once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::only firmware that won't start with the black gets it on deck A",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::only firmware that won't start with the black gets it on deck A",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
       "case": "//web:showFolders_test#showFolders::a deck is on the lights unless the fader is all the way over to the other",
       "target": "//web:showFolders_test",
       "path": "showFolders::a deck is on the lights unless the fader is all the way over to the other",
@@ -67589,6 +67675,16 @@
       "case": "//web:showPreviewMode_test#showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
       "target": "//web:showPreviewMode_test",
       "path": "showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::playing an effect brings the crossfader to it; cueing a deck leaves it",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::playing an effect brings the crossfader to it; cueing a deck leaves it",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -75692,7 +75788,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -75805,7 +75901,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -75814,7 +75911,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -75823,7 +75921,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -75832,7 +75931,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -75841,7 +75941,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -75850,7 +75951,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -75859,7 +75961,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
@@ -76281,6 +76384,7 @@
         "pi/hitl",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -78479,7 +78583,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -78502,7 +78606,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -78949,6 +79054,7 @@
         "pi/hitl",
         "requirements"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -82832,7 +82938,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -82856,7 +82962,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -82865,7 +82972,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "stale": true
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -83143,6 +83251,7 @@
         "firmware",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -86537,7 +86646,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -86927,7 +87036,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -87108,6 +87217,14 @@
       "route": "autonomous"
     },
     {
+      "kind": "stale",
+      "entity": "PR-13",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
       "kind": "incomplete",
       "entity": "PR-17",
       "message": "23/29 passed; 6 not run (//pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
@@ -87137,6 +87254,14 @@
       "route": "human-gate",
       "demanded_level": "hil",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-23",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -87177,6 +87302,14 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",

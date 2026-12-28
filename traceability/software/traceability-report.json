@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6042,
+    "test_cases": 6050,
     "test_cases_owned": 1050,
-    "test_cases_unowned": 4992,
+    "test_cases_unowned": 5000,
     "test_cases_quarantined": 0,
     "gaps": 104
   },
@@ -4267,7 +4267,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1737,
+        "cases": 1738,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -4700,6 +4700,15 @@
         "in_lane": true
       },
       "//tools/jinja:golden_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/privacy:privacy_check_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -7499,6 +7508,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:showEmptyDeck_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:showFolders_test": {
         "cases": 8,
         "owned": 0,
@@ -7518,7 +7536,7 @@
         "in_lane": true
       },
       "//web:showPreviewMode_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -36496,6 +36514,16 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_ssh_timeout_names_the_host_not_the_script",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_ssh_timeout_names_the_host_not_the_script",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_codes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_root_login::test_exit_codes",
@@ -42902,6 +42930,16 @@
     {
       "case": "//tools/jinja:golden_test#[target]",
       "target": "//tools/jinja:golden_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/privacy:privacy_check_test#[target]",
+      "target": "//tools/privacy:privacy_check_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -67295,6 +67333,56 @@
       "file": "web/dist-test/tests/showDeckControls.test.js"
     },
     {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::a lamp that refuses black still gets its cue, and stale answers are ignored",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::a lamp that refuses black still gets its cue, and stale answers are ignored",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::an effect fades in from a black deck",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::an effect fades in from a black deck",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::black never lands on top of a cue, and uploads go one at a time",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::black never lands on top of a cue, and uploads go one at a time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::cueing beside an empty deck blacks that one out first, once",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::cueing beside an empty deck blacks that one out first, once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
+      "case": "//web:showEmptyDeck_test#showEmptyDeck::only firmware that won't start with the black gets it on deck A",
+      "target": "//web:showEmptyDeck_test",
+      "path": "showEmptyDeck::only firmware that won't start with the black gets it on deck A",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showEmptyDeck.test.js"
+    },
+    {
       "case": "//web:showFolders_test#showFolders::a deck is on the lights unless the fader is all the way over to the other",
       "target": "//web:showFolders_test",
       "path": "showFolders::a deck is on the lights unless the fader is all the way over to the other",
@@ -67458,6 +67546,16 @@
       "case": "//web:showPreviewMode_test#showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
       "target": "//web:showPreviewMode_test",
       "path": "showPreviewMode::nothing connected: the last used fixture, or an example, is ready to play on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::playing an effect brings the crossfader to it; cueing a deck leaves it",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::playing an effect brings the crossfader to it; cueing a deck leaves it",
       "owner": null,
       "via": null,
       "status": "passed",
