@@ -117,8 +117,8 @@ This works over the Qwiic cable. If it is interrupted, run it again.
 
 ## Example 2: a module that isn't in the registry
 
-The APDS-9960 is a small sensor that notices a hand about 10 cm away. Several makers sell
-it with a Qwiic plug. We use it to make a piece glow when someone reaches for it.
+The APDS-9960 is a small sensor that notices a hand about 10 cm away. Several makers sell it
+with a Qwiic plug. We use it to make a piece glow when someone reaches for it.
 
 ```{note}
 This example has **not run on a real sensor yet**. We wrote the driver from the datasheet and test it
@@ -210,7 +210,8 @@ The agent can't see your wiring. Before you connect power:
 
 - **Two drivers at once.** Ask for one driver that reads both modules
   ([#982](https://github.com/fughilli/splanc/issues/982)).
-- **Parts that need two-byte writes.** `i2c_write` sends one byte. Some parts, such as the
-  VCNL4040, expect two bytes at once.
+- **Parts that need two-byte writes** or two-byte register addresses. `i2c_write` sends one
+  byte to a one-byte register. Some parts, such as the VCNL4040, expect two bytes at once
+  ([#2027](https://github.com/fughilli/splanc/issues/2027)).
 - **Most serial modules.** The serial format is fixed ({doc}`engine`).
 - **Fast data**, such as sound or pictures. A driver polls every 5 ms at most.

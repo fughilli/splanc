@@ -36,9 +36,10 @@ sculpture, a ceiling, a sign, a tree) and walk around it with your phone.
 Splanc finds the 3D position of every LED using only the camera and motion
 sensors. You write effects in the browser, and they run across the real shape.
 
-**In development:** pieces that measure how far apart they are and keep track
-of where they are as they move. Today you place several pieces in one room with
-a single phone capture.
+**Pieces know where they are.** Use your phone to locate fixed installations in
+a room. For pieces that move, real-time localization can come from Vive
+trackers, or from our own ranging over 2.4 GHz or UWB combined with IMUs (in
+development).
 
 <p align="center">
   <a href="https://youtu.be/JQkMB3vFYJg">
