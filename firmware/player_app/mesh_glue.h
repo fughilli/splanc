@@ -1166,7 +1166,12 @@ void discovery_sound(bool need, bool holds) {
   DiscWait &w = g_disc_wait;
   if (g_disc_sound && !need && !holds) {
     g_disc_sound = false;
-    if (w.pending) w.at_us = esp_timer_get_time() + (int64_t)lm_mesh_disc_pause::kRetryMaxMs * 1000;
+    if (w.pending) {
+      w.at_us = esp_timer_get_time() + (int64_t)lm_mesh_disc_pause::kRetryMaxMs * 1000;
+      // If that try meets a short-lived BLE connection (~6 KB), the next ones follow in
+      // seconds again, not a minute apart.
+      w.tries = 0;
+    }
     return;
   }
   if (!need || g_mesh == nullptr || ns_mesh_get(g_mesh, 10) == 0) return;
@@ -1178,7 +1183,7 @@ void discovery_sound(bool need, bool holds) {
   g_disc_sound = true;
   w = DiscWait{};
   w.pending = true;
-  w.tries = 5;  // a minute (retry_delay_ms)
+  w.tries = 5;  // a minute apart (retry_delay_ms) while the sound is used
   w.at_us = esp_timer_get_time() + (int64_t)lm_mesh_disc_pause::kRetryMaxMs * 1000;
   w.block = alloc_len();
   w.need_free = w.block + kDiscoverHeadroom;
