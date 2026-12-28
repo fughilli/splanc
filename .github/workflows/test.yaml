@@ -643,7 +643,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # Deploy the PWA to GitHub Pages (FUG-26).
   #
-  # Hosting model: the gh-pages branch is the Pages source. The main site lives
+  # Hosting model: the gh-pages branch is the Pages source; changes collect on
+  # gh-pages-next and gh-pages-publish.yaml publishes them. The main site lives
   # at its root (https://fughilli.github.io/splanc/) and every open PR gets a
   # staging copy under pr-preview/pr-N/. The web bundle is built base-relative
   # (web/vite.config.ts), so the same tree works at both the root and a subpath.
@@ -784,9 +785,9 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # Per-PR staging preview: publish _site under pr-preview/pr-N/ on gh-pages and
+  # Per-PR staging preview: publish _site under pr-preview/pr-N/ on gh-pages-next and
   # drop a sticky comment on the PR with the link. Same-repo PRs only: a fork PR
-  # gets a read-only token, so its gh-pages push fails with a 403 (it does not
+  # gets a read-only token, so its push fails with a 403 (it does not
   # no-op), and that red check blocked fork PRs in the merge queue. Skip it there.
   deploy-preview:
     if: >-
@@ -797,10 +798,11 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # start the publisher
     # One group per PR: a newer push of the same PR cancels its older deploy.
     # PRs no longer queue behind each other: a shared group keeps only ONE
     # pending job, so a third PR's deploy silently cancelled the second's
-    # (#879). Concurrent gh-pages writes are made safe by the publisher instead
+    # (#879). Concurrent gh-pages-next writes are made safe by the publisher instead
     # (fetch, re-apply, push without force, retry: tools/ci/gh_pages_preview.py).
     concurrency:
       group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
@@ -827,6 +829,15 @@ jobs:
         if: steps.pr.outputs.state == 'open'
         run: python3 tools/ci/gh_pages_preview.py deploy --pr "${{ github.event.pull_request.number }}" --site _site
 
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        if: steps.pr.outputs.state == 'open'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
+
       - name: Comment with the preview link
         if: steps.pr.outputs.state == 'open'
         uses: marocchino/sticky-pull-request-comment@v2
@@ -836,7 +847,7 @@ jobs:
           message: |
             :rocket: Preview: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.pull_request.number }}/
 
-            Built from ${{ github.event.pull_request.head.sha }} to branch [`gh-pages`](https://github.com/${{ github.repository }}/tree/gh-pages). It is live once the [GitHub Pages deployment](https://github.com/${{ github.repository }}/deployments) finishes.
+            Built from ${{ github.event.pull_request.head.sha }}. It goes live with the next [GitHub Pages build](https://github.com/${{ github.repository }}/actions/workflows/gh-pages-publish.yaml), usually within 25 minutes.
 
   # PR closed/merged: remove its pr-preview/pr-N/ directory and update the
   # comment. Runs without a build — hence a separate, cheap job.
@@ -848,6 +859,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # start the publisher
     # The PR's own group: closing it cancels a deploy still in flight.
     concurrency:
       group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
@@ -858,6 +870,14 @@ jobs:
 
       - name: Remove PR preview
         run: python3 tools/ci/gh_pages_preview.py remove --pr "${{ github.event.pull_request.number }}"
+
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
 
       - name: Update the preview comment
         uses: marocchino/sticky-pull-request-comment@v2

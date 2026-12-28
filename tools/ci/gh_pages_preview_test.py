@@ -1,4 +1,4 @@
-"""gh_pages_preview: parallel PR previews never clobber each other on gh-pages.
+"""gh_pages_preview: parallel PR previews never clobber each other on gh-pages-next.
 
 Runs real git against a scratch bare repository standing in for GitHub.
 """
@@ -41,7 +41,7 @@ class PreviewTest(unittest.TestCase):
         )
         self.remote = os.path.join(self.tmp, "remote.git")
         git(self.tmp, "init", "-q", "--bare", "-b", "main", self.remote)
-        # gh-pages as the main-site deploy leaves it: the app at the root and an
+        # gh-pages-next as the main-site deploy leaves it: the app at the root and an
         # existing preview of another PR.
         seed = self.clone("seed")
         # The source branch: an Actions checkout always has a commit checked out.
@@ -49,13 +49,13 @@ class PreviewTest(unittest.TestCase):
         git(seed, "add", "-A")
         git(seed, "commit", "-q", "-m", "src")
         git(seed, "push", "-q", "origin", "main")
-        git(seed, "checkout", "-q", "--orphan", "gh-pages")
+        git(seed, "checkout", "-q", "--orphan", "gh-pages-next")
         git(seed, "rm", "-rq", "--cached", ".")
         os.remove(os.path.join(seed, "README.md"))
         write(seed, {"index.html": "app\n", ".nojekyll": "", "pr-preview/pr-1/index.html": "pr1\n"})
         git(seed, "add", "-A")
         git(seed, "commit", "-q", "-m", "site")
-        git(seed, "push", "-q", "origin", "gh-pages")
+        git(seed, "push", "-q", "origin", "gh-pages-next")
 
     def tearDown(self):
         self._td.cleanup()
@@ -75,10 +75,10 @@ class PreviewTest(unittest.TestCase):
         return P.Options(sleep=lambda s: None, log=logs.append, verify_delay=0, **kw)
 
     def pages(self):
-        """{path: text} of the gh-pages tip."""
+        """{path: text} of the gh-pages-next tip."""
         d = os.path.join(self.tmp, "check")
         shutil.rmtree(d, ignore_errors=True)
-        git(self.tmp, "clone", "-q", "-b", "gh-pages", self.remote, d)
+        git(self.tmp, "clone", "-q", "-b", "gh-pages-next", self.remote, d)
         out = {}
         for root, _, files in os.walk(d):
             if ".git" in root.split(os.sep):
@@ -114,10 +114,10 @@ class PreviewTest(unittest.TestCase):
         repo = self.clone("a")
         site = self.site("s", {"index.html": "same\n"})
         P.publish(repo, 2, site, self.opts())
-        head = git(self.remote, "rev-parse", "gh-pages")
+        head = git(self.remote, "rev-parse", "gh-pages-next")
         logs = []
         P.publish(repo, 2, site, self.opts(logs=logs))
-        self.assertEqual(git(self.remote, "rev-parse", "gh-pages"), head)
+        self.assertEqual(git(self.remote, "rev-parse", "gh-pages-next"), head)
         self.assertTrue(any("already up to date" in s for s in logs))
 
     def test_rejected_push_reapplies_on_the_new_tip(self):
@@ -184,7 +184,7 @@ class PreviewTest(unittest.TestCase):
     def test_force_push_clobber_is_repaired(self):
         """A force-pushing deploy (main site / release) lands right after ours
         from an older base: the check after the push notices and re-applies."""
-        old = git(self.remote, "rev-parse", "gh-pages")
+        old = git(self.remote, "rev-parse", "gh-pages-next")
         forcer = self.clone("forcer")
         logs = []
         done = []
@@ -192,8 +192,8 @@ class PreviewTest(unittest.TestCase):
         def sleeper(_):
             if not done:  # the verification wait: the clobber happens now
                 done.append(1)
-                git(forcer, "fetch", "-q", "origin", "gh-pages")
-                git(forcer, "push", "-q", "-f", "origin", f"{old}:refs/heads/gh-pages")
+                git(forcer, "fetch", "-q", "origin", "gh-pages-next")
+                git(forcer, "push", "-q", "-f", "origin", f"{old}:refs/heads/gh-pages-next")
 
         opts = P.Options(sleep=sleeper, log=logs.append, verify_delay=0)
         P.publish(self.clone("a"), 2, self.site("s2", {"index.html": "pr2\n"}), opts)
@@ -211,7 +211,7 @@ class PreviewTest(unittest.TestCase):
         P.publish(repo, 2, None, self.opts())
 
     def test_first_deploy_creates_the_branch(self):
-        git(self.remote, "branch", "-D", "gh-pages")
+        git(self.remote, "branch", "-D", "gh-pages-next")
         P.publish(self.clone("a"), 2, self.site("s2", {"index.html": "pr2\n"}), self.opts())
         self.assertEqual(self.pages(), {"pr-preview/pr-2/index.html": "pr2\n"})
 
@@ -220,11 +220,11 @@ class PreviewTest(unittest.TestCase):
 
         def always_race(attempt):
             write(rival, {f"other-{attempt}.txt": "x\n"})
-            git(rival, "fetch", "-q", "origin", "gh-pages")
-            git(rival, "checkout", "-q", "-B", "gh-pages", "origin/gh-pages")
+            git(rival, "fetch", "-q", "origin", "gh-pages-next")
+            git(rival, "checkout", "-q", "-B", "gh-pages-next", "origin/gh-pages-next")
             git(rival, "add", "-A")
             git(rival, "commit", "-q", "-m", f"race {attempt}")
-            git(rival, "push", "-q", "origin", "gh-pages")
+            git(rival, "push", "-q", "origin", "gh-pages-next")
 
         with self.assertRaises(P.PublishError):
             P.publish(
