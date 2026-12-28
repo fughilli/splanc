@@ -366,10 +366,10 @@ static const uint32_t kDefaultLedCapacity = 512;
 // and an effect (HITL: heap at boot before the LED buffers, minus the buffers,
 // minus the min free; docs/design/ram-budget.md). Sized from the heaviest state
 // measured, an Improv re-provision at 1024+1024 (led_capacity --improv --reprovision):
-// 58,820 B since the vendor task stacks were sized from measurement (task_stacks.h),
-// + 1 KB. boot_heap_budget.json's runtime_draw records it, and boot_heap_budget_test
+// 57,572 B (worst of 3, 2026-12-28; 58,820 B before the BLE player's buffers left the
+// heap), + 1 KB. boot_heap_budget.json's runtime_draw records it, and boot_heap_budget_test
 // fails if this falls below it or sits a whole KB above (docs/design/ram-refactor.md C2).
-static const uint32_t kRuntimeHeapReserve = 59 * 1024;
+static const uint32_t kRuntimeHeapReserve = 58 * 1024;
 // Never size the LED buffers so big that the boot-time floor would dip under
 // this much free heap: refuse the config instead (board.max_leds).
 static const uint32_t kHeapFloor = 24 * 1024;
