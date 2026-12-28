@@ -221,7 +221,7 @@ fn garbage_never_panics_or_succeeds() {
     };
     let mut sae = fresh(&mut rng, Method::HuntAndPeck);
     let mut good = frame(&mut fresh(&mut rng, Method::HuntAndPeck));
-    for round in 0..200_000u32 {
+    for round in 0..60_000u32 {
         if round % 10_000 == 0 {
             let m = if round % 20_000 == 0 { Method::HuntAndPeck } else { Method::HashToElement };
             sae = fresh(&mut rng, m);

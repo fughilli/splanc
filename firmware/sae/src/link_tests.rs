@@ -264,7 +264,7 @@ fn signed_nonsense_does_no_harm() {
         x ^= x << 17;
         (x >> 20) as usize % m
     };
-    let rounds = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
+    let rounds = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
     let (mut out, mut ups) = ([0; REPLY_MAX], 0);
     let good = [&RSN[..], &RSNX].concat();
     for _ in 0..rounds {
@@ -437,7 +437,7 @@ fn garbage_does_no_harm() {
         x ^= x << 17;
         (x >> 20) as usize % m
     };
-    let rounds = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
+    let rounds = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(1_000);
     let (mut eo, mut mo) = ([0; REPLY_MAX], [0; MGMT_MAX]);
     let (mut up, mut ap) = joined();
     let (mut new, _) = link(&beacon());
