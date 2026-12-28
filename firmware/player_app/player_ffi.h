@@ -175,6 +175,21 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
 bool lm_fx_a_is_black(void);
+// The FX aux region (deck B / the video delta buffer) as an effect upload's stage, while
+// neither uses it (ffi.rs lm_upload_stage): null when it is taken.
+// One owner at a time (ffi.rs aux_rule): an upload (refreshed by lm_upload_touch each window:
+// 0 = a deck-B load or a read-back took it from it while it was stuck, 3 s), or a frame
+// read back from flash for its dispatch (lm_aux_stage). `now_ms` = millis().
+uint8_t *lm_upload_stage(size_t n, uint32_t now_ms);
+uint32_t lm_upload_touch(uint32_t now_ms);
+void lm_upload_unstage(void);
+uint8_t *lm_aux_stage(size_t n, uint32_t now_ms);
+void lm_aux_unstage(void);
+size_t lm_upload_stage_size(void);
+// 1 once after a crossfade target was loaded onto deck A without the fade (region busy).
+uint32_t lm_fx_take_cut_note(void);
+// 1: handling this frame claims the aux region for deck B (never dispatch it from there).
+uint32_t lm_fx_frame_deck_b(const uint8_t *frame, size_t len);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an

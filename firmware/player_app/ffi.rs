@@ -665,15 +665,142 @@ union FxAux {
     deck_b: core::mem::ManuallyDrop<DeckState>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AuxOwner {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AuxOwner {
     Free,
     Video,
     DeckB,
+    /// An effect upload staged here while it arrives and while its frame is dispatched
+    /// (lm_upload_stage): the frame is decoded in one piece without a heap block of its
+    /// size, which a fragmented heap often lacks (a 4,011 B effect at 560+560 with the mesh
+    /// on: 9.5 KB free, largest block 2.5 KB; HITL 12-28).
+    Upload,
+    /// A whole frame read back from flash (the boot replay, a stored effect's load for a
+    /// schedule or loop) for the length of its dispatch (lm_aux_stage).
+    Stage,
+}
+
+/// An upload that sent no window for this long is stuck: anyone else may take the region from
+/// it (its next window is answered no_memory). A scheduled effect, a crossfade or a video
+/// stream never waits on an abandoned upload for more than this (main.cpp frees its other
+/// state after 15 s).
+pub(crate) const AUX_UPLOAD_STALE_MS: u32 = 3000;
+
+/// THE rule for who may take the aux region from whom: every change of its owner goes
+/// through [`aux_claim`] / [`aux_release`], which apply this. `stale`: the holding upload is
+/// stuck ([`AUX_UPLOAD_STALE_MS`]); `video_idle`: no video frame is queued.
+pub(crate) fn aux_rule(owner: AuxOwner, who: AuxOwner, stale: bool, video_idle: bool) -> bool {
+    use AuxOwner::*;
+    if owner == who {
+        return true;
+    }
+    match (owner, who) {
+        (Free, _) => true,
+        // Deck B evicts a video stream (set_texture is dropped while deck B is loaded).
+        (Video, DeckB) => true,
+        // An upload or a read-back takes it from a video stream with nothing queued (the
+        // next set_texture starts from black, as any fresh claim does).
+        (Video, Upload | Stage) => video_idle,
+        // A stuck upload gives way to everything else; a live one doesn't (a deck-B load then
+        // cuts onto deck A, a read-back takes a heap block, a video frame is dropped).
+        (Upload, DeckB | Stage | Video) => stale,
+        // Nothing takes a loaded deck B, a read-back in dispatch, or a live upload's region
+        // for video; a new upload doesn't take another's (main.cpp has one upload at a time).
+        _ => false,
+    }
 }
 
 static mut FX_AUX: FxAux = FxAux { video: [0; FX_TEX_PREV_MAX] };
 static mut FX_AUX_OWNER: AuxOwner = AuxOwner::Free;
+/// When the holding upload last sent a window, and the clock it is measured on (main.cpp's
+/// millis(), from lm_upload_stage / lm_upload_touch / lm_aux_stage / lm_player_handle).
+static mut AUX_UPLOAD_MS: u32 = 0;
+static mut AUX_NOW_MS: u32 = 0;
+/// A crossfade target loaded onto deck A without the fade (the region was busy): main.cpp
+/// logs it (lm_fx_take_cut_note).
+static mut FX_CUT_NOTE: bool = false;
+
+/// Take the aux region for `who`, by [`aux_rule`]. Taking it from video resets the queue.
+unsafe fn aux_claim(who: AuxOwner) -> bool {
+    let stale = AUX_NOW_MS.wrapping_sub(AUX_UPLOAD_MS) >= AUX_UPLOAD_STALE_MS;
+    let owner = FX_AUX_OWNER;
+    if !aux_rule(owner, who, stale, TEX_Q.len == 0) {
+        return false;
+    }
+    if owner != who {
+        if owner == AuxOwner::Video {
+            tex_queue_reset();
+        }
+        FX_AUX_OWNER = who;
+    }
+    if who == AuxOwner::Upload {
+        AUX_UPLOAD_MS = AUX_NOW_MS;
+    }
+    true
+}
+
+/// Give the region back, if `who` still holds it (a holder it was taken from releases
+/// nothing).
+unsafe fn aux_release(who: AuxOwner) {
+    if FX_AUX_OWNER == who {
+        FX_AUX_OWNER = AuxOwner::Free;
+    }
+}
+
+/// Deck `d` as it can load now: a deck-B (crossfade) load onto deck A, without the fade,
+/// while the region is held by a live upload or a read-back. The user asked for the effect;
+/// a cut beats "too busy" (logged by main.cpp).
+unsafe fn deck_or_cut(d: usize) -> usize {
+    if d != DECK_B_IDX || FX_AUX_OWNER == AuxOwner::DeckB {
+        return d;
+    }
+    let stale = AUX_NOW_MS.wrapping_sub(AUX_UPLOAD_MS) >= AUX_UPLOAD_STALE_MS;
+    if aux_rule(FX_AUX_OWNER, AuxOwner::DeckB, stale, TEX_Q.len == 0) {
+        return d;
+    }
+    FX_CUT_NOTE = true;
+    DECK_A_IDX
+}
+
+/// The aux region's owner (0 free, 1 video, 2 deck B, 3 upload, 4 read-back): logs, tests.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_owner() -> u32 {
+    match FX_AUX_OWNER {
+        AuxOwner::Free => 0,
+        AuxOwner::Video => 1,
+        AuxOwner::DeckB => 2,
+        AuxOwner::Upload => 3,
+        AuxOwner::Stage => 4,
+    }
+}
+
+fn aux_owner_of(v: u32) -> AuxOwner {
+    match v {
+        1 => AuxOwner::Video,
+        2 => AuxOwner::DeckB,
+        3 => AuxOwner::Upload,
+        4 => AuxOwner::Stage,
+        _ => AuxOwner::Free,
+    }
+}
+
+/// [`aux_rule`] through the C ABI (owner, requester as lm_aux_owner numbers): host tests.
+#[no_mangle]
+pub extern "C" fn lm_aux_rule(owner: u32, who: u32, stale: u32, video_idle: u32) -> u32 {
+    aux_rule(aux_owner_of(owner), aux_owner_of(who), stale != 0, video_idle != 0) as u32
+}
+
+/// Unload deck B (gives the aux region back): host tests.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_clear_deck_b() {
+    fx_clear(DECK_B_IDX);
+}
+
+/// 1 once after a crossfade target was loaded without the fade (deck_or_cut).
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_take_cut_note() -> u32 {
+    core::mem::replace(&mut FX_CUT_NOTE, false) as u32
+}
 
 /// The deck at `d`, if it exists (deck B only while it owns the aux region).
 unsafe fn deck(d: usize) -> Option<*mut DeckState> {
@@ -689,18 +816,22 @@ unsafe fn deck(d: usize) -> Option<*mut DeckState> {
 /// Deck B's storage, claimed from the aux region (evicting a video stream).
 /// Initialised IN PLACE (zeroed, then the non-zero fields) so the ~11 KB deck
 /// never passes through a stack temporary.
-unsafe fn deck_b_claim() -> *mut DeckState {
+/// None: the region is held by a live upload or a read-back (fx_load's callers resolve the
+/// deck with deck_or_cut first, so this is the last guard).
+unsafe fn deck_b_claim() -> Option<*mut DeckState> {
     let p = addr_of_mut!(FX_AUX.deck_b) as *mut DeckState;
     if FX_AUX_OWNER != AuxOwner::DeckB {
+        if !aux_claim(AuxOwner::DeckB) {
+            return None;
+        }
         core::ptr::write_bytes(p as *mut u8, 0, core::mem::size_of::<DeckState>());
         addr_of_mut!((*p).vm).write(BssOption::NONE);
         addr_of_mut!((*p).prog).write(None);
         addr_of_mut!((*p).shade_led).write(BssOption::NONE);
         (*p).morph.clear();
-        FX_AUX_OWNER = AuxOwner::DeckB;
         tex_queue_reset();
     }
-    p
+    Some(p)
 }
 
 /// Video jitter buffer (SetTexture.present_at_ms): decoded frames waiting for
@@ -927,15 +1058,83 @@ pub unsafe extern "C" fn lm_tex_present(now_ms: u32) {
 /// The video delta buffer, claimed from the aux region; None while deck B owns
 /// it (set_texture is then dropped). A fresh claim starts from black.
 unsafe fn tex_prev() -> Option<&'static mut [u8; FX_TEX_PREV_MAX]> {
-    match FX_AUX_OWNER {
-        AuxOwner::DeckB => None,
-        AuxOwner::Free => {
-            FX_AUX.video = [0; FX_TEX_PREV_MAX];
-            FX_AUX_OWNER = AuxOwner::Video;
-            tex_queue_reset();
-            Some(&mut *addr_of_mut!(FX_AUX.video))
-        }
-        AuxOwner::Video => Some(&mut *addr_of_mut!(FX_AUX.video)),
+    if FX_AUX_OWNER == AuxOwner::Video {
+        return Some(&mut *addr_of_mut!(FX_AUX.video));
+    }
+    // Deck B, an upload or a read-back holds it: this frame is dropped.
+    if !aux_claim(AuxOwner::Video) {
+        return None;
+    }
+    FX_AUX.video = [0; FX_TEX_PREV_MAX];
+    tex_queue_reset();
+    Some(&mut *addr_of_mut!(FX_AUX.video))
+}
+
+/// The aux region for an upload's frame of up to `n` bytes, or null (deck B owns it, a
+/// video stream has frames queued, or it is staged already). The region is the upload's
+/// until lm_upload_unstage. Taking it from an idle video stream ends that stream's delta
+/// chain (the next set_texture starts from black, as any fresh claim does).
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_stage(n: usize, now_ms: u32) -> *mut u8 {
+    AUX_NOW_MS = now_ms;
+    if n > core::mem::size_of::<FxAux>() || FX_AUX_OWNER == AuxOwner::Upload || !aux_claim(AuxOwner::Upload) {
+        return core::ptr::null_mut();
+    }
+    addr_of_mut!(FX_AUX) as *mut u8
+}
+
+/// The staged upload sent a window at `now_ms` (it is not stuck). 1: it still holds the
+/// region; 0: a deck-B load or a read-back took it from it while it was stuck.
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_touch(now_ms: u32) -> u32 {
+    AUX_NOW_MS = now_ms;
+    if FX_AUX_OWNER != AuxOwner::Upload {
+        return 0;
+    }
+    AUX_UPLOAD_MS = now_ms;
+    1
+}
+
+/// Give the aux region back after lm_upload_stage (nothing, if it was taken from it).
+#[no_mangle]
+pub unsafe extern "C" fn lm_upload_unstage() {
+    aux_release(AuxOwner::Upload);
+}
+
+/// The aux region for a frame of `n` bytes read back from flash, for its dispatch, or null
+/// (held: deck B, a live upload, a video frame queued). lm_aux_unstage gives it back.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_stage(n: usize, now_ms: u32) -> *mut u8 {
+    AUX_NOW_MS = now_ms;
+    if n > core::mem::size_of::<FxAux>() || FX_AUX_OWNER == AuxOwner::Stage || !aux_claim(AuxOwner::Stage) {
+        return core::ptr::null_mut();
+    }
+    addr_of_mut!(FX_AUX) as *mut u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_unstage() {
+    aux_release(AuxOwner::Stage);
+}
+
+/// The aux region's size: the most an upload staged there can hold.
+#[no_mangle]
+pub extern "C" fn lm_upload_stage_size() -> usize {
+    core::mem::size_of::<FxAux>()
+}
+
+/// Whether handling `frame` would claim the aux region for deck B (a submit_effect or a
+/// stored effect's load onto deck B, or a transition effect's replay): such a frame can't be
+/// dispatched from the aux region itself.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_frame_deck_b(frame: *const u8, len: usize) -> u32 {
+    if power_ffi::loading() {
+        return 1;
+    }
+    match client_arm(core::slice::from_raw_parts(frame, len)) {
+        Some(CArm::SubmitEffect(m)) => (!m.store() && deck_index(m.deck()) == DECK_B_IDX) as u32,
+        Some(CArm::LoadStoredEffect(m)) => (deck_index(m.deck()) == DECK_B_IDX) as u32,
+        _ => 0,
     }
 }
 /// Wall-time cancel flag, raised by the C++ hardware-timer callback at a
@@ -2236,6 +2435,7 @@ pub unsafe extern "C" fn lm_player_handle(
     if data.is_null() || out.is_null() || len == 0 {
         return -1;
     }
+    AUX_NOW_MS = recv_ms as u32;
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
     loop_ffi::note_frame(frame);
@@ -4420,7 +4620,7 @@ pub unsafe extern "C" fn lm_encode_upload_no_memory(out: *mut u8, out_cap: usize
     if out.is_null() {
         return -1;
     }
-    encode_reply(&fx_error("no_memory", "no room to hold the upload right now"), out, out_cap)
+    encode_reply(&fx_error("no_memory", "the lamp is too busy to take this effect right now; try again in a moment"), out, out_cap)
 }
 
 /// Refill callback for [`lm_decode_upload_stream`]: fill up to `cap` bytes at
@@ -4897,6 +5097,7 @@ unsafe fn handle_submit_effect(frame: &[u8]) -> pb::ServerMessage {
 /// The submit_effect load: `m`'s fxb onto deck `d`, activated or parked. Also how
 /// a stored effect loads (effect_store.rs, its own frame with the request's deck).
 unsafe fn submit_effect_view(m: &pv::SubmitEffectView<'_>, d: usize, activate: bool) -> pb::ServerMessage {
+    let d = deck_or_cut(d);
     let fxb = pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB).then(|| m.fxb());
     FX_LAST_DECK = d as u32;
     let Some(fxb) = fxb else {
@@ -7282,7 +7483,16 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
         let cache = (ledmapper_fx_vm::led_cache_bytes(words, FX_MEMO_LEDS) + 3) & !3;
         (FX_ARENA_BYTES - need - cache, need + cache)
     };
-    let p = if d == DECK_A_IDX { addr_of_mut!(DECK_A) } else { deck_b_claim() };
+    // The source may live in the aux region (a staged upload or read-back): deck B is never
+    // claimed under it (callers cut onto deck A first: deck_or_cut).
+    let p = if d == DECK_A_IDX {
+        addr_of_mut!(DECK_A)
+    } else {
+        match deck_b_claim() {
+            Some(p) => p,
+            None => return Err(FxLoadError::ArenaFull),
+        }
+    };
     if d == OSC_TABLE_DECK {
         // OSC drives this deck: build the name->slot table for the fresh effect
         // (once, off the render path); datagrams waiting for the old effect go
@@ -7439,7 +7649,7 @@ unsafe fn fx_clear(d: usize) {
         (*p).prog = None;
         (*p).len = 0;
         (*p).link = gm::DeckLink::EMPTY;
-        FX_AUX_OWNER = AuxOwner::Free;
+        aux_release(AuxOwner::DeckB);
         DECK_A.arena_off = 0;
         DECK_A.arena_len = FX_ARENA_BYTES;
         bind_arena(addr_of_mut!(DECK_A));

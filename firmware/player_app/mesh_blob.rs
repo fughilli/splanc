@@ -49,6 +49,9 @@ extern "C" {
     // main.cpp: 1 when the last lm_mesh_effect_file's 0 meant "fx.pb is there but couldn't be
     // read now" (no heap), not "no effect".
     fn lm_mesh_effect_unread() -> u32;
+    /// `cap` bytes of the persisted effect frame from byte `off` (the write queue's copy while
+    /// one is queued): the bytes read.
+    fn lm_mesh_effect_file_at(off: u32, buf: *mut u8, cap: u32) -> u32;
     // main.cpp: stage an effect frame for the render task (under the player mutex):
     // 1 staged (*replaced: an earlier one handed back), 0 its time has passed, -1 refused.
     fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, replaced: *mut *const u8) -> i32;
@@ -376,6 +379,36 @@ impl Slots {
     /// The complete blob `h`, by slot.
     pub fn held(&self, h: &Hash) -> Option<usize> {
         self.s.iter().position(|s| matches!(s.state, SlotState::Held | SlotState::Staged) && s.hash == *h)
+    }
+
+    /// The SHA-256 of fx.pb (`n` bytes), the held copy's when it is current, else read in
+    /// 256 B pieces through the stack: the local-look record needs only the hash, and a copy
+    /// wanted a heap block of the effect's size (none at 560+560 with the mesh on for a
+    /// 4,011 B effect; HITL c6-86ff9c 12-28). None: the file changed under the read.
+    pub fn fxpb_hash(&self, n: usize) -> Option<Hash> {
+        let mut gen = 0u32;
+        let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
+        if known && self.fxpb_gen == Some(gen) {
+            if let Some(s) = self.s.iter().find(|s| s.fxpb && s.state != SlotState::Free && s.len == n) {
+                return Some(s.hash);
+            }
+        }
+        let mut h = swarm_net::crypto::Sha256::new();
+        let mut buf = [0u8; 256];
+        let mut off = 0usize;
+        while off < n {
+            let want = (n - off).min(buf.len());
+            let got = unsafe { lm_mesh_effect_file_at(off as u32, buf.as_mut_ptr(), want as u32) } as usize;
+            if got != want {
+                return None;
+            }
+            h.update(&buf[..got]);
+            off += got;
+        }
+        if unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize != n {
+            return None;
+        }
+        Some(h.finish())
     }
 
     /// This fixture's persisted effect frame, as a complete blob (it is what a catch-up
@@ -1243,12 +1276,14 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         None
     } else {
         // Not readable as a blob now (no heap, too big): try again next time it moves.
-        let Some(i) = m.blobs.load_fxpb() else {
+        // Hashed off the file in pieces: no copy of it on the heap (a 4 KB copy wanted a heap
+        // block that 560+560 with the mesh on didn't have). Unreadable now (it changed under the
+        // read): again after LOOK_POLL_US.
+        let Some(hash) = m.blobs.fxpb_hash(n) else {
             m.bs.look_unread = true; // (as above: again in LOOK_POLL_US)
             return;
         };
         let now_s = look_now_s(m, now_us);
-        let hash = m.blobs.s[i].hash;
         let ctl_ms = core::mem::take(&mut m.bs.group_ctl_ms);
         let by_ctl = ctl_ms != 0 && ((now_us / 1000) as u32).wrapping_sub(ctl_ms) < GROUP_CTL_MS;
         let mesh = m.bs.mesh_fx.filter(|f| f.hash == hash).or(by_ctl.then_some(MeshFx { hash, change_s: None, group: true }));
@@ -1262,6 +1297,12 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         let rec = LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)));
         m.bs.look_unsynced_us = if now_s == 0 && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
         if let Some(f) = mesh.filter(|f| f.group) {
+            // The group's id wants the frame's bytes: the shared blob still held, else a copy.
+            let held = m.blobs.s.iter().position(|s| s.hash == hash && matches!(s.state, SlotState::Held | SlotState::Staged));
+            let Some(i) = held.or_else(|| m.blobs.load_fxpb()) else {
+                m.bs.look_unread = true;
+                return;
+            };
             let id = GroupLook::id_of(m.blobs.s[i].bytes());
             m.bs.group = GroupLook { id, at_s: f.change_s.unwrap_or(if now_s != 0 { now_s } else { rec.at_s }) };
         }
@@ -2818,6 +2859,27 @@ mod tests {
         b.tick(4_000_000);
         let rec = b.m().bs.look.expect("a record");
         assert!(rec.hash == sha256(&e2) && rec.at_s == 300, "{rec:?}");
+    }
+
+    /// The local-look record hashes fx.pb off the file in pieces: a 4,011 B effect (16
+    /// pieces) is recorded with the right hash and no blob slot taken for it (a copy wanted a
+    /// 4 KB heap block, which 560+560 with the mesh on didn't have: HITL 12-28).
+    #[test]
+    fn the_local_look_hashes_a_large_fx_pb_without_a_copy() {
+        reset_fx();
+        let mut big = std::vec![0xaa, 0x01];
+        let body = 4011 - 4;
+        big.extend_from_slice(&[(body as u8) | 0x80, (body >> 7) as u8]);
+        big.extend((0..body).map(|i| (i * 7) as u8));
+        assert_eq!(big.len(), 4011);
+        let mut b = Member::boot();
+        let allocs0 = b.m().blobs.stats.allocs;
+        test_fx::write(&big, true);
+        b.tick(1_000_000);
+        let rec = b.m().bs.look.expect("a record");
+        assert!(rec.local && rec.hash == sha256(&big), "{rec:?}");
+        assert_eq!(b.m().blobs.stats.allocs, allocs0, "no blob slot for the hash");
+        assert!(!b.m().bs.look_unread);
     }
 
     #[test]

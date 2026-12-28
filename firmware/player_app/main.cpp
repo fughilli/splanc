@@ -345,10 +345,24 @@ static void heap_fail_backtrace() {
 // live free heap and largest contiguous block and a rough backtrace. This is how
 // we pin the REAL size of the mbedtls TLS-session allocation that -0x7F00s on a
 // fragmented heap — vs the stale ~28 KiB / ~17 KB estimates in the comments.
+// Rate-limited: the same size again within a second is counted, not printed (a retry
+// on every tick was 1,025 lines with backtraces in 47 s; HITL c6-86ff9c 12-28); the next
+// line printed says how many it stood for.
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
-  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u)\n",
+  static int64_t s_last_us = 0;
+  static size_t s_last_size = 0;
+  static uint32_t s_quiet = 0;
+  const int64_t now = esp_timer_get_time();
+  if (size == s_last_size && now - s_last_us < 1000000) {
+    s_quiet++;
+    return;
+  }
+  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) quiet=%u\n",
                (unsigned)size, (unsigned)caps, fn ? fn : "?",
-               (unsigned)esp_get_free_heap_size(), heap_largest());
+               (unsigned)esp_get_free_heap_size(), heap_largest(), (unsigned)s_quiet);
+  s_last_us = now;
+  s_last_size = size;
+  s_quiet = 0;
   heap_fail_backtrace();
 }
 
@@ -534,12 +548,67 @@ static const uint32_t kXmitTaskStack = kXmitTaskStackC6;
 static const size_t kRxCap = LM_FX_MAX_BYTES + 512;
 static uint8_t *rx_stage_get(size_t n) { return static_cast<uint8_t *>(malloc(n ? n : 1)); }
 static void rx_stage_put(uint8_t *p) { free(p); }
+// A whole effect frame read back (boot replay, a stored effect's load) is staged in the FX
+// aux region first (lm_upload_stage: no heap, so a fragmented heap can't refuse it), the
+// heap block above only while deck B or a video stream holds the region. A frame that would
+// load onto deck B (the region itself) is moved to the heap before it is handled.
+static uint8_t *aux_stage_get(size_t n, bool *staged) {
+  uint8_t *p = lm_aux_stage(n, (uint32_t)millis());
+  *staged = p != nullptr;
+  return p != nullptr ? p : rx_stage_get(n);
+}
+// For a frame known to load onto deck B: the heap first (so the crossfade can take the aux
+// region), the aux region only when there is no block (the load then cuts onto deck A).
+static uint8_t *aux_stage_get_b(size_t n, bool *staged) {
+  uint8_t *h = rx_stage_get(n);
+  if (h != nullptr) {
+    *staged = false;
+    return h;
+  }
+  uint8_t *p = lm_aux_stage(n, (uint32_t)millis());
+  *staged = p != nullptr;
+  return p;
+}
+static void aux_stage_put(uint8_t *p, bool staged) {
+  if (staged) {
+    lm_aux_unstage();
+  } else {
+    rx_stage_put(p);
+  }
+}
+// The staged frame `*p` (`n` bytes), moved to the heap when handling it claims deck B (so
+// the crossfade gets the region); with no heap block it stays and loads without the fade.
+// `off`: where the frame starts in it (past a selection tag, fx_sel_tag).
+static bool aux_stage_off_for_deck_b(uint8_t **p, size_t n, bool *staged, size_t off = 0) {
+  if (!*staged || off >= n || !lm_fx_frame_deck_b(*p + off, n - off)) return true;
+  uint8_t *h = rx_stage_get(n);
+  if (h == nullptr) return true;
+  memcpy(h, *p, n);
+  lm_aux_unstage();
+  *p = h;
+  *staged = false;
+  return true;
+}
 #else
 static const size_t kRxCap = 12288;
 static uint8_t rx[kRxCap];      // one whole (non-sharded) message
 static uint8_t *rx_stage_get(size_t) { return rx; }
 static void rx_stage_put(uint8_t *) {}
+static uint8_t *aux_stage_get(size_t n, bool *staged) {
+  *staged = false;
+  return rx_stage_get(n);
+}
+static uint8_t *aux_stage_get_b(size_t n, bool *staged) { return aux_stage_get(n, staged); }
+static void aux_stage_put(uint8_t *p, bool) { rx_stage_put(p); }
+static bool aux_stage_off_for_deck_b(uint8_t **, size_t, bool *, size_t = 0) { return true; }
 #endif
+// A crossfade target that loaded onto deck A without the fade (the aux region was busy).
+static void fx_cut_note_log() {
+  if (lm_fx_take_cut_note())
+    Log().printf("[fx] crossfade target loaded without the fade: the aux region was busy (largest %u)\n",
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+}
+
 static size_t rx_len = 0;
 // Encoded reply frames are control-sized. The 16 bytes in front are headroom for a WS
 // frame header, written in place by the netstack transport (kWsSendHeadroom) so it needn't
@@ -700,7 +769,9 @@ static bool upload_active = false;    // a window sequence is in progress
 static lm_upload_ram::State g_up;
 static void *up_realloc(void *p, size_t n) { return realloc(p, n); }
 static void up_free(void *p) { free(p); }
-static const lm_upload_ram::Hooks kUpHooks{up_realloc, up_free};
+static uint8_t *up_stage(size_t n) { return lm_upload_stage(n, (uint32_t)millis()); }
+static void up_unstage() { lm_upload_unstage(); }
+static const lm_upload_ram::Hooks kUpHooks{up_realloc, up_free, up_stage, up_unstage};
 static int64_t upload_ram_ms = 0;
 static void upload_ram_free() { lm_upload_ram::release(g_up, kUpHooks); }
 #endif
@@ -878,7 +949,7 @@ static void ws_drop(uint16_t close_code) {
 // are at the end of this file (out of the code ahead of render_task, whose flash-cache
 // layout is load-bearing: docs/design/flash-auto-suspend.md "Code layout").
 static int fs_wq_open(const char *path, FILE **out);
-static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len);
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len, uint32_t off = 0);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // With no heap for the writer task, the loop writes the queue one file per pass (answering
@@ -1135,6 +1206,34 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 // the LocalLook record, mesh_blob.rs observe_look).
 static bool g_fx_file_unread = false;
 extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
+// `cap` bytes of the persisted effect frame from byte `off` (mesh_blob.rs hashes it in
+// pieces, with no heap copy of the whole frame).
+extern "C" uint32_t lm_mesh_effect_file_at(uint32_t off, uint8_t *buf, uint32_t cap) {
+  if (!fs_ok || buf == nullptr) return 0;
+  uint32_t qlen = 0;
+  const int32_t q = fs_wq_copy(kEffectPath, buf, cap, &qlen, off);
+  if (q >= 0) return (uint32_t)q;
+  // A sequential read keeps the file open between pieces (one open per hash, not one per
+  // 256 B); it is closed at its end, on a short read, or when a read starts elsewhere.
+  static FILE *s_f = nullptr;
+  static uint32_t s_next = 0, s_size = 0;
+  if (s_f == nullptr || off != s_next) {
+    if (s_f != nullptr) fclose(s_f);
+    s_f = fs_open(kEffectPath, "rb");
+    if (s_f == nullptr) return 0;
+    long e = fseek(s_f, 0, SEEK_END) == 0 ? ftell(s_f) : -1;
+    s_size = e > 0 ? (uint32_t)e : 0;
+    if (fseek(s_f, (long)off, SEEK_SET) != 0) s_size = 0;
+  }
+  const uint32_t n = s_size > off ? (uint32_t)fread(buf, 1, cap, s_f) : 0;
+  s_next = off + n;
+  if (n < cap || s_next >= s_size) {
+    fclose(s_f);
+    s_f = nullptr;
+  }
+  return n;
+}
+
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   g_fx_file_unread = false;
   if (!fs_ok) return 0;
@@ -2349,15 +2448,17 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
   int64_t now = (int64_t)millis();
   int32_t reply = -1;  // stays -1: read short, or too big to be anything but a damaged map
   bool replayed = true;
+  bool staged = false;  // the frame was read into the fx aux region (lm_aux_stage)
   if (arm == kArmSubmitMap || arm == kArmSubmitTopology) {
     reply = lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, (size_t)n, tx, sizeof tx);
   } else if ((size_t)n <= kRxCap) {
-    uint8_t *buf = rx_stage_get((size_t)n);
+    uint8_t *buf = aux_stage_get((size_t)n, &staged);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
     size_t off = 0;
     const fx_sel_tag::Replay how =
         sel && got == (size_t)n ? fx_sel_tag::check(buf, got, g_fx_crc, &off) : fx_sel_tag::Replay::kLegacy;
     if (crc != nullptr && got == (size_t)n) *crc = esp_rom_crc32_le(0, buf, got);
+    if (how != fx_sel_tag::Replay::kStale && got == (size_t)n) aux_stage_off_for_deck_b(&buf, got, &staged, off);
     if (how == fx_sel_tag::Replay::kStale) {
       // Made for another effect (a power cut between an effect save's two writes): its
       // values mean nothing to this one.
@@ -2369,13 +2470,14 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
       replayed = false;
     }
-    rx_stage_put(buf);
+    aux_stage_put(buf, staged);
   }
   if (replayed) {
     const int32_t got = reply > 0 ? lm_envelope_arm(tx, (size_t)reply) : kArmErrorReply;
     const bool upload = path == kMapPath || path == kEffectPath;
     const bool took = upload ? got == kArmResultReady : got != kArmErrorReply;
-    Log().printf("littlefs: %s %s (%ld B)\n", took ? "restored" : "REFUSED", path, n);
+    Log().printf("littlefs: %s %s (%ld B%s)\n", took ? "restored" : "REFUSED", path, n,
+                 staged ? ", staged in the fx aux region" : "");
     if (upload && !took && lm_incident_storage_lost) {
       lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, 0);
     }
@@ -2912,12 +3014,24 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     upload_active = false;
   }
   using lm_upload_ram::Out;
+  if (ch->seq != 0 && g_up.staged && g_up.active && !lm_upload_touch((uint32_t)millis())) {
+    // Stuck for 3 s, it lost the aux region to a deck-B load or a read-back (ffi.rs
+    // aux_rule): refused now, as every later window of it.
+    Log().printf("[upload] kind %d id %u: idle over 3 s, its stage was taken: refused (no_memory)\n", (int)ch->kind,
+                 (unsigned)ch->upload_id);
+    g_up.buf = nullptr;  // not ours any more: nothing to give back
+    g_up.staged = false;
+    lm_upload_ram::refuse(g_up, kUpHooks, ch->upload_id, Out::kNoMemory);
+    upload_active = false;
+    return lm_encode_upload_no_memory(tx, sizeof tx);
+  }
   const Out o = lm_upload_ram::window(g_up, kUpHooks, ch->upload_id, ch->seq, ch->last, (int)ch->kind, payload,
                                       ch->payload_len, kRxCap);
   upload_active = g_up.active;
   switch (o) {
-    case Out::kIgnore:
-      return 0;
+    case Out::kRefused:  // a later window of a refused upload: the same answer again
+      return g_up.refused == Out::kTooLarge ? lm_encode_effect_too_large(tx, sizeof tx)
+                                            : lm_encode_upload_no_memory(tx, sizeof tx);
     case Out::kDrop:
       Log().printf("[upload] window %u out of order (expected %u): dropped\n", (unsigned)ch->seq,
                    (unsigned)g_up.next_seq);
@@ -2928,20 +3042,41 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
       Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", (int)ch->kind, (unsigned)kRxCap);
       return lm_encode_effect_too_large(tx, sizeof tx);
     case Out::kNoMemory:
-      Log().printf("[upload] kind %d: no heap for %u B at window %u (largest %u): refused (no_memory)\n",
-                   (int)ch->kind, (unsigned)(g_up.total + ch->payload_len), (unsigned)ch->seq,
+      Log().printf("[upload] kind %d: no stage and no heap block for the frame at window %u (largest %u): refused (no_memory)\n",
+                   (int)ch->kind, (unsigned)ch->seq,
                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
       return lm_encode_upload_no_memory(tx, sizeof tx);
     case Out::kAck:
+      if (ch->seq == 0)
+        Log().printf("[upload] kind %d id %u: held %s\n", (int)ch->kind, (unsigned)ch->upload_id,
+                     g_up.staged ? "in the fx aux region (no heap)" : "in one heap block");
       upload_ram_ms = (int64_t)millis();
       return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
     case Out::kDone:
       break;
   }
   const size_t total = g_up.total;
-  uint8_t *buf = lm_upload_ram::take(g_up);
+  uint8_t *buf = g_up.buf;
+  if (g_up.staged && lm_fx_frame_deck_b(buf, total)) {
+    // Deck B lives in the aux region: its load can't read the frame from there. One heap
+    // block of the frame's size instead (refused if there is none, before anything changed).
+    // With none it loads from the region without the fade (deck_or_cut: a cut, not a refusal).
+    uint8_t *h = static_cast<uint8_t *>(malloc(total));
+    if (h != nullptr) {
+      memcpy(h, buf, total);
+      lm_upload_ram::release(g_up, kUpHooks);
+      int32_t r = dispatch_effect_frame(h, total);
+      free(h);
+      fx_cut_note_log();
+      return r;
+    }
+  }
+  if (ch->kind == 2 && ch->seq == 0)
+    Log().printf("[upload] kind 2 id %u: one window, held %s\n", (unsigned)ch->upload_id,
+                 g_up.staged ? "in the fx aux region (no heap)" : "in one heap block");
   int32_t r = dispatch_effect_frame(buf, total);
-  up_free(buf);
+  lm_upload_ram::release(g_up, kUpHooks);
+  fx_cut_note_log();
   return r;
 }
 
@@ -3091,15 +3226,17 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     }
     FILE *ef = fs_open(kUploadTmp, "rb");
     if (ef == nullptr) return -1;
-    uint8_t *buf = rx_stage_get(upload_total);
+    bool staged = false;
+    uint8_t *buf = aux_stage_get(upload_total, &staged);
     size_t rn = buf ? fread(buf, 1, upload_total, ef) : 0;
     fclose(ef);
     remove(kUploadTmp);
+    if (rn == upload_total) aux_stage_off_for_deck_b(&buf, rn, &staged);
     // dispatch_plain persists the frame (persist_if_upload) before returning,
     // so the stage is free to go after it.
     int32_t r = rn == upload_total ? dispatch_plain(buf, rn) : -1;
     if (buf == nullptr) Log().printf("[upload] no heap to stage the %u B effect\n", (unsigned)upload_total);
-    rx_stage_put(buf);
+    aux_stage_put(buf, staged);
     return r;
   }
 
@@ -3171,11 +3308,16 @@ static int load_stored_effect(const uint8_t *in, size_t len) {
   fseek(f, 0, SEEK_END);
   long size = ftell(f);
   fseek(f, 0, SEEK_SET);
-  uint8_t *rec = size > 0 && (size_t)size <= kRxCap ? rx_stage_get((size_t)size) : nullptr;
+  // Onto deck B (the aux region itself): a heap block; else the aux region first.
+  bool staged = false;
+  const bool to_b = lm_fx_frame_deck_b(msg, len) != 0;
+  uint8_t *rec = size > 0 && (size_t)size <= kRxCap
+                     ? (to_b ? aux_stage_get_b((size_t)size, &staged) : aux_stage_get((size_t)size, &staged))
+                     : nullptr;
   size_t rn = rec ? fread(rec, 1, (size_t)size, f) : 0;
   fclose(f);
   if (rec == nullptr || rn != (size_t)size) {
-    rx_stage_put(rec);
+    aux_stage_put(rec, staged);
     fs_prefetch_drop();
     return kNotStaged;
   }
@@ -3187,7 +3329,8 @@ static int load_stored_effect(const uint8_t *in, size_t len) {
   if (plen > 0 && !lm_kiosk_msg_locked()) {
     fs_persist_effect(rec + off, plen);
   }
-  rx_stage_put(rec);
+  aux_stage_put(rec, staged);
+  fx_cut_note_log();
   poll_after_message();
   return (int)n;
 }
@@ -8915,7 +9058,7 @@ static int fs_wq_open(const char *path, FILE **out) {
 
 // `path` queued: copies up to `cap` of its bytes into `buf` (under the lock, no heap) and
 // returns how many, *len its whole length (0 for a queued removal). -1: not queued.
-static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len) {
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len, uint32_t off) {
   *len = 0;
   if (g_fs_wq_mtx == nullptr) return -1;
   fs_wq_lock();
@@ -8923,8 +9066,9 @@ static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t
   int32_t got = -1;
   if (op != nullptr) {
     *len = op->remove ? 0 : (uint32_t)op->len;
-    got = (int32_t)(*len < cap ? *len : cap);
-    if (got > 0 && buf != nullptr) memcpy(buf, op->data(), (size_t)got);
+    const uint32_t left = off < *len ? *len - off : 0;
+    got = (int32_t)(left < cap ? left : cap);
+    if (got > 0 && buf != nullptr) memcpy(buf, op->data() + off, (size_t)got);
   }
   fs_wq_unlock();
   return got;

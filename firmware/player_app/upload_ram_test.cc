@@ -40,7 +40,17 @@ static void t_free(void *p) {
   g_size.erase(p);
   free(p);
 }
-static const Hooks H{t_realloc, t_free};
+static const Hooks H{t_realloc, t_free, nullptr, nullptr};  // no stage: the heap path
+// The stage (main.cpp: the FX aux region), free or taken.
+static uint8_t g_stage[8192];
+static bool g_stage_taken = false;
+static uint8_t *t_stage(size_t n) {
+  if (g_stage_taken || n > sizeof g_stage) return nullptr;
+  g_stage_taken = true;
+  return g_stage;
+}
+static void t_unstage() { g_stage_taken = false; }
+static const Hooks HS{t_realloc, t_free, t_stage, t_unstage};
 static const size_t kMax = 4608;  // main.cpp kRxCap on the C6: LM_FX_MAX_BYTES + 512
 
 static void reset_heap(size_t largest) {
@@ -66,15 +76,16 @@ static std::vector<uint8_t> frame(size_t total) {
 }
 
 // Sends `f` in `win`-byte windows; the last result.
-static Out send(State &s, uint32_t id, const std::vector<uint8_t> &f, size_t win) {
+static Out send_h(State &s, const Hooks &h, uint32_t id, const std::vector<uint8_t> &f, size_t win) {
   Out o = Out::kAck;
   for (size_t off = 0, seq = 0; off < f.size(); off += win, seq++) {
     const size_t n = f.size() - off < win ? f.size() - off : win;
-    o = window(s, H, id, (uint32_t)seq, off + n == f.size(), 2, f.data() + off, n, kMax);
+    o = window(s, h, id, (uint32_t)seq, off + n == f.size(), 2, f.data() + off, n, kMax);
     if (o != Out::kAck) return o;
   }
   return o;
 }
+static Out send(State &s, uint32_t id, const std::vector<uint8_t> &f, size_t win) { return send_h(s, H, id, f, win); }
 
 // The 580+580 case: a 1,967 B effect with a 4,020 B largest block goes through, taking
 // exactly 1,967 B once (one allocation: the peak is the frame, not the 4,608 B cap).
@@ -86,9 +97,8 @@ static void test_sized_to_the_upload() {
   assert(s.total == 1967);
   assert(g_allocs == 1);
   assert(g_peak - 0 == 1967);
-  uint8_t *b = lm_upload_ram::take(s);
-  assert(memcmp(b, f.data(), 1967) == 0);
-  t_free(b);
+  assert(memcmp(s.buf, f.data(), 1967) == 0);
+  lm_upload_ram::release(s, H);
   assert(g_live == 0);
 }
 
@@ -100,12 +110,12 @@ static void test_largest_effect_peak_is_its_size() {
   auto f = frame(kMax);
   assert(send(s, 8, f, 1024) == Out::kDone);
   assert(g_allocs == 1 && g_peak == (long)kMax);
-  t_free(lm_upload_ram::take(s));
+  lm_upload_ram::release(s, H);
   // Over Bluetooth's smaller windows the same.
   reset_heap(4608);
   assert(send(s, 9, f, 180) == Out::kDone);
   assert(g_allocs == 1 && g_peak == (long)kMax);
-  t_free(lm_upload_ram::take(s));
+  lm_upload_ram::release(s, H);
   assert(g_live == 0);
 }
 
@@ -121,7 +131,7 @@ static void test_growing_fallback_costs_old_plus_new() {
   assert(window(s, H, 11, 2, true, 2, f.data() + 1502, 1498, kMax) == Out::kDone);
   assert(g_allocs == 3);
   assert(g_peak == 1502 + 3000);  // old + new during the last copy
-  t_free(lm_upload_ram::take(s));
+  lm_upload_ram::release(s, H);
   assert(g_live == 0);
 }
 
@@ -132,12 +142,14 @@ static void test_no_memory_is_answered() {
   State s;
   auto f = frame(kMax);
   assert(window(s, H, 12, 0, false, 2, f.data(), 1024, kMax) == Out::kNoMemory);
-  assert(window(s, H, 12, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kIgnore);
-  assert(window(s, H, 12, 4, true, 2, f.data() + 4096, 512, kMax) == Out::kIgnore);
+  // Every later window of it is answered the same (a client that sends on must not wait).
+  assert(window(s, H, 12, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kRefused);
+  assert(s.refused == Out::kNoMemory);
+  assert(window(s, H, 12, 4, true, 2, f.data() + 4096, 512, kMax) == Out::kRefused);
   assert(g_live == 0);
   reset_heap(1u << 20);
   assert(send(s, 13, frame(600), 1024) == Out::kDone);
-  t_free(lm_upload_ram::take(s));
+  lm_upload_ram::release(s, H);
   assert(g_live == 0);
 }
 
@@ -148,18 +160,53 @@ static void test_too_large_and_out_of_order() {
   State s;
   auto big = frame(6000);
   assert(window(s, H, 4, 0, false, 2, big.data(), 1024, kMax) == Out::kTooLarge);
-  assert(window(s, H, 4, 1, false, 2, big.data() + 1024, 1024, kMax) == Out::kIgnore);
+  assert(window(s, H, 4, 1, false, 2, big.data() + 1024, 1024, kMax) == Out::kRefused);
+  assert(s.refused == Out::kTooLarge);
   assert(g_live == 0);
   auto small = frame(500);
   std::vector<uint8_t> longer(small);
   longer.resize(900, 0x55);  // declares 500, sends 900
   assert(send(s, 5, longer, 400) == Out::kDone);
   assert(s.total == 900);
-  t_free(lm_upload_ram::take(s));
+  lm_upload_ram::release(s, H);
   assert(window(s, H, 6, 0, false, 3, small.data(), 100, kMax) == Out::kAck);
   assert(window(s, H, 6, 2, true, 3, small.data(), 100, kMax) == Out::kDrop);
   assert(g_live == 0);
   assert(window(s, H, 7, 1, true, 3, small.data(), 100, kMax) == Out::kDrop);  // nothing open
+}
+
+// With the stage free, the largest effect needs no heap at all, even with no heap block of
+// any size; with the stage taken (deck B / video), the heap path as before. The stage is
+// given back after the frame (release), and on a refusal or an abandoned upload.
+static void test_stage_first() {
+  reset_heap(0);  // no heap block at all
+  State s;
+  auto f = frame(kMax);
+  assert(send_h(s, HS, 30, f, 180) == Out::kDone);
+  assert(s.staged && g_stage_taken && g_allocs == 0);
+  assert(s.total == kMax && memcmp(s.buf, f.data(), kMax) == 0);
+  lm_upload_ram::release(s, HS);
+  assert(!g_stage_taken && g_live == 0);
+  // Taken: the heap, refused at window 0 when it has no block.
+  g_stage_taken = true;
+  assert(window(s, HS, 31, 0, false, 2, f.data(), 1024, kMax) == Out::kNoMemory);
+  assert(window(s, HS, 31, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kRefused);
+  reset_heap(1u << 20);
+  assert(send_h(s, HS, 32, f, 1024) == Out::kDone);
+  assert(!s.staged && g_allocs == 1);
+  lm_upload_ram::release(s, HS);
+  g_stage_taken = false;
+  // An upload abandoned half way gives the stage back (main.cpp's idle gc releases it).
+  assert(window(s, HS, 33, 0, false, 2, f.data(), 1024, kMax) == Out::kAck);
+  assert(g_stage_taken);
+  lm_upload_ram::release(s, HS);
+  assert(!g_stage_taken && g_live == 0);
+  // A new upload over an unfinished one: the old one's stage is given back first.
+  assert(window(s, HS, 34, 0, false, 2, f.data(), 1024, kMax) == Out::kAck);
+  assert(window(s, HS, 35, 0, false, 2, f.data(), 1024, kMax) == Out::kAck);
+  assert(g_stage_taken && s.staged);
+  lm_upload_ram::release(s, HS);
+  assert(!g_stage_taken);
 }
 
 int main(int argc, char **argv) {
@@ -170,5 +217,6 @@ int main(int argc, char **argv) {
                           {"growing_fallback_costs_old_plus_new", test_growing_fallback_costs_old_plus_new},
                           {"no_memory_is_answered", test_no_memory_is_answered},
                           {"too_large_and_out_of_order", test_too_large_and_out_of_order},
+                          {"stage_first", test_stage_first},
                       });
 }

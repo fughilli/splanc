@@ -874,6 +874,24 @@ rust_test(
     ],
 )
 
+# The FX aux region's one-owner rule (upload, read-back, deck B, video): every pair.
+rust_test(
+    name = "aux_region_test",
+    srcs = ["tests/aux_region.rs"],
+    edition = "2021",
+    # Process-global FFI state: run the cases one after another.
+    env = {
+        "RUST_MIN_STACK": "100663296",
+        "RUST_TEST_THREADS": "1",
+    },
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Video present-at scheduling (SetTexture.seq/present_at_ms -> TextureAck, the
 # jitter buffer + lm_tex_present). Own binary: fresh process-global FFI state.
 rust_test(

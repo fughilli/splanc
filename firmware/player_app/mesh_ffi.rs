@@ -2429,6 +2429,20 @@ mod stubs {
         crate::test_fx::UNREAD.with(|u| u.get()) as u32
     }
     #[no_mangle]
+    extern "C" fn lm_mesh_effect_file_at(off: u32, buf: *mut u8, cap: u32) -> u32 {
+        use crate::test_fx::{FILE, KNOWN};
+        if !KNOWN.with(|k| k.get()) {
+            return 0;
+        }
+        FILE.with(|f| {
+            let f = f.borrow();
+            let off = (off as usize).min(f.len());
+            let n = (f.len() - off).min(cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(f.as_ptr().add(off), buf, n) };
+            n as u32
+        })
+    }
+    #[no_mangle]
     extern "C" fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32 {
         use crate::test_fx::{FILE, KNOWN, READS, UNREAD};
         READS.with(|r| r.set(r.get() + 1));

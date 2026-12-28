@@ -6,11 +6,18 @@
 // bytes (the field's key and length) give its whole size: the first window takes exactly that,
 // once. Growing window by window instead would need the old and the new buffer at once
 // whenever the heap can't extend in place (peak = old + new). Only a first window too short
-// to hold the key and length falls back to growing. A window that can't be held is answered at
-// once (kNoMemory -> error{no_memory}), never dropped: over Bluetooth a dropped window left
-// the phone waiting 44.6 s for a reply that never came. Its later windows (a flow-controlled
-// client has several in flight) are dropped without a reply, as after effect_too_large, since
-// the client already has its answer.
+// to hold the key and length falls back to growing.
+//
+// First choice is no heap at all: a stage (Hooks::stage_fn, the FX aux region in main.cpp)
+// that holds `max` bytes while neither deck B nor a video stream uses it. The heap buffer
+// (one block, the frame's size) is the fallback, refused at window 0 when there is no such
+// block: an upload is refused at its start or not at all (a 4,011 B effect at 560+560 with
+// the mesh on found 9.5 KB free but a 2.5 KB largest block; HITL c6-86ff9c 12-28).
+//
+// A window that can't be held is answered at once (kNoMemory -> error{no_memory}), never
+// dropped: over Bluetooth a dropped window left the phone waiting 44.6 s for a reply. So is
+// every later window of the refused upload (kRefused: the same error again): a client that
+// sends on after the error (the HITL Bluetooth tool did) must not wait for a reply either.
 #pragma once
 
 #include <cstddef>
@@ -21,16 +28,20 @@ namespace lm_upload_ram {
 
 enum class Out {
   kAck,       // window held: answer chunk_ack
-  kDone,      // the last window: buf/total hold the whole frame (take() it)
+  kDone,      // the last window: buf/total hold the whole frame (dispatch it, then release())
   kTooLarge,  // outgrew `max`: answer error{effect_too_large}
   kNoMemory,  // no heap to hold it: answer error{no_memory}
   kDrop,      // out of order / no upload open: drop the connection (a protocol error)
-  kIgnore,    // a later window of a refused upload: no reply
+  kRefused,   // a later window of a refused upload: answer the same error (`refused`)
 };
 
 struct Hooks {
   void *(*realloc_fn)(void *, size_t);
   void (*free_fn)(void *);
+  // A region of at least `n` bytes that needs no heap, or null (taken); unstage_fn gives it
+  // back. Both may be null (no stage).
+  uint8_t *(*stage_fn)(size_t n);
+  void (*unstage_fn)();
 };
 
 struct State {
@@ -41,6 +52,8 @@ struct State {
   int kind = -1;
   bool active = false;
   uint32_t refused_id1 = 0;  // the refused upload's id + 1 (0: none)
+  Out refused = Out::kNoMemory;  // why it was refused (kTooLarge / kNoMemory)
+  bool staged = false;           // buf is the stage, not the heap
 };
 
 // The whole frame's size from its first bytes (a ClientMessage's single length-delimited
@@ -61,26 +74,33 @@ inline size_t frame_len(const uint8_t *p, size_t n) {
   return i + (size_t)v;
 }
 
+// Gives the buffer back (the stage, or the heap block). After kDone the caller dispatches
+// buf[0..total) and then calls this.
 inline void release(State &s, const Hooks &h) {
-  if (s.buf != nullptr) h.free_fn(s.buf);
+  if (s.buf != nullptr) {
+    if (s.staged) {
+      if (h.unstage_fn) h.unstage_fn();
+    } else {
+      h.free_fn(s.buf);
+    }
+  }
   s.buf = nullptr;
   s.cap = 0;
   s.total = 0;
   s.active = false;
+  s.staged = false;
 }
 
-// The finished frame, handed to the caller (who frees it with Hooks::free_fn).
-inline uint8_t *take(State &s) {
-  uint8_t *b = s.buf;
-  s.buf = nullptr;
-  s.cap = 0;
-  s.active = false;
-  return b;
+inline Out refuse(State &s, const Hooks &h, uint32_t id, Out why) {
+  release(s, h);
+  s.refused_id1 = id + 1;
+  s.refused = why;
+  return why;
 }
 
 inline Out window(State &s, const Hooks &h, uint32_t id, uint32_t seq, bool last, int kind, const uint8_t *p,
                   size_t n, size_t max) {
-  if (seq != 0 && s.refused_id1 == id + 1) return Out::kIgnore;
+  if (seq != 0 && s.refused_id1 == id + 1) return Out::kRefused;
   if (seq == 0) {
     release(s, h);
     s.refused_id1 = 0;
@@ -91,28 +111,22 @@ inline Out window(State &s, const Hooks &h, uint32_t id, uint32_t seq, bool last
     release(s, h);
     return Out::kDrop;
   }
-  if (s.total + n > max) {
-    release(s, h);
-    s.refused_id1 = id + 1;
-    return Out::kTooLarge;
-  }
+  if (s.total + n > max) return refuse(s, h, id, Out::kTooLarge);
   size_t need = s.total + n;
   if (seq == 0) {
     const size_t whole = frame_len(p, n);
-    if (whole > max) {
-      release(s, h);
-      s.refused_id1 = id + 1;
-      return Out::kTooLarge;
-    }
+    if (whole > max) return refuse(s, h, id, Out::kTooLarge);
     if (whole > need) need = whole;  // the whole frame, taken once
+    uint8_t *st = h.stage_fn ? h.stage_fn(max) : nullptr;
+    if (st != nullptr) {
+      s.buf = st;
+      s.cap = max;  // every frame up to `max` fits: never grown
+      s.staged = true;
+    }
   }
   if (need > s.cap || s.buf == nullptr) {
     void *nb = h.realloc_fn(s.buf, need > 0 ? need : 1);
-    if (nb == nullptr) {
-      release(s, h);
-      s.refused_id1 = id + 1;
-      return Out::kNoMemory;
-    }
+    if (nb == nullptr) return refuse(s, h, id, Out::kNoMemory);
     s.buf = static_cast<uint8_t *>(nb);
     s.cap = need > 0 ? need : 1;
   }
