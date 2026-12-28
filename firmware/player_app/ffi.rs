@@ -105,6 +105,8 @@ pub mod live_move;
 // mesh's BEAT port, the audio_beat* uniforms out. `beat_mesh::feed_onset` is the audio
 // contract's entry point.
 pub mod beat_ffi;
+// The deferred-log renderer (deflog.h lm_deflog::render): //shared/deflog.
+pub mod deflog_ffi;
 pub use beat_ffi as beat_mesh;
 pub use live_move::lm_live_move;
 

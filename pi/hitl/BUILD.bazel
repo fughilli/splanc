@@ -78,6 +78,7 @@ filegroup(
         "//pi/hitl/autochan:model.py",
         # hitl-monitor's deferred-log decoder (nix/container.nix deflogPy).
         ":nix_logstrings",
+        ":nix_deflog",
         "//pi/hitl/harness:deflog_live.py",
     ],
 )
@@ -89,6 +90,18 @@ genrule(
     srcs = ["//tools:logstrings.py"],
     outs = ["nix/gen/logstrings.py"],
     cmd = "cp $< $@",
+)
+
+# The decoder itself, //shared/deflog's Rust sources, as one tar in the staged flake tree:
+# nix/container.nix builds the C ABI library (libsplanc_deflog_abi.so) from them with
+# rustc, natively for the rig, and points $SPLANC_DEFLOG_LIB at it for every python on
+# the rig (hitl-monitor and the harness's shipped readers).
+genrule(
+    name = "nix_deflog",
+    srcs = ["//shared/deflog:srcs"],
+    outs = ["nix/gen/deflog.tar"],
+    cmd = "tar -cf $@ --transform 's|^shared/deflog/||' $(SRCS) 2>/dev/null || " +
+          "tar -cf $@ -s '|^shared/deflog/||' $(SRCS)",
 )
 
 # Default to the tracked placeholder so a fresh checkout / CI builds; a local

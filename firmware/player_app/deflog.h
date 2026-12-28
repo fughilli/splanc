@@ -4,8 +4,11 @@
 // device when a client asks for text, or by the client itself from the image's string
 // table (or strings the device looks up for it).
 //
-// Pure (no Arduino, no IDF), host-tested against the C library's snprintf (deflog_test.cc).
-// The TypeScript decoder (web/src/net/logRecords.ts) follows the same layout.
+// The encoder is here (it walks a va_list); the renderer and every decoder is
+// //shared/deflog (Rust), which reads this layout: render() below calls it. Pure (no
+// Arduino, no IDF); deflog_test.cc checks render(encode(...)) against the C library's
+// snprintf, and shared/deflog/testdata/vectors.txt is the conformance set all
+// implementations share.
 //
 // A record:
 //   u8      len      the whole record's bytes, this one included (<= kMaxRecord)
@@ -29,7 +32,6 @@
 #ifndef FIRMWARE_PLAYER_APP_DEFLOG_H_
 #define FIRMWARE_PLAYER_APP_DEFLOG_H_
 
-#include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -361,316 +363,23 @@ inline uint32_t fmt_of(const uint8_t *rec, size_t n) {
 // A string by its offset in the read-only data: NUL-terminated, or nullptr if unknown.
 typedef const char *(*Lookup)(void *ctx, uint32_t off);
 
-struct Sink {
-  char *out;
-  size_t cap;
-  size_t n = 0;
-  void put(char c) {
-    if (n < cap) out[n] = c;
-    n++;
-  }
-  void put(const char *s, size_t k) {
-    for (size_t i = 0; i < k; i++) put(s[i]);
-  }
-  void pad(char c, int k) {
-    for (; k > 0; k--) put(c);
-  }
-};
+}  // namespace lm_deflog
 
-// Emit `body` (k bytes) with its sign/prefix `pre`, padded to `width` per the flags
-// (zero padding goes between the prefix and the digits).
-inline void emit(Sink &o, const char *pre, size_t pre_n, const char *body, size_t k, int width, uint8_t flags,
-                 bool zero_ok) {
-  const int pad = width > (int)(pre_n + k) ? width - (int)(pre_n + k) : 0;
-  if (flags & kMinus) {
-    o.put(pre, pre_n);
-    o.put(body, k);
-    o.pad(' ', pad);
-  } else if ((flags & kZero) && zero_ok) {
-    o.put(pre, pre_n);
-    o.pad('0', pad);
-    o.put(body, k);
-  } else {
-    o.pad(' ', pad);
-    o.put(pre, pre_n);
-    o.put(body, k);
-  }
-}
+// The renderer is the one deferred-log decoder, //shared/deflog (Rust, no_std; linked
+// through deflog_ffi.rs in :player_ffi, and through //shared/deflog:deflog_abi_static for
+// host C++): the text C's printf prints, exactly (floats from their exact decimal
+// expansion, ties half-even). The host tools, the rigs and the app run the same code.
+extern "C" size_t lm_deflog_render(const uint8_t *rec, size_t n, lm_deflog::Lookup lk, void *ctx, char *out,
+                                   size_t cap);
 
-inline void fmt_int(Sink &o, const Spec &s, int width, int prec, bool neg, uint64_t mag) {
-  const unsigned base = s.conv == 'x' || s.conv == 'X' || s.conv == 'p' ? 16 : s.conv == 'o' ? 8 : 10;
-  const char *dig = s.conv == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
-  char buf[24];
-  int k = 0;
-  for (uint64_t v = mag; v; v /= base) buf[k++] = dig[v % base];
-  char body[96];
-  int bn = 0;
-  const int want = prec >= 0 ? prec : 1;
-  int zeros = want > k ? want - k : 0;
-  if (s.conv == 'o' && (s.flags & kHash) && zeros == 0 && (k == 0 || buf[k - 1] != '0')) zeros = 1;
-  for (; zeros > 0 && bn < (int)sizeof body; zeros--) body[bn++] = '0';
-  while (k > 0 && bn < (int)sizeof body) body[bn++] = buf[--k];
-  char pre[3];
-  size_t pn = 0;
-  if (s.conv == 'd' || s.conv == 'i') {
-    if (neg) pre[pn++] = '-';
-    else if (s.flags & kPlus) pre[pn++] = '+';
-    else if (s.flags & kSpace) pre[pn++] = ' ';
-  } else if (s.conv == 'p' || ((s.flags & kHash) && mag != 0 && (s.conv == 'x' || s.conv == 'X'))) {
-    pre[pn++] = '0';
-    pre[pn++] = s.conv == 'X' ? 'X' : 'x';
-  }
-  emit(o, pre, pn, body, (size_t)bn, width, s.flags, prec < 0);
-}
-
-// 10^k for 0 <= k <= 22 (exact in a double), beyond by repeated multiplication.
-inline double pow10i(int k) {
-  static const double t[] = {1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
-                             1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
-  double r = 1;
-  while (k > 22) r *= 1e22, k -= 22;
-  return r * t[k];
-}
-
-// x (> 0, finite) scaled by 10^k and rounded to an integer the way printf rounds x's exact
-// value: half-even on a true tie. The product (or quotient) is rounded once already; when
-// that lands exactly on a half, the fma residual says which side of it x really is
-// (0.95 is 0.94999..., and 0.95 * 10 rounds to 9.5: "%.1f" is "0.9").
-inline double scaled(double x, int k) {
-  const double p = pow10i(k < 0 ? -k : k);
-  const double m = k >= 0 ? x * p : x / p;
-  const double fl = floor(m);
-  if (m - fl == 0.5) {
-    // Above or below the half: x * p - m, or for a quotient m * p - x (the other sign).
-    const double r = k >= 0 ? fma(x, p, -m) : -fma(m, p, -x);
-    if (r < 0) return fl;
-    if (r > 0) return fl + 1;
-  }
-  return nearbyint(m);
-}
-
-// `nd` (1..17) significant digits of x (> 0, finite) into d[], and the decimal exponent of
-// the first one (x ~ d0.d1d2... * 10^exp).
-inline void sig_digits(double x, int nd, char *d, int *exp) {
-  int e = (int)floor(log10(x));
-  double r = scaled(x, nd - 1 - e);
-  const double top = pow10i(nd);
-  if (r >= top) {
-    e++;
-    r = scaled(x, nd - 1 - e);
-  } else if (r < top / 10) {
-    e--;
-    r = scaled(x, nd - 1 - e);
-  }
-  if (r >= top) r = top - 1;  // a carry on the second try (only at the double's limit)
-  uint64_t v = (uint64_t)r;
-  for (int i = nd - 1; i >= 0; i--) d[i] = (char)('0' + v % 10), v /= 10;
-  *exp = e;
-}
-
-inline void fmt_float(Sink &o, const Spec &s, int width, int prec, double x) {
-  char conv = s.conv;
-  const bool upper = conv == 'F' || conv == 'E' || conv == 'G' || conv == 'A';
-  if (conv == 'a' || conv == 'A') conv = upper ? 'E' : 'e';  // hex floats: shown as %e
-  const bool neg = signbit(x);
-  if (neg) x = -x;
-  char pre[1];
-  size_t pn = 0;
-  if (neg) pre[pn++] = '-';
-  else if (s.flags & kPlus) pre[pn++] = '+';
-  else if (s.flags & kSpace) pre[pn++] = ' ';
-  if (isnan(x) || isinf(x)) {
-    const char *t = isnan(x) ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
-    emit(o, pre, pn, t, 3, width, s.flags, false);
-    return;
-  }
-  if (prec < 0) prec = 6;
-  if (prec > 40) prec = 40;
-  char body[96];
-  int bn = 0;
-  auto add = [&](char c) {
-    if (bn < (int)sizeof body) body[bn++] = c;
-  };
-  const char lc = (char)(conv | 0x20);
-  bool f_style = lc == 'f';
-  int f_prec = prec;
-  int e_prec = prec;
-  bool strip = false;
-  if (lc == 'g') {
-    const int P = prec == 0 ? 1 : prec;
-    int X = 0;
-    if (x != 0) {
-      char d[17];
-      sig_digits(x, P < 17 ? P : 17, d, &X);
-    }
-    if (P > X && X >= -4) {
-      f_style = true;
-      f_prec = P - 1 - X;
-    } else {
-      e_prec = P - 1;
-    }
-    strip = !(s.flags & kHash);
-  }
-  if (f_style && x >= 1.8e19) f_style = false, e_prec = f_prec;  // past a u64: shown as %e
-  if (f_style) {
-    // The integer part and the fraction separately (both exact in a double), so the
-    // fraction's digits keep their precision however big the integer is.
-    double ip = floor(x);
-    double fr;
-    if (f_prec == 0) {  // no fraction digits: a tie rounds the integer part to even
-      const double h = x - ip;
-      fr = h > 0.5 || (h == 0.5 && fmod(ip, 2) == 1) ? 1 : 0;
-    } else {
-      fr = scaled(x - ip, f_prec);
-    }
-    const double one = pow10i(f_prec);
-    if (fr >= one) fr -= one, ip += 1;
-    char t[24];
-    int tn = 0;
-    for (uint64_t v = (uint64_t)ip; v || tn == 0; v /= 10) t[tn++] = (char)('0' + v % 10);
-    while (tn > 0) add(t[--tn]);
-    // Fraction digits: f_prec of them (up to 22 exactly, zeros after).
-    char d[48];
-    int nd = 0;
-    const int exact = f_prec < 22 ? f_prec : 22;
-    double fv = exact < f_prec ? floor(fr / pow10i(f_prec - exact)) : fr;
-    for (int i = exact - 1; i >= 0; i--) {
-      const double q = floor(fv / 10);
-      d[i] = (char)('0' + (int)(fv - q * 10));
-      fv = q;
-    }
-    nd = exact;
-    while (nd < f_prec && nd < (int)sizeof d) d[nd++] = '0';
-    int frac_end = nd;
-    if (strip)
-      while (frac_end > 0 && d[frac_end - 1] == '0') frac_end--;
-    if (frac_end > 0 || (s.flags & kHash)) add('.');
-    for (int i = 0; i < frac_end; i++) add(d[i]);
-  } else {
-    const int nd = e_prec + 1;
-    char d[48];
-    int e = 0;
-    if (x == 0) {
-      for (int i = 0; i < nd && i < (int)sizeof d; i++) d[i] = '0';
-    } else {
-      sig_digits(x, nd < 17 ? nd : 17, d, &e);
-      for (int i = 17; i < nd && i < (int)sizeof d; i++) d[i] = '0';
-    }
-    int last = nd;
-    if (strip)
-      while (last > 1 && d[last - 1] == '0') last--;
-    add(d[0]);
-    if (last > 1 || (s.flags & kHash)) add('.');
-    for (int i = 1; i < last; i++) add(d[i]);
-    add(upper ? 'E' : 'e');
-    add(e < 0 ? '-' : '+');
-    const int ae = e < 0 ? -e : e;
-    if (ae >= 100) add((char)('0' + ae / 100));
-    add((char)('0' + (ae / 10) % 10));
-    add((char)('0' + ae % 10));
-  }
-  emit(o, pre, pn, body, (size_t)bn, width, s.flags, true);
-}
+namespace lm_deflog {
 
 // Render a record as text into out[0..cap): the text's length (it may exceed cap: then it
-// is cut there). Strings it can't look up show as <?fmt @off> / <?str @off>.
+// is cut there). Strings it can't look up show as <?fmt @off> / <?str @off>; a malformed
+// record as <?record>, arguments that end early as <?args>, a conversion records don't
+// carry as <?conv>.
 inline size_t render(const uint8_t *rec, size_t n, Lookup lk, void *ctx, char *out, size_t cap) {
-  Sink o{out, cap};
-  Head h;
-  if (!head(rec, n, &h)) {
-    o.put("<?record>\n", 10);
-    return o.n;
-  }
-  if (h.kind == kKindText) {
-    o.put(reinterpret_cast<const char *>(rec + h.body), n - h.body);
-    return o.n;
-  }
-  In in{rec, n, h.body};
-  const uint32_t fo = (uint32_t)in.uv();
-  const char *f = lk ? lk(ctx, fo) : nullptr;
-  if (!in.ok || f == nullptr) {
-    Spec x;
-    x.conv = 'x';
-    o.put("<?fmt @", 7);
-    fmt_int(o, x, 0, -1, false, fo);
-    o.put(">\n", 2);
-    return o.n;
-  }
-  Spec s;
-  while (*f) {
-    if (!next_spec(&f, &s)) {
-      o.put(s.lit, s.lit_n);
-      o.put("<?conv>", 7);
-      break;
-    }
-    o.put(s.lit, s.lit_n);
-    if (s.conv == 0) break;
-    if (s.conv == '%') {
-      o.put('%');
-      continue;
-    }
-    int width = s.width;
-    Spec sp = s;
-    if (width == kStar) {
-      width = (int)in.sv();
-      if (width < 0) sp.flags |= kMinus, width = -width;
-    }
-    int prec = s.prec;
-    if (prec == kStar) {
-      prec = (int)in.sv();
-      if (prec < 0) prec = kNone;
-    }
-    if (!in.ok) break;
-    switch (s.conv) {
-      case 'd': case 'i': {
-        const int64_t v = in.sv();
-        fmt_int(o, sp, width, prec, v < 0, v < 0 ? 0 - (uint64_t)v : (uint64_t)v);
-        break;
-      }
-      case 'u': case 'x': case 'X': case 'o': case 'p':
-        fmt_int(o, sp, width, prec, false, in.uv());
-        break;
-      case 'c': {
-        const char c = (char)in.uv();
-        emit(o, nullptr, 0, &c, 1, width, sp.flags, false);
-        break;
-      }
-      case 's': {
-        const uint64_t hd = in.uv();
-        const char *str;
-        size_t k;
-        if (hd & 1) {
-          str = lk ? lk(ctx, (uint32_t)(hd >> 1)) : nullptr;
-          if (str == nullptr) {
-            o.put("<?str @", 7);
-            Spec x;
-            x.conv = 'x';
-            fmt_int(o, x, 0, -1, false, hd >> 1);
-            o.put('>');
-            break;
-          }
-          k = strlen(str);
-        } else {
-          k = (size_t)(hd >> 1);
-          if (k > n - in.i) {
-            in.ok = false;
-            break;
-          }
-          str = reinterpret_cast<const char *>(rec + in.i);
-          in.i += k;
-        }
-        if (prec >= 0 && (size_t)prec < k) k = (size_t)prec;
-        emit(o, nullptr, 0, str, k, width, sp.flags, false);
-        break;
-      }
-      default:
-        fmt_float(o, sp, width, prec, in.f64());
-        break;
-    }
-    if (!in.ok) break;
-  }
-  if (!in.ok) o.put("<?args>\n", 8);
-  return o.n;
+  return lm_deflog_render(rec, n, lk, ctx, out, cap);
 }
 
 // -- the record ring -----------------------------------------------------------------------

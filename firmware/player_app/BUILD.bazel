@@ -113,6 +113,7 @@ exports_files([
         "board_power_ffi.rs",
         "telemetry_ffi.rs",
         "clock_ffi.rs",
+        "deflog_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
@@ -169,6 +170,7 @@ exports_files([
         "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
+        "//shared/deflog",
         "//firmware/fps",
         "//firmware/fx_jit",
         "//firmware/fx_vm",
@@ -208,6 +210,7 @@ rust_library(
         "board_power_ffi.rs",
         "telemetry_ffi.rs",
         "clock_ffi.rs",
+        "deflog_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
@@ -238,6 +241,7 @@ rust_library(
         "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
+        "//shared/deflog",
         "//firmware/fps",
         "//firmware/fx_jit",
         "//firmware/fx_vm",
@@ -274,6 +278,7 @@ rust_library(
         "board_power_ffi.rs",
         "telemetry_ffi.rs",
         "clock_ffi.rs",
+        "deflog_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
         "ffi.rs",
@@ -302,6 +307,7 @@ rust_library(
         "//firmware/beat_mesh",
         "//firmware/bss",
         "//firmware/clock",
+        "//shared/deflog",
         "//firmware/fps",
         "//firmware/fx_jit",
         "//firmware/fx_vm",
@@ -3472,17 +3478,21 @@ cc_test(
 )
 
 # Deferred log records (deflog.h, docs/design/device-log.md "Deferred records"): the
-# record codec, renderer (against the C library's snprintf), ring and CRCs.
+# record codec, the renderer (//shared/deflog's, against the C library's snprintf and the
+# shared conformance vectors), ring and CRCs.
 cc_test(
     name = "deflog_test",
     srcs = [
         "deflog.h",
         "deflog_test.cc",
     ],
+    args = ["$(rootpath //shared/deflog:testdata/vectors.txt)"],
     copts = [
         "-UNDEBUG",
         "-Wno-format-security",
     ],
+    data = ["//shared/deflog:testdata/vectors.txt"],
+    deps = ["//shared/deflog:deflog_abi_cc"],  # lm_deflog_render
 )
 
 # The device log's retained stores (docs/design/device-log.md): the keep ring (RTC no-init
@@ -3495,7 +3505,10 @@ cc_test(
         "devlog_keep_test.cc",
     ],
     copts = ["-UNDEBUG"],
-    deps = ["@rules_requirements//cc:case"],
+    deps = [
+        "//shared/deflog:deflog_abi_cc",  # lm_deflog_render
+        "@rules_requirements//cc:case",
+    ],
 )
 
 # A boot with a stored map and a stored activated effect renders that effect over that

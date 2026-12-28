@@ -155,11 +155,14 @@ py_test(
 )
 
 # Deferred log records (firmware/player_app/deflog.h) on the host: string tables and the
-# serial decoder. A library for the HITL rig readers (//pi/hitl/harness ships its source
-# into the reservation); `python3 tools/logstrings.py` is the CLI.
+# serial decoder, the Python binding (ctypes) of the one decoder, //shared/deflog. A
+# library for the HITL rig readers (//pi/hitl/harness ships its source into the
+# reservation; the rig image carries the decoder library, //pi/hitl:nix_deflog);
+# `python3 tools/logstrings.py` is the CLI.
 py_library(
     name = "logstrings_lib",
     srcs = ["logstrings.py"],
+    data = ["//shared/deflog:deflog_abi"],  # the decoder itself (ctypes)
     imports = ["."],
     visibility = ["//visibility:public"],
 )
@@ -168,6 +171,7 @@ py_test(
     name = "logstrings_test",
     size = "small",
     srcs = ["logstrings_test.py"],
+    data = ["//shared/deflog:testdata/vectors.txt"],
     deps = [":logstrings_lib"],
 )
 
@@ -213,10 +217,11 @@ py_test(
 )
 
 # Deferred-log string tables and decoding (firmware/player_app/deflog.h): build a table from
-# an image's ELF, decode a serial capture or a live port. Stdlib only. //tools:log_strings.bzl
-# runs it as a build action (each image's `.logstrings`).
+# an image's ELF, decode a serial capture or a live port (over //shared/deflog). Each image's
+# `.logstrings` build action (//tools:log_strings.bzl) is the Rust //shared/deflog:deflog_cli.
 py_binary(
     name = "logstrings",
     srcs = ["logstrings.py"],
+    data = ["//shared/deflog:deflog_abi"],
     visibility = ["//visibility:public"],
 )

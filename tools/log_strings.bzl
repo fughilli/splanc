@@ -3,8 +3,8 @@
 A player keeps its log as deferred records (firmware/player_app/deflog.h): a printf
 format's offset into the image's read-only data plus raw arguments. Hosts format them
 with the strings of the exact image, keyed by its build id (rodata base:size:crc). This
-target is that table, built from the image's ELF by tools/logstrings.py (stdlib only, so
-a hermetic action):
+target is that table, built from the image's ELF by the decoder's own CLI
+(//shared/deflog:deflog_cli, Rust; a hermetic action):
 
     log_strings(name = "esp32c6_netstack.logstrings", binary = ":esp32c6_netstack")
 
@@ -34,8 +34,8 @@ def log_strings(name, binary, **kwargs):
         name = name + "_gen",
         srcs = [":" + elf],
         outs = [name],
-        cmd = "$(execpath //tools:logstrings) table $(execpath :%s) -o $@ >/dev/null" % elf,
-        tools = ["//tools:logstrings"],
+        cmd = "$(execpath //shared/deflog:deflog_cli) table $(execpath :%s) -o $@ >/dev/null" % elf,
+        tools = ["//shared/deflog:deflog_cli"],
         tags = ["manual"],
         **kwargs
     )
