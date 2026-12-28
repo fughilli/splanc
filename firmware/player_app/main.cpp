@@ -366,7 +366,7 @@ static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
 // the player reboots into the new size (lm_set_led_limits / reboot_required).
 static const uint32_t kMaxLeds = LM_MAX_LEDS;
 // Sized for when no count is persisted (fresh / never configured): the old cap.
-static const uint32_t kDefaultLedCapacity = 512;
+static const uint32_t kDefaultLedCapacity = LM_MAX_LEDS < 512 ? LM_MAX_LEDS : 512;
 // Heap the running board takes AFTER the boot-time LED buffers and before its
 // low-water mark: the radios, the BLE controller, the netstack, a TLS session
 // and an effect (HITL: heap at boot before the LED buffers, minus the buffers,

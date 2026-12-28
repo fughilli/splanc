@@ -140,7 +140,7 @@ fn client_arm(frame: &[u8]) -> Option<CArm<'_>> {
 /// `ledmapper_store::TopoCounts::arena_bytes`). 12 KB fits e.g. J = 27,
 /// S = 51, V = 206 (a 462-LED scan, ~4.1 KB) about 3x over. Beyond it, an
 /// upload gets the bounded ArenaFull ("map_too_large"), never a crash.
-const ARENA_BYTES: usize = 12 * 1024;
+const ARENA_BYTES: usize = 4 * 1024; // lab/mini-field: 12 KB on a player
 
 static mut ARENA_MEM: [u8; ARENA_BYTES] = [0; ARENA_BYTES];
 static mut ARENA: Option<Arena<'static>> = None;

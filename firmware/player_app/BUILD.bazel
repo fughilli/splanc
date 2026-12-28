@@ -1863,10 +1863,27 @@ NETSTACK_VARIANTS = [
             "LM_SENSOR_INT=-1",
         ],
     ),
+    # TEST ONLY (branch lab/mini-field, never a release image): splanc.mini with the dev-only
+    # site key on the console (MESH KEY), text logs from boot, 10 LEDs per channel.
+    (
+        "_minilab",
+        [
+            "LM_BOARD_SPLANC_MINI=1",
+            "LM_LOG_BENCH=1",
+            "LM_MESH_DEVKEY=1",
+            "LM_MINI_LAB=1",
+            "LM_SENSOR_SDA=2",
+            "LM_SENSOR_SCL=3",
+            "LM_SENSOR_INT=-1",
+        ],
+    ),
 ]
 
 # Players with a microphone: they link :player_ffi_listen (the beat's pool and tracker).
-_MIC_VARIANTS = ("_splancmini",)
+_MIC_VARIANTS = (
+    "_minilab",
+    "_splancmini",
+)
 
 # Players whose transport is a twin of :netstack_transport (same defines).
 _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
@@ -2122,7 +2139,7 @@ cc_library(
             [
                 "ns_mesh_dev_provision",
                 "ns_mesh_dev_ctl",
-            ] if sfx == "_meshdev" else []
+            ] if sfx in ("_meshdev", "_minilab") else []
         )],
         "//conditions:default": [],
     }),
@@ -2158,7 +2175,7 @@ cc_library(
         ":improv_ble_netstack",
         ":improv_codec",
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
-        ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
+        ":netstack_transport" + ("_meshdev" if sfx == "_minilab" else sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
         # Mesh players with a microphone pool and track the beat; the rest follow it.
         ":player_ffi" + ("_listen" if sfx in _MIC_VARIANTS else ""),
@@ -2594,6 +2611,38 @@ flash_bundle(
     name = "esp32c6_ota_splancmini_flashbundle",
     extra_json = OTA_8MB_BUNDLE_JSON,
     flash = ":flash_esp32c6_ota_splancmini",
+    tags = ["manual"],
+)
+
+# TEST ONLY: the three-mini field image, both layouts (as splancmini above).
+esptool_flash(
+    name = "flash_esp32c6_netstack_minilab",
+    app = ":esp32c6_netstack_minilab",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "esp32c6_netstack_minilab_flashbundle",
+    flash = ":flash_esp32c6_netstack_minilab",
+    tags = ["manual"],
+)
+
+ota_flash(
+    name = "flash_esp32c6_ota_minilab",
+    app = ":esp32c6_netstack_minilab",
+    flash_size = "8MB",
+    loader = "//firmware/loader:esp32c6_loader",
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/loader:partitions_ota_8mb_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_netstack",
+)
+
+flash_bundle(
+    name = "esp32c6_ota_minilab_flashbundle",
+    extra_json = OTA_8MB_BUNDLE_JSON,
+    flash = ":flash_esp32c6_ota_minilab",
     tags = ["manual"],
 )
 

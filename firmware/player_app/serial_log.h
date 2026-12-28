@@ -295,7 +295,8 @@ class RingLog : public Print {
 
  private:
   // Records are ~3x denser than the text they stand for: 4 KB holds what 12 KB of text did.
-  static constexpr size_t kCap = 4096;  // power of two
+  // lab/mini-field: 16 KB (4 KB on a player), so the field data log loses nothing.
+  static constexpr size_t kCap = 16384;  // power of two
 
   // One record into the ring and the keep ring (mutex held). `fmt`: its format string
   // (the keep ring samples noisy status lines by it), nullptr for text.
@@ -390,7 +391,7 @@ class RingLog : public Print {
   size_t pend_off_ = 0;
   char *long_ = nullptr;             // a line line_ can't hold, until it is written out
   size_t text_n_ = 0, text_i_ = 0;  // the rendered line's length, and what pend_ has had of it
-#if defined(LM_LINK)
+#if 1  // lab/mini-field: text from boot, so any terminal reads it (was: defined(LM_LINK))
   // The P4's log goes to its UART and over the link to a front end of another image: text.
   volatile bool text_ = true;
 #else

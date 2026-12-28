@@ -27,7 +27,9 @@ limits").
 """
 
 LED_CHANNELS = 2
-MAX_LEDS_PER_CHANNEL = 1024
+
+# lab/mini-field: the test image for three splanc.minis (ranging, sync, beats); not a product cap.
+MAX_LEDS_PER_CHANNEL = 10
 MAX_LEDS = LED_CHANNELS * MAX_LEDS_PER_CHANNEL
 
 # The ESP32-C3 (build-only; 400 KB SRAM, RMT backend) keeps the old 512-LED
@@ -61,7 +63,8 @@ def _defines(total, per_channel, fx = FX_MAX_BYTES):
     return ["LM_MAX_LEDS=%d" % total, "LM_MAX_LEDS_PER_CHANNEL=%d" % per_channel, "LM_FX_MAX_BYTES=%d" % fx]
 
 def _env(total, per_channel, fx = FX_MAX_BYTES):
-    return {"LM_MAX_LEDS": "%d" % total, "LM_MAX_LEDS_PER_CHANNEL": "%d" % per_channel, "LM_FX_MAX_BYTES": "%d" % fx}
+    # LM_FX_ARENA_BYTES: 24 KB on a player; 20 LEDs need far less (the test image).
+    return {"LM_MAX_LEDS": "%d" % total, "LM_MAX_LEDS_PER_CHANNEL": "%d" % per_channel, "LM_FX_MAX_BYTES": "%d" % fx, "LM_FX_ARENA_BYTES": "4096"}
 
 def led_cap_defines():
     """`local_defines` for the C/C++ side (per target chip)."""
