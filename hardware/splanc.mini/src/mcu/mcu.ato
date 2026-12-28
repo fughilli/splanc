@@ -1,0 +1,191 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.ESP32: @STD::Import { .uri &= "parts/esp32_c6_wroom_1/Espressif_Systems_ESP32_C6_WROOM_1_N8.ato" }
+
+.LOCAL: @STD::Import { .uri &= "parts/splanc_mini_parts.ato" }
+
+.LED_G: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C125094"
+}
+
+.LED_O: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C157740"
+}
+
+.SideButton: @type {
+    /// E-Switch TL3340AF160QG side-actuated tactile switch, active low.
+    /// Switch closes pads 1-3; pad 2 unused; pads 4/5 are shell tabs to ground.
+    .line: ELEC::Electrical
+    .gnd:  ELEC::Electrical
+    # Local part (local_parts/): the catalog jlc/C2886925 declares leads
+    # 6/7 its footprint lacks; this one carries the v1 DFM land pattern.
+    .switch: LOCAL::E_Switch_TL3340AF160QG
+    .switch.'1' ~ .line
+    .switch.'3' ~ .gnd
+    .switch.'4' ~ .switch.'5' ~ .gnd
+}
+
+.McuCore: @type {
+    /// ESP32-C6-WROOM-1-N8 with reset/boot/user buttons and the two-channel
+    /// light-pipe indicator row. Pin map (Mini firmware):
+    ///   IO0/IO1 LED data, IO2/IO3 Qwiic I2C (SDA/SCL, second bus),
+    ///   IO4 I/O-expander INT, IO5 I/O-expander RESET (channel enables and
+    ///   faults now live on the AW9523B at 0x5A), IO6/IO7 on-board I2C,
+    ///   IO8 download strap + Qwiic port enable (active low), IO9 BOOT, IO10 status LED,
+    ///   IO11 power LED, IO12/IO13 USB D-/D+, IO15 LED-rail 12 V select
+    ///   (high = 12 V), IO18/19/20 I2S mic, IO21 IMU INT1, IO22/IO23 user buttons.
+    /// Lights-out: both indicators are GPIO-sunk with 10k cathode pull-downs,
+    /// so they light as soon as 3V3 is up (before firmware) and firmware drives
+    /// IO10/IO11 high to extinguish them.
+
+    .power: ELEC::V2::Power::Interface  # 3V3 logic
+
+    .sda:         ELEC::Electrical
+    .scl:         ELEC::Electrical
+    .usb_dp:      ELEC::Electrical
+    .usb_dn:      ELEC::Electrical
+    .led0_data:   ELEC::Electrical
+    .led1_data:   ELEC::Electrical
+    .qwiic_sda:   ELEC::Electrical  # IO2, Qwiic-only I2C bus
+    .qwiic_scl:   ELEC::Electrical  # IO3
+    .exp_int_n:   ELEC::Electrical  # IO4, AW9523B INTN (open drain)
+    .exp_reset_n: ELEC::Electrical  # IO5, AW9523B RSTN (10k pull-down)
+    .imu_int:     ELEC::Electrical
+    .mic_sck:     ELEC::Electrical
+    .mic_ws:      ELEC::Electrical
+    .mic_sd:      ELEC::Electrical
+    .reset_n:     ELEC::Electrical  # EN
+    .boot_n:      ELEC::Electrical  # IO9
+    .user1_n:     ELEC::Electrical  # IO22
+    .user2_n:     ELEC::Electrical  # IO23
+    .uart_txd:    ELEC::Electrical  # TXD0
+    .uart_rxd:    ELEC::Electrical  # RXD0
+    # GPIO15 is an ESP32-C6 strapping pin (JTAG source select, only consulted
+    # when that eFuse is burned); the 100k pull-down in System5V holds it low.
+    .select_12v := .esp.IO15  # LED-rail setpoint, high = 12 V
+    # GPIO8 is the download strap (below). It doubles as the Qwiic port
+    # enable, active LOW: the strap pull-up holds the port off through reset,
+    # ROM boot and download; firmware drives IO8 low to power the port.
+    .qwiic_en_n := .esp.IO8
+
+    # Supply draw and least supply are declared on the part (.esp.supply).
+    .esp:      ESP32::Espressif_Systems_ESP32_C6_WROOM_1_N8
+    .esp.P3V3 ~ .power.vcc
+    .esp.supply.interface ~ .power
+    .esp.GND_1 ~ .esp.GND_28 ~ .esp.GND_29 ~ .esp.GND_30 ~ .esp.GND_31 ~ .power.gnd
+    .esp.GND_32 ~ .esp.GND_33 ~ .esp.GND_34 ~ .esp.GND_35 ~ .esp.GND_36 ~ .esp.GND_37 ~ .power.gnd
+    .esp_dec:  PAS::C100n
+    .esp_dec.p1 ~ .power.vcc
+    .esp_dec.p2 ~ .power.gnd
+    .esp_bulk: PAS::C10u_0603
+    .esp_bulk.p1 ~ .power.vcc
+    .esp_bulk.p2 ~ .power.gnd
+
+    .esp.IO0 ~ .led0_data
+    .esp.IO1 ~ .led1_data
+    # IO2/IO3 are not strapping pins (WROOM-1 v1.4 ch.4, p.12): the Qwiic
+    # bus. The C6 has two I2C controllers, HP I2C (any pin via the GPIO
+    # matrix) and master-only LP I2C (WROOM-1 v1.4 5.2.1.3, p.19), whose
+    # pins are IO6/IO7 (Table 3-1, p.11). So: on-board bus = LP I2C on
+    # IO6/IO7, Qwiic bus = HP I2C0 on IO2/IO3.
+    .esp.IO2 ~ .qwiic_sda
+    .esp.IO3 ~ .qwiic_scl
+    # IO4 (MTMS) / IO5 (MTDI) only strap the SDIO sampling edge (p.14 Table
+    # 4-4), unused here: the INT pull-up reads 1, the RESET pull-down 0.
+    .esp.IO4  ~ .exp_int_n
+    .esp.IO5  ~ .exp_reset_n
+    .esp.IO6  ~ .sda
+    .esp.IO7  ~ .scl
+    .esp.IO12 ~ .usb_dn
+    .esp.IO13 ~ .usb_dp
+    .esp.IO18 ~ .mic_sck
+    .esp.IO19 ~ .mic_ws
+    .esp.IO20 ~ .mic_sd
+    .esp.IO21 ~ .imu_int
+    .esp.EN   ~ .reset_n
+    .esp.IO9  ~ .boot_n
+    .esp.IO22 ~ .user1_n
+    .esp.IO23 ~ .user2_n
+    .esp.TXD0 ~ .uart_txd
+    .esp.RXD0 ~ .uart_rxd
+
+    # Reset (EN): 10k pull-up + 100 nF + button.
+    .en_pullup: PAS::R10k
+    .en_pullup.p1   ~ .power.vcc
+    .en_pullup.p2   ~ .esp.EN
+    .en_cap:    PAS::C100n
+    .en_cap.p1      ~ .esp.EN
+    .en_cap.p2      ~ .power.gnd
+    .btn_reset: SideButton
+    .btn_reset.line ~ .esp.EN
+    .btn_reset.gnd  ~ .power.gnd
+
+    # ROM download requires GPIO8=1 while GPIO9=0 (ESP32-C6 boot straps).
+    # GPIO8 otherwise floats; keep factory UART recovery deterministic.
+    # The 10k also keeps the Qwiic switch's active-low EN high (port off)
+    # whenever IO8 is not driven (ESP32-C6-WROOM-1 v1.4 Table 4-1/4-3, p.12-13:
+    # GPIO8 floats by default and must be 1 for joint download boot).
+    .download_pullup: PAS::R10k
+    .download_pullup.p1 ~ .power.vcc
+    .download_pullup.p2 ~ .esp.IO8
+    .boot_pullup:     PAS::R10k
+    .boot_pullup.p1     ~ .power.vcc
+    .boot_pullup.p2     ~ .esp.IO9
+    .btn_boot:        SideButton
+    .btn_boot.line      ~ .esp.IO9
+    .btn_boot.gnd       ~ .power.gnd
+
+    # Two user buttons (IO22, IO23) with pull-ups.
+    .u1_pullup: PAS::R10k
+    .u1_pullup.p1   ~ .power.vcc
+    .u1_pullup.p2   ~ .esp.IO22
+    .btn_user1: SideButton
+    .btn_user1.line ~ .esp.IO22
+    .btn_user1.gnd  ~ .power.gnd
+    .u2_pullup: PAS::R10k
+    .u2_pullup.p1   ~ .power.vcc
+    .u2_pullup.p2   ~ .esp.IO23
+    .btn_user2: SideButton
+    .btn_user2.line ~ .esp.IO23
+    .btn_user2.gnd  ~ .power.gnd
+
+    # Top-emitting indicators share a two-channel enclosure light-pipe row.
+    # 2k limits nominal LED current to ~0.65 mA at 3.3 V / Vf = 2 V.
+    # LED pads: 2 = anode, 1 = cathode.
+    # Both are active-low GPIO sinks: low = on (~0.65 mA), high = off. With
+    # the GPIO hi-Z (reset, pre-firmware) the 10k cathode pull-down still
+    # lights them dimly (~(3.3 - 2) / 12k = 0.1 mA) as a power-attached cue;
+    # firmware drives the GPIO high for lights-out (0.33 mA into the 10k).
+    # Power LED on GPIO11.
+    .power_led:    LED_G::Lite_On_LTST_C190KGKT
+    .power_led_r:  PAS::R2k
+    .power_led_r.p1  ~ .power.vcc
+    .power_led_r.p2  ~ .power_led.'2'
+    .power_led.'1'   ~ .esp.IO11
+    .power_led_pd: PAS::R10k
+    .power_led_pd.p1 ~ .esp.IO11
+    .power_led_pd.p2 ~ .power.gnd
+    # Status LED on GPIO10.
+    .status_led:    LED_O::Lite_On_LTST_C190KFKT
+    .status_led_r:  PAS::R2k
+    .status_led_r.p1  ~ .power.vcc
+    .status_led_r.p2  ~ .status_led.'2'
+    .status_led.'1'   ~ .esp.IO10
+    .status_led_pd: PAS::R10k
+    .status_led_pd.p1 ~ .esp.IO10
+    .status_led_pd.p2 ~ .power.gnd
+
+    # ---- module heat and supply current, for the board power simulation ----
+    # ESP32-C6-WROOM-1 datasheet p.16, Table 13 (Wi-Fi 2.4 GHz, active): TX
+    # 802.11b 1 Mbps at 20.5 dBm, 382 mA peak. Taken as continuous at 3.3 V
+    # (1.26 W): an upper bound, real TX is bursts and RX is 78 mA (0.26 W).
+    # The module datasheet states no thermal resistance or junction rating.
+    @trait(.esp_heat, .esp): ELEC::V2::has_power_dissipation { .power &= 1.26W }
+}
