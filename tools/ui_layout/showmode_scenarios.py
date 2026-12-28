@@ -11,8 +11,9 @@ from __future__ import annotations
 from layout_guard import Scenario
 
 DEMO = "?demo=device"
-# A lamp whose firmware has keypoints (the loops demo adds the feature): the strip shows.
-KEYPOINTS = "?demo=device,loops"
+# A lamp whose firmware has keypoints (the loops demo adds the feature) and that says what
+# was cued on it (the mesh demo's does): the strip shows.
+KEYPOINTS = "?demo=device,loops,meshall"
 # A lamp in a mesh with two others, all controlled from here.
 MESH = "?demo=device,meshall"
 
@@ -30,7 +31,11 @@ SCENARIOS = [
         "#/show",
         search=KEYPOINTS,
         seed={"splanc.show-adjust.0": "true"},
-        steps=[("wait_for", "#show-adjust-0 .kp-head", 15000)],
+        steps=[
+            ("wait_for", ".show-row:nth-child(2)", 20000),
+            ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("wait_for", "#show-adjust-0 .kp-head", 15000),
+        ],
         expect="#show-adjust-0 .kp-head",
     ),
     # An effect moved to a folder from the list: the folder tabs, with that folder open.

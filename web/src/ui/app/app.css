@@ -1964,7 +1964,6 @@ body.is-locked {
 @media (width < 600px) {
   .show-list-head {
     flex-wrap: wrap;
-    row-gap: var(--sp-1);
   }
   .show-folders {
     order: 1;
