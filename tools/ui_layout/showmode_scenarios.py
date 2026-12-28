@@ -119,4 +119,16 @@ SCENARIOS = [
         ],
         expect=".show-tile.show-row--focus .show-cue-a",
     ),
+    # Outside Show mode, with the lights still faded to its black: why they are dark.
+    Scenario(
+        "showmode-left-dark",
+        "#/devices",
+        search=DEMO,
+        seed={
+            "splanc.show-dark": '{"dev-wss-living-room-local-8443-ws":{"deck":1,"members":"all"}}',
+        },
+        steps=[("wait_for", ".show-dark-notice:not([hidden])", 15000)],
+        expect=".show-dark-notice button",
+        root=".show-dark-notice",
+    ),
 ]

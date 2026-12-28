@@ -5,9 +5,22 @@
  * the other one, and when the fader moves. On screen that deck still reads as empty.
  */
 
-/** The black effect's id on the lamp. */
+import { versionNumber } from "../../net/otaUpdate";
+
+/** The black effect's id on the lamp; its firmware knows it (player_app lm_fx_a_is_black). */
 export const BLACK_ID = "__show_black";
 export const BLACK_SOURCE = "vec3 shade(Led led) {\n  return vec3(0.0);\n}\n";
+
+/** A lamp starts with what deck A last had, and firmware before this saves the black too:
+ * such a lamp would stay dark after a power cut. */
+const FW_SKIPS_BLACK = 1_020_000;
+
+/** Whether this firmware (its version string, or a mesh member's version number) keeps the
+ * black out of what it starts with. A build without a version is a recent one. */
+export function startsWithoutBlack(fw: string | number | null | undefined): boolean {
+  const n = typeof fw === "string" ? versionNumber(fw) : fw;
+  return n === 0 || (n ?? -1) >= FW_SKIPS_BLACK;
+}
 
 export interface EmptyDeckLink {
   /** Load the black effect on `deck`; rejects if the lamp didn't take it. */

@@ -4794,6 +4794,27 @@ body.is-locked {
   background: rgb(255 255 255 / 14%);
 }
 
+/* --- why the lamp is dark, after Show Mode (showDarkNotice.ts) --- */
+.show-dark-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  z-index: 51;
+}
+.show-dark-notice[hidden],
+.shell--overlay .show-dark-notice {
+  display: none;
+}
+.show-dark-notice .k-btn {
+  flex: 0 0 auto;
+}
+
 /* --- dismissible install banner (first load) --- */
 .pwa-banner {
   position: fixed;

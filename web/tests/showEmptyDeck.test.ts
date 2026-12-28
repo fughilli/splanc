@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { BLACK, blendPixels, type Pixels } from "../src/fx/deckMix";
-import { BLACK_ID, EmptyDecks } from "../src/ui/screens/showEmptyDeck";
+import { BLACK_ID, EmptyDecks, startsWithoutBlack } from "../src/ui/screens/showEmptyDeck";
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
@@ -76,4 +76,9 @@ test("an effect fades in from a black deck", () => {
     return out.data[0]!;
   };
   for (const mode of [0, 1]) assert.deepEqual([0, 0.25, 0.5, 1].map((t) => at(t, mode)), [0, 50, 100, 200]);
+});
+
+test("only firmware that won't start with the black gets it on deck A", () => {
+  for (const fw of ["1.20.0", "1.21.3", "0.0.0-dev", 1_020_000, 0]) assert.equal(startsWithoutBlack(fw), true, String(fw));
+  for (const fw of ["1.19.5", "1.19.5-12-gabc1234", 1_019_005, undefined, null]) assert.equal(startsWithoutBlack(fw), false, String(fw));
 });

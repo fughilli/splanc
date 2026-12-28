@@ -77,8 +77,9 @@ import {
   type MeshPick, type ShowFixture, type ShowMember,
 } from "./showFixtures";
 import { DeckControls } from "./showDeckControls";
-import { BLACK_ID, BLACK_SOURCE, EmptyDecks } from "./showEmptyDeck";
+import { BLACK_ID, BLACK_SOURCE, EmptyDecks, startsWithoutBlack } from "./showEmptyDeck";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
+import { setShowDark } from "../../store/showDark";
 import { LAMP_CLOCK_FEATURE, LampShowClock } from "./lampShowClock";
 import type { FxUniform } from "../../fx/preview";
 import type { UniformValueFlat } from "../../net/proto";
@@ -171,8 +172,31 @@ export function ShowModeScreen(_router: Router): Screen {
       c.sendCrossfade(crossfade, mode);
       await c.submitEffect(BLACK_ID, r.bytecode, true, deck);
     },
-    onChange: () => showBlack(),
+    onChange: () => {
+      showBlack();
+      noteDark();
+    },
   });
+  /** Whether an empty `deck` can be black: always B, and A on firmware that won't start
+   * with it (every member's: they get the black too). */
+  function canBlack(deck: 0 | 1): boolean {
+    return deck === 1 || !connected() ||
+      startsWithoutBlack(appState.client?.welcome?.fwVersion) && others.every((o) => startsWithoutBlack(o.firmware));
+  }
+  /** `deck` reaches the lights: by the fader, or alone beside a deck that can't be black. */
+  function isLive(deck: 0 | 1): boolean {
+    const other = deck === 0 ? 1 : 0;
+    return deckIsLive(deck, crossfade) || (isEmpty(other) && !canBlack(other));
+  }
+  /** Remember that the lights are faded down to an empty deck: outside Show Mode the app
+   * then says why they are dark (ui/app/showDarkNotice.ts). */
+  function noteDark(): void {
+    const c = appState.client;
+    if (!c?.isConnected || unread[0] || unread[1]) return;
+    const deck = ([0, 1] as const).find((d) => empties.isBlack(d) && deckIsLive(d, crossfade) && decks[d === 0 ? 1 : 0].playing);
+    const members = c.meshTargetNodes.length > 0 ? c.meshTargetNodes : others.length > 0 && pick === "all" ? "all" : null;
+    setShowDark(deviceStore.activeId(), deck === undefined ? null : { deck, members });
+  }
   /** What plays on a deck of the lamp now. */
   async function lampEffect(c: LedMapperClient, deck: 0 | 1): Promise<string | null> {
     for (let tries = 0; ; tries++) {
@@ -471,8 +495,10 @@ export function ShowModeScreen(_router: Router): Screen {
         if (gone()) return;
         mesh = meshSectionModel(state, rec, c.welcome?.deviceName ?? "");
         const bridges = new Set((state.members ?? []).filter((m) => isBridgeFirmware(m.firmware)).map((m) => m.node));
+        const firmware = new Map((state.members ?? []).map((m) => [m.node, m.firmware]));
         others = mesh.members.filter((m) => !m.self && !bridges.has(m.node)).map((m) => ({
           node: m.node, name: m.name, deviceId: rec?.members.find((x) => x.node === m.node)?.deviceId || null,
+          firmware: firmware.get(m.node),
           room: roomPlace(places.get(m.node), ownPose(c)),
         }));
       } else {
@@ -496,6 +522,7 @@ export function ShowModeScreen(_router: Router): Screen {
         unread[deck] = false;
       }
       if (first) restFader();
+      noteDark();
       await followClock(c);
     } catch {
       // A missed read keeps what is shown; the next one catches up.
@@ -571,7 +598,7 @@ export function ShowModeScreen(_router: Router): Screen {
   /** The open question about cueing to a deck that is on the lights. */
   let asking: { deck: 0 | 1; id: string; answer: (ok: boolean) => void } | null = null;
   async function sureToCue(deck: 0 | 1, e: StoredEffect): Promise<boolean> {
-    if (!getAppearance().confirmLiveCue || !deckIsLive(deck, crossfade)) return true;
+    if (!getAppearance().confirmLiveCue || !isLive(deck)) return true;
     if (asking?.deck === deck && asking.id === e.id) {
       asking.answer(true); // the same MIDI button again: the first cue goes ahead
       return false;
@@ -579,10 +606,13 @@ export function ShowModeScreen(_router: Router): Screen {
     asking?.answer(false);
     const letter = deck === 0 ? "A" : "B";
     const alone = !deckIsLive(deck === 0 ? 1 : 0, crossfade);
+    const lone = !deckIsLive(deck, crossfade);
     let mine: typeof asking = null;
     const ok = await confirmDialog({
       title: `Cue “${e.name}” to Deck ${letter}?`,
-      message: alone
+      message: lone
+        ? `Nothing plays on Deck ${deck === 0 ? "B" : "A"}, so this changes the lights right away.`
+        : alone
         ? `The crossfader is on Deck ${letter}, so this changes the lights right away.`
         : `The crossfader is between the decks (${crossfadeLabel()}), so this changes the lights right away.`,
       confirmLabel: `Cue to ${letter}`,
@@ -616,7 +646,7 @@ export function ShowModeScreen(_router: Router): Screen {
     try {
       groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       const other = deck === 0 ? 1 : 0;
-      if (isEmpty(other)) await empties.fill(other); // or this deck shows at full until then
+      if (isEmpty(other) && canBlack(other)) await empties.fill(other); // or this deck shows at full until then
       await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck));
       cued();
       return true;
@@ -683,7 +713,7 @@ export function ShowModeScreen(_router: Router): Screen {
     pushCrossfade();
     if (!connected()) return;
     for (const deck of [0, 1] as const) {
-      if (isEmpty(deck) && !unread[deck] && decks[deck === 0 ? 1 : 0].playing) void empties.fill(deck);
+      if (isEmpty(deck) && canBlack(deck) && !unread[deck] && decks[deck === 0 ? 1 : 0].playing) void empties.fill(deck);
     }
   }
 
@@ -691,6 +721,7 @@ export function ShowModeScreen(_router: Router): Screen {
     crossfade = Math.min(1, Math.max(0, v));
     fader.value = String(crossfade);
     xfReadout.textContent = crossfadeLabel();
+    noteDark();
   }
 
   function toggleMode(): void {
@@ -860,7 +891,7 @@ export function ShowModeScreen(_router: Router): Screen {
     card.append(title, previews.decks[deck]);
     const update = (): void => {
       const d = decks[deck];
-      name.textContent = d.effectId ? d.name : "— empty —";
+      name.textContent = d.effectId ? d.name : "Empty";
       name.title = d.effectId ? d.name : "";
       name.classList.toggle("show-deck-name--empty", !d.effectId);
     };
@@ -1636,8 +1667,8 @@ export function ShowModeScreen(_router: Router): Screen {
       appearanceUnsub = null;
       tiles.dispose();
       clearInterval(pollTimer);
-      // Off the lamp again where that shows no change, so that what plays next elsewhere in
-      // the app isn't hidden behind it.
+      // Off the lamp again where that shows no change; else the app says why it is dark.
+      noteDark();
       for (const deck of [0, 1] as const) {
         if (connected() && empties.isBlack(deck) && !deckIsLive(deck, crossfade)) {
           void appState.client?.setEffect("", deck).catch(() => undefined);

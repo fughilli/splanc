@@ -2201,7 +2201,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
   } else if (reply_arm == kArmPlaybackState &&
              (req_arm == kArmSetEffect || req_arm == kArmSetUniforms) &&
-             lm_fx_last_deck() == 0) {
+             lm_fx_last_deck() == 0 && !lm_fx_a_is_black()) {
     // Deck-A effect selection / live uniforms — coalesced (live tuning fires
     // rapidly). A set_uniforms with commit=false is a live preview: not saved.
     if (req_arm == kArmSetUniforms && !lm_set_uniforms_commit()) return;
@@ -8691,6 +8691,7 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+  if (lm_fx_a_is_black()) return;  // Show mode's: the boot effect stays what it was
   fs_write_async(kEffectPath, frame, len);
   fs_remove_async(kEffectSelPath);
 }

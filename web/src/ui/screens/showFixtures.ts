@@ -35,6 +35,8 @@ export interface ShowMember {
   node: number;
   name: string;
   deviceId: string | null;
+  /** Its firmware's version number (major * 1000000 + minor * 1000 + patch; absent: not heard yet). */
+  firmware?: number | undefined;
   room?: RoomPlace | undefined;
 }
 
