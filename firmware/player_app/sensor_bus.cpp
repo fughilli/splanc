@@ -433,7 +433,14 @@ const char *state_name(uint32_t st) {
 }
 
 // -- driver VM host (driver_ffi.rs) ----------------------------------------------
-void *drv_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+// A driver's VM and program: in PSRAM on the P4, whose internal RAM the tracker and Ethernet share.
+void *drv_alloc(size_t n) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+  return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#endif
+}
 void drv_free(void *p) { heap_caps_free(p); }
 
 bool make_bus(int sda, int scl) {

@@ -7,7 +7,8 @@ unit with the `ethernet` cap (rig-4's p4-c / p4-d):
   1. save 1024+1024 strip LEDs and Ethernet on (DHCP), upload a map and a running effect;
   2. on the console (which restarts the board, so it all comes from flash): pull the
      Ethernet cable PULLS times (the PHY powered down, then up: no rig can pull it by hand),
-     then reset the C6 link, then pull once more;
+     then reset the C6 link, then pull once more; then the same reset with the shared heap
+     used up ("RAM HOLD"): the link must not need it;
   3. the `[ram] reserve` lines must show no fallback, Ethernet must go down and up each
      time and the C6 must come back; the board must still answer with 2048 LEDs.
 
@@ -49,8 +50,10 @@ for _ in range({pulls}):
     send("ETH PHY OFF"); read(12); send("ETH PHY ON"); read(30)
 send("LINK RESET"); read(40)
 send("ETH PHY OFF"); read(12); send("ETH PHY ON"); read(40)
+send("RAM HOLD {left} 60"); read(2); send("LINK RESET"); read(70)
 """
-_SECONDS = 75 + PULLS * 42 + 40 + 52
+_SECONDS = 75 + PULLS * 42 + 40 + 52 + 72
+LEFT = 512  # bytes of the shared heap left to everybody during the second reset
 
 
 def run(args) -> int:
@@ -75,7 +78,7 @@ def run(args) -> int:
         with res.forward(host, port) as local:
             url = f"wss://localhost:{local}/ws"
             asyncio.run(_configure(url, SHAPE))
-            cmd = "python3 - <<'PYEOF'\n" + _SCRIPT.format(pulls=PULLS) + "PYEOF"
+            cmd = "python3 - <<'PYEOF'\n" + _SCRIPT.format(pulls=PULLS, left=LEFT) + "PYEOF"
             proc = res.ssh_serialized(cmd, capture=True, timeout=_SECONDS + 120)
             console = (proc.stdout or "") + (proc.stderr or "")
             sys.stdout.write(console)

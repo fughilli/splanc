@@ -12,18 +12,18 @@
     "2048": 24616
   },
   "_led_buffers": "By configured LEDs, internal RAM only: leds[] and the wire buffer, as '[led] capacity' logs them less the dithering. The per-LED store is in PSRAM.",
-  "dither_bytes_per_led": 9,
+  "dither_bytes_per_led": 0,
   "setup": {
-    "bytes": 14508,
-    "source": "Everything else from the LED buffers to netstack_setup: 12,964 at 1024 LEDs, 14,508 at 2048."
+    "bytes": 16664,
+    "source": "Everything from the LED buffers to the first pass of the loop, without what Ethernet takes outside its reserve (eth_shared): rig-4 P4 with Ethernet, 1024+1024 LEDs, 2026-12-28: 91,668 B before the LED buffers, 24,768 for them, 45,432 left ('[heap] steps' 18). 343+343+1024 takes 130 B less."
   },
   "link_driver": {
     "bytes": 1480,
     "source": "netstack_setup's draw (26,124) less its two buffers, which the test computes from the sources (24,648)."
   },
   "running": {
-    "bytes": 784,
-    "source": "From the link coming up to the low-water mark, Ethernet off."
+    "bytes": 3728,
+    "source": "From the loop's first pass to the low-water mark with Ethernet up, the app connected, a map and an effect uploaded: rig-4 P4 with Ethernet, 1024+1024 LEDs, 2026-12-28, 22,352 -> 18,624 B."
   },
   "ethernet": {
     "bytes": 37284,
@@ -32,12 +32,48 @@
     "failed_with": 30664
   },
   "tracker": {
-    "bytes": 13832,
-    "source": "The Vive tracker once started at 512+512 LEDs (forced on, nothing on the USB port): 69,600 -> 23,020 B free, 46,600 B with its task's 32 KB stack in internal RAM. The stack is in PSRAM now (tracker_service.cpp; its control block stays internal): 46,600 less the 32,768 B stack and its 8 B heap header. What is left: the USB host's two 4 KB tasks, the host library and the task's control block. A connected tracker adds its transfers and endpoints (a few KB, not measured: no rig has one). It starts with 20 KB free and an 8 KB block."
+    "bytes": 23080,
+    "source": "The Vive tracker once started, nothing on the USB port: rig-4 P4 with Ethernet, 1024+1024 LEDs, 2026-12-28, 45,432 -> 22,352 B: its 12 KB stack, the USB host's two 4 KB tasks' stacks and 2,600 B for the host library (control blocks are static). A connected tracker adds its transfers and endpoints, up to 4,608 B by the code (4 interfaces x 4 in flight, control, endpoints); not measured: no rig has one."
+  },
+  "running_needs": {
+    "_doc": "What a running lamp still takes from the shared internal heap, all at the same time, whatever is switched on: the sum and the margin are what the tracker's start (tracker_service.cpp kLeaveFree) and Ethernet switched on live (net_arena.h kSharedHeapFloor) must leave. Not here: saving (main.cpp fs_writer_task: static), a sensor driver's VM, a WLED scan's and the tracker recording's stacks (PSRAM), an effect loaded for a set time (link_transport.cpp kLoadStackFree and main.cpp dispatch_hold leave 8 KB themselves, or the effect loads when it arrives), an update's buffers (ota_p4.cpp kKeepFree, or PSRAM) and allocations without caps (they fall back to PSRAM).",
+    "items": [
+      {
+        "bytes": 3328,
+        "what": "a touch or sensor driver's task stack",
+        "source": "sensor_bus.cpp kDrvTaskStack"
+      },
+      {
+        "bytes": 400,
+        "what": "its control block and mutex",
+        "source": "FreeRTOS StaticTask_t"
+      },
+      {
+        "bytes": 1024,
+        "what": "its I2C bus and devices",
+        "source": "IDF i2c_master, estimated from its structs"
+      },
+      {
+        "bytes": 730,
+        "what": "the OSC mailbox, on the first OSC datagram",
+        "source": "main.cpp lm_netstack_osc_rx"
+      },
+      {
+        "bytes": 800,
+        "what": "control blocks of a WLED scan's and the tracker recording's tasks",
+        "source": "their stacks are in PSRAM, the control blocks are not"
+      },
+      {
+        "bytes": 512,
+        "what": "a flash read's or write's bounce buffer",
+        "source": "spi_flash_os_func_app.c (takes less when less is free)"
+      }
+    ],
+    "margin": 1024
   },
   "mesh_load": {
     "overhead": 128,
-    "source": "link_transport.cpp kLoadStack (stack_bound_p4.json mesh_load: lm_fx_staged_apply, 5,200 B bound), taken on the first staged share while 16 KB of internal RAM is free (kLoadStackFree), kept; plus its mutex. Was 16 KB, unbudgeted, unguarded."
+    "source": "link_transport.cpp kLoadStack (stack_bound_p4.json mesh_load: lm_fx_staged_apply, 5,200 B bound), taken for a staged share while 16 KB of internal RAM is free (kLoadStackFree), given back once none is staged; plus its mutex. Was 16 KB, unbudgeted, unguarded."
   },
   "link_reserve": {
     "peak": 1876,
@@ -101,8 +137,8 @@
       "ethernet": true,
       "tracker": true,
       "mesh": false,
-      "known_gap": "tracker + Ethernet above about 1500 strip LEDs (released image): with the mesh load stack less than min_headroom is left, and from about 1866 the load stack is refused (kLoadStackFree): shared effects load when they arrive, not at their time. Still more than what has to succeed after the tracker (the file writer's task, ~3.5 KB, and a connected tracker's USB transfers, up to ~4.6 KB). Not a step back: main cannot start the tracker with Ethernet above 335 strip LEDs at all (it needs a 40 KB block). Not tested with a real tracker (no rig has one); p4_tracker_bench runs the task here on a synthetic one.",
-      "known_floor": 10240
+      "known_gap": "tracker + Ethernet at the most LEDs, in a mesh: while a shared effect is staged its load stack (7 KB) leaves less than min_headroom, still more than running_needs (p4_reachable_test). Measured on rig-4 2026-12-28 without a mesh share: 19,892 B free, 18,624 at the lowest. Not tested with a real tracker (no rig has one); p4_tracker_bench runs the task here on a synthetic one.",
+      "known_floor": 17408
     }
   ],
   "observed": [
@@ -114,7 +150,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     },
     {
       "image": "main e555db3c0c",
@@ -124,7 +161,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     },
     {
       "image": "main e555db3c0c",
@@ -134,7 +172,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
@@ -144,7 +183,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
@@ -154,7 +194,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     },
     {
       "image": "#924 at 9662e62885 (40 KB more static RAM)",
@@ -164,7 +205,8 @@
       "led_buffers": {
         "1024": 31928,
         "2048": 63800
-      }
+      },
+      "dither_bytes_per_led": 9
     }
   ],
   "reference": {
