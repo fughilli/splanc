@@ -867,6 +867,8 @@ py_test(
 # fx_compiler's init_test pins the state slots hitl_fx_debug.py checks.
 exports_files([
     "ab_demo/dbgInit.fx",
+    # //pi/hitl:flake_srcs: nix/container.nix builds the rig image's hitl-flash from it.
+    "hitl_flash.py",
     # test_pool_timeouts: every pool test has the eternal timeout.
     "BUILD.bazel",
     "hitl_test.bzl",
