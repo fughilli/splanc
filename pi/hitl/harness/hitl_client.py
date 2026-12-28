@@ -41,6 +41,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import dut_console
 import dut_park
 import esptool_reset
 import hitl_metrics
@@ -1781,6 +1782,67 @@ class Reservation:
         )
         wrapped = f"python3 -c {shlex.quote(py)} {b64}"
         return self.ssh(wrapped, capture=capture, timeout=timeout, _raw=True)
+
+    # --- the DUT's console ------------------------------------------------
+    def _recording(self, dut: int, since: int | None = None) -> tuple[int, list[str]]:
+        if not self._serial_on:
+            raise dut_console.NoAnswer(
+                "no serial recording in this reservation to read answers from"
+            )
+        cmd = dut_console.recording_cmd(self._serial_dir(), dut, since)
+        p = self.ssh(cmd, capture=True, timeout=60, _raw=True)
+        live, size, lines = dut_console.parse_recording((p.stdout or "") + (p.stderr or ""))
+        if not live:
+            raise dut_console.NoAnswer("the serial recorder isn't running (paused or stopped)")
+        return size, lines
+
+    def console(
+        self, line: str, expect: str, timeout: float = 15, dut: int = 0
+    ) -> dut_console.Answer:
+        """Send `line` to the DUT's console and return the lamp's first line after it that
+        matches the regex `expect`; NoAnswer when there is none within `timeout` s.
+
+        Writes only: the recorder keeps reading, holds the port open (so this does not restart
+        the board) and its log is where the answer is read. `expect` must be a line the lamp
+        prints because of this command, not one it prints anyway. Never sends twice."""
+        since, _ = self._recording(dut)
+        write = dut_console.write_cmd(line, dut_console.dut_tty(dut))
+        # _raw: the port's name must not pause the recorder
+        p = self.ssh(f"timeout 10 sh -c {shlex.quote(write)}", capture=True, timeout=60, _raw=True)
+        if p.returncode:
+            raise dut_console.NoAnswer(
+                f"console: {line!r} was not written (rc {p.returncode}): {(p.stderr or '')[-300:]}"
+            )
+        return dut_console.Answer(self.console_wait(expect, since, timeout, dut, line), since)
+
+    def console_wait(
+        self, expect: str, since: int, timeout: float, dut: int = 0, sent: str = ""
+    ) -> str:
+        """The first recorded line after `since` (Answer.since) matching `expect`, waiting up
+        to `timeout` s; NoAnswer, with the last lines, when none comes."""
+        end = time.monotonic() + timeout
+        while True:
+            _, lines = self._recording(dut, since)
+            hit = dut_console.first_match(lines, expect)
+            if hit is not None:
+                return hit
+            if time.monotonic() >= end:
+                after = f" after {sent!r}" if sent else ""
+                raise dut_console.NoAnswer(
+                    f"console: no line matching {expect!r}{after} within {timeout:g} s. Last lines:\n"
+                    + "\n".join(lines[-20:] or ["(nothing at all)"])
+                )
+            time.sleep(0.5)
+
+    def run_python(self, source: str, timeout: float) -> str:
+        """Run a Python script in the reservation; its output. A failing script raises with
+        everything it printed, so its traceback can't get lost."""
+        cmd = "python3 - <<'PYEOF'\n" + source.rstrip("\n") + "\nPYEOF"
+        p = self.ssh_serialized(cmd, capture=True, timeout=timeout)
+        out = (p.stdout or "") + (p.stderr or "")
+        if p.returncode:
+            raise RuntimeError(f"the script in the reservation failed (rc {p.returncode}):\n{out}")
+        return out
 
     # Well-known container path of the per-rig "AP-exclusive bandwidth" lock dir — the
     # airtime twin of the flash/BLE-adapter locks. Every DUT on a rig shares ONE AP on

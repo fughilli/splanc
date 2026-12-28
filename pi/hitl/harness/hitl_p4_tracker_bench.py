@@ -70,9 +70,8 @@ def _runs(log: str) -> list[str]:
 
 
 def _console(res, modes, boot_s: int) -> str:
-    cmd = "python3 - <<'PYEOF'\n" + _SCRIPT.format(modes=modes, boot_s=boot_s) + "PYEOF"
-    proc = res.ssh_serialized(cmd, capture=True, timeout=(boot_s + 53) * len(modes) + 120)
-    out = (proc.stdout or "") + (proc.stderr or "")
+    timeout = (boot_s + 53) * len(modes) + 120
+    out = res.run_python(_SCRIPT.format(modes=modes, boot_s=boot_s), timeout)
     sys.stdout.write(out)
     return out
 

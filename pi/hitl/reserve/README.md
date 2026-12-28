@@ -47,6 +47,13 @@ with `--type esp32c6+hackrf` (or `--unit c6-sdr`); the daemon runs the environme
 privileged (single-unit bench) so it reaches both C6s' ttys/USB-JTAGs and the
 tty-less HackRF's raw USB.
 
+**Console commands from a test:** `res.console("RAM HOLD 512 100", r"console: holding")`
+(`hitl_client.Reservation`). It only writes, reads the answer from the rig's own serial recording,
+and raises `NoAnswer` unless the lamp itself confirms; `res.console_wait(expect, answer.since,
+timeout)` waits for a later line. Don't open the port to read it while the recorder runs: two
+readers split the bytes and one of them fails. Run a script in the container with
+`res.run_python(source, timeout)`: if it fails, its traceback ends the test.
+
 **Addressing the two C6s in-container.** The daemon injects each DUT's port and
 USB-JTAG serial as env: `HITL_TTY`/`HITL_ADAPTER_SERIAL` for DUT 0 and
 `HITL_TTY_1`/`HITL_ADAPTER_SERIAL_1` for DUT 1. The toolbox commands
