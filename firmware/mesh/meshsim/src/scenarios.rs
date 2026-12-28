@@ -3257,12 +3257,21 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
 #[test]
 fn what_a_lamp_states_holds_however_late_the_packets_are() {
     use splanc_mesh::meshtime::SyncReport;
-    // MESHSIM_SEEDS: more of them, by hand.
-    let seeds = std::env::var("MESHSIM_SEEDS").map_or(96, |v| v.parse().unwrap());
+    // Each setting: the first 24 seeds and those that once failed in it. MESHSIM_SEEDS: more, by
+    // hand and with -c opt (CI builds without it and is many times slower).
+    let more = std::env::var("MESHSIM_SEEDS").map_or(24, |v| v.parse().unwrap());
     let mut bad = Vec::new();
-    for (interval_us, most, late) in [(50_000, 1, 0.5), (50_000, 2, 0.5), (50_000, 4, 0.5), (50_000, 8, 0.7), (100_000, 1, 0.5), (100_000, 4, 0.3)] {
+    let settings: [(i64, _, _, &[u64]); 6] = [
+        (50_000, 1, 0.5, &[41, 160, 364, 819]),
+        (50_000, 2, 0.5, &[95]),
+        (50_000, 4, 0.5, &[213]),
+        (50_000, 8, 0.7, &[407, 689]),
+        (100_000, 1, 0.5, &[419]),
+        (100_000, 4, 0.3, &[40, 63]),
+    ];
+    for (interval_us, most, late, failed) in settings {
         let (mut worst, mut kept, mut dropped) = (0, 0, 0);
-        for seed in 0..seeds {
+        for seed in (0..more).chain(failed.iter().copied().filter(|&s| s >= more)) {
             let mut w = ble_world(seed);
             (w.ble.interval_us, w.ble.late_most) = (interval_us, most);
             let t = w.local(GW);
