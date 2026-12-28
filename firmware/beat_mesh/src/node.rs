@@ -87,6 +87,61 @@ pub struct Stats {
     pub clock_steps: u32,
 }
 
+/// One neighbour as this node sees it ([`Node::debug_view`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PeerView {
+    pub node: u16,
+    /// Since its last `Model`.
+    pub age_ms: u32,
+    /// Its oscillator (the beat it renders) and that estimate's confidence (0..1).
+    pub osc_bpm: f32,
+    pub osc_conf: f32,
+    /// Its evidence (what its pool or own tracker hears); conf 0 = none.
+    pub ev_bpm: f32,
+    pub ev_conf: f32,
+    /// Its beat phase now minus ours, beats, -0.5..0.5 (NaN without both oscillators):
+    /// 0 when the two fixtures flash together.
+    pub phase_diff: f32,
+    /// Its beat counter minus ours (whole beats).
+    pub count_diff: i32,
+}
+
+/// A node's state for the beat-mesh debugger ([`Node::debug_view`]). `Copy`, fixed size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DebugView {
+    /// Mesh µs it describes.
+    pub t: i64,
+    pub me: u16,
+    pub mesh: bool,
+    pub solo: bool,
+    pub mic: bool,
+    pub live_peers: u8,
+    pub consensus_bpm: f32,
+    pub coherence: f32,
+    /// This microphone's own tracker (tempo / phase clarity: tc, pc).
+    pub own_bpm: f32,
+    pub own_conf: f32,
+    pub own_tc: f32,
+    pub own_pc: f32,
+    /// The pooled tracker (own + neighbours' onset streams).
+    pub pool_bpm: f32,
+    pub pool_conf: f32,
+    pub pool_streams: u8,
+    /// What steers the oscillator (pool, or own when solo).
+    pub ev_bpm: f32,
+    pub ev_conf: f32,
+    pub osc_bpm: f32,
+    pub osc_conf: f32,
+    /// What the effects get (audio_bpm, audio_beat_phase, audio_beat, audio_beat_conf).
+    pub out_bpm: f32,
+    pub out_phase: f32,
+    pub out_count: u32,
+    pub out_conf: f32,
+    pub stats: Stats,
+    pub peers: [PeerView; PEERS],
+    pub n_peers: u8,
+}
+
 /// A neighbour's latest `Model`. Zeroed = empty.
 #[derive(Clone, Copy, Debug, Default)]
 struct Peer {
@@ -219,6 +274,72 @@ impl<const S: usize> Node<S> {
     /// Diagnostics: (solo, consensus period µs, coherence, oscillator, evidence).
     pub fn debug(&self) -> (bool, f32, f32, Option<Seg>, Option<Estimate>) {
         (self.solo, self.p_ref, self.coherence, self.osc.last(), self.evidence())
+    }
+
+    /// Everything the beat-mesh debugger records about this node at mesh time `now`
+    /// (field capture: the app's record button, `beat_debug` pushes).
+    pub fn debug_view(&self, now: i64) -> DebugView {
+        let bpm = |p: f32| if p > 0.0 { 60e6 / p } else { 0.0 };
+        let own = if S > 1 { self.own.estimate() } else { None };
+        let pool = if S > 0 { self.pool.estimate() } else { None };
+        let ev = self.evidence();
+        let osc = self.osc.last();
+        let mine = osc.map(|o| o.phase_at(now));
+        let mut peers = [PeerView::default(); PEERS];
+        let mut n = 0;
+        for p in self.peers.iter().filter(|p| p.live) {
+            // The neighbour's beat phase now minus ours, in beats, wrapped to -0.5..0.5.
+            let diff = match (mine, p.osc.period_us) {
+                (Some(m), per) if per > 0 => {
+                    let d = (p.osc.phase_at(now) - m).rem_euclid(FRAC) as f32 / FRAC as f32;
+                    if d >= 0.5 { d - 1.0 } else { d }
+                }
+                _ => f32::NAN,
+            };
+            peers[n] = PeerView {
+                node: p.node,
+                age_ms: ((now - p.last).max(0) / 1000).min(u32::MAX as i64) as u32,
+                osc_bpm: bpm(p.osc.period_us as f32),
+                osc_conf: p.osc.conf as f32 / 255.0,
+                ev_bpm: bpm(p.ev_period as f32),
+                ev_conf: p.ev_conf as f32 / 255.0,
+                phase_diff: diff,
+                count_diff: match mine {
+                    Some(m) if p.osc.period_us > 0 => (p.osc.phase_at(now) - m + FRAC / 2).div_euclid(FRAC) as i32,
+                    _ => 0,
+                },
+            };
+            n += 1;
+        }
+        let out = self.render.out(now);
+        DebugView {
+            t: now,
+            me: self.me,
+            mesh: self.mesh,
+            solo: self.solo,
+            mic: self.has_mic(now),
+            live_peers: self.peers(now) as u8,
+            consensus_bpm: bpm(self.p_ref),
+            coherence: self.coherence,
+            own_bpm: own.map_or(0.0, |e| bpm(e.period_us)),
+            own_conf: own.map_or(0.0, |e| e.conf),
+            own_tc: if S > 1 { self.own.tc } else { 0.0 },
+            own_pc: if S > 1 { self.own.pc } else { 0.0 },
+            pool_bpm: pool.map_or(0.0, |e| bpm(e.period_us)),
+            pool_conf: pool.map_or(0.0, |e| e.conf),
+            pool_streams: if S > 0 { self.pool.n_active() as u8 } else { 0 },
+            ev_bpm: ev.map_or(0.0, |e| bpm(e.period_us)),
+            ev_conf: ev.map_or(0.0, |e| e.conf),
+            osc_bpm: osc.map_or(0.0, |o| bpm(o.period_us as f32)),
+            osc_conf: osc.map_or(0.0, |o| o.conf as f32 / 255.0),
+            out_bpm: out.map_or(0.0, |o| o.bpm),
+            out_phase: out.map_or(0.0, |o| o.phase),
+            out_count: out.map_or(0, |o| o.count),
+            out_conf: out.map_or(0.0, |o| o.conf),
+            stats: self.stats,
+            peers,
+            n_peers: n as u8,
+        }
     }
 
     /// This node's mesh clock stepped by `delta_us` (new mesh time = old + delta; the glue
@@ -815,6 +936,47 @@ mod tests {
         assert!(f.stats.rx_models > 0);
         // Listeners don't count the follower as a stream.
         assert!(ears.iter().all(|n| n.pool.n_active() == 2));
+    }
+
+    #[test]
+    fn debug_view_reports_the_pool_and_each_peers_phase() {
+        let mut v: Vec<Box<Node<4>>> = (1..=2).map(|i| Box::new(Node::<4>::new(i))).collect();
+        let mut buf = [0u8; MAX_BODY];
+        assert_eq!(v[0].debug_view(0).n_peers, 0);
+        for n in v.iter_mut() {
+            n.set_mesh(true);
+        }
+        for h in 0..2000i64 {
+            let t = h * HOP_US;
+            for n in v.iter_mut() {
+                n.feed(t, kick(h, 0), 0.0, 0.5);
+                n.tick(t);
+            }
+            let mut out: Vec<(u16, Vec<u8>)> = vec![];
+            for n in v.iter_mut() {
+                while let Some(len) = n.pop_tx(&mut buf) {
+                    out.push((n.me(), buf[..len].to_vec()));
+                }
+            }
+            for (from, m) in out {
+                for n in v.iter_mut() {
+                    if n.me() != from {
+                        n.rx(t, from, &m);
+                    }
+                }
+            }
+        }
+        let d = v[0].debug_view(20_000_000);
+        assert_eq!((d.me, d.mesh, d.mic, d.live_peers, d.n_peers), (1, true, true, 1, 1));
+        assert_eq!(d.pool_streams, 2);
+        for b in [d.pool_bpm, d.osc_bpm, d.out_bpm, d.consensus_bpm] {
+            assert!((b - 120.0).abs() < 1.5, "{d:?}");
+        }
+        let p = d.peers[0];
+        assert_eq!(p.node, 2);
+        assert!((p.osc_bpm - 120.0).abs() < 1.5 && p.ev_conf > 0.0, "{p:?}");
+        assert!(p.phase_diff.abs() < 0.02 && p.count_diff == 0, "the two flash together: {p:?}");
+        assert!(d.stats.rx_models > 0 && d.stats.tx_onsets > 0);
     }
 
     #[test]

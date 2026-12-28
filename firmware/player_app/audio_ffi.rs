@@ -32,6 +32,8 @@ use super::{client_arm, write_arm, CArm, PbOut};
 
 /// ServerMessage.audio_state.
 const ARM_AUDIO_STATE: u32 = 79;
+/// ServerMessage.audio_pcm (raw samples; telemetry_ffi.rs).
+const ARM_AUDIO_PCM: u32 = 88;
 /// Hops in flight between the capture task and the loop task (160 ms).
 const RING: usize = 16;
 /// get_audio history (640 ms).
@@ -204,10 +206,16 @@ pub unsafe extern "C" fn lm_audio_feed(slots: *const i32, n: usize, t_read_us: i
     let c0 = b.cycles.map(|f| f());
     let mut made = 0u32;
     let ring = &b.ring;
-    b.pipe.feed(core::slice::from_raw_parts(slots, n), Some(t_read_us), |h| {
-        ring.push(h);
-        made += 1;
-    });
+    b.pipe.feed_tapped(
+        core::slice::from_raw_parts(slots, n),
+        Some(t_read_us),
+        |h| {
+            ring.push(h);
+            made += 1;
+        },
+        pcm_put,
+    );
+    pcm_anchor(t_read_us);
     if let (Some(f), Some(c0)) = (b.cycles, c0) {
         let dc = f().wrapping_sub(c0);
         let s = b.cycles_sum.load(Ordering::Relaxed).wrapping_add(dc);
@@ -455,6 +463,182 @@ fn write_state(w: &mut PbOut, b: Option<&Block>, since: u32, now_us: i64) {
     w.uint(35, dropped as u64);
 }
 
+/// A telemetry push (telemetry_ffi.rs): audio_state with the hops after `since`, and the
+/// newest seq (the next push's `since`). (0, since) when there is no microphone or no new
+/// hop.
+///
+/// # Safety
+/// Loop task, player mutex held.
+pub(crate) unsafe fn push_audio(since: u32, now_us: i64, out: *mut u8, out_cap: usize) -> (i32, u32) {
+    let Some(b) = block() else { return (0, since) };
+    let seq = b.lp.seq;
+    if since != 0 && seq == since {
+        return (0, since);
+    }
+    let b = &*b;
+    (write_arm(out, out_cap, ARM_AUDIO_STATE, |w| write_state(w, Some(b), since, now_us)), seq)
+}
+
+// -- raw samples (telemetry_ffi's audio_pcm pushes; the agent's record_audio) ---------
+
+/// Raw-sample ring: 0.5 s at FS, mu-law (8 KB; the heap's margin over a TLS session is
+/// ~0.5 KB, so this stays small and static). The capture task writes while streaming is
+/// on; the loop task reads. Slots the producer has lapped are detected and skipped (the
+/// reader re-checks `head` after copying), so a slow reader sees a gap, never mixed data.
+const PCM_N: u32 = 8192;
+struct PcmRing {
+    buf: core::cell::UnsafeCell<[u8; PCM_N as usize]>,
+    /// Samples written since streaming started (producer).
+    head: AtomicU32,
+    /// Samples read (consumer).
+    tail: AtomicU32,
+    on: AtomicBool,
+}
+// SAFETY: one producer (capture task) writes buf[head % N] then publishes head; one
+// consumer (loop task) reads and discards any slot the producer may have lapped.
+unsafe impl Sync for PcmRing {}
+static PCM: PcmRing = PcmRing {
+    buf: core::cell::UnsafeCell::new([0; PCM_N as usize]),
+    head: AtomicU32::new(0),
+    tail: AtomicU32::new(0),
+    on: AtomicBool::new(false),
+};
+
+/// G.711 mu-law of a 16-bit sample (the standard encoder: bias 0x84, clip 32635).
+pub fn mulaw(s: i16) -> u8 {
+    const BIAS: i32 = 0x84;
+    let mut x = s as i32;
+    let sign = if x < 0 { 0x80 } else { 0 };
+    if x < 0 {
+        x = -x;
+    }
+    x = x.min(32635) + BIAS;
+    let exp = (31 - (x as u32).leading_zeros()) as i32 - 7; // 0..=7
+    let mant = (x >> (exp + 3)) & 0x0f;
+    !(sign | (exp << 4) | mant) as u8
+}
+
+/// Its inverse (tests; the host decoders mirror it).
+pub fn mulaw_decode(u: u8) -> i16 {
+    let u = !u as i32;
+    let exp = (u >> 4) & 7;
+    let mant = u & 0x0f;
+    let x = (((mant << 3) + 0x84) << exp) - 0x84;
+    (if u & 0x80 != 0 { -x } else { x }) as i16
+}
+
+#[inline]
+fn pcm_put(s: i16) {
+    if !PCM.on.load(Ordering::Relaxed) {
+        return;
+    }
+    let h = PCM.head.load(Ordering::Relaxed);
+    // SAFETY: the producer's slot; the consumer discards it if it read it mid-write.
+    unsafe { (*PCM.buf.get())[(h % PCM_N) as usize] = mulaw(s) };
+    PCM.head.store(h.wrapping_add(1), Ordering::Release);
+}
+
+/// Where the stream is in time: after the capture task's last read, `head` stood at
+/// ANCHOR_IDX and the read returned at local µs ANCHOR_T (low 32 bits; the reader
+/// restores the rest from its own clock). A seqlock pairs the two.
+static ANCHOR_SEQ: AtomicU32 = AtomicU32::new(0);
+static ANCHOR_IDX: AtomicU32 = AtomicU32::new(0);
+static ANCHOR_T: AtomicU32 = AtomicU32::new(0);
+
+fn pcm_anchor(t_read_us: i64) {
+    if !PCM.on.load(Ordering::Relaxed) {
+        return;
+    }
+    let s = ANCHOR_SEQ.load(Ordering::Relaxed);
+    ANCHOR_SEQ.store(s.wrapping_add(1), Ordering::Release);
+    ANCHOR_IDX.store(PCM.head.load(Ordering::Relaxed), Ordering::Relaxed);
+    ANCHOR_T.store(t_read_us as u32, Ordering::Relaxed);
+    ANCHOR_SEQ.store(s.wrapping_add(2), Ordering::Release);
+}
+
+/// Local µs of sample `idx` (from the last anchor), or None mid-write on every try.
+fn pcm_time_of(idx: u32, now_us: i64) -> Option<i64> {
+    for _ in 0..4 {
+        let s = ANCHOR_SEQ.load(Ordering::Acquire);
+        if s & 1 != 0 {
+            continue;
+        }
+        let (ai, at) = (ANCHOR_IDX.load(Ordering::Relaxed), ANCHOR_T.load(Ordering::Relaxed));
+        if ANCHOR_SEQ.load(Ordering::Acquire) != s {
+            continue;
+        }
+        let t_anchor = now_us - (now_us as u32).wrapping_sub(at) as i64;
+        // The newest sample of a read is ~its return time; earlier ones are 1/FS apart.
+        return Some(t_anchor - (ai.wrapping_sub(idx) as i32 as i64) * 1_000_000 / FS as i64);
+    }
+    None
+}
+
+/// Start (from the next sample, counting from 0) or stop streaming raw samples.
+pub(crate) fn pcm_enable(on: bool) {
+    PCM.on.store(false, Ordering::Release);
+    if on {
+        PCM.head.store(0, Ordering::Release);
+        PCM.tail.store(0, Ordering::Release);
+        PCM.on.store(true, Ordering::Release);
+    }
+}
+
+/// An audio_pcm push of the samples not yet sent (at most what fits): its length and the
+/// tail to commit once sent ([`pcm_commit`]); (0, _) with nothing new.
+///
+/// # Safety
+/// Loop task; `out` writable for `out_cap`.
+pub(crate) unsafe fn push_pcm(out: *mut u8, out_cap: usize) -> (i32, u32) {
+    const MAX: u32 = 1600; // 100 ms, 1.6 KB: inside the 2 KB reply buffer and TCP window
+    let mut tmp = [0u8; MAX as usize];
+    let h = PCM.head.load(Ordering::Acquire);
+    let mut t = PCM.tail.load(Ordering::Relaxed);
+    if h.wrapping_sub(t) > PCM_N {
+        t = h.wrapping_sub(PCM_N);
+    }
+    let n = h.wrapping_sub(t).min(MAX);
+    if n == 0 {
+        return (0, t);
+    }
+    let buf = &*PCM.buf.get();
+    for i in 0..n {
+        tmp[i as usize] = buf[(t.wrapping_add(i) % PCM_N) as usize];
+    }
+    // Anything the producer lapped while we copied is suspect: drop it from the front.
+    let h2 = PCM.head.load(Ordering::Acquire);
+    let skip = h2.wrapping_sub(PCM_N).wrapping_sub(t);
+    let skip = if (skip as i32) > 0 { skip.min(n) } else { 0 };
+    let first = t.wrapping_add(skip);
+    let end = t.wrapping_add(n);
+    if skip == n {
+        return (0, end);
+    }
+    let body = &tmp[skip as usize..n as usize];
+    let t_mesh = pcm_time_of(first, super::clock_ffi::raw_mono_us()).map(super::beat_ffi::mesh_time_us);
+    (
+        write_arm(out, out_cap, ARM_AUDIO_PCM, |w| {
+            w.uint(1, first as u64);
+            w.uint(2, FS as u64);
+            w.bytes(3, body);
+            if let Some(t) = t_mesh {
+                w.uint(5, t as u64);
+            }
+        }),
+        end,
+    )
+}
+
+/// The push [`push_pcm`] built was sent: advance past it.
+pub(crate) fn pcm_commit(end: u32) {
+    PCM.tail.store(end, Ordering::Relaxed);
+}
+
+/// Whether this board has a microphone (the audio core was started).
+pub(crate) fn has_mic() -> bool {
+    block().is_some()
+}
+
 /// get_audio -> audio_state, zero-copy into `out`. `now_us`: local µs.
 ///
 /// # Safety
@@ -466,4 +650,25 @@ pub(crate) unsafe fn handle_get_audio(frame: &[u8], now_us: i64, out: *mut u8, o
     };
     let b = block().map(|b| &*b);
     write_arm(out, out_cap, ARM_AUDIO_STATE, |w| write_state(w, b, since, now_us))
+}
+
+#[cfg(test)]
+mod mulaw_tests {
+    use super::{mulaw, mulaw_decode};
+
+    #[test]
+    fn mulaw_round_trips_within_its_step() {
+        // G.711 reference points.
+        assert_eq!(mulaw(0), 0xff);
+        assert_eq!(mulaw(-1), 0x7f);
+        assert_eq!(mulaw(32767), 0x80);
+        assert_eq!(mulaw(-32768), 0x00);
+        for s in (-32768i32..=32767).step_by(7) {
+            let s = s as i16;
+            let d = mulaw_decode(mulaw(s)) as i32;
+            // The step doubles per segment: 1/16 of the magnitude plus the bias region.
+            let tol = (s as i32).abs() / 16 + 8;
+            assert!((d - s as i32).abs() <= tol.max(8) + 4, "{s} -> {d}");
+        }
+    }
 }

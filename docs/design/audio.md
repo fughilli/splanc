@@ -226,6 +226,15 @@ get_audio's `ingest_age_us` reports the measured age. *(unverified)*
 | Per hop | window 5 k + FFT ~40 k + split ~15 k + bins ~8 k + float ~10 k ≈ 80 k cycles (8 M cycles/s, 5 %) | **no** |
 | Total | ~6–7 % of the CPU, at the capture task's priority in 0.5 ms bursts | **no**: read `hop_cycles` (all-inclusive; % = hop_cycles / 1.6 M) |
 
+**Measured on splanc.mini (2026-12-27):** the mic task takes ~18 % of the CPU at 32 kHz
+capture (`MIC TASKS`), about 3x the estimate above. It must run above loopTask (priority 9),
+whose passes reach 50-90 ms: at priority 5 it waited those out, the 20 ms of DMA buffers
+were overwritten without any queue-overflow event, and 40-75 % of the audio was lost
+silently (`MIC RATE` read 4-9 kHz of 16). The beat tracker reads lost time as silence
+between hops, so it never locked (0 % confidence on someone tapping). It now runs at 10.
+`firmware/beat_mesh/tests/audio_e2e.rs` shows the tracker cannot survive that loss, and
+covers audio to beat end to end with the board's recorded room noise and real knocks.
+
 The badge (ESP32-C3, 160 MHz, also no FPU) has the same costs. RAM there is tighter. It
 captures at 16 kHz (no decimator), and its `MicConfig` is written in `audio_i2s.cpp`
 but commented out, because `LM_BOARD_LED_BADGE` is only on `kevin/c3-badge-native-mac`.

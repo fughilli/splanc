@@ -71,6 +71,8 @@ mod wifi_ffi;
 pub use wifi_ffi::*;
 // The board's electrical power (splanc.mini, mini_board.cpp): set/get_board_power.
 mod board_power_ffi;
+// Telemetry pushes (telemetry_ffi.rs): sensor / audio / board-power replies at set rates.
+pub mod telemetry_ffi;
 // The microphone (docs/design/audio.md): capture handoff, audio_* pool values, get_audio.
 pub mod audio_ffi;
 // The FX debugger (docs/design/fx-debugger.md): pause / step / snapshot.
@@ -2297,6 +2299,10 @@ pub unsafe extern "C" fn lm_player_handle(
         Some(ARM_GET_BOARD_POWER) => return board_power_ffi::handle_get_board_power(out, out_cap),
         // The microphone (audio_ffi.rs): its features and recent frames, zero-copy into `out`.
         Some(ARM_GET_AUDIO) => return audio_ffi::handle_get_audio(frame, clock_ffi::raw_mono_us(), out, out_cap),
+        // Telemetry pushes (telemetry_ffi.rs): the rates granted, zero-copy into `out`.
+        Some(ARM_SUBSCRIBE_TELEMETRY) => {
+            return telemetry_ffi::handle_subscribe(frame, recv_ms as u32, out, out_cap)
+        }
         // Kiosk mode (kiosk_ffi.rs): zero-copy replies into `out`.
         // Lamp power (power_ffi.rs): zero-copy power_state replies into `out`.
         Some(power_ffi::ARM_SET_POWER) => return power_ffi::handle_set_power(frame, recv_ms as u32, out, out_cap),
@@ -4571,6 +4577,7 @@ const ARM_GET_WIFI_POLICY: u32 = 91;
 const ARM_SET_BOARD_POWER: u32 = 162;
 const ARM_GET_BOARD_POWER: u32 = 163;
 const ARM_GET_AUDIO: u32 = 164;
+const ARM_SUBSCRIBE_TELEMETRY: u32 = 175;
 
 /// The protocol features this firmware serves: welcome.features and the agent
 /// manifest's protocol.features (/.well-known/splanc.json), so a client needn't

@@ -81,13 +81,27 @@ impl Pipeline {
 
     /// One DMA buffer of raw slots, read at local µs `t_read_us` (None: unknown);
     /// `on_hop` gets each hop it completes.
-    pub fn feed(&mut self, slots: &[i32], t_read_us: Option<i64>, mut on_hop: impl FnMut(&Hop)) {
+    pub fn feed(&mut self, slots: &[i32], t_read_us: Option<i64>, on_hop: impl FnMut(&Hop)) {
+        self.feed_tapped(slots, t_read_us, on_hop, |_| {});
+    }
+
+    /// [`Pipeline::feed`], also handing each analysis-rate sample (FS, after the front
+    /// end: DC-blocked, decimated) to `on_sample` before it is analysed: the raw-audio
+    /// capture (record_audio) and the audio-level tests see what the analyser sees.
+    pub fn feed_tapped(
+        &mut self,
+        slots: &[i32],
+        t_read_us: Option<i64>,
+        mut on_hop: impl FnMut(&Hop),
+        mut on_sample: impl FnMut(i16),
+    ) {
         if let Some(t) = t_read_us {
             self.clock.observe(self.cap_idx + slots.len() as u64, t);
         }
         for &x in slots {
             self.cap_idx += 1;
             let Some(s) = self.fe.push_slot(x) else { continue };
+            on_sample(s);
             let clipped = self.fe.clipped != self.clipped_seen;
             if let Some(mut h) = self.an.push(s, clipped) {
                 self.clipped_seen = self.fe.clipped;

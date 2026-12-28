@@ -6,11 +6,13 @@
 // (audio_ffi.rs lm_audio_feed: decimation, features, the capture clock, the hop ring). The
 // loop task drains the hops in sensor_loop. All of it is UNVERIFIED on hardware until the
 // bench checklist in the design doc has been run.
+#include <utility>
 #include "audio_i2s.h"
 
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
 
+#include <Arduino.h>
 #include <esp_timer.h>
 #include <string.h>
 #include <strings.h>
@@ -59,12 +61,20 @@ constexpr MicConfig kMic = {18, 19, 20, 32000, 0, "T5848"};
 constexpr uint32_t kBufFrames = kMic.capture_hz / 200;
 constexpr uint32_t kDmaBufs = 4;
 constexpr uint32_t kTaskStack = 4096;
-constexpr UBaseType_t kTaskPrio = 5;  // like mini_board's IMU task: short bursts, every 5 ms
+// Above loopTask (9), which runs 50-90 ms passes (TLS, netstack, effect updates): below it
+// the mic task waited those out and the 20 ms of DMA buffers were overwritten, silently
+// (no queue overflow is reported for it), losing 40-75 % of the audio (MIC TASKS / MIC RATE
+// on splanc.mini, 2026-12-27). It works in short bursts every 5 ms (~25 % of the CPU at
+// 32 kHz), level with render (10), below xmit (11).
+constexpr UBaseType_t kTaskPrio = 10;
 
 i2s_chan_handle_t g_rx = nullptr;
 int32_t g_buf[kBufFrames];
 volatile int32_t g_raw[4];
 volatile uint32_t g_reads = 0, g_read_errors = 0;
+// Frames received, and the first read's time: the measured capture rate (MIC RATE).
+volatile uint64_t g_frames = 0;
+volatile int64_t g_first_us = 0, g_last_us = 0;
 volatile bool g_up = false;
 
 uint32_t cycles() { return (uint32_t)esp_cpu_get_cycle_count(); }
@@ -85,6 +95,9 @@ void task(void *) {
     }
     const size_t n = got / sizeof(int32_t);
     for (int i = 0; i < 4 && i < (int)n; i++) g_raw[i] = g_buf[i];
+    if (g_frames == 0) g_first_us = t;
+    g_frames += n;
+    g_last_us = t;
     lm_audio_feed(g_buf, n, t);
     g_reads++;
   }
@@ -143,6 +156,46 @@ bool console(const char *line, size_t len) {
   if (len < 3 || strncasecmp(line, "MIC", 3) != 0) return false;
   const char *rest = line + 3;
   while (*rest == ' ') rest++;
+  if (!strncasecmp(rest, "TASKS", 5)) {
+    // CPU share per task since the previous MIC TASKS (FreeRTOS run-time stats): who
+    // starves the mic task. One line, busiest first.
+    static TaskStatus_t prev[32];
+    static UBaseType_t prev_n = 0;
+    static uint32_t prev_total = 0;
+    static TaskStatus_t cur[32];
+    uint32_t total = 0;
+    const UBaseType_t n = uxTaskGetSystemState(cur, 32, &total);
+    const uint32_t dt = total - prev_total;
+    struct Row { const char *name; uint32_t d; UBaseType_t prio; };
+    Row rows[32];
+    for (UBaseType_t i = 0; i < n; i++) {
+      uint32_t before = 0;
+      for (UBaseType_t j = 0; j < prev_n; j++)
+        if (prev[j].xHandle == cur[i].xHandle) before = prev[j].ulRunTimeCounter;
+      rows[i] = {cur[i].pcTaskName, cur[i].ulRunTimeCounter - before, cur[i].uxCurrentPriority};
+    }
+    for (UBaseType_t i = 1; i < n; i++)
+      for (UBaseType_t j = i; j > 0 && rows[j].d > rows[j - 1].d; j--) std::swap(rows[j], rows[j - 1]);
+    char line[400];
+    int at = snprintf(line, sizeof line, "[mic] tasks over %.1f s:", dt / 1e6);
+    for (UBaseType_t i = 0; i < n && i < 12 && at < (int)sizeof line - 40; i++)
+      at += snprintf(line + at, sizeof line - at, " %s/%u %.0f%%", rows[i].name, (unsigned)rows[i].prio,
+                     dt ? 100.0 * rows[i].d / dt : 0.0);
+    Serial.printf("%s\n", line);  // direct: the log ring drops under load
+    memcpy(prev, cur, sizeof(TaskStatus_t) * n);
+    prev_n = n;
+    prev_total = total;
+    return true;
+  }
+  if (!strncasecmp(rest, "RATE", 4)) {
+    // Frames per second of esp_timer since the first read (vs the configured rate): a
+    // wrong I2S clock shows here (the core trusts capture_hz for every hop's length).
+    const double dt = (double)(g_last_us - g_first_us) / 1e6;
+    const double hz = dt > 0 ? (double)g_frames / dt : 0;
+    Log().printf("[mic] rate %.1f Hz measured over %.1f s (configured %lu; %llu frames, %lu reads)\n", hz, dt,
+                 (unsigned long)kMic.capture_hz, (unsigned long long)g_frames, (unsigned long)g_reads);
+    return true;
+  }
   if (!strncasecmp(rest, "RAW", 3)) {
     // The raw slots: a 24-bit sample left-justified in the slot has a zero low byte.
     Log().printf("[mic] raw slots %08lx %08lx %08lx %08lx (reads %lu, errors %lu)\n", (unsigned long)g_raw[0],
