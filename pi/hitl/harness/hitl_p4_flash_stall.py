@@ -245,37 +245,46 @@ class Resetter:
 
 # -- software restarts (the start-up's switch to auto-suspend, #2012 on the C6) ---------
 
-# Runs on the rig with the serial capture paused (ssh_serialized): it alone reads the CH343
-# port (a write beside the running capture never reached the app's console). It opens the
-# port without passing EN low, writes the app's console "CLOCK RESTART" (esp_restart), reads
-# the boot, and prints
-# one JSON line per restart. A boot that never reaches the app's slot line within 20 s is a
-# hang: it waits 40 s more for a watchdog's own reset, then resets through EN.
+# Runs on the rig beside the serial recorder: writes the app's console "CLOCK RESTART"
+# (esp_restart) as `printf > $HITL_TTY` does (#2094's way: the recorder holds the port, so
+# nothing resets), follows the recorder's files for the boot, and prints one JSON line per
+# restart. A boot that doesn't reach the app's slot line within 60 s ends the run and the
+# board is left as it is. (Setting RTS/DTR from a second pyserial handle, or pausing the
+# recorder and opening the port, got no console answer on p4-c.)
 _RESTARTER = r"""
-import json, os, random, serial, sys, time
-s = serial.Serial()
-s.port = os.environ.get("HITL_TTY", "/dev/ttyACM0")
-s.baudrate = 115200
-s.timeout = 0.2
-s.rts = False
-s.dtr = False
-s.open()
-n, budget = int(sys.argv[1]), float(sys.argv[2])
+import glob, json, os, random, sys, time
+tty = os.environ.get("HITL_TTY", "/dev/ttyACM0")
+d, n, budget = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+pos = {f: os.path.getsize(f) for f in glob.glob(d + "/*.log")}
 def more():
-    return s.read(65536).decode("utf-8", "replace")
+    out = ""
+    for f in glob.glob(d + "/*.log"):
+        with open(f, "rb") as h:
+            h.seek(pos.get(f, 0))
+            b = h.read()
+            pos[f] = pos.get(f, 0) + len(b)
+            out += b.decode("utf-8", "replace")
+    return out
+def send(line):
+    # Like `printf > $HITL_TTY`: the recorder holds the port open, so this open changes no
+    # modem line (no reset) and only writes.
+    fd = os.open(tty, os.O_WRONLY | os.O_NOCTTY)
+    try:
+        os.write(fd, b"\n" + line + b"\n")
+    finally:
+        os.close(fd)
 def wait(text, until, want):
     while time.monotonic() < until:
+        time.sleep(0.25)
         text += more()
         if all(w in text for w in want):
             return text, True
     return text, False
 end = time.monotonic() + budget
-text, _ = wait("", time.monotonic() + 3, ["never"])
-s.write(b"\n")
 more()
-s.write(b"CLOCK STATUS\n")
+send(b"CLOCK STATUS")
 text, ok = wait("", time.monotonic() + 5, ["[clock] "])
-print(json.dumps({"probe": ok, "tty": s.port, "tail": text[-1500:]}), flush=True)
+print(json.dumps({"probe": ok, "tty": tty, "tail": text[-1500:]}), flush=True)
 if not ok:
     sys.exit(0)
 i = 0
@@ -283,20 +292,12 @@ no_ack = 0
 while i < n and time.monotonic() < end - 70:
     more()
     t0 = time.monotonic()
-    s.write(b"CLOCK RESTART\n")
-    s.flush()
+    send(b"CLOCK RESTART")
     text, ok = wait("", t0 + 20, ["[clock] restarting", "ESP-ROM:", "[flash] auto-suspend", "[ota] layout="])
     rec = {"i": i, "ack": "[clock] restarting" in text, "booted": ok}
     if not ok:
         text, ok = wait(text, t0 + 60, ["ESP-ROM:", "[ota] layout="])
         rec["late_boot"] = ok
-        if not ok:
-            s.rts = True
-            time.sleep(0.03)
-            s.rts = False
-            text, ok = wait(text, time.monotonic() + 20, ["ESP-ROM:", "[ota] layout="])
-            rec["en_reset"] = True
-            rec["after_en"] = ok
         rec["tail"] = text[-3000:]
     text, _ = wait(text, time.monotonic() + 1.0, ["never"])  # the boot's next lines
     rec["s"] = round(time.monotonic() - t0, 2)
@@ -312,9 +313,10 @@ while i < n and time.monotonic() < end - 70:
     print(json.dumps(rec), flush=True)
     i += 1
     no_ack = 0 if rec["ack"] else no_ack + 1
-    if no_ack >= 2:
-        break
-    wait("", time.monotonic() + random.uniform(1.0, 4.0), ["never"])
+    if no_ack >= 2 or not ok:
+        break  # a board that didn't come back is left as it is, for a look
+    # the app's console starts about 2 s after its slot line
+    wait("", time.monotonic() + random.uniform(2.5, 5.0), ["never"])
 print(json.dumps({"done": i}), flush=True)
 """
 
@@ -323,11 +325,11 @@ def restart_run(res: Reservation, n: int, budget_s: float, tag: str, out_dir: st
     import base64
 
     b64 = base64.b64encode(_RESTARTER.encode()).decode()
+    d = res._serial_dir()
     remote = (
         serial_capture.PY_SELECT
-        + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))" {n} {budget_s:.0f}'
+        + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))" {shlex.quote(d)} {n} {budget_s:.0f}'
     )
-    remote = serial_capture.wrap_port_cmd(remote, res._serial_dir())
     argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(remote)]
     recs: list[dict] = []
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, bufsize=1)
