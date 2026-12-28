@@ -705,7 +705,7 @@ class AppState {
     }
     if (!beside) this.setStatus({ state: "connecting", text: "looking for it…", certUrl: null, error: lookingMessage(dev.label) });
     const factory = nativeSocketFactory();
-    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null };
+    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null, certChanged: null };
     try {
       const found = await discoverySnapshot();
       result = await findDevice(dev, {
@@ -745,6 +745,8 @@ class AppState {
     }
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
+    // It is there, with another certificate than before: ask, or the lamp just looks gone.
+    if (result.certChanged && dev.bleMac) this.askCertChanged(dev.bleMac, dev.label, result.certChanged.reported);
     if (beside) {
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
@@ -757,6 +759,7 @@ class AppState {
     if (client) this.resume(devId, client);
     else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
     if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: "trust needed", ...this.movedTrust(devId) });
+    else if (result.certChanged) this.setStatus({ state: "connecting", text: "trust needed" });
   }
 
   /** Reopen the client a search paused (the lamp is at, or only reachable at, its saved
@@ -811,7 +814,7 @@ class AppState {
     old?.close(why);
     const wasActive = deviceStore.activeId();
     deviceStore.setActive(null);
-    this.setStatus({ state: "offline", text: "offline", certUrl: null, error: null });
+    this.setStatus({ state: "offline", text: "offline", certUrl: null, certChanged: null, error: null });
     return wasActive;
   }
 
@@ -916,20 +919,32 @@ class AppState {
     const v = certPins.check(w.mac, info);
     if (v.kind === "changed") {
       const label = deviceStore.get(devId)?.label ?? w.deviceName ?? w.mac;
-      this.setStatus({
-        certChanged: { mac: w.mac, label, reported: v.reported, message: certChangedMessage(label) },
-      });
+      this.askCertChanged(w.mac, label, v.reported);
     } else {
       this.setStatus({ certChanged: null });
     }
   }
 
-  /** The user confirmed the device was factory-reset: accept its new certificate. */
+  /** Put the "certificate changed" question to the user (deviceSheet.ts shows it). */
+  private askCertChanged(mac: string, label: string, reported: string): void {
+    this.setStatus({ certChanged: { mac, label, reported, message: certChangedMessage(label) } });
+  }
+
+  /** The user confirmed the device was factory-reset: accept its new certificate. When a
+   * search found the lamp but couldn't adopt it, look again now that it can be. */
   retrustCert(): void {
     const c = this.status.certChanged;
     if (!c) return;
     certPins.retrust(c.mac, c.reported);
     this.setStatus({ certChanged: null });
+    const devId = deviceStore.activeId();
+    if (!devId || this.client?.isConnected || this.redialing !== null) return;
+    this.clearReconnectWatch();
+    const old = this.client;
+    this.client = null;
+    if (old) connectionRegistry.unregister(old);
+    old?.close("closed");
+    this.redialDevice(devId);
   }
 
   /** Expose the raw welcome (LED count seed etc.) when connected. */
