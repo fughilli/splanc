@@ -553,6 +553,13 @@ pub struct TimeStats {
     pub unsigned: u32,
 }
 
+/// lab/mini-field: a time beacon's instant on this node's clocks, heard or (`from` = this
+/// node) sent: from, seq, our µs, the stamp's error, mesh µs, our stated error, our state.
+/// Two nodes' lines for one frame give their mesh time's true difference.
+pub type LabFrame = fn(NodeId, u16, i64, i64, i64, i64, &str);
+/// Set once by the firmware before the mesh starts; called on the mesh tick.
+pub static mut LAB_FRAME: Option<LabFrame> = None;
+
 /// One node's mesh time.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshTime {
@@ -758,6 +765,10 @@ impl MeshTime {
         if err_us > MAX_STAMP_ERR_US {
             self.stats.stamps_coarse += 1;
         }
+        // SAFETY: as in on_beacon.
+        if let Some(f) = unsafe { LAB_FRAME } {
+            f(self.me, seq, done_us, err_us, self.mesh_us(done_us), self.err_us, self.state.name());
+        }
         self.stats.stamps += 1;
         self.stamp = Some(Stamp { seq, done_us, err_us: err_us.clamp(0, u16::MAX as i64) as u16 });
     }
@@ -767,6 +778,10 @@ impl MeshTime {
     pub fn on_beacon(&mut self, now_us: i64, from: NodeId, rx_us: i64, b: &TimeBeacon) -> Option<ShowEpoch> {
         if from == self.me {
             return None;
+        }
+        // SAFETY: written once, before the mesh starts.
+        if let Some(f) = unsafe { LAB_FRAME } {
+            f(from, b.seq, rx_us, 0, self.mesh_us(rx_us), self.err_us, self.state.name());
         }
         self.stats.beacons_rx += 1;
         let me = self.me;

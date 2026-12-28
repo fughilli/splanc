@@ -5553,6 +5553,9 @@ static void fx_cache_lock_end(uint32_t c) {
 static volatile bool g_render_quiesce = false, g_render_parked = false;
 #endif
 
+// TEST ONLY (lab/mini-field): mesh_ffi.rs's data-log lines (@E, @C), whole.
+extern "C" void lm_lab_text(const uint8_t *s, uint32_t n) { Log().write(s, n); }
+
 static void render_task(void *) {
 #if CONFIG_IDF_TARGET_ESP32P4
   esp_task_wdt_add(nullptr);

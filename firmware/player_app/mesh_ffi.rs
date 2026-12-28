@@ -165,6 +165,41 @@ pub(crate) fn below_render<T>(f: impl FnOnce() -> T) -> T {
 
 /// How often the player's time base is reconciled with the mesh's epoch.
 const TB_EVERY_US: i64 = 50_000;
+/// lab/mini-field: one ranging exchange as a data-log line (lab.rs has the format).
+#[cfg(not(test))]
+fn lab_exchange(e: &splanc_mesh::ranging::LabExchange) {
+    extern "C" {
+        fn lm_lab_text(s: *const u8, n: u32);
+    }
+    let mut b = [0u8; 200];
+    let mut w = Buf { b: &mut b, n: 0 };
+    // SAFETY: esp_timer is always up here; lm_lab_text copies.
+    unsafe {
+        let _ = writeln!(
+            w,
+            "@E {} {:04x} {} {} {} {} {} {} {} {} {} {} {} {}",
+            esp_timer_get_time(), e.peer, e.seq, e.t1.us, e.t1.sub, e.span, e.t2.us, e.t2.sub, e.turn, e.ppb, e.x4,
+            e.rejected as u8, e.phase_self.ticks(), e.phase_peer.ticks(),
+        );
+        lm_lab_text(w.b.as_ptr(), w.n as u32);
+    }
+}
+
+/// lab/mini-field: a time beacon heard or sent (`@C t from seq us stamp-err mesh err state`).
+#[cfg(not(test))]
+fn lab_time_frame(from: u16, seq: u16, us: i64, stamp_err: i64, mesh: i64, err: i64, state: &str) {
+    extern "C" {
+        fn lm_lab_text(s: *const u8, n: u32);
+    }
+    let mut b = [0u8; 160];
+    let mut w = Buf { b: &mut b, n: 0 };
+    // SAFETY: as in lab_exchange.
+    unsafe {
+        let _ = writeln!(w, "@C {} {from:04x} {seq} {us} {stamp_err} {mesh} {err} {state}", esp_timer_get_time());
+        lm_lab_text(w.b.as_ptr(), w.n as u32);
+    }
+}
+
 /// A periodic `[mt] st` line this often (the HITL's mesh-time trace).
 const TSTAT_EVERY_US: i64 = 2_000_000;
 
@@ -571,6 +606,11 @@ pub(crate) unsafe fn free_link_mem(b: &mut BleLeg) {
 pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8, channel: u8, counter_mark: u64, now_us: i64) -> *mut Mesh {
     if block.is_null() || (len as usize) < core::mem::size_of::<Mesh>() + ALIGN {
         return core::ptr::null_mut();
+    }
+    #[cfg(not(test))]
+    {
+        splanc_mesh::ranging::LAB_EXCHANGE = Some(lab_exchange);
+        splanc_mesh::meshtime::LAB_FRAME = Some(lab_time_frame);
     }
     let off = block.align_offset(ALIGN);
     let p = block.add(off) as *mut Mesh;

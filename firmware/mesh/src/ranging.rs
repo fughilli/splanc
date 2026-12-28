@@ -96,6 +96,26 @@ pub const MSG_MAX: usize = 4 + REPORT_MAX * REC_LEN + EST_LEN;
 const REC_LEN: usize = 12;
 const EST_LEN: usize = 7;
 
+/// lab/mini-field: one joined exchange, raw, for the field data log (accepted or not).
+#[derive(Clone, Copy, Debug)]
+pub struct LabExchange {
+    pub peer: NodeId,
+    pub seq: u16,
+    pub t1: FtmStamp,
+    /// t4 - t1 and t3 - t2, raw (640 per µs).
+    pub span: i32,
+    pub t2: FtmStamp,
+    pub turn: i32,
+    /// The peer's clock rate against ours; the drift-corrected RTT x 4, raw.
+    pub ppb: i32,
+    pub x4: i32,
+    pub rejected: bool,
+    pub phase_self: Phase,
+    pub phase_peer: Phase,
+}
+/// Set once by the firmware before the mesh starts; called on the mesh tick.
+pub static mut LAB_EXCHANGE: Option<fn(&LabExchange)> = None;
+
 const VERSION: u8 = 1;
 const KIND_PROBE: u8 = 1;
 const KIND_REPORT: u8 = 2;
@@ -791,6 +811,7 @@ impl Ranging {
 
     fn on_report(&mut self, now_us: i64, from: NodeId, phase: Phase, recs: &[RxRec]) {
         let k_x4 = self.cfg.k_raw_x16 as i64 / 4;
+        let phase_self = self.phase();
         let mut st = self.stats;
         let p = self.peer_mut(now_us, from);
         p.phase_peer = phase;
@@ -850,6 +871,22 @@ impl Ranging {
             let turn = r.turn as i64;
             // RTT x 4 = 4 (span - turn) + 4 turn x ppb.
             let x4 = 4 * (t.span as i64 - turn) + (4 * turn * ppb as i64) / 1_000_000_000;
+            // SAFETY: written once, before the mesh starts.
+            if let Some(f) = unsafe { LAB_EXCHANGE } {
+                f(&LabExchange {
+                    peer: from,
+                    seq: r.seq,
+                    t1: t.t1,
+                    span: t.span,
+                    t2: r.t2,
+                    turn: r.turn,
+                    ppb,
+                    x4: x4.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    rejected: (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW,
+                    phase_self,
+                    phase_peer: phase,
+                });
+            }
             if (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW {
                 st.rejected += 1;
                 continue;
