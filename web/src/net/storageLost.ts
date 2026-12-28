@@ -40,12 +40,14 @@ export function storageLost(m: Partial<StorageInfoMessage> | null | undefined, p
         "This doesn't touch its map and effects. The lamp restarts.",
     };
   }
+  // Without storage the lamp makes a new certificate at every start.
+  const asks = p4 ? "" : " Until the storage works again, the app asks you to trust the lamp after every restart.";
   const also = p4 ? "" : " It also loses its place in a mesh and its certificate, so the app asks you to trust it again.";
   return {
     title: "The lamp's storage can't be read",
     body:
       "Its map, effects and settings are not loaded, and nothing new can be saved. Nothing was deleted. " +
-      `If it had a kiosk lock, the lock is off until then. ${RESTART_FIRST}`,
+      `If it had a kiosk lock, the lock is off until then. ${RESTART_FIRST}${asks}`,
     confirm:
       `This deletes the lamp's map, effects and settings, a kiosk lock included.${also} ` +
       "Wi-Fi and the lamp's name stay, and so does everything saved in this app. The lamp restarts.",

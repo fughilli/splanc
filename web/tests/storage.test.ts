@@ -81,7 +81,8 @@ test("a storage that couldn't be read: the wire, and nothing on lamps that are f
 
 test("the reset question names exactly what that storage holds", () => {
   const c6 = storageLost({ unavailable: true })!;
-  assert.match(c6.body, /Nothing was deleted.*kiosk lock.*is off.*Restart it first/s);
+  assert.match(c6.body, /Nothing was deleted.*kiosk lock.*is off.*Restart it first.*asks you to trust the lamp after every restart/s);
+  assert.doesNotMatch(storageLost({ unavailable: true }, true)!.body, /trust/);
   assert.match(c6.confirm, /deletes the lamp's map, effects and settings.*mesh and its certificate.*Wi-Fi and the lamp's name stay/s);
   // An ESP32-P4 lamp keeps certificate and mesh in its Wi-Fi chip's storage.
   assert.doesNotMatch(storageLost({ unavailable: true }, true)!.confirm, /certificate|mesh/);
