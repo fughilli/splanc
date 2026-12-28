@@ -83,6 +83,13 @@ The effects language, live controls and how fast effects run on the controller.
 Sensors, buttons, USB devices: plug them in and use their values in any effect.
 :::
 
+:::{grid-item-card} 🪨 Interactive pieces
+:link: modules/recipes
+:link-type: doc
+
+Recipes: tilt, touch, several pads, and one piece that drives the others.
+:::
+
 :::{grid-item-card} 🎯 Track a moving piece
 :link: docs/guides/vive-tracker-lamp
 :link-type: doc
@@ -188,6 +195,14 @@ drivers/line-by-line
 The peripheral registry <peripherals/README>
 Add a module to the registry <peripherals/CONTRIBUTING>
 splanc.touch registers <peripherals/splanc.touch/REGISTERS>
+```
+
+```{toctree}
+:hidden:
+:caption: Interactive pieces
+
+modules/touch
+modules/recipes
 ```
 
 ```{toctree}

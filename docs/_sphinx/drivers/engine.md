@@ -1,11 +1,11 @@
 # How the driver engine works
 
-A **driver** is a small program that runs on the controller and talks to hardware you plug
-in: a touch pad, a light sensor, a clock chip. It reads the hardware and publishes values.
-Any effect can use those values by name.
+A **driver** is a small program that runs on the controller and talks to hardware you plug in:
+a touch pad, a light sensor, a clock chip. It reads the hardware and publishes values. Any
+effect can use those values by name.
 
-You don't build firmware for this. You send the driver to a running piece, and it starts
-right away. An AI agent can write one from a datasheet.
+You don't build firmware for this. You send the driver to a running piece, and it starts right
+away. An AI agent can write one from a datasheet.
 
 ```{mermaid}
 flowchart LR
@@ -68,8 +68,8 @@ Drivers use the same language as {doc}`effects <../EFFECTS>`, but with `poll()` 
 
 A driver has no uniforms and no `update()`. A program is either a driver or an effect.
 
-A trigger can also switch the lamp on and off, without any effect code. The app's
-**Sensors** page and the agent tool `wire_trigger` set this up.
+A trigger can also switch the lamp on and off, without any effect code. The app's **Sensors**
+page and the agent tool `wire_trigger` set this up.
 
 ## Talking to hardware
 
@@ -85,8 +85,8 @@ A trigger can also switch the lamp on and off, without any effect code. The app'
 | `blob_len`, `blob_next`, `blob_seek`, …   | Read a file of up to 16 KB that was uploaded with the driver        |
 
 The serial calls use a fixed format (8 data bits, even parity, 2 stop bits) and read back every
-byte they send. They were made for programming chips, so they don't fit most serial
-modules, which expect 8N1.
+byte they send. They were made for programming chips, so they don't fit most serial modules,
+which expect 8N1.
 
 The engine refuses pins that are already in use: LED outputs, the I2C bus, USB and flash
 memory. {doc}`../docs/design/sensor-core` lists the details of every call.
@@ -96,16 +96,15 @@ memory. {doc}`../docs/design/sensor-core` lists the details of every call.
 A driver can't stop the light:
 
 - **Its own task.** The driver doesn't run inside a frame. After each poll it rests for at
-  least
-  as long as the poll took, so even a bad driver leaves half the processor free.
+  least as long as the poll took, so even a bad driver leaves half the processor free.
 - **A work limit.** One poll can run 20,000 instructions. Then it is cut off.
 - **Whole results only.** Effects get the values of a finished poll, at the start of a frame.
   They never see half of an update.
 - **Its own memory.** A driver uses about 10 KB plus a small task, and only while it is loaded.
 
 It isn't free, though. A motion sensor driver that polled every 10 ms used 2.7 % of an ESP32-C6
-and made each frame 6 to 7 % slower (measured with a 300-LED effect and a simulated sensor).
-A button or a temperature sensor needs far less: poll every 20 ms or every second.
+and made each frame 6 to 7 % slower (measured with a 300-LED effect and a simulated sensor). A
+button or a temperature sensor needs far less: poll every 20 ms or every second.
 
 ### When something goes wrong
 
@@ -119,22 +118,20 @@ A button or a temperature sensor needs far less: poll every 20 ms or every secon
 ## Limits
 
 - One driver at a time. To use two modules, write one driver that reads both
-  ([an
-  example](https://github.com/fughilli/splanc/blob/main/peripherals/splanc.touch/examples/two_touch.fx)).
+  ([an example](https://github.com/fughilli/splanc/blob/main/peripherals/splanc.touch/examples/two_touch.fx)).
 - 8 exports, 4 KB of compiled code, and an interval of at least 5 ms.
 - Input only on pins: a driver can't switch a relay or drive a motor directly. It can write to
   an I2C chip that does.
 - For motion, use a supported sensor (the MPU-6050 family) instead of a driver. The firmware
-  reads
-  it itself, at a lower cost.
+  reads it itself, at a lower cost.
 
 (flash-from-a-driver)=
 
 ## Flashing a module from a driver
 
-This shows how far a driver can go. Some modules have their own small processor.
-splanc.touch has an ATtiny1616. A lamp can program that chip with nothing but a driver: no
-programmer, no computer connected to the module.
+This shows how far a driver can go. Some modules have their own small processor. splanc.touch
+has an ATtiny1616. A lamp can program that chip with nothing but a driver: no programmer, no
+computer connected to the module.
 
 ```{mermaid}
 sequenceDiagram
@@ -162,21 +159,21 @@ They are worth reading if you plan a bigger driver:
 
 - **One step per poll.** Each driver is a state machine: open the link, erase, write one page,
   and so on. No poll takes long, so the lamp keeps drawing.
-- **The file comes in through `blob_*`.** The agent uploads the image first. The driver
-  then reads it byte by byte.
-- **Progress is an export.** `updi_phase`, `updi_progress` and `updi_error` are ordinary
-  values that the agent watches.
+- **The file comes in through `blob_*`.** The agent uploads the image first. The driver then
+  reads it byte by byte.
+- **Progress is an export.** `updi_phase`, `updi_progress` and `updi_error` are ordinary values
+  that the agent watches.
 - **It checks before it erases.** The flasher compares the chip's signature and stops if it is
   a different chip.
-- **An interrupted I2C update can be repeated.** The module stays in its bootloader at the
-  same address.
+- **An interrupted I2C update can be repeated.** The module stays in its bootloader at the same
+  address.
 
 **Tested on hardware** in December 2026: an ESP32-P4 dev kit flashed two splanc.touch modules
 over UPDI, then updated both over I2C ([#978](https://github.com/fughilli/splanc/pull/978)).
 Automated tests also run both drivers against simulated chips.
 
-**Limit:** if a module's own program hangs, it can't be asked to enter the bootloader. You
-then need the UPDI wire again ([#984](https://github.com/fughilli/splanc/issues/984)).
+**Limit:** if a module's own program hangs, it can't be asked to enter the bootloader. You then
+need the UPDI wire again ([#984](https://github.com/fughilli/splanc/issues/984)).
 
 ## Testing a driver
 
@@ -185,8 +182,7 @@ then need the UPDI wire again ([#984](https://github.com/fughilli/splanc/issues/
 2. **Try it without the module.** Deploy it to a piece with nothing plugged in. It should
    publish its "not there" value and count no bus errors.
 3. **Simulate the module.** For a driver that goes into the repository, write a test with a
-   fake
-   module. `splanc_touch_driver_survives_hotplug` in
+   fake module. `splanc_touch_driver_survives_hotplug` in
    [`fx_compiler/tests/driver.rs`](https://github.com/fughilli/splanc/blob/main/fx_compiler/tests/driver.rs)
    is a short example. It unplugs the module, plugs it back in and checks that no tap appears.
 4. **Try it with the module.** Watch `driver_state` while you use it. It shows the exports, the

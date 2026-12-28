@@ -43,12 +43,10 @@ Every driver should have a value like this.
 
 `cfg_addr` is a setting. The module can use any address from 48 to 63 (`0x30` to `0x3F`), so
 the agent fills in the right one. Numbers are decimal in this language, so the comment gives
-the
-hexadecimal form from the datasheet.
+the hexadecimal form from the datasheet.
 
-The `state` values survive from one poll to the next. The driver needs the previous tap
-count to see
-how many taps are new.
+The `state` values survive from one poll to the next. The driver needs the previous tap count
+to see how many taps are new.
 
 ## First question: is it there?
 
@@ -60,8 +58,7 @@ how many taps are new.
 
 `i2c_present` only asks whether anything answers. If the cable is out, the driver says so and
 returns. Without this check, the next read would fail and the engine would drop the poll.
-Effects
-would keep the last values, and the pad could seem to be touched forever.
+Effects would keep the last values, and the pad could seem to be touched forever.
 
 ## Second question: is it the right part?
 
@@ -83,8 +80,7 @@ current tap count. Taps from before this moment don't count.
 ```
 
 A failed read returns -1. That happens when someone pulls the cable in the middle of a poll.
-The
-driver then starts over with the first question.
+The driver then starts over with the first question.
 
 ## Did the module restart?
 
@@ -95,8 +91,7 @@ driver then starts over with the first question.
 ```
 
 If the uptime went backward, the module restarted and its tap counter is 0 again. The second
-half of the
-condition covers the normal wrap from 255 to 0.
+half of the condition covers the normal wrap from 255 to 0.
 
 ## Turn counts into events
 
@@ -106,9 +101,8 @@ condition covers the normal wrap from 255 to 0.
 :end-at: touch_ok = 1.0;
 ```
 
-`n` is the number of new taps, also across the wrap at 255. The driver fires once for each.
-So a
-quick double tap between two polls still counts as two.
+`n` is the number of new taps, also across the wrap at 255. The driver fires once for each. So
+a quick double tap between two polls still counts as two.
 
 Loops need a fixed upper limit, so this one runs 8 times and fires only for the first `n`.
 There are no bit operators either: `(events / 4) % 2` reads bit 2.
