@@ -533,8 +533,8 @@ pads, where pad A switches the lamp and pad B changes the color.</p>
 </section>
 <section id="example-2-a-module-that-isn-t-in-the-registry">
 <span id="agent-new-module"></span><h2>Example 2: a module that isn’t in the registry<a class="headerlink" href="#example-2-a-module-that-isn-t-in-the-registry" title="Link to this heading">¶</a></h2>
-<p>The APDS-9960 is a small sensor that notices a hand about 10 cm away. Several makers sell
-it with a Qwiic plug. We use it to make a piece glow when someone reaches for it.</p>
+<p>The APDS-9960 is a small sensor that notices a hand about 10 cm away. Several makers sell it
+with a Qwiic plug. We use it to make a piece glow when someone reaches for it.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>This example has <strong>not run on a real sensor yet</strong>. We wrote the driver from the datasheet and test it
@@ -718,8 +718,9 @@ can change a module’s saved settings.</p></li>
 <ul class="simple">
 <li><p><strong>Two drivers at once.</strong> Ask for one driver that reads both modules
 (<a class="reference external" href="https://github.com/fughilli/splanc/issues/982">#982</a>).</p></li>
-<li><p><strong>Parts that need two-byte writes.</strong> <code class="docutils literal notranslate"><span class="pre">i2c_write</span></code> sends one byte. Some parts, such as the
-VCNL4040, expect two bytes at once.</p></li>
+<li><p><strong>Parts that need two-byte writes</strong> or two-byte register addresses. <code class="docutils literal notranslate"><span class="pre">i2c_write</span></code> sends one
+byte to a one-byte register. Some parts, such as the VCNL4040, expect two bytes at once
+(<a class="reference external" href="https://github.com/fughilli/splanc/issues/2027">#2027</a>).</p></li>
 <li><p><strong>Most serial modules.</strong> The serial format is fixed (<a class="reference internal" href="engine.html"><span class="doc">How the driver engine works</span></a>).</p></li>
 <li><p><strong>Fast data</strong>, such as sound or pictures. A driver polls every 5 ms at most.</p></li>
 </ul>
