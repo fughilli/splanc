@@ -251,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
 def _lan_ip() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("8.8.8.8", 80))
+        s.connect(("192.0.2.1", 80))  # reserved, nobody's; only picks the route, sends nothing
         return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"

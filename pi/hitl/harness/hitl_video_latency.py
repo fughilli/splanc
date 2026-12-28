@@ -43,6 +43,7 @@ from hitl_video_stream import (
     default_flashbundle,
     default_fx_compile,
 )
+from private_target import local_target
 from video_bench_core import bars_effect_src
 
 _PROBE_RUNFILE = "_main/pi/hitl/harness/wss_video_latency.py"
@@ -109,7 +110,7 @@ def run_probe(
     args,
 ) -> str:
     cmd = (
-        f"python3 {res.tmp}/wss_video_latency.py --host {host} --port {port} "
+        f"python3 {res.tmp}/wss_video_latency.py --host {local_target(host)} --port {port} "
         f"--tex-index {args.tex_index} --width {args.width} --height {args.height} "
         f"--fps {fps:g} --seconds {seconds:g} --mode {mode} --calib {args.calib} "
         f"--noise-pps {noise:g} --present-delay-ms {delay:g}"
