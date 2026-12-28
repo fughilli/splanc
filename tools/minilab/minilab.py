@@ -269,6 +269,8 @@ class Board(threading.Thread):
         if "console" in self.gone:
             return  # its view of the others is old too
         for k, last in list(self.known.items()):
+            if not k.startswith("range ") and "range " + k not in self.known:
+                continue  # a neighbour of another mesh, heard on the way in
             what = "ranging with " + k[6:] if k.startswith("range ") else "board " + k
             self.missing(what, last, 10)
 
