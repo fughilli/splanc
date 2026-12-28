@@ -373,12 +373,8 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     const p = document.createElement("div");
     p.className = "device-trust-text";
     p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
-    // Asked only once the certificate is trusted: after that step on a first connection, but
-    // the first thing to look at for a device this browser already knows.
-    if (lan === "prompt") {
-      const texts = [p.textContent, LAN_PROMPT_TEXT];
-      p.textContent = (status.trustKind === "again" ? texts.reverse() : texts).join(" ");
-    }
+    // The browser's own question, which may be on screen already: before the rest.
+    if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again";
     const btn = Button({

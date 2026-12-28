@@ -4,9 +4,10 @@
  * user allowed it. The WebSocket to a lamp then just fails, like for any other reason, so this
  * reads the permission itself to say what is really in the way.
  *
- * What Chromium 149 does (measured): the lamp's certificate is checked first. Only once that is
- * trusted does the browser ask, and "denied" is readable from then on. "prompt" only means not
- * decided yet: a failed connection in that state can have any other cause too.
+ * Measured: Chrome 158 on Android asks right away, over the app's own message and before the
+ * lamp's certificate is trusted, and "denied" is readable from then on. Chromium 149 on a
+ * computer checked the certificate first. "prompt" only means not decided yet: a failed
+ * connection in that state can have any other cause too.
  */
 
 import { isNativePlatform } from "./native";
@@ -96,4 +97,4 @@ export function lanDeniedText(name?: string): string {
 }
 
 /** Not decided yet: the browser asks on the first connection. */
-export const LAN_PROMPT_TEXT = "If your browser asks whether this site may reach devices on your local network, choose Allow.";
+export const LAN_PROMPT_TEXT = "If your browser asks whether this site may access other devices on your local network, choose Allow.";

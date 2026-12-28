@@ -99,6 +99,6 @@ test("not decided yet: the usual texts stay, with a hint to choose Allow", async
   await advance(20_000);
   openDeviceSheet();
   const text = all(".device-trust-text")[0]?.textContent ?? "";
-  assert.match(text, /self-signed certificate.*choose Allow\.$/);
+  assert.match(text, /^If your browser asks.*choose Allow\. .*self-signed certificate/);
   assert.equal(all(".device-lan-text").length, 0);
 });
