@@ -217,8 +217,8 @@ export class LiveMux {
 
   constructor(private readonly opts: LiveMuxOptions) {
     this.hub = opts.hub;
-    this.frames = new FrameMux(this.hub);
     this.log = opts.log ?? (() => undefined);
+    this.frames = new FrameMux(this.hub, {}, this.log);
   }
 
   /** Live connections now (the status file's `live.clients`). */
@@ -916,10 +916,24 @@ export class LiveMux {
         // Only lamps named one by one: nobody confirms a reset of "all".
         if (!Array.isArray(m.to) || m.to.length === 0) throw new ToolError("say which fixtures were reset");
         const players = await this.hub.select(this.sel(m));
-        for (const p of players) {
-          if (this.hub.registry.retrust(p.id)) this.log(`live: ${cs.name} confirmed that ${p.name} was reset; its new certificate is trusted`);
-        }
-        const results = await this.each(cs, m, async () => ({ trusted: true }), false);
+        const said = new Map<string, string>();
+        const accept = (): boolean => {
+          let some = false;
+          for (const p of players) {
+            const v = this.hub.registry.get(p.id)?.trust;
+            // Only the certificate it had when the user said so.
+            if (v?.kind !== "changed" || (said.has(p.id) && said.get(p.id) !== v.presented)) continue;
+            if (!said.has(p.id)) this.log(`live: ${cs.name} confirmed that ${p.name} was reset; its new certificate is trusted`);
+            said.set(p.id, v.presented);
+            this.hub.registry.retrust(p.id);
+            some = true;
+          }
+          return some;
+        };
+        accept();
+        let results = await this.each(cs, m, async () => ({ trusted: true }), false);
+        // A dial that was under way still judged it by the old certificate: once more.
+        if (results.some((r) => !r.ok) && accept()) results = await this.each(cs, m, async () => ({ trusted: true }), false);
         for (const c of this.conns.values()) this.pushPlayers(c);
         return { results };
       }
