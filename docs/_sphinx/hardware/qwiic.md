@@ -1,8 +1,7 @@
 # Sensors over Qwiic and I2C
 
 Qwiic is a small four-wire plug for sensor modules. The same plug is also sold as STEMMA QT.
-The
-signals are ordinary I2C, so any I2C module works, with or without the plug.
+The signals are ordinary I2C, so any I2C module works, with or without the plug.
 
 You can put several modules on one cable. Each has an **address**, a number that must be
 different for each module.
@@ -16,8 +15,7 @@ flowchart LR
 
 You need firmware 1.19.5 and an AI agent connected to your piece
 ({doc}`how to set one up <../subsystems/agent>`). This example uses our touch module,
-splanc.touch.
-In brackets is the tool that the agent uses.
+splanc.touch. In brackets is the tool that the agent uses.
 
 1. **Connect** the module to 3.3 V, GND, SDA and SCL. {doc}`overview` lists the pins.
 2. **Look for it:** _"What is on the sensor bus?"_ (`scan_i2c`). The answer lists addresses and
@@ -29,8 +27,7 @@ In brackets is the tool that the agent uses.
    `touch_down` changes from 0 to 1.
 
 A module that isn't in the registry needs a new driver. The agent can write it from the data
-sheet,
-and then steps 4 and 5 are the same.
+sheet, and then steps 4 and 5 are the same.
 
 ## Use the value
 
@@ -43,14 +40,12 @@ and then steps 4 and 5 are the same.
 ```
 
 **To switch the lamp:** _"Let a tap turn the lamp on and off."_ (`wire_trigger`). This works
-with
-any effect.
+with any effect.
 
 ## Sensors that need no driver
 
-The firmware reads these by itself. Plug them in before the piece starts, because it looks
-for them
-only once.
+The firmware reads these by itself. Plug them in before the piece starts, because it looks for
+them only once.
 
 | Part                          | Address        | What effects get                                                          |
 | ----------------------------- | -------------- | ------------------------------------------------------------------------- |
@@ -60,8 +55,7 @@ only once.
 | RV-3028 clock                 | `0x52`         | The same                                                                  |
 
 The motion sensor code was tested with a simulated sensor on real controllers. Our test rigs
-have no
-physical motion sensor.
+have no physical motion sensor.
 [`imu_tilt.fx`](https://github.com/fughilli/splanc/blob/main/agent/skill/examples/imu_tilt.fx)
 is a ready-made effect to try: it fills the piece with light that stays level when you tilt it.
 
