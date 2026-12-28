@@ -1676,6 +1676,14 @@ body.is-locked {
     grid-column: 2;
     max-width: 4.125rem;
   }
+  /* Two narrow columns: the title gets its own line, so Save isn't cut off. */
+  .show-adjust .kp-head {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .show-adjust .kp-title {
+    flex-basis: 100%;
+  }
 }
 /* Only what is above it needs a line between. */
 .show-adjust > [hidden] + .kp-strip {
@@ -4804,6 +4812,27 @@ body.is-locked {
   height: 1px;
   margin: var(--sp-1) 0;
   background: rgb(255 255 255 / 14%);
+}
+
+/* --- why the lamp is dark, after Show Mode (showDarkNotice.ts) --- */
+.show-dark-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  z-index: 51;
+}
+.show-dark-notice[hidden],
+.shell--overlay .show-dark-notice {
+  display: none;
+}
+.show-dark-notice .k-btn {
+  flex: 0 0 auto;
 }
 
 /* --- dismissible install banner (first load) --- */

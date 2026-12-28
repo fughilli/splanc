@@ -35,6 +35,8 @@ export interface ShowMember {
   node: number;
   name: string;
   deviceId: string | null;
+  /** The FNV-1a of its firmware's version (absent: not heard yet). */
+  firmware?: number | undefined;
   room?: RoomPlace | undefined;
 }
 

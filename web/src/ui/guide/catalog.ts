@@ -707,7 +707,9 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "The previews run in step with each other and with the connected lamp.",
           "With nothing connected, you can still cue, adjust and crossfade: it all plays in the previews, on " +
             "your saved fixtures or on examples. When you connect, the decks switch to what the lamp is playing.",
-          "Drag anywhere on the crossfader strip: it moves with your finger and never jumps.",
+          "Drag anywhere on the crossfader strip: it moves with your finger and never jumps. An empty deck is black, " +
+            "so with nothing on the other deck you can fade an effect in from the dark, and out again. If you leave Show " +
+            "mode with the lights faded down, a bar under the header says so and brings them back.",
           "Each effect in the list shows its preview. To build a set, highlight an effect and tap " +
             "the folder button. The folder tabs above the list then show one folder at a time. " +
             "These are the same folders as in the Effects library, and an effect is in one folder at a time.",
