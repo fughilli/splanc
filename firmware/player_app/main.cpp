@@ -8718,6 +8718,14 @@ void loop() {
       Log().printf("[drv] main heap: %u B held (%u allocations went there; low-power RAM had no room)\n",
                    (unsigned)g_drv_main_heap_bytes, (unsigned)g_drv_main_heap_events);
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+    // Free heap by kind: DMA-capable (all of the C6's main SRAM: what the Wi-Fi's frames and the
+    // BLE controller draw on) and low-power RAM (neither can use it), now and the lowest since boot.
+    Log().printf("[ram] dma=%u dma_min=%u lp=%u lp_min=%u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_RTCRAM));
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
