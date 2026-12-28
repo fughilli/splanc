@@ -121,7 +121,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "74/75 passed; 1 missing (//firmware/ota:ota_test)",
+      "message": "73/75 passed; 2 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -130,6 +130,12 @@
       "kind": "missing-case",
       "entity": "PR-39",
       "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'partitionTable::releases list the OTA bundle first within a release' of //web:partitionTable_test matched no case (//web:partitionTable_test ran without it); nearest existing case: \"partitionTable::flash.json's ota block parses into the migration plan\"",
       "route": "autonomous"
     },
     {

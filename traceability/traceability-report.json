@@ -20,11 +20,11 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6184,
-    "test_cases_owned": 1109,
-    "test_cases_unowned": 5075,
+    "test_cases": 6185,
+    "test_cases_owned": 1108,
+    "test_cases_unowned": 5077,
     "test_cases_quarantined": 0,
-    "gaps": 167
+    "gaps": 168
   },
   "attribution": {
     "mode": "model",
@@ -5669,7 +5669,7 @@
         "ran": true
       },
       "//web:firmwareCache_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5880,7 +5880,7 @@
         "ran": true
       },
       "//web:githubReleaseRepo_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6649,8 +6649,8 @@
         "ran": true
       },
       "//web:partitionTable_test": {
-        "cases": 4,
-        "owned": 4,
+        "cases": 3,
+        "owned": 3,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -8802,7 +8802,7 @@
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 791,
+      "owned_by_pattern": 790,
       "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -56977,6 +56977,16 @@
       "file": "web/dist-test/tests/firmwareCache.test.js"
     },
     {
+      "case": "//web:firmwareCache_test#firmwareCache::bundles in the flash layouts that are no longer offered always go",
+      "target": "//web:firmwareCache_test",
+      "path": "firmwareCache::bundles in the flash layouts that are no longer offered always go",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/firmwareCache.test.js"
+    },
+    {
       "case": "//web:firmwareCache_test#firmwareCache::selectEvictions LRU-evicts the oldest unpinned beyond the cap",
       "target": "//web:firmwareCache_test",
       "path": "firmwareCache::selectEvictions LRU-evicts the oldest unpinned beyond the cap",
@@ -58842,6 +58852,16 @@
       "file": "web/dist-test/tests/fxbTextures.test.js"
     },
     {
+      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::a release list an older app cached loses its old-layout entries and names",
+      "target": "//web:githubReleaseRepo_test",
+      "path": "githubReleaseRepo::a release list an older app cached loses its old-layout entries and names",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/githubReleaseRepo.test.js"
+    },
+    {
       "case": "//web:githubReleaseRepo_test#githubReleaseRepo::compareVersionsDesc: numeric parts, missing parts as zero, pre-releases below releases",
       "target": "//web:githubReleaseRepo_test",
       "path": "githubReleaseRepo::compareVersionsDesc: numeric parts, missing parts as zero, pre-releases below releases",
@@ -58852,9 +58872,19 @@
       "file": "web/dist-test/tests/githubReleaseRepo.test.js"
     },
     {
-      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::entry ids are unique across releases and variants",
+      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::entry ids are unique across releases and boards",
       "target": "//web:githubReleaseRepo_test",
-      "path": "githubReleaseRepo::entry ids are unique across releases and variants",
+      "path": "githubReleaseRepo::entry ids are unique across releases and boards",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/githubReleaseRepo.test.js"
+    },
+    {
+      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::one entry per release \u00d7 board, newest first; other flash layouts are never offered",
+      "target": "//web:githubReleaseRepo_test",
+      "path": "githubReleaseRepo::one entry per release \u00d7 board, newest first; other flash layouts are never offered",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -58882,9 +58912,9 @@
       "file": "web/dist-test/tests/githubReleaseRepo.test.js"
     },
     {
-      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::releasesToFirmwareIndex yields one entry per release \u00d7 variant, newest first",
+      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::the ESP32-P4 player bundle is listed as its own chip, after the C6 image",
       "target": "//web:githubReleaseRepo_test",
-      "path": "githubReleaseRepo::releasesToFirmwareIndex yields one entry per release \u00d7 variant, newest first",
+      "path": "githubReleaseRepo::the ESP32-P4 player bundle is listed as its own chip, after the C6 image",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -58892,19 +58922,9 @@
       "file": "web/dist-test/tests/githubReleaseRepo.test.js"
     },
     {
-      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::the ESP32-P4 player bundle is listed as its own chip, after the C6 images",
+      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::the picker names version and board, no flash layout",
       "target": "//web:githubReleaseRepo_test",
-      "path": "githubReleaseRepo::the ESP32-P4 player bundle is listed as its own chip, after the C6 images",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/githubReleaseRepo.test.js"
-    },
-    {
-      "case": "//web:githubReleaseRepo_test#githubReleaseRepo::version comes from the tag; a non-SHA target_commitish yields no commit",
-      "target": "//web:githubReleaseRepo_test",
-      "path": "githubReleaseRepo::version comes from the tag; a non-SHA target_commitish yields no commit",
+      "path": "githubReleaseRepo::the picker names version and board, no flash layout",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -65903,17 +65923,6 @@
       "case": "//web:partitionTable_test#partitionTable::flash.json's ota block parses into the migration plan",
       "target": "//web:partitionTable_test",
       "path": "partitionTable::flash.json's ota block parses into the migration plan",
-      "owner": "PR-39",
-      "via": "model",
-      "status": "passed",
-      "level": "simulation",
-      "declared": [],
-      "file": "web/dist-test/tests/partitionTable.test.js"
-    },
-    {
-      "case": "//web:partitionTable_test#partitionTable::releases list the OTA bundle first within a release",
-      "target": "//web:partitionTable_test",
-      "path": "partitionTable::releases list the OTA bundle first within a release",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -86273,11 +86282,11 @@
       "set": {
         "complete": false,
         "members": 75,
-        "passed": 74,
+        "passed": 73,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 1,
+        "missing": 2,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
@@ -86944,11 +86953,12 @@
         {
           "case": "//web:partitionTable_test#partitionTable::releases list the OTA bundle first within a release",
           "target": "//web:partitionTable_test",
-          "selector": "*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//web:partitionTable_test ran without it"
         },
         {
           "case": "//web:partitionTable_test#partitionTable::the legacy huge_app table is told apart from the OTA layout",
@@ -89155,7 +89165,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "74/75 passed; 1 missing (//firmware/ota:ota_test)",
+      "message": "73/75 passed; 2 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -89164,6 +89174,12 @@
       "kind": "missing-case",
       "entity": "PR-39",
       "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'partitionTable::releases list the OTA bundle first within a release' of //web:partitionTable_test matched no case (//web:partitionTable_test ran without it); nearest existing case: \"partitionTable::flash.json's ota block parses into the migration plan\"",
       "route": "autonomous"
     },
     {
