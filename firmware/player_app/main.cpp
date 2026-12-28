@@ -5512,12 +5512,6 @@ static int fx_cache_lock_all(bool unlock) {
 static lm_cache_lock::Prober s_fxl;
 static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
   using P = lm_cache_lock::Prober;
-  if (a == P::kNone) return;
-  const int64_t t0 = esp_timer_get_time();
-  struct Acc {
-    int64_t t0;
-    ~Acc() { s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0); }
-  } acc{t0};
   if (a == P::kUnlock || a == P::kUnlockInvalidate) fx_cache_lock_all(true);
   if (a == P::kUnlockInvalidate) Cache_Invalidate_ICache_All();
   if (a == P::kLock) fx_cache_lock_all(false);
@@ -5544,11 +5538,16 @@ static void fx_cache_lock_begin() {
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
     s_fxl_boosted = true;
   }
+  const int64_t t0 = esp_timer_get_time();
   fx_cache_lock_do(a);
+  if (a != lm_cache_lock::Prober::kNone) s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0);
 }
 static void fx_cache_lock_end(uint32_t c) {
   lm_cache_lock::Prober::Verdict v;
-  fx_cache_lock_do(s_fxl.end(c, &v));
+  const lm_cache_lock::Prober::Action a = s_fxl.end(c, &v);
+  const int64_t t0 = esp_timer_get_time();
+  fx_cache_lock_do(a);
+  if (a != lm_cache_lock::Prober::kNone) s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0);
   if (s_fxl_boosted) {
     s_fxl_boosted = false;
     vTaskPrioritySet(nullptr, s_fxl_prio);
