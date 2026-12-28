@@ -33,6 +33,8 @@ export interface SavedNetwork extends WifiCreds {
   state?: JoinState;
   /** When it was last sent to a device (ms since epoch). */
   lastUsed?: number;
+  /** When the password of an already saved network was last changed (ms since epoch). */
+  changedAt?: number;
 }
 
 // -- pure list operations (unit-tested) ---------------------------------------
@@ -54,7 +56,7 @@ export function upsertNetwork(
     const next: SavedNetwork = {
       ...prev,
       password: creds.password,
-      ...(changed ? { state: "unverified" as JoinState } : {}),
+      ...(changed ? { state: "unverified" as JoinState, changedAt: Date.now() } : {}),
       ...patch,
     };
     return list.map((n, i) => (i === at ? next : n));
@@ -75,7 +77,7 @@ export function editNetwork(list: readonly SavedNetwork[], oldSsid: string, cred
   const prev = list[at]!;
   const changed = prev.password !== creds.password || prev.ssid !== ssid;
   return list.map((n, i) =>
-    i === at ? { ...prev, ssid, password: creds.password, ...(changed ? { state: "unverified" as JoinState } : {}) } : n,
+    i === at ? { ...prev, ssid, password: creds.password, ...(changed ? { state: "unverified" as JoinState, changedAt: Date.now() } : {}) } : n,
   );
 }
 
@@ -113,6 +115,7 @@ export function parseStoredNetworks(raw: unknown, legacy?: unknown): SavedNetwor
       const n: SavedNetwork = { ssid: v.ssid, password: typeof v.password === "string" ? v.password : "" };
       if (v.state === "joined" || v.state === "rejected" || v.state === "unverified") n.state = v.state;
       if (typeof v.lastUsed === "number") n.lastUsed = v.lastUsed;
+      if (typeof v.changedAt === "number") n.changedAt = v.changedAt;
       out.push(n);
     }
     return out;

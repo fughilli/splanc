@@ -124,6 +124,32 @@ test("the device list marks which known devices answer on this network [rr:PR-13
   assert.equal(lan.liveTo("10.0.0.41") + lan.liveTo("10.0.0.42"), 0, "probe sockets are closed again");
 });
 
+test("a lamp whose update was interrupted stays in view, with the way back [rr:PR-13]", async () => {
+  const id = known("10.0.0.146", "58:E6:C5:00:01:46", "Hallway"); // off the LAN
+  deviceStore.setUnfinishedUpdate(id, { version: "9.9.9", ssid: "Old network", at: Date.now() });
+  openDeviceSheet();
+  const polled = deviceProber.probeAllNow();
+  await advance(10_500);
+  await polled;
+
+  assert.equal(row("Hallway").closest(".device-inactive"), null, "not folded away under Inactive");
+  assert.deepEqual(rowState("Hallway"), { dot: "offline", meta: "Update not finished" });
+  button("How to bring it back", openSummary("Hallway"));
+});
+
+test("a connected lamp waiting in its updater offers to finish the update [rr:PR-13]", async () => {
+  const player = lan.add("10.0.0.148", { mac: "58:E6:C5:00:01:48", deviceName: "Stairs" });
+  const welcome = player.welcome.bind(player);
+  player.welcome = () => ({ ...welcome(), ota: { mode: "MODE_LOADER" } }) as unknown as ReturnType<typeof welcome>;
+  appState.connect("wss://10.0.0.148/ws");
+  await settle();
+  openDeviceSheet();
+
+  const summary = openSummary("Stairs");
+  button("Finish the update", summary);
+  assert.doesNotMatch(summary.textContent, /Choose an effect/);
+});
+
 test("Connect on a discovered device opens the LAN connection to its address [rr:PR-13]", async () => {
   const id = known("10.0.0.45", "58:E6:C5:00:00:45", "Studio");
   lan.add("10.0.0.45", { mac: "58:E6:C5:00:00:45", deviceName: "Studio" });
