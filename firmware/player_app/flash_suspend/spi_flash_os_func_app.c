@@ -489,6 +489,10 @@ static inline IRAM_ATTR void on_spi_yielded(app_func_arg_t* ctx)
 #include "hal/efuse_hal.h"
 #include "lm_flash_suspend.h"
 
+// DIAG ONLY (#2012, never merged): sub-step marks in the boot mark (main.cpp).
+extern void lm_boot_substep(unsigned s) __attribute__((weak));  // player only (main.cpp)
+
+
 // What ESP-IDF's esp_flash_suspend_cmd_init() checks, at run time and only for the flash this
 // was measured on: an ESP32-C6 from v0.2 (IDF refuses earlier ones) and an XMC flash whose
 // JEDEC manufacturer byte is 0x46 (the ESP32-C6FH4's in-package flash; IDF's generic driver
@@ -514,8 +518,128 @@ static IRAM_ATTR __attribute__((noinline)) esp_err_t suspend_setup(esp_flash_t *
     return err;
 }
 
+// #2012: a first boot after a flash once died inside the auto-suspend setup (an exception
+// with the flash unreadable, then the panic path faulting on its own fetch from flash, until
+// the TG1 watchdog sent the lamp to its loader). A core reset (esptool's, a USB reset, a
+// watchdog) does not reset the flash chip: an erase suspended by the hardware auto-suspend,
+// or one still running, can outlive it. So before auto-suspend goes on, put the chip in a
+// known state: resume (harmless when nothing is suspended), wait until it is idle and not
+// suspended, then check a read against a known value. Any failure keeps the stock lock.
+#define LM_CMD_RESUME 0x7A
+#define LM_CMD_RDSR 0x05
+#define LM_CMD_RDSR2 0x35
+#define LM_SR1_WIP 0x01
+#define LM_SR2_SUS 0x80
+// One cache-off window polls at most this long (interrupts are masked inside it, so it
+// stays far below the interrupt watchdog); the windows together at most LM_IDLE_TOTAL_MS.
+#define LM_IDLE_WINDOW_US 20000
+#define LM_IDLE_TOTAL_MS 1500
+
+static IRAM_ATTR uint8_t flash_reg(spi_flash_host_inst_t *host, uint8_t cmd)
+{
+    uint8_t v = 0xFF;
+    spi_flash_trans_t t = {0};
+    t.command = cmd;
+    t.miso_data = &v;
+    t.miso_len = 1;
+    host->driver->common_command(host, &t);
+    return v;
+}
+
+// SR1/SR2 read-only, inside one cache-off window.
+static IRAM_ATTR __attribute__((noinline)) void read_status_iram(spi_flash_host_inst_t *host, uint8_t *sr1,
+                                                                uint8_t *sr2)
+{
+    spi1_start(&main_flash_arg, 0);
+    host->driver->dev_config(host);
+    *sr1 = flash_reg(host, LM_CMD_RDSR);
+    *sr2 = flash_reg(host, LM_CMD_RDSR2);
+    spi1_end(&main_flash_arg);
+}
+
+// One window: resume (first window only), then poll SR1/SR2 until idle and not suspended.
+// 1 = idle, 0 = still busy at the end of the window. *sr1/*sr2 = the last values read.
+static IRAM_ATTR __attribute__((noinline)) int settle_window(spi_flash_host_inst_t *host, int resume,
+                                                            uint8_t *sr1, uint8_t *sr2)
+{
+    int idle = 0;
+    spi1_start(&main_flash_arg, 0);
+    host->driver->dev_config(host);  // the main flash's settings, as every stock operation applies them
+    if (resume) {
+        spi_flash_trans_t t = {0};
+        t.command = LM_CMD_RESUME;
+        host->driver->common_command(host, &t);
+        esp_rom_delay_us(50);  // tRS: resume to the next command
+    }
+    for (int us = 0; us <= LM_IDLE_WINDOW_US; us += 100) {
+        *sr1 = flash_reg(host, LM_CMD_RDSR);
+        *sr2 = flash_reg(host, LM_CMD_RDSR2);
+        if (!(*sr1 & LM_SR1_WIP) && !(*sr2 & LM_SR2_SUS)) {
+            idle = 1;
+            break;
+        }
+        esp_rom_delay_us(100);
+    }
+    spi1_end(&main_flash_arg);
+    return idle;
+}
+
+static lm_flash_settle_t s_settle;
+
+const lm_flash_settle_t *lm_flash_settle_report(void)
+{
+    return &s_settle;
+}
+
+// 0 when the chip is idle, not suspended and reads back a known value; else why not.
+static int settle_flash(esp_flash_t *chip)
+{
+    spi_flash_host_inst_t *host = chip->host;
+    uint8_t sr1 = 0xFF, sr2 = 0xFF;
+    // What the chip looked like before anything was sent (read-only), for the log. In IRAM:
+    // code in flash must not run between spi1_start and spi1_end (the cache is off).
+    read_status_iram(host, &s_settle.sr1_before, &s_settle.sr2_before);
+    if (lm_boot_substep) lm_boot_substep(0x411);
+    int idle = 0, windows = 0;
+    const int max_windows = (LM_IDLE_TOTAL_MS * 1000) / LM_IDLE_WINDOW_US;
+    while (!idle && windows < max_windows) {
+        idle = settle_window(host, windows == 0, &sr1, &sr2);
+        windows++;
+        if (!idle) vTaskDelay(1);  // the cache is on between windows: let the rest run
+    }
+#if defined(LM_FLASH_SETTLE_FORCE) && LM_FLASH_SETTLE_FORCE == 1
+    // Test images only (#2012 board proof): the flash "stays busy" for the whole wait.
+    for (; windows < max_windows; windows++) vTaskDelay(pdMS_TO_TICKS(LM_IDLE_WINDOW_US / 1000));
+    idle = 0;
+#endif
+    if (lm_boot_substep) lm_boot_substep(0x412);
+    s_settle.sr1_after = sr1;
+    s_settle.sr2_after = sr2;
+    s_settle.windows = (uint16_t)windows;
+    if (!idle) return LM_FLASH_SUSPEND_FLASH_BUSY;
+    // A read against a known value: the bootloader image header at 0x0 starts with 0xE9 (the
+    // ESP image magic), and the JEDEC id must still read back as the one probed at boot.
+    uint8_t magic = 0;
+    uint32_t id = 0;
+#if defined(LM_FLASH_SETTLE_FORCE) && LM_FLASH_SETTLE_FORCE == 2
+    const uint8_t kMagic = 0x5A;  // test images only (#2012 board proof): the check fails
+#else
+    const uint8_t kMagic = 0xE9;
+#endif
+    if (esp_flash_read(chip, &magic, 0x0, 1) != ESP_OK || magic != kMagic ||
+        esp_flash_read_id(chip, &id) != ESP_OK || id != chip->chip_id) {
+        s_settle.magic = magic;
+        s_settle.id = id;
+        return LM_FLASH_SUSPEND_READ_CHECK_FAILED;
+    }
+    s_settle.magic = magic;
+    s_settle.id = id;
+    return LM_FLASH_SUSPEND_ON;
+}
+
 int lm_flash_auto_suspend_enable(uint32_t *chip_id)
 {
+    if (lm_boot_substep) lm_boot_substep(0x401);
     esp_flash_t *chip = esp_flash_default_chip;
     if (chip == NULL || chip->chip_drv == NULL || chip->host == NULL || chip->os_func != &esp_flash_spi1_default_os_functions) {
         return LM_FLASH_SUSPEND_NO_CHIP;
@@ -529,12 +653,21 @@ int lm_flash_auto_suspend_enable(uint32_t *chip_id)
     if (efuse_hal_chip_revision() < 2) {
         return LM_FLASH_SUSPEND_OLD_CHIP;
     }
+    if (lm_boot_substep) lm_boot_substep(0x402);
     if ((chip->chip_id >> 16) != 0x46 || chip->chip_drv->get_chip_caps == NULL ||
         (chip->chip_drv->get_chip_caps(chip) & SPI_FLASH_CHIP_CAP_SUSPEND) == 0 || chip->chip_drv->sus_setup == NULL) {
         return LM_FLASH_SUSPEND_UNSUPPORTED_FLASH;
     }
+    if (lm_boot_substep) lm_boot_substep(0x410);
+    const int settled = settle_flash(chip);
+    if (settled != LM_FLASH_SUSPEND_ON) {
+        return settled;  // the stock lock stays: slower writes, never a hang
+    }
+    if (lm_boot_substep) lm_boot_substep(0x403);
     // Pointers read here, with the cache on.
-    return suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup) == ESP_OK ? LM_FLASH_SUSPEND_ON : LM_FLASH_SUSPEND_SETUP_FAILED;
+    const esp_err_t e = suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup);
+    if (lm_boot_substep) lm_boot_substep(0x404);
+    return e == ESP_OK ? LM_FLASH_SUSPEND_ON : LM_FLASH_SUSPEND_SETUP_FAILED;
 }
 
 int lm_flash_auto_suspend_on(void)

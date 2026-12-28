@@ -108,6 +108,7 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#include "esp_flash.h"
 #endif
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
@@ -7397,6 +7398,19 @@ void netstack_console_hook(const char *line, size_t len) {
     return;
   }
 #endif
+#if defined(LM_FLASH_SUSPEND)
+  // "FLASH STATUS" (#2012): this boot's flash auto-suspend state and what the settle step
+  // found, for a check long after boot (a power-cycle test reads it once the rig is back).
+  if (len >= 12 && strncasecmp(line, "FLASH STATUS", 12) == 0) {
+    const lm_flash_settle_t *st = lm_flash_settle_report();
+    Serial.printf("[flash] status: auto-suspend %s, settle sr1=%02x sr2=%02x before, sr1=%02x sr2=%02x after, "
+                  "%u window(s), magic=%02x id=%06lx, uptime %lld s, reset_reason=%d\n",
+                  lm_flash_auto_suspend_on() ? "on" : "off", st->sr1_before, st->sr2_before, st->sr1_after,
+                  st->sr2_after, (unsigned)st->windows, st->magic, (unsigned long)st->id,
+                  (long long)(esp_timer_get_time() / 1000000), (int)esp_reset_reason());
+    return;
+  }
+#endif
   // "WIFI TXATTEN [<dB> [temp]]": the TX power cap, persisted (kTxAttenPath), "0" = full
   // power. "temp" applies it until the next reset without touching the persisted value, so
   // a test that lifts a rig's cap can't leave the board at full power if it dies: any reset
@@ -7474,6 +7488,8 @@ static inline void boot_step(uint16_t s) {
   if (s <= lm_bootmark::kLoop) g_boot_step_heap[s] = esp_get_free_heap_size();
   lm_bootmark::step(&g_boot_mark, s);
 }
+// DIAG ONLY (#2012, never merged): sub-steps of step 4, as step 0x400 + n in the boot mark.
+extern "C" void lm_boot_substep(unsigned s) { lm_bootmark::step(&g_boot_mark, (uint16_t)s); }
 // One line: the free heap at each step that was reached, "step:bytes".
 static void boot_step_heap_log() {
   char line[256];
@@ -7571,6 +7587,15 @@ void setup() {
     uint32_t jedec = 0;
     boot_step(lm_bootmark::kFlashSuspend);
     const int fs = lm_flash_auto_suspend_enable(&jedec);
+    {
+      // DIAG ONLY (#2012): the first flash operation in the new mode, on its own.
+      lm_boot_substep(0x405);
+      uint8_t b = 0;
+      esp_flash_read(esp_flash_default_chip, &b, 0x0, 1);
+      lm_boot_substep(0x406);
+      vTaskDelay(pdMS_TO_TICKS(200));  // 200 ms of the other tasks running from flash
+      lm_boot_substep(0x407);
+    }
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
     Log().printf("[flash] auto-suspend %s jedec=%06lx\n",
@@ -7578,8 +7603,16 @@ void setup() {
                  : fs == LM_FLASH_SUSPEND_UNSUPPORTED_FLASH ? "off (flash not supported)"
                  : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip < v0.2)"
                  : fs == LM_FLASH_SUSPEND_SETUP_FAILED      ? "off (setup failed)"
+                 : fs == LM_FLASH_SUSPEND_FLASH_BUSY        ? "off (flash stayed busy or suspended, #2012)"
+                 : fs == LM_FLASH_SUSPEND_READ_CHECK_FAILED ? "off (flash read check failed, #2012)"
                                                             : "off (no flash driver)",
                  (unsigned long)jedec);
+    {
+      const lm_flash_settle_t *st = lm_flash_settle_report();
+      Log().printf("[flash] settle: sr1=%02x sr2=%02x before, sr1=%02x sr2=%02x after, %u window(s), magic=%02x id=%06lx\n",
+                   st->sr1_before, st->sr2_before, st->sr1_after, st->sr2_after, (unsigned)st->windows,
+                   st->magic, (unsigned long)st->id);
+    }
   }
 #endif
   // Self-report WHY we last reset, first thing each boot. A clean power-on/USB reset is

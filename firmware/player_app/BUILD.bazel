@@ -3640,6 +3640,27 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Nothing that runs with the flash cache off lies in flash (#2012): the windows of the
+# flash auto-suspend setup and its guard, followed call by call on the linked image, so a
+# compiler-flag change that moves a helper or a constant into flash fails here, not at boot.
+py_test(
+    name = "cache_off_iram_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
+    # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The per-frame render path stays pinned at the start of .flash.text (ld/
 # esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
 # is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
