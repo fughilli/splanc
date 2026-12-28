@@ -306,7 +306,30 @@ test("reads of the new storage area that fail leave it alone", async () => {
   assert.ok(lamp.areaIs(0x5a));
 });
 
-test("a package without the updater is written as it is", async () => {
+test("an ESP32-P4: foreign storage is cleared, its own is kept, though it is where an old C6 has it", async () => {
+  const { ota: _ota, ...plain } = MANIFEST;
+  const p4: FlashManifest = { ...plain, chip: "esp32p4" };
+  const images: FlashImage[] = [
+    { offset: 0x2000, data: new Uint8Array(0x5000).fill(0x42) },
+    { offset: 0x8000, data: OLD_TABLE }, // the same offsets as the P4's own table
+    { offset: 0x10000, data: LOADER },
+  ];
+  const live = new Lamp();
+  live.flash.set(OLD_TABLE, 0x8000);
+  live.store(OLD_STORAGE_OFFSET, SETTINGS);
+  await install(live, p4, images);
+  assert.ok(images.every((im) => live.has(im)));
+  assert.deepEqual(live.files(OLD_STORAGE_OFFSET), SETTINGS);
+
+  const foreign = new Lamp();
+  foreign.flash.fill(0x5a);
+  await install(foreign, p4, images);
+  assert.ok(images.every((im) => foreign.has(im)));
+  assert.ok(foreign.has({ offset: OLD_STORAGE_OFFSET, data: new Uint8Array(0xe0000).fill(0xff) }));
+  assert.equal(foreign.flash[OLD_STORAGE_OFFSET + 0xe0000], 0x5a);
+});
+
+test("a package that names no storage area is written as it is", async () => {
   const lamp = new Lamp();
   const { ota: _ota, ...plain } = MANIFEST;
   await install(lamp, plain, IMAGES.slice(0, 1));

@@ -85,13 +85,27 @@ const blank = (area: PartitionEntry): FlashImage => ({
   data: new Uint8Array(area.size).fill(0xff),
 });
 
-/** Write `images` for a package with the updater (`manifest.ota`), or a plain one. */
+/** One pass. What other firmware left in the storage area goes, because the firmware
+ * formats only a blank one (#2041); a file system there stays. */
+async function writeAll(io: InstallIO, images: FlashImage[], area: PartitionEntry | undefined): Promise<void> {
+  const clear =
+    area !== undefined &&
+    storageBeforeInstall(await tryRead(io, area.offset), await tryRead(io, area.offset)) === "erase";
+  if (clear) io.log("No Splanc settings on this board: clearing its storage area.");
+  const all = clear ? [blank(area), ...images] : images;
+  io.log(`Writing ${all.length} image(s)…`);
+  return io.write(all);
+}
+
+/** Write a package. Only one with the updater (`manifest.ota`, the ESP32-C6) can meet
+ * settings from an old layout. The ESP32-P4's storage never moved, and its live storage
+ * is at the very offset of the old C6 one. */
 export async function install(io: InstallIO, manifest: FlashManifest, images: FlashImage[]): Promise<void> {
   const ota = manifest.ota;
-  if (!ota) {
-    io.log(`Writing ${images.length} image(s)…`);
-    return io.write(images);
-  }
+  const table = images.find((im) => im.offset === PARTITION_TABLE_OFFSET);
+  const area = table && littlefsPartition(parsePartitionTable(table.data));
+  if (!ota) return writeAll(io, images, area);
+  if (!area) throw new Error("This firmware package names no storage area; nothing was written.");
 
   let newLayout: boolean;
   try {
@@ -100,10 +114,6 @@ export async function install(io: InstallIO, manifest: FlashManifest, images: Fl
     const why = err instanceof Error ? err.message : String(err);
     throw new Error(`Couldn't read the board's partition table (${why}); nothing was written.`);
   }
-
-  const table = images.find((im) => im.offset === PARTITION_TABLE_OFFSET);
-  const area = table && littlefsPartition(parsePartitionTable(table.data));
-  if (!area) throw new Error("This firmware package names no storage area; nothing was written.");
 
   if (await hasOldStorage(io)) {
     // The app would cover these settings. They are either copied already (an install cut
@@ -135,10 +145,5 @@ export async function install(io: InstallIO, manifest: FlashManifest, images: Fl
     return io.write(rest);
   }
 
-  // Nothing to move. What other firmware left in the storage area goes; a file system stays.
-  const clear = storageBeforeInstall(await tryRead(io, area.offset), await tryRead(io, area.offset)) === "erase";
-  if (clear) io.log("No Splanc settings on this board: clearing its storage area.");
-  const all = clear ? [blank(area), ...images] : images;
-  io.log(`Writing ${all.length} image(s)…`);
-  return io.write(all);
+  return writeAll(io, images, area);
 }
