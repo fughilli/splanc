@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6030,
-    "test_cases_owned": 1048,
-    "test_cases_unowned": 4982,
+    "test_cases": 6042,
+    "test_cases_owned": 1050,
+    "test_cases_unowned": 4992,
     "test_cases_quarantined": 0,
-    "gaps": 102
+    "gaps": 104
   },
   "attribution": {
     "mode": "model",
@@ -4267,7 +4267,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1732,
+        "cases": 1737,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -4599,6 +4599,15 @@
         "in_lane": true
       },
       "//tools/ci:gh_pages_preview_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/ci:gh_pages_upkeep_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -5657,8 +5666,8 @@
         "in_lane": true
       },
       "//web:deviceRedial_test": {
-        "cases": 10,
-        "owned": 10,
+        "cases": 12,
+        "owned": 12,
         "quarantined": 0,
         "owners": [
           "PR-35"
@@ -6544,6 +6553,15 @@
         "in_lane": true
       },
       "//web:liveUnion_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:localNetwork_test": {
         "cases": 4,
         "owned": 0,
         "quarantined": 0,
@@ -8127,6 +8145,24 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
         "entities": [
@@ -8199,7 +8235,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 790,
+      "owned_by_pattern": 792,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -26666,6 +26702,16 @@
       "file": "pi/hitl/tests/test_hitl_flash_post.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_only_another_firmwares_storage_is_erased",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_only_another_firmwares_storage_is_erased",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_tests_about_the_flash_or_the_boot_keep_the_second_boot",
@@ -26709,6 +26755,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_flash_post::test_the_old_one_open_per_step_sequence_rolls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_flash_post.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_flash_post::test_the_storage_rule_keeps_every_lamps_data",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_flash_post::test_the_storage_rule_keeps_every_lamps_data",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -36440,6 +36496,36 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_codes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_exit_codes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_silence_proves_nothing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_silence_proves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_verdicts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_verdicts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
@@ -42331,6 +42417,16 @@
     {
       "case": "//tools/ci:gh_pages_preview_test#[target]",
       "target": "//tools/ci:gh_pages_preview_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/ci:gh_pages_upkeep_test#[target]",
+      "target": "//tools/ci:gh_pages_upkeep_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -51870,6 +51966,17 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
@@ -51884,6 +51991,17 @@
       "case": "//web:deviceRedial_test#deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -59805,6 +59923,46 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/liveUnion.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::blocked by the browser: says so and how to allow it, not 'another client' or 'trust again'; connects once allowed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::not decided yet: the usual texts stay, with a hint to choose Allow",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::not decided yet: the usual texts stay, with a hint to choose Allow",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::only a lamp on the local network, seen from a page on the internet, needs the permission",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::only a lamp on the local network, seen from a page on the internet, needs the permission",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
+    },
+    {
+      "case": "//web:localNetwork_test#localNetwork::the old combined name is never queried, and a browser without the permission stays 'unknown'",
+      "target": "//web:localNetwork_test",
+      "path": "localNetwork::the old combined name is never queried, and a browser without the permission stays 'unknown'",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/localNetwork.test.js"
     },
     {
       "case": "//web:localServerModels_test#localServerModels::a model on a local OpenAI-compatible server drives the editor's tool loop with no cloud account",
@@ -82847,8 +83005,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 29,
-        "passed": 27,
+        "members": 31,
+        "passed": 29,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -83016,6 +83174,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
           "target": "//web:deviceRedial_test",
           "selector": "*",
@@ -83026,6 +83193,15 @@
         },
         {
           "case": "//web:deviceRedial_test#deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -87356,7 +87532,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-35",
-      "message": "27/29 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
+      "message": "29/31 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation",
@@ -87795,6 +87971,18 @@
       "kind": "unlocked-member",
       "entity": "PR-37",
       "message": "//web:appearance_test#appearance::the stop colour is the accent a sixth of the way round the hue wheel is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
