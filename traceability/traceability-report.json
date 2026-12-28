@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6116,
+    "test_cases": 6121,
     "test_cases_owned": 1053,
-    "test_cases_unowned": 5063,
+    "test_cases_unowned": 5068,
     "test_cases_quarantined": 0,
     "gaps": 106
   },
@@ -4871,7 +4871,7 @@
         "ran": true
       },
       "//web:client_test": {
-        "cases": 63,
+        "cases": 64,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6898,7 +6898,7 @@
         "ran": true
       },
       "//web:storage_test": {
-        "cases": 6,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -47841,6 +47841,16 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::after a storage reset the app drops the link itself: the lamp's restart closes nothing",
+      "target": "//web:client_test",
+      "path": "client::after a storage reset the app drops the link itself: the lamp's restart closes nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::an LED test keeps the lamp only while somebody is at it",
       "target": "//web:client_test",
       "path": "client::an LED test keeps the lamp only while somebody is at it",
@@ -67858,6 +67868,36 @@
       "file": "web/dist-test/tests/staggerLink_sim.test.js"
     },
     {
+      "case": "//web:storage_test#storage::a new certificate comes with the storage that keeps it",
+      "target": "//web:storage_test",
+      "path": "storage::a new certificate comes with the storage that keeps it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::a refused reset is explained",
+      "target": "//web:storage_test",
+      "path": "storage::a refused reset is explained",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::a storage that couldn't be read: the wire, and nothing on lamps that are fine",
+      "target": "//web:storage_test",
+      "path": "storage::a storage that couldn't be read: the wire, and nothing on lamps that are fine",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
       "case": "//web:storage_test#storage::almost full warns, in plain words, only with little room left",
       "target": "//web:storage_test",
       "path": "storage::almost full warns, in plain words, only with little room left",
@@ -67911,6 +67951,16 @@
       "case": "//web:storage_test#storage::the percentage is of the space saved things can use, and there is no note while there is room",
       "target": "//web:storage_test",
       "path": "storage::the percentage is of the space saved things can use, and there is no note while there is room",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/storage.test.js"
+    },
+    {
+      "case": "//web:storage_test#storage::the reset question names exactly what that storage holds",
+      "target": "//web:storage_test",
+      "path": "storage::the reset question names exactly what that storage holds",
       "owner": null,
       "via": null,
       "status": "passed",
