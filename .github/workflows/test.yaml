@@ -314,7 +314,7 @@ jobs:
                   //firmware/player_app:esp32c6_ota_flashbundle //firmware/player_app:esp32c6_netstack.elf; }
           cp_out() { cp -L bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/fsg/$1.tar"
                      cp -L bazel-bin/firmware/player_app/esp32c6_netstack.elf "$RUNNER_TEMP/fsg/$1.elf"; }
-          b && cp_out ${FSG_NAME:-guard}
+          FSG_NAME=sizeflags; b && cp_out $FSG_NAME
           if [ -z "${FSG_NAME:-}" ]; then
             for k in 1 2; do
               b --per_file_copt=firmware/player_app/flash_suspend/.*@-DLM_FLASH_SETTLE_FORCE=$k && cp_out force$k
