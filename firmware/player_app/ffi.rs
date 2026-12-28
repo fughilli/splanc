@@ -7967,6 +7967,22 @@ pub unsafe extern "C" fn lm_session_busy(now_ms: i64) -> bool {
     mapping || video || lm_fxdbg_paused()
 }
 
+/// The session was handed to another client (netstack_transport.cpp): end what the old one
+/// left on the lamp (a mapping or test pattern, a debugger pause), so its effect plays
+/// again. True if there was any.
+///
+/// # Safety
+/// Single firmware thread, under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_session_handover() -> bool {
+    let pattern = player().end_patterns();
+    let paused = lm_fxdbg_paused();
+    if paused {
+        fxdbg::resume("disconnect");
+    }
+    pattern || paused
+}
+
 /// Observe the device now (`now_ms`: millis) and track it through the model.
 /// Writes up to `cap` refusals into `out` and returns how many occurred (may
 /// exceed `cap`). Cheap: a handful of compares when nothing changed.

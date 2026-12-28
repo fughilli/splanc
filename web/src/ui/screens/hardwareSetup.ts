@@ -1061,12 +1061,21 @@ export function HardwareSetupScreen(_router: Router): Screen {
     return sel;
   }
 
+  // The lamp went to another client (it ended the test): don't show one still running.
+  const unsub = appState.subscribe(() => {
+    if (appState.client !== null || activeTest === null) return;
+    activeTest = null;
+    pendingOrder = null;
+    render();
+  });
+
   render();
 
   return {
     el,
     onMount: () => void hydrate(),
     onUnmount: () => {
+      unsub();
       // Leave the strip clean: clear any in-progress color test.
       if (activeTest !== null) void stopTest(activeTest);
       resetNetworkSection();

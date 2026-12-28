@@ -12,6 +12,7 @@ import {
   ConnectFailedError,
   LedMapperClient,
   type ClientOptions,
+  type LitPattern,
   type SocketFactory,
 } from "../../net/client";
 import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
@@ -43,7 +44,7 @@ setAppLogRedaction(() => {
 });
 import { certChangedMessage, certPins } from "../../net/deviceTrust";
 import { deviceProber } from "../../net/deviceProber";
-import { toast, type PillState } from "../kit";
+import { confirmDialog, toast, type PillState } from "../kit";
 import type { FpsStateMessage } from "../../net/proto";
 import { inLoader } from "../../net/otaUpdate";
 import { pushPendingOnConnect } from "../../capture/imuCalReconnect";
@@ -347,8 +348,20 @@ class AppState {
           this.connect(wssUrl, label, { coldRetryLimit: 6, ...(opts?.socketFactory ? { socketFactory: opts.socketFactory } : {}) });
           return;
         }
+        const reconnect = (): void =>
+          this.connect(wssUrl, label, { coldRetryLimit: 6, ...(opts?.socketFactory ? { socketFactory: opts.socketFactory } : {}) });
+        const lost = client.litPattern;
         deviceStore.setActive(null);
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
+        // A capture or an LED test was running (this phone was locked, or left alone): the
+        // lamp ended it for the other client. The pill alone doesn't say that.
+        if (lost !== null) {
+          void confirmDialog({ ...lostPatternNotice(name(), lost), confirmLabel: "Reconnect", cancelLabel: "Not now" }).then(
+            (ok) => {
+              if (ok && this.client === null) reconnect();
+            },
+          );
+        }
       },
       onConnected: (w) => {
         if (otherLamp(w)) {
@@ -1036,6 +1049,19 @@ export function takenOverMessage(name: string): string {
     `Another client (the Splanc agent, another phone or browser tab) took over ${name}'s ` +
     "Wi-Fi connection while this app was idle. Tap Connect to take it back."
   );
+}
+
+/** The notice when that ended a capture or an LED test this app had running. */
+export function lostPatternNotice(name: string, lost: LitPattern): { title: string; message: string } {
+  const what = lost === "mapping" ? "mapping" : "the LED test";
+  return {
+    title: `${name} is in use elsewhere`,
+    message:
+      `Another phone or computer connected to ${name} while this app was idle, so ${what} stopped. ` +
+      (lost === "mapping"
+        ? "What you captured so far is kept: press “Stop & finish” to use it, or reconnect and map again."
+        : "Reconnect to run it again."),
+  };
 }
 
 /** Status detail when a device this browser has reached before refuses or drops

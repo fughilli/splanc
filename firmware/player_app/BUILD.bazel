@@ -1037,6 +1037,7 @@ cc_library(
     hdrs = [
         "frontend_link.h",
         "netstack_transport.h",
+        "session_takeover.h",
     ],
     copts = [
         "-Dnetstack_ws_send_to=c6_netstack_ws_send_to",
@@ -1065,6 +1066,7 @@ cc_library(
     hdrs = [
         "carried_bundle.h",
         "netstack_transport.h",
+        "session_takeover.h",
     ],
     deps = [
         ":incident_ring",
@@ -2157,7 +2159,6 @@ cc_library(
         "psk_reject.h",
         "rate_ctl.h",
         "serial_log.h",
-        "session_takeover.h",
         "sta_mac.h",
         "tls_bio_rx.h",
         "tls_region.cpp",
@@ -2169,6 +2170,7 @@ cc_library(
         "clock_watch.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "session_takeover.h",
         "systimer_guard.h",
         "tls_region.h",
     ],
@@ -2559,6 +2561,7 @@ P4_PLAYER_MODULES = select({
         "sensor_bus.cpp",
         "sensor_bus.h",
         "serial_log.h",
+        "session_takeover.h",
         "systimer_guard.h",
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",

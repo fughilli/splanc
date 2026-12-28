@@ -115,7 +115,7 @@ pub unsafe extern "C" fn lm_fxdbg_bind_output(
     OUT_BRIGHT = brightness;
 }
 
-unsafe fn resume(reason: &'static str) {
+pub(crate) unsafe fn resume(reason: &'static str) {
     PAUSED = false;
     STEPS = 0;
     STEP_TO = None;

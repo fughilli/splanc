@@ -20,6 +20,7 @@ import {
   TooManyCountingBlocksError,
   UPLOAD_REPLY_TIMEOUT_MS,
   UploadUnansweredError,
+  LIT_KEEPALIVE_MS,
   WS_CLOSE_TAKEN_OVER,
   type SocketLike,
 } from "../src/net/client";
@@ -364,6 +365,84 @@ test("a session the device hands to another client (close 4001) is not reconnect
   await p2;
   assert.ok(client.isConnected);
   assert.equal(client.takenOver, false);
+});
+
+/** A connected client with a real-order fake scheduler: tick(ms) runs what came due. */
+async function litClient() {
+  let now = 1000;
+  let hidden = false;
+  const due: Array<{ at: number; fn: () => void }> = [];
+  const sock = new FakeSocket();
+  const client = new LedMapperClient("ws://test/ws", {
+    socketFactory: () => sock,
+    now: () => now,
+    schedule: (fn, ms) => void due.push({ at: now + ms, fn }),
+    pageHidden: () => hidden,
+    replyWatchdog: false,
+  });
+  const p = client.connect();
+  sock.open();
+  sock.receive({ type: "welcome", sessionId: "s", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const statuses = (): number => sock.allSent().filter((m) => m.type === "get_status").length;
+  const tick = async (ms: number): Promise<void> => {
+    for (const end = now + ms; ; ) {
+      due.sort((a, b) => a.at - b.at);
+      if (due.length === 0 || due[0]!.at > end) {
+        now = end;
+        return;
+      }
+      const d = due.shift()!;
+      now = Math.max(now, d.at);
+      const before = statuses();
+      d.fn();
+      // The lamp answers (requests of one kind go out one at a time).
+      if (statuses() > before) sock.receive({ type: "status", identified: 0, total: 0, lowParallax: 0 });
+      await new Promise<void>((r) => setImmediate(r));
+    }
+  };
+  return { client, sock, tick, statuses, hide: (h: boolean) => void (hidden = h) };
+}
+
+test("a running capture sends a small request once a minute, for as long as it runs", async () => {
+  const { client, sock, tick, statuses, hide } = await litClient();
+  await tick(5 * 60_000);
+  assert.equal(statuses(), 0, "nothing lit, nothing sent");
+  const m = client.startMapping(64);
+  sock.receive({ type: "mapping_started", codeParams: CODE_PARAMS, patternClockEpoch: 0 });
+  await m;
+  assert.equal(client.litPattern, "mapping");
+  await tick(LIT_KEEPALIVE_MS * 45);
+  assert.equal(statuses(), 45, "past the lamp's 30 min limit without a tap");
+  hide(true);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), 45, "not from a hidden page");
+  hide(false);
+  client.stopMappingNoSolve().catch(() => undefined);
+  assert.equal(client.litPattern, null);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), 45, "and not after the stop");
+});
+
+test("an LED test keeps the lamp only while somebody is at it", async () => {
+  const { client, sock, tick, statuses } = await litClient();
+  const light = async (blocks: number): Promise<void> => {
+    const p = client.setCountingPattern(blocks > 0 ? [{ start: 0, count: blocks, rgb: [1, 0, 0] }] : [], 0);
+    sock.receive({ type: "counting_state", epochMs: 0 });
+    await p;
+  };
+  await light(8);
+  assert.equal(client.litPattern, "test");
+  await tick(60 * 60_000);
+  const left = statuses();
+  assert.ok(left >= 4 && left <= 5, `an abandoned test falls silent after 5 min (${left})`);
+  await light(8); // the next tap
+  await tick(LIT_KEEPALIVE_MS * 2);
+  assert.equal(statuses(), left + 2);
+  await light(0);
+  assert.equal(client.litPattern, null);
+  await tick(LIT_KEEPALIVE_MS * 3);
+  assert.equal(statuses(), left + 2);
 });
 
 test("a warm wss whose reconnects keep failing surfaces cert-trust (rotated cert)", async () => {
