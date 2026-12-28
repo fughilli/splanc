@@ -108,6 +108,7 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#include "firmware/player_app/panic_nest.h"
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
@@ -7696,6 +7697,18 @@ void setup() {
                                               : "OTHER";
     Log().printf("[boot] reset_reason=%s (%d)\n", n, (int)rr);
   }
+#if defined(LM_FLASH_SUSPEND)
+  // The last panic's first exception (panic_nest.c, #2109). NESTED: its handler faulted (the
+  // flash unreadable) and panic_nest reset the chip; the stock panic print never happened.
+  if (lm_panic_note.magic == LM_PANIC_NOTE_NESTED || lm_panic_note.magic == LM_PANIC_NOTE_FIRST) {
+    Log().printf("[panic] last panic: mcause=%lx mepc=%08lx mtval=%08lx%s nested_mepc=%08lx\n",
+                 (unsigned long)lm_panic_note.mcause, (unsigned long)lm_panic_note.mepc,
+                 (unsigned long)lm_panic_note.mtval,
+                 lm_panic_note.magic == LM_PANIC_NOTE_NESTED ? " (its handler faulted: reset)" : "",
+                 (unsigned long)lm_panic_note.nested_mepc);
+  }
+  lm_panic_note.magic = 0;
+#endif
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
