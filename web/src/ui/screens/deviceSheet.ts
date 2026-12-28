@@ -433,6 +433,21 @@ function appendConnectionNotices(wrap: HTMLElement): void {
       second.style.marginTop = "var(--sp-2)";
       p.append(second);
     }
+    const other = appState.trustAlternative();
+    if (other) {
+      const alt = document.createElement("div");
+      alt.className = "device-trust-other";
+      alt.style.marginTop = "var(--sp-2)";
+      const link = document.createElement("a");
+      link.href = other;
+      link.textContent = new URL(other).host;
+      link.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        trustCert(other);
+      });
+      alt.append("If that page doesn't open, try ", link, " instead.");
+      p.append(alt);
+    }
     const btn = Button({
       label: again ? "Trust again & connect" : "Trust & connect",
       onClick: () => trustCert(status.certUrl!),
