@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6028,
+    "test_cases": 6031,
     "test_cases_owned": 1100,
-    "test_cases_unowned": 4928,
+    "test_cases_unowned": 4931,
     "test_cases_quarantined": 0,
     "gaps": 68
   },
@@ -1900,6 +1900,14 @@
           "PR-28"
         ],
         "synthetic": false,
+        "ran": true
+      },
+      "//firmware/player_app:stored_map_file_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true
       },
       "//firmware/player_app:systimer_guard_test": {
@@ -3835,6 +3843,14 @@
         "ran": true
       },
       "//pi/hitl/harness:stable_identity_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:stored_map_whole_netstack_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -6459,7 +6475,7 @@
         "ran": true
       },
       "//web:newFixture_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -12144,6 +12160,16 @@
       "declared": [
         "PR-28"
       ]
+    },
+    {
+      "case": "//firmware/player_app:stored_map_file_test#[target]",
+      "target": "//firmware/player_app:stored_map_file_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//firmware/player_app:systimer_guard_test#systimer_guard::a_mid_bits_step_is_reloaded_too",
@@ -20271,6 +20297,16 @@
     {
       "case": "//pi/hitl/harness:stable_identity_imports#[target]",
       "target": "//pi/hitl/harness:stable_identity_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:stored_map_whole_netstack_imports#[target]",
+      "target": "//pi/hitl/harness:stored_map_whole_netstack_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -62248,6 +62284,16 @@
       "case": "//web:newFixture_test#newFixture::LED counts clamp to the board's per-output limit",
       "target": "//web:newFixture_test",
       "path": "newFixture::LED counts clamp to the board's per-output limit",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/newFixture.test.js"
+    },
+    {
+      "case": "//web:newFixture_test#newFixture::a lamp in a safe start is never taken for a new fixture",
+      "target": "//web:newFixture_test",
+      "path": "newFixture::a lamp in a safe start is never taken for a new fixture",
       "owner": null,
       "via": null,
       "status": "passed",
