@@ -7593,7 +7593,12 @@ void setup() {
   {
     uint32_t jedec = 0;
     boot_step(lm_bootmark::kFlashSuspend);
+#if defined(LM_FLASH_SUSPEND_FORCE_OFF)
+    // TEST ONLY (#2061 release condition): a lamp whose flash auto-suspend can't go on.
+    const int fs = LM_FLASH_SUSPEND_UNSUPPORTED_FLASH;
+#else
     const int fs = lm_flash_auto_suspend_enable(&jedec);
+#endif
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
     Log().printf("[flash] auto-suspend %s jedec=%06lx\n",
