@@ -249,6 +249,7 @@ py_library(
         "phase_timer.py",
         "poe_switch.py",
         "power_core.py",
+        "private_target.py",
         "provision.py",
         "pyrite_backend.py",
         "raw_wss.py",
