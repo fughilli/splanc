@@ -13,7 +13,8 @@
 
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
-import { compileScript, FxPreview, deriveLedTopology } from "./preview";
+import { compileScript, FxPreview, deriveLedTopology, type RoomPlace } from "./preview";
+import { sharedSlots } from "./sharedState";
 import { encodeWebmVideo } from "./videoEncode";
 import { isStripEffect, isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { buildVirtualTree } from "./treeGeometry";
@@ -43,10 +44,14 @@ interface PreviewOptions {
   scalable?: boolean;
   layout?: { map: OutputMap; topology?: Topology | undefined } | undefined;
   uniforms?: SceneUniforms | undefined;
+  /** Where the `layout` is in the room. */
+  room?: RoomPlace | undefined;
 }
 
 export interface PreparedEffectFrames extends FrameProducer {
   preview: FxPreview;
+  /** Its `shared state` slots (sharedState.ts). */
+  shared: [number, number][];
 }
 
 export async function prepareEffectFrames(
@@ -60,7 +65,7 @@ export async function prepareEffectFrames(
     for (const u of sceneUniformValues(compiled.uniforms, options?.uniforms ?? {})) {
       preview.setUniform(u.slot, u.value);
     }
-    return { preview, ...makeFrameProducer(preview, source, options) };
+    return { preview, shared: sharedSlots(compiled.bytecode), ...makeFrameProducer(preview, source, options) };
   } catch (err) {
     preview.dispose();
     throw err;
@@ -75,7 +80,7 @@ export async function prepareEffectFrames(
 export function makeFrameProducer(
   preview: FxPreview,
   source: string,
-  { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, scalable = false, layout }: PreviewOptions = {},
+  { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, scalable = false, layout, room }: PreviewOptions = {},
 ): FrameProducer {
   const dt = 1 / PREVIEW_FPS;
   const shadeEveryTick = usesPersistentPixels(source);
@@ -89,6 +94,7 @@ export function makeFrameProducer(
       : null;
   if (fixture) {
     preview.setTopology(deriveLedTopology(fixture.map, fixture.topology));
+    preview.setRoom(fixture.positions, room ?? null);
     const ledCount = fixture.map.leds.length;
     let radius = savedLayout || strip ? 1.1 : 1.5;
     if (scalable) {
@@ -131,6 +137,7 @@ export function makeFrameProducer(
     };
   }
   const positions = buildGridPositions(size);
+  preview.setRoom(positions, null);
   const ledCount = size * size;
   const rgba = new Uint8Array(ledCount * 4);
   return {
