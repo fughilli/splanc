@@ -6,6 +6,7 @@ import json
 import posixpath
 import re
 import unittest
+import unittest.mock
 
 import gh_pages_slim as S
 import gh_pages_upkeep as U
@@ -60,6 +61,7 @@ class Fake:
 
     def __init__(self, sites, changed=None):
         self.objects, self.changed, self.race, self.calls = {}, changed or {}, 0, []
+        self.sent = []
         self.tip = self.commit(
             {
                 "index.html": "main",
@@ -124,10 +126,19 @@ class Fake:
         if m := re.fullmatch(r"/pulls/(\d+)/files\?per_page=100&page=1", path):
             return [{"filename": f} for f in self.changed.get(int(m[1]), [])]
         if path == "/git/trees":
+            self.sent.append([dict(e) for e in body["tree"]])
+            assert len(body["tree"]) <= S.BATCH_FILES, "GitHub answers 502"
+            base = body.get("base_tree")
+            files = {p: self.entry(p, t) for p, t in self.files(base).items()} if base else {}
             for e in body["tree"]:
                 if "content" in e:
                     e["sha"] = self.put(e["content"])
+                if e["sha"] is None:
+                    del files[e["path"]]
+                    continue
                 assert e["sha"] in self.objects, f"{e['path']} was never uploaded"
+                files[e["path"]] = e
+            body["tree"] = list(files.values())
             return {"sha": self.put(self.nest(body["tree"]))}
         if path == "/git/commits":
             assert body["parents"] == [self.tip]
@@ -299,6 +310,26 @@ class SlimTest(unittest.TestCase):
         self.assertTrue(shared(gh.files(), "app-3.js"))
         self.assertFalse(shared(gh.files(), "app-1.js"))
         self.assertTrue(shared(gh.files(), "app-2.js"))
+
+    def test_large_trees_are_written_in_batches(self):
+        with unittest.mock.patch.object(S, "BATCH_FILES", 5):
+            gh = Fake({"pr-1": site("1"), "pr-2": site("2")})
+            run(gh)
+            self.assertEqual(run(gh), [])
+        whole = Fake({"pr-1": site("1"), "pr-2": site("2")})
+        run(whole)
+        self.assertEqual(gh.files(), whole.files())
+
+    def test_only_what_is_new_is_sent_for_the_shared_files(self):
+        gh = Fake({"pr-1": site("1")})
+        run(gh)
+        gh.tip = gh.commit(
+            {**gh.files(), **{f"pr-preview/pr-2/{p}": t for p, t in site("2").items()}}
+        )
+        gh.sent = []
+        run(gh)
+        shared_write = next(b for b in gh.sent if any(e["path"] == S.USED for e in b))
+        self.assertEqual({e["path"] for e in shared_write}, {"assets/app-2.js", S.USED})
 
     def test_shared_files_go_with_the_last_preview(self):
         gh = Fake({"pr-1": site("1"), "pr-2": site("2")})
