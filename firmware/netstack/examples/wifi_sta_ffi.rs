@@ -564,6 +564,37 @@ pub extern "C" fn ns_tcp_slot_inflight(slot: u32) -> u32 {
     }
 }
 
+/// Diagnostic of the last GTK install (wpa.rs `Supplicant::gtk_diag`): bits 0-7 GTK
+/// length, 8-9 key id, 10 unwrap ok, 11 GTK KDE found, 16-23 key-data length, 24-31 installs.
+/// Diagnostic (`Sta::group_probe`): which key window decrypts this group frame.
+#[no_mangle]
+pub extern "C" fn ns_sta_group_probe(frame: *const u8, frame_len: u32, out: *mut u8, cap: u32) -> i32 {
+    unsafe {
+        let Some(sup) = SUP.as_ref() else { return -3 };
+        let f = core::slice::from_raw_parts(frame, frame_len as usize);
+        let o = core::slice::from_raw_parts_mut(out, cap as usize);
+        sup.group_probe(f, o)
+    }
+}
+
+/// [`ns_sta_group_probe`] with A2 replaced by `a2` (6 bytes): the AP-MLD hypothesis.
+#[no_mangle]
+pub extern "C" fn ns_sta_group_probe_as(frame: *const u8, frame_len: u32, a2: *const u8, out: *mut u8, cap: u32) -> i32 {
+    unsafe {
+        let Some(sup) = SUP.as_ref() else { return -3 };
+        let f = core::slice::from_raw_parts(frame, frame_len as usize);
+        let o = core::slice::from_raw_parts_mut(out, cap as usize);
+        let mut a = [0u8; 6];
+        a.copy_from_slice(core::slice::from_raw_parts(a2, 6));
+        sup.group_probe_as(f, Some(a), o)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn ns_sta_gtk_diag() -> u32 {
+    unsafe { SUP.as_ref().map_or(0, |s| s.gtk_diag()) }
+}
+
 /// Copy the installed pairwise TK (16 bytes) into `out` for programming the hardware
 /// crypto key slot. Returns 1 if keys are installed, 0 otherwise.
 #[no_mangle]

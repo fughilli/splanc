@@ -138,6 +138,47 @@ impl Sta {
     pub fn tk_for_test(&self) -> [u8; 16] {
         self.sup.ptk().tk
     }
+    /// Diagnostic: which key decrypts this group frame? Tries every 16-byte window of the
+    /// last unwrapped M3 key data, then the pairwise TK. Returns the window's offset, -2 for
+    /// the TK, -1 for none. Never returns key bytes.
+    pub fn group_probe(&self, frame: &[u8], out: &mut [u8]) -> i32 {
+        self.group_probe_as(frame, None, out)
+    }
+
+    /// [`Self::group_probe`] with A2 (the transmitter, which the CCMP nonce and AAD use)
+    /// replaced by `a2`: an AP MLD (802.11be) encrypts group frames once for all its links
+    /// under its MLD address, then sends them with each link's BSSID in A2. 1000 + window
+    /// when that decrypts.
+    pub fn group_probe_as(&self, frame: &[u8], a2: Option<[u8; 6]>, out: &mut [u8]) -> i32 {
+        let mut f = [0u8; 2400];
+        let frame = match a2 {
+            Some(a) if frame.len() <= f.len() && frame.len() >= 24 => {
+                f[..frame.len()].copy_from_slice(frame);
+                f[10..16].copy_from_slice(&a);
+                &f[..frame.len()]
+            }
+            _ => frame,
+        };
+        let base = if a2.is_some() { 1000 } else { 0 };
+        let kd = self.sup.kd_for_probe();
+        let mut k = [0u8; 16];
+        for o in 0..kd.len().saturating_sub(15) {
+            k.copy_from_slice(&kd[o..o + 16]);
+            if crate::ccmp::ccmp_decap(frame, &k, out).is_some() {
+                return base + o as i32;
+            }
+        }
+        if crate::ccmp::ccmp_decap(frame, &self.sup.ptk().tk, out).is_some() {
+            return -2;
+        }
+        -1
+    }
+
+    /// The supplicant's last GTK install, for diagnostics (`Supplicant::gtk_diag`).
+    pub fn gtk_diag(&self) -> u32 {
+        self.sup.gtk_diag()
+    }
+
     #[cfg(test)]
     pub fn gtk_for_test(&self) -> &[u8] {
         self.sup.gtk()

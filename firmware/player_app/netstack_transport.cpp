@@ -108,6 +108,9 @@ uint32_t ns_sta_encrypt_in_place(const uint8_t *hdr, uint32_t hdr_len, uint8_t *
                                  uint32_t payload_len, uint32_t cap);
 uint32_t ns_sta_decrypt(const uint8_t *frame, uint32_t frame_len, uint8_t *out, uint32_t cap);
 uint32_t ns_sta_get_tk(uint8_t *out);
+uint32_t ns_sta_gtk_diag(void);
+int32_t ns_sta_group_probe(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap);
+int32_t ns_sta_group_probe_as(const uint8_t *frame, uint32_t len, const uint8_t *a2, uint8_t *out, uint32_t cap);
 // Vendor HAL (libpp): program a hardware crypto key slot. Reversed signature:
 // (cipher, enable, flag, peer_mac[6], slot, key, key_len, mgmt). cipher 4 = CCMP.
 void wDev_Insert_KeyEntry(uint32_t cipher, uint32_t enable, uint32_t flag,
@@ -3956,6 +3959,53 @@ void netstack_loop() {
       if (pf++ < 8)
         Console().printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
                       rx[0], rx[1], n, rx[24], rx[25], rx[26], rx[27], pl);
+      // Group-addressed (A1 I/G): decrypted under the GTK. Count them, and log the first
+      // few with the frame's key id and what the supplicant installed from M3.
+      if (rx[4] & 0x01) {
+        static uint32_t g_ok = 0, g_bad = 0;
+        if (pl) g_ok++; else g_bad++;
+        // The AP-MLD hypothesis: group frames encrypted under the AP's MLD address, not the
+        // link BSSID in A2. Candidates: this frame's A3 and the last other-source A3 seen
+        // (the phone's own traffic carries its MLD address). Probed on the first 12 misses.
+        static uint8_t mld[6] = {0};
+        static bool have_mld = false;
+        static uint32_t mld_probes = 0;
+        if (memcmp(rx + 16, rx + 10, 6) != 0 && memcmp(rx + 16, OUR_MAC, 6) != 0) {
+          memcpy(mld, rx + 16, 6);
+          have_mld = true;
+        }
+        if (!pl && mld_probes < 12) {
+          mld_probes++;
+          const uint8_t *cand[2] = {have_mld ? mld : nullptr, memcmp(rx + 16, mld, 6) != 0 ? rx + 16 : nullptr};
+          for (int c = 0; c < 2; c++) {
+            if (!cand[c]) continue;
+            const int32_t r = ns_sta_group_probe_as(rx, n, cand[c], pt, kRxFrameCap);
+            Console().printf("[grp] MLD probe A2:=%02x:%02x:%02x:%02x:%02x:%02x (%s): %ld (>= 1000: decrypts)\n",
+                             cand[c][0], cand[c][1], cand[c][2], cand[c][3], cand[c][4], cand[c][5],
+                             c == 0 ? "seen" : "frame A3", (long)r);
+          }
+        }
+        if (g_ok + g_bad <= 3) {
+          char hx[3 * 34 + 1], tl[3 * 12 + 1];
+          for (int i = 0; i < 34; i++) snprintf(hx + 3 * i, 4, "%02x ", rx[i]);
+          for (int i = 0; i < 12; i++) snprintf(tl + 3 * i, 4, "%02x ", rx[n - 12 + i]);
+          Console().printf("  [grp] n=%u hdr+ccmp: %s| tail: %s| rssi=%d\n", n, hx, tl, (int)g_rx_rssi);
+          int32_t pr = -1, ptrim = -1;
+          for (uint32_t trim = 0; trim <= 4 && pr < 0; trim++) {
+            pr = ns_sta_group_probe(rx, n - trim, pt, kRxFrameCap);
+            ptrim = (int32_t)trim;
+          }
+          Console().printf("  [grp] probe: key window %ld decrypts (trim %ld; -2 = pairwise TK, -1 = none)\n",
+                           (long)pr, (long)ptrim);
+        }
+        if (g_ok + g_bad <= 6 || ((g_ok + g_bad) & 0xff) == 0) {
+          const uint32_t gd = ns_sta_gtk_diag();
+          Console().printf("  [grp] a1=%02x:%02x:%02x frame keyid=%u ok=%lu bad=%lu | gtk len=%lu keyid=%lu unwrap=%lu kde=%lu cipher=%lu kd=%lu installs=%lu\n",
+                           rx[4], rx[5], rx[6], (unsigned)(rx[27] >> 6), (unsigned long)g_ok, (unsigned long)g_bad,
+                           (unsigned long)(gd & 0xff), (unsigned long)((gd >> 8) & 3), (unsigned long)((gd >> 10) & 1),
+                           (unsigned long)((gd >> 11) & 1), (unsigned long)((gd >> 12) & 0xf), (unsigned long)((gd >> 16) & 0xff), (unsigned long)(gd >> 24));
+        }
+      }
       note_rx_sa(rx);
       handle_l3(pt, pl);
     } else if ((rx[0] & 0x0c) == 0x08 && !(rx[1] & 0x40) && st == DONE && g_hwkey && n > 32) {

@@ -3512,3 +3512,12 @@ rust_test(
         "@crates//:micropb",
     ],
 )
+
+# DEBUG (local only): a test-signed splanc.mini app for OTA on a test-trust bench loader.
+ota_package(
+    name = "esp32c6_netstack_splancmini_testsigned",
+    app = ":esp32c6_netstack_splancmini",
+    manifest_key = "//firmware/ota:keys/test.key",
+    tags = ["manual"],
+    version = "900212",
+)

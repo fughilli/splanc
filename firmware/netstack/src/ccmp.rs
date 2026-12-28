@@ -811,6 +811,27 @@ mod tests {
     }
 
     #[test]
+    fn ccmp_ieee_known_answer_non_qos() {
+        // IEEE 802.11 Annex J CCMP test vector (also hostapd's test_vector_ccmp): a
+        // non-QoS Data frame (24-byte header, Retry set), the type a hotspot sends its
+        // group traffic as. A known answer, not a round trip through our own encap.
+        let mut tk = [0u8; 16];
+        hx("c97c1f67ce371185514a8a19f2bdd52f", &mut tk);
+        let mut frame = [0u8; 60];
+        hx(
+            "0848c32c0fd2e128a57c5030f1844408abaea5b8fcba8033\
+             0ce70020769703b5f3d0a2fe9a3dbf2342a643e43246e80c3c04d0197845ce0b16f97623",
+            &mut frame,
+        );
+        let mut out = [0u8; 64];
+        let (n, pn) = ccmp_decap(&frame, &tk, &mut out).expect("MIC must verify");
+        assert_eq!(pn, 0xB503_9776_E70C);
+        let mut want = [0u8; 20];
+        hx("f8ba1a55d02f85ae967bb62fb6cda8eb7e78a050", &mut want);
+        assert_eq!(&out[..n], &want[..]);
+    }
+
+    #[test]
     fn ccmp_frame_roundtrip() {
         // A data frame header (FC data, addrs), a TK, a PN, and a body.
         let mut hdr = [0u8; 24];

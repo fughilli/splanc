@@ -356,6 +356,14 @@ pub struct Supplicant {
     ptk: Ptk,
     gtk: [u8; 32],
     gtk_len: usize,
+    /// Diagnostic of the last GTK install (M3 or group rekey): bits 0-7 GTK length,
+    /// 8-9 key id, 10 unwrap ok, 11 GTK KDE found, 12-15 the AP's group cipher type, 16-23
+    /// unwrapped key-data length,
+    /// 24-31 installs so far.
+    gtk_diag: u32,
+    /// The last unwrapped key data (diagnostics: `kd_for_probe`).
+    last_kd: [u8; 128],
+    last_kd_len: usize,
     replay: [u8; 8], // last received replay counter, echoed in our reply
 }
 
@@ -370,6 +378,9 @@ impl Supplicant {
             ptk: Ptk::default(),
             gtk: [0; 32],
             gtk_len: 0,
+            gtk_diag: 0,
+            last_kd: [0; 128],
+            last_kd_len: 0,
             replay: [0; 8],
         }
     }
@@ -377,6 +388,39 @@ impl Supplicant {
     pub fn ptk(&self) -> &Ptk {
         &self.ptk
     }
+    /// See the `gtk_diag` field.
+    pub fn gtk_diag(&self) -> u32 {
+        self.gtk_diag
+    }
+
+    /// Unwrap M3's / group M1's key data and install its GTK, recording what happened.
+    fn install_gtk<U: KeyUnwrap>(&mut self, unwrap: &U, wrapped: &[u8]) {
+        let mut kd_buf = [0u8; 128];
+        let installs = ((self.gtk_diag >> 24) + 1) & 0xff;
+        let mut d = installs << 24;
+        if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, wrapped, &mut kd_buf) {
+            d |= 1 << 10 | ((n as u32 & 0xff) << 16);
+            self.last_kd[..n].copy_from_slice(&kd_buf[..n]);
+            self.last_kd_len = n;
+            // The AP's RSN IE leads the key data: its group cipher suite (00-0f-ac:type;
+            // 4 = CCMP-128, 8 = GCMP-128) into bits 12-15.
+            if n >= 8 && kd_buf[0] == 0x30 && kd_buf[4..7] == [0x00, 0x0f, 0xac] {
+                d |= (kd_buf[7] as u32 & 0x0f) << 12;
+            }
+            if let Some((keyid, gtk)) = find_gtk_kde(&kd_buf[..n]) {
+                self.gtk_len = core::cmp::min(gtk.len(), 32);
+                self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
+                d |= 1 << 11 | ((keyid as u32 & 3) << 8) | self.gtk_len as u32;
+            }
+        }
+        self.gtk_diag = d;
+    }
+
+    /// The last unwrapped M3 / group-M1 key data (a diagnostic probe tries its windows).
+    pub fn kd_for_probe(&self) -> &[u8] {
+        &self.last_kd[..self.last_kd_len]
+    }
+
     pub fn gtk(&self) -> &[u8] {
         &self.gtk[..self.gtk_len]
     }
@@ -422,13 +466,7 @@ impl Supplicant {
             // Real M3 key data holds several wrapped KDEs (GTK + IGTK + padding), not
             // just one — so decrypt into a full-size buffer and walk the KDE list for
             // the GTK KDE (OUI 00-0f-ac, data type 1) rather than assuming a lone KDE.
-            let mut kd_buf = [0u8; 128];
-            if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
-                }
-            }
+            self.install_gtk(unwrap, k.key_data);
             let empty = [0u8; 32]; // M4 carries no nonce and no key data
             return match self.build_reply(
                 KEY_INFO_KEY_TYPE | KEY_INFO_MIC | KEY_INFO_SECURE | ver,
@@ -463,13 +501,7 @@ impl Supplicant {
             if !self.verify_mic(frame) {
                 return Step::Ignored; // a bad group msg must not fail the whole supplicant
             }
-            let mut kd_buf = [0u8; 128];
-            if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
-                }
-            }
+            self.install_gtk(unwrap, k.key_data);
             let empty = [0u8; 32]; // group M2 carries no nonce and no key data
             return match self.build_reply(KEY_INFO_MIC | KEY_INFO_SECURE | ver, &empty, &[], out) {
                 Ok(n) => Step::Send(n), // just send the ACK; the 4-way state stays Done
@@ -560,7 +592,7 @@ pub fn build_eapol_key<const N: usize>(
 /// Walk the KDE list in M3's decrypted key data and return the GTK bytes from the
 /// GTK KDE (0xdd, OUI 00-0f-ac, data type 1). Skips the IGTK KDE and 0xdd/0x00
 /// padding. KDE layout: dd | len | OUI(3) | type(1) | [keyid(1) rsv(1) GTK..].
-fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
+fn find_gtk_kde(kd: &[u8]) -> Option<(u8, &[u8])> {
     // The (decrypted) M3 key data is a sequence of elements, NOT just KDEs: a real
     // authenticator prepends its RSN IE (EID 0x30) and may append an IGTK KDE and
     // AES-key-wrap padding, e.g.  [30 .. RSN IE][dd .. GTK KDE][dd .. IGTK KDE][dd 00..].
@@ -581,7 +613,7 @@ fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
         if id == 0xdd && l >= 4 {
             let body = &kd[i + 2..i + 2 + l];
             if body[0..3] == [0x00, 0x0f, 0xac] && body[3] == 0x01 && body.len() > 6 {
-                return Some(&body[6..]); // OUI(3) type(1) keyid(1) rsv(1) then GTK
+                return Some((body[4] & 0x03, &body[6..])); // OUI(3) type(1) keyid(1) rsv(1) then GTK
             }
         }
         i += 2 + l; // skip this element (RSN IE, IGTK KDE, or other) and continue
@@ -643,7 +675,7 @@ mod tests {
         kd.extend_from_slice(&[0xdd, 0x1c, 0x00, 0x0f, 0xac, 0x09, 0x00, 0x00]); // IGTK KDE (skip it)
         kd.extend_from_slice(&[0u8; 24]);
         kd.extend_from_slice(&[0xdd, 0x00]); // key-wrap padding
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((1, &gtk[..])));
     }
 
     #[test]
@@ -652,7 +684,7 @@ mod tests {
         let mut kd = vec![0xdd, 0x16, 0x00, 0x0f, 0xac, 0x01, 0x02, 0x00];
         let gtk = [0x11u8; 16];
         kd.extend_from_slice(&gtk);
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((2, &gtk[..])));
     }
 
     #[test]
