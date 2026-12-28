@@ -71,12 +71,13 @@ is unused on the C6.
 
 **splanc.mini (8 MiB, `partitions_ota_8mb.csv`).** The Mini's module is the
 ESP32-C6-WROOM-1-N8, and its image (microphone, beat pooling, compass) no longer fits
-2304K. Its table is the one above with only the app slot grown to the end of the part:
-`app` 0x1C0000, **6400K** (0x640000). Everything below the app is identical, so the
+2304K. Its table is the one above with a bigger app slot, `app` 0x1C0000, **4992K**
+(0x4E0000), and after it `ldrcopy` 0x6A0000, 1408K: room for a copy of a new loader
+(a whole loader partition and a header sector) while the loader is replaced. Everything below the app is identical, so the
 same loader, the same littlefs migration from huge_app, and the same nvs/otadata
 offsets apply. `flash_esp32c6_ota_splancmini` writes it with `--flash-size 8MB` (the
 bootloader header, so the bootloader and app address all 8 MiB) and
-`esp32c6_ota_splancmini_flashbundle` carries `app_slot_size` 0x640000.
+`esp32c6_ota_splancmini_flashbundle` carries `app_slot_size` 0x4E0000.
 `//firmware/loader:layout_8mb_test` holds it to the same rules as the 4 MiB table.
 
 The table binary comes from `firmware/loader/gen_partitions.py`, which is
@@ -118,8 +119,9 @@ loader (firmware/loader/loader_main.cpp), every boot:
      a refused offer.
 
 app (firmware/player_app/ota_app.cpp):
-  boot: crash-loop guard (RTC no-init counter of consecutive panic/WDT resets;
-        3 -> hand over to the loader, reason crash_loop). Pending verify -> arm the
+  boot: crash-loop guard (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
+        row -> a safe start with small settings; 3 crashes in that too -> hand over to
+        the loader, reason crash_loop). Pending verify -> arm the
         RTC (LP) watchdog for 150 s; Arduino's verifyRollbackLater() returns true,
         so nothing is marked valid at boot.
   loop: health (boot.rs health): up >= 20 s AND render task ticking AND TLS identity

@@ -206,10 +206,58 @@
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Pieces that work together</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../network/mesh.html">Mesh networking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/time.html">Time sync</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/localization.html">Localization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/example.html">One wave across the room</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/engine.html">How the driver engine works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/agent.html">Write a driver with an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/README.html">The peripheral registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../user-guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Work on Splanc</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
@@ -222,37 +270,16 @@
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
@@ -270,6 +297,21 @@
 <li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh.html">Mesh networking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-discovery-invite.html">Finding and inviting pieces</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-messaging.html">Topics, neighbors and scenes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m4.html">Mesh time, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m5.html">The gateway, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m6.html">Effect sharing, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m7.html">Membership and admin sessions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-led-heap.html">LEDs and mesh memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="synced-show.html">A synced show without a mesh</a></li>
+<li class="toctree-l2"><a class="reference internal" href="schedule.html">Schedules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="wall-clock.html">Wall clock</a></li>
+<li class="toctree-l2"><a class="reference internal" href="multi-fixture-localization.html">Locating several pieces in one capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mapping-solve-paths.html">How a map is solved</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-ftm.html">Distance by radio</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sensor-core.html">Sensors and drivers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
@@ -280,6 +322,7 @@
 <li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
@@ -415,7 +458,7 @@ peak memory in the tests and comparing it with 512 MB, not by running out.</p>
 <section id="what-it-has-and-what-it-lacks">
 <h3>2.2 What it has, and what it lacks<a class="headerlink" href="#what-it-has-and-what-it-lacks" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Power:</strong> PoE from the rack switch (port 1). It always has Ethernet. The harness can
+<li><p><strong>Power:</strong> PoE from the rack switch (port 9 since 2026-12-27; port 1 before). It always has Ethernet. The harness can
 power-cycle that one port (§2.5), so a hard hang that the watchdogs don’t catch gets a cold
 boot without hands (§4.4).</p></li>
 <li><p><strong>Management link:</strong> its own Ethernet (<code class="docutils literal notranslate"><span class="pre">enu1u1u1</span></code>, 192.168.68.0/22, the rack LAN that rig-1’s
@@ -476,6 +519,13 @@ every OTA. <code class="docutils literal notranslate"><span class="pre">//pi/hit
 unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
 watchdog runs it, so a stale recovery shows up as a <code class="docutils literal notranslate"><span class="pre">RECOVERY-*</span></code> line. Re-seed from main when
 it fires.</p></li>
+<li><p><strong>Proven on hardware only since 2026-12-27.</strong> The first real run found that this path had
+never worked: stage 1 found no network (the 3B+’s LAN7515 shows up behind USB seconds after
+<code class="docutils literal notranslate"><span class="pre">udevadm</span> <span class="pre">settle</span></code>), and after the write a bare <code class="docutils literal notranslate"><span class="pre">wait</span></code> hung on stage 1’s own log job, so the
+bridge never rebooted. The hook now waits for the NIC, its link and a DHCP lease itself, waits
+only for its checksum job, and always ends in a reboot (30 min limit), logging each step to
+the console. A full run with no manual step then passed: forced at 05:17:35Z, lease and
+download 41 s later, back on SSH on the new card 305 s after the force.</p></li>
 <li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
 readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
 initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
@@ -488,12 +538,15 @@ but not a bad file on a readable card: that still needs hands.</p></li>
 rack LAN. <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/poe_switch.py</span></code> drives its web UI over HTTP: log in, read
 <code class="docutils literal notranslate"><span class="pre">PoeConfigRpm.htm</span></code>, post <code class="docutils literal notranslate"><span class="pre">poe_port_config.cgi</span></code>, log out.</p>
 <ul class="simple">
-<li><p><strong>One port only.</strong> rig-3 is on port 1, found read-only from the switch’s port counters: a
-3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
-the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+’s 3.7 W. The
+<li><p><strong>One port only.</strong> The bridge is on port 9 (<code class="docutils literal notranslate"><span class="pre">BRIDGE_PORT</span></code>), found read-only from the switch’s
+port counters: on 2026-12-27, after the owner recabled it with rig-4, a 3000-packet burst from
+rig-1 to the bridge showed only on ports 9 and 10 (rig-1), and one to rig-4 only on 13 and 10.
+Port 9 is also the PoE port drawing a Pi 3B+’s ~3.5 W. (Until then it was port 1, found the
+same way on 2026-12-17.) After any recabling, find it the same way and change the constant. The
 port is a constant, not an argument, and the form builder refuses any other port. The form
 changes only the PoE state; priority and power limit are sent as the UI’s “no change”.</p></li>
-<li><p><strong>Guard:</strong> it won’t turn port 1 off when port 1 powers nothing (a recabled rack), and it
+<li><p><strong>Guard:</strong> it won’t turn the port off when it powers nothing, or powers something that
+doesn’t draw like a Pi 3B+ (1.5-6 W; a rig’s Pi 5 draws ~10 W): a recabled rack. And it
 always turns the port back on, even when the off step fails.</p></li>
 <li><p><strong>No flash save:</strong> a cycle ends with the port enabled, which is what the saved config says.</p></li>
 <li><p><strong>Reach:</strong> through a forward from a reservation on rig-1 (<code class="docutils literal notranslate"><span class="pre">Reservation.forward(switch,</span> <span class="pre">80)</span></code>).</p></li>
@@ -785,7 +838,7 @@ rollback reboot).</p></li>
 stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
 bridge’s firewall drops such probes. Wait up to 15 minutes while that holds. To force this
 path from a working system, <code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code>.</p></li>
-<li><p><strong>PoE cycle:</strong> power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+<li><p><strong>PoE cycle:</strong> power the bridge’s port off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
 play out again after the cold boot. Never more than one cycle per recovery.</p></li>
 <li><p><strong>Hands:</strong> still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
 failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO. DHCP can

@@ -206,10 +206,58 @@
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Pieces that work together</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../network/mesh.html">Mesh networking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/time.html">Time sync</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/localization.html">Localization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/example.html">One wave across the room</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/engine.html">How the driver engine works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/agent.html">Write a driver with an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/README.html">The peripheral registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../user-guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Work on Splanc</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
@@ -222,37 +270,16 @@
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
@@ -270,6 +297,21 @@
 <li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh.html">Mesh networking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-discovery-invite.html">Finding and inviting pieces</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-messaging.html">Topics, neighbors and scenes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m4.html">Mesh time, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m5.html">The gateway, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m6.html">Effect sharing, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m7.html">Membership and admin sessions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-led-heap.html">LEDs and mesh memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="synced-show.html">A synced show without a mesh</a></li>
+<li class="toctree-l2"><a class="reference internal" href="schedule.html">Schedules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="wall-clock.html">Wall clock</a></li>
+<li class="toctree-l2"><a class="reference internal" href="multi-fixture-localization.html">Locating several pieces in one capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mapping-solve-paths.html">How a map is solved</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-ftm.html">Distance by radio</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sensor-core.html">Sensors and drivers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
@@ -280,6 +322,7 @@
 <li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
@@ -746,6 +789,347 @@ go.</p>
 </table>
 </div>
 </section>
+<section id="the-frame-s-rodata">
+<h3>The frame’s rodata<a class="headerlink" href="#the-frame-s-rodata" title="Link to this heading">¶</a></h3>
+<p>The text pins and the cache lock left the frame’s read-only data to link order. The fx_vm
+interpreter reads its jump table (<code class="docutils literal notranslate"><span class="pre">run</span></code>’s match, 804 B) once per opcode and the SIN/EXP LUTs
+per call, for every LED of every frame, and they sat behind every other object’s rodata.
+#1543 (mesh topics) added 2.5 KB of rodata ahead of them (console strings, topic tables) and
+moved the jump table by 968 B. No new code ran on the frame. On two rig-5 C6s
+flash_render_netstack then dropped frames in the long littlefs writes (a 0.5-0.9 s
+compaction) in every run, and the cache lock held a worse working set. The last column is
+the lock probe’s locked frame during the writes, in cycles:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>runs failed</p></th>
+<th class="head"><p>worst render interval</p></th>
+<th class="head"><p>lock probe in a write</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main (471f90d29)</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.5-17.5 ms</p></td>
+<td><p>344 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543 as built</p></td>
+<td><p>5 of 5 (3 CI, 2 bench)</p></td>
+<td><p>20.1-33.0 ms</p></td>
+<td><p>353-448 k, retried or rejected</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543, cold paths moved out of <code class="docutils literal notranslate"><span class="pre">publish</span></code></p></td>
+<td><p>4 of 4</p></td>
+<td><p>22.1-29.7 ms</p></td>
+<td><p>353-409 k</p></td>
+</tr>
+<tr class="row-odd"><td><p>#1543, text block at main’s addresses</p></td>
+<td><p>3 of 4</p></td>
+<td><p>16.0-23.5 ms</p></td>
+<td><p>344-397 k</p></td>
+</tr>
+<tr class="row-even"><td><p>#1543 + fx_vm rodata pinned first</p></td>
+<td><p>0 of 6</p></td>
+<td><p>15.0-16.3 ms</p></td>
+<td><p>336-341 k, kept</p></td>
+</tr>
+<tr class="row-odd"><td><p>main + fx_vm rodata pinned first</p></td>
+<td><p>0 of 2</p></td>
+<td><p>15.0-15.2 ms</p></td>
+<td><p>338 k, kept</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The bench runs used c6-ca3a70 and c6-70c6bc (rig-5), each image on both boards.</p>
+<p>At 80 fps a frame is late past 18.75 ms. With the text block back at main’s addresses the
+gate still failed on c6-70c6bc. Once the rodata was pinned too, both images behaved like main
+and kept the lock at the first probe. <code class="docutils literal notranslate"><span class="pre">esp32c6_iram_to_flash.txt</span></code> therefore has a
+<code class="docutils literal notranslate"><span class="pre">rodata-first:</span></code> rule: the fx_vm object’s rodata opens <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code>, so its address no
+longer depends on the app. The same change pins <code class="docutils literal notranslate"><span class="pre">uniform_pool::apply_frame</span></code> and
+<code class="docutils literal notranslate"><span class="pre">fx_advance_morph</span></code>. LLVM emits both as <code class="docutils literal notranslate"><span class="pre">.text.unlikely.*</span></code>, and <code class="docutils literal notranslate"><span class="pre">lm_fx_update</span></code> reaches them
+with a far call (auipc + jalr) that <code class="docutils literal notranslate"><span class="pre">frame_path_pinned_test</span></code> cannot see, so they floated with
+the cold code. <code class="docutils literal notranslate"><span class="pre">apply_frame</span></code> runs every frame, even if all it does is return.</p>
+</section>
+<section id="layout-independent-lock">
+<h3>Layout-independent lock<a class="headerlink" href="#layout-independent-lock" title="Link to this heading">¶</a></h3>
+<p>Pinning the frame’s rodata did not end it. After #1543 merged (ada75c45), main failed
+flash_render_netstack in about half of its CI attempts: trains 1225-363 and 1225-364 failed
+their first attempt, and 1225-365 (#1557 alone) failed all three. It was always the
+effect-store phase. In every failed run the lock had held a worse working set. The first
+probe of the run kept a lock whose locked frame cost 153-156 k cycles, against 131 k in
+every passing run:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>train</p></th>
+<th class="head"><p>board</p></th>
+<th class="head"><p>first lock <code class="docutils literal notranslate"><span class="pre">l</span></code></p></th>
+<th class="head"><p>result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1225-363</p></td>
+<td><p>c6-86ff9c</p></td>
+<td><p>155,976</p></td>
+<td><p>FAIL (27.9 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-363</p></td>
+<td><p>c6-877188</p></td>
+<td><p>131,233</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-364</p></td>
+<td><p>c6-11f914</p></td>
+<td><p>156,334</p></td>
+<td><p>FAIL (27.7 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-364</p></td>
+<td><p>c6-711130</p></td>
+<td><p>131,169</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-365</p></td>
+<td><p>c6-711f48</p></td>
+<td><p>153,044</p></td>
+<td><p>FAIL (30.8 ms)</p></td>
+</tr>
+<tr class="row-odd"><td><p>1225-365</p></td>
+<td><p>c6-70c6bc</p></td>
+<td><p>152,872</p></td>
+<td><p>FAIL (24.8 ms)</p></td>
+</tr>
+<tr class="row-even"><td><p>1225-365</p></td>
+<td><p>c6-70c6bc</p></td>
+<td><p>153,096</p></td>
+<td><p>FAIL (32.4 ms)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The image was not the cause. #1557 moved nothing the frame uses: main (e555db3c) and main +
+#1557 have every pinned function and the pinned rodata at the same addresses, and #1557 only
+adds 530 B of text elsewhere. Nor was the board: c6-70c6bc failed twice in CI with the bad
+lock and passed on the bench with the good one, and the same main image kept the good lock
+on some runs and the bad one on others. The difference is what shared the CPU with the
+relock frame. While a wss client is connected, the loop task runs at render’s priority and
+the two round-robin on every tick (<code class="docutils literal notranslate"><span class="pre">loop_priority_follow_data_plane</span></code>). Mid-frame the loop runs
+the netstack whenever its RX ring has work. When such a pass landed inside the relock frame,
+the frame’s lines were evicted by the netstack’s lines, and the lock kept the netstack’s
+lines instead. That lock still beat the unlocked frame (<code class="docutils literal notranslate"><span class="pre">l</span> <span class="pre">&lt;=</span> <span class="pre">u</span></code>), so the probe kept it. In
+the long littlefs writes, each frame then missed the lines the lock had lost, and frames
+came late. A bench run of main with the relock frame’s cycles logged showed the same thing:
+<code class="docutils literal notranslate"><span class="pre">l=159430</span> <span class="pre">r=204547</span></code>, FAIL. Two runs of the same image with the good lock (131,107) passed.</p>
+<p>The fix has two parts.</p>
+<ol class="arabic simple">
+<li><p><strong>The relock frame runs above every task</strong> (<code class="docutils literal notranslate"><span class="pre">fx_cache_lock_begin</span></code>/<code class="docutils literal notranslate"><span class="pre">_end</span></code>: priority
+<code class="docutils literal notranslate"><span class="pre">configMAX_PRIORITIES</span> <span class="pre">-</span> <span class="pre">1</span></code> for that one frame, about 1.3 ms per render generation;
+interrupts still run). The lock then holds what one frame touches and nothing else,
+whatever the network is doing. <code class="docutils literal notranslate"><span class="pre">[cachelock]</span></code> also logs the relock frame’s cycles (<code class="docutils literal notranslate"><span class="pre">r=</span></code>).</p></li>
+<li><p><strong>Everything the locked frame touches is pinned</strong>, so the set of lines the lock holds,
+and the cache sets they fall in, do not depend on the rest of the image:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">iram_to_flash.py</span></code> adds a derived <code class="docutils literal notranslate"><span class="pre">rodata-first</span></code> statement: the jump and switch tables
+of every function pinned <code class="docutils literal notranslate"><span class="pre">flash-first</span></code> (<code class="docutils literal notranslate"><span class="pre">.rodata.&lt;fn&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">.rodata.unlikely.&lt;fn&gt;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">.rodata..Lswitch.table.&lt;fn&gt;</span></code>). Pinning a function’s code now pins its tables;
+<code class="docutils literal notranslate"><span class="pre">fx_vm::comp_store_num</span></code>’s and <code class="docutils literal notranslate"><span class="pre">uniform_pool::apply_frame</span></code>’s had floated.</p></li>
+<li><p>The strip encoder’s tables (<code class="docutils literal notranslate"><span class="pre">kSamples</span></code>, <code class="docutils literal notranslate"><span class="pre">kSpread</span></code>: 1.5 KB read per LED byte) are pinned
+too, and so is <code class="docutils literal notranslate"><span class="pre">core::slice::copy_from_slice</span></code>, a far call from fx_vm’s compound stores.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">frame_path_pinned_test</span></code> now follows far calls (auipc + jalr), and checks the frame’s
+rodata. Any table a pinned function indexes must lie before <code class="docutils literal notranslate"><span class="pre">_lm_rodata_pinned_end</span></code>,
+the marker the linker script now emits after the pins. Strings, panic Locations and data
+that only feeds a COLD call are not tables. On main it fails, with the two
+<code class="docutils literal notranslate"><span class="pre">copy_from_slice</span></code> callees and the unpinned tables; with this change it passes.</p></li>
+</ul>
+</li>
+</ol>
+<p>Main’s own merge run on e555db3c then failed flash_render_netstack on all three attempts
+(c6-877188 twice, c6-fa0324; effect_store 2, 3 and 2 late frames, worst 25.5, 26.0 and
+33.4 ms).</p>
+<p>On those two boards, flash_render_netstack passed 4 of 4 runs of the fix and 4 of 4 of main.
+Every run kept a good lock (l about 131 k), so these runs could not tell the two builds apart.</p>
+</section>
+<section id="confirmed-relocks">
+<h3>Confirmed relocks<a class="headerlink" href="#confirmed-relocks" title="Link to this heading">¶</a></h3>
+<p>flash_render meets a disturbed relock only by luck, so <code class="docutils literal notranslate"><span class="pre">relock_force_netstack</span></code> forces one. It
+loads an effect on deck B (runtime only, no flash write) to start a new render generation,
+which makes the Prober relock. In half the iterations it also floods the wss connection with
+small requests for 600 ms. Each kept lock is then read from the serial log. With deck B
+loaded, a good lock probes at about 143 k cycles. Bad locks, l above 150 k, per 61 kept locks
+on c6-877188:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>flooded</p></th>
+<th class="head"><p>quiet</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>main (e555db3c)</p></td>
+<td><p>9</p></td>
+<td><p>43</p></td>
+</tr>
+<tr class="row-odd"><td><p>top-priority relock frame (#1628)</p></td>
+<td><p>1</p></td>
+<td><p>1</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The boost removed most bad locks, but not all of them. The one left in each run had a slow
+relock frame (r about 237 k cycles against a median of 205 k) even at the top priority, so
+something still ran inside that frame: an interrupt, or a task at the same priority. A
+timing threshold such as “r above X” or “l above the best seen” depends on the program and
+the image, and it cannot judge the first relock of a generation. The Prober instead
+<strong>confirms</strong>: it keeps a lock only when it probes within 1/40 (2.5%, of the best <code class="docutils literal notranslate"><span class="pre">l</span></code> so far)
+of an earlier relock in the same generation. Any earlier relock counts, not only the best:
+a best can come from a probe window of lighter frames rather than a better lock, and the
+two relocks that agree need not be next to each other (relock_force, train 1226-435, gen
+39: 146.6 k, a light 140.1 k, then 144.3 k). A relock frame locks that frame’s own working set, which is a
+fixed size for a given program and image, so two undisturbed relocks agree closely: within 1.8% even with the netstack flooded, while
+the bad locks probed 7-20% slower.
+A disturbed relock holds fewer of the frame’s lines and probes several % slower. A lock that
+does not agree is dropped and the Prober relocks again after the kProbe locked frames. That
+allows at most kTries = 4 relock frames per generation, each about 1.3-1.5 ms at the top
+priority and at least 8 frames apart: worst case about 6 ms of boosted time per generation,
+spread over at least 36 frames. Usually there are 2 relocks per generation. If the last try
+is faster than unlocked but never agreed, it is kept as before and logged <code class="docutils literal notranslate"><span class="pre">keep-last</span></code>. The
+log line also carries <code class="docutils literal notranslate"><span class="pre">best=</span></code> and <code class="docutils literal notranslate"><span class="pre">redone=</span></code> (locks relocked because they did not agree).</p>
+<p><strong>The boost is capped to light frames.</strong> The serial logs from #1628’s merge train showed
+that a heavy effect’s relock frame holds the top priority for a whole heavy frame. The worst
+<code class="docutils literal notranslate"><span class="pre">r</span></code> per test was wifi_cadence 147.7 ms, fx_bench 122.5 ms, loaded_tls 66.9 ms and
+heavy_effect_reachability 51.9 ms, against 1.2-1.5 ms for an ordinary effect. During that
+frame only interrupts run, so the Wi-Fi and BLE tasks wait. The Prober therefore boosts a
+relock frame only when the unlocked frame took at most 3 ms (<code class="docutils literal notranslate"><span class="pre">kBoostMaxCycles</span></code>, 480 k
+cycles: any effect at 30 fps or faster). A heavier effect relocks at render’s own priority,
+as before #1628, and the confirmation above still rejects a disturbed lock.</p>
+<p>Hardware results (forced relocks, <code class="docutils literal notranslate"><span class="pre">l</span></code> kept per generation):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>board</p></th>
+<th class="head"><p>test</p></th>
+<th class="head"><p>generations</p></th>
+<th class="head"><p>kept</p></th>
+<th class="head"><p>bad kept</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>confirm, 1/64 tolerance</p></td>
+<td><p>c6-877188</p></td>
+<td><p>flooded</p></td>
+<td><p>110</p></td>
+<td><p>111</p></td>
+<td><p>0 (6 keep-last)</p></td>
+</tr>
+<tr class="row-odd"><td><p>confirm, 1/40</p></td>
+<td><p>c6-fa0324</p></td>
+<td><p>relock_force gate, half flooded</p></td>
+<td><p>220</p></td>
+<td><p>220</p></td>
+<td><p>0 (1 keep-last)</p></td>
+</tr>
+<tr class="row-even"><td><p>confirm, 1/40, capped</p></td>
+<td><p>c6-877188</p></td>
+<td><p>flooded</p></td>
+<td><p>110</p></td>
+<td><p>111</p></td>
+<td><p>0</p></td>
+</tr>
+<tr class="row-odd"><td><p>main</p></td>
+<td><p>c6-877188 / c6-fa0324</p></td>
+<td><p>control-message runs</p></td>
+<td><p>2 x 30</p></td>
+<td><p>62</p></td>
+<td><p>38</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Time at the top priority, capped image: 2.16 relock frames per generation on average,
+median 1.28 ms and worst 1.50 ms each, so about 2.8 ms per effect change and at most
+4 x 1.5 = 6 ms. No single frame is boosted for longer than one relock frame. The cap bounds
+that frame at a 3 ms unlocked frame plus its cold misses (about 3.4 ms).</p>
+<p>A heavier effect (4.4 ms per frame, 40-50 fps, flooded, with a 2 KB effect stored every
+5 loads) relocks unboosted. In 60 generations: 0 late frames on both images. Kept locks
+more than 4% above the run’s 10th percentile: 1 in 61 with this change, 10 in 57 on main.</p>
+<p>Control messages sent during an effect change, against the same messages with no change,
+measured on the same board for each image (round trip, ms):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>board</p></th>
+<th class="head"><p>image</p></th>
+<th class="head"><p>change p50 / p99 / max</p></th>
+<th class="head"><p>idle p50 / p99 / max</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>c6-877188</p></td>
+<td><p>main</p></td>
+<td><p>19.1 / 77.3 / 118.4</p></td>
+<td><p>19.5 / 46.5 / 290.5</p></td>
+</tr>
+<tr class="row-odd"><td><p>c6-877188</p></td>
+<td><p>capped confirm</p></td>
+<td><p>19.8 / 80.9 / 159.7</p></td>
+<td><p>19.1 / 43.8 / 141.7</p></td>
+</tr>
+<tr class="row-even"><td><p>c6-fa0324</p></td>
+<td><p>main</p></td>
+<td><p>11.5 / 61.7 / 79.4</p></td>
+<td><p>11.3 / 33.0 / 197.7</p></td>
+</tr>
+<tr class="row-odd"><td><p>c6-fa0324</p></td>
+<td><p>capped confirm</p></td>
+<td><p>12.1 / 59.0 / 77.3</p></td>
+<td><p>11.9 / 26.9 / 72.7</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>An effect change costs control messages the same with and without the boost. Its p99 rises
+by 30-35 ms on both images; that is the load itself, not the relock.</p>
+</section>
+<section id="locks-that-fill-the-cache">
+<h3>Locks that fill the cache<a class="headerlink" href="#locks-that-fill-the-cache" title="Link to this heading">¶</a></h3>
+<p>A relock frame locks every line resident when it ends. If something else ran inside that
+frame (an interrupt, the Wi-Fi task, a task at render’s priority: a heavy effect’s relock
+frame isn’t boosted), its lines are locked too. In a set whose ways are all locked, the
+frame’s own lines that were evicted can no longer be cached, so the frame runs 1.6-2.5x
+slower under that lock (fx_bench signf2M: 2.33 M cycles unlocked, 5.8 M locked).</p>
+<p>These locks became common in December 2026. In every fx_bench serial log of the merge
+trains, the share of relock tries whose locked frame ran past 3/2 of unlocked rose with the
+clock, on every board and whatever the code: 1 % (train 1225-424), 3 % (425), 6 % (429-430),
+9 % (432-433), 10-15 % (435-448). Train 431’s tree, run on 2026-12-26, read 10.5 % and failed
+fx_bench’s gate too. What predicts a bad lock is a disturbed relock frame (heavy effects:
+median r/u 1.060 under a bad lock, 1.013 under a good one), and from 432 on a generation that
+hit one usually hit it again on the next try (49 of 68). Each try ran 8 frames at that
+speed, so an effect spent up to ~1 s at half its frame rate after it loaded. fx_bench’s
+window (1.5 s, the frame minimum) then saw only the relock frames and the bad locked ones,
+and read a random effect 10-16 % slow per run. Why the device is busier during relock frames
+later in the day is not known yet: the serial logs show no trend in littlefs write times,
+mesh or receive work.</p>
+<p>What a lock is worth (all fx_bench and HITL serial logs, median l/u of kept locks): 0.73
+for light effects (unlocked frame under 480 k cycles), 0.97 for 480 k-1.5 M, 0.997 for
+heavier ones.</p>
+<p><strong>Cut.</strong> When the first <code class="docutils literal notranslate"><span class="pre">kCutFrames</span></code> = 2 locked frames both run past 3/2 of u, the lock is
+dropped at once and the generation runs unlocked (<code class="docutils literal notranslate"><span class="pre">cut</span></code> in the log). One slow frame is not
+enough: on a light effect it can be a Wi-Fi burst. A light effect gets one more probe
+<code class="docutils literal notranslate"><span class="pre">kRetryFrames</span></code> = 60 frames later, from a fresh u, because its cut can come from a u measured on
+lighter frames than the effect settles to: an OSC deck or a kiosk look whose input arrives
+after the load probed u = 50 k and every lock at 112 k, and the next generation of the same
+look probed u = 167 k and kept that 112 k lock. Its relock frame is boosted and about 1 ms
+long, so the retry costs no visible frame. A heavy effect isn’t retried.</p>
+<p>fx_bench now prints the run’s counts from the serial log (<code class="docutils literal notranslate"><span class="pre">[cachelock]</span> <span class="pre">N</span> <span class="pre">generations:</span> <span class="pre">kept,</span> <span class="pre">rejected,</span> <span class="pre">cut;</span> <span class="pre">bad</span> <span class="pre">relock</span> <span class="pre">tries</span></code>), so a rising rate stays visible while the gate is green. A
+cut effect is measured unlocked: its window minimum is an unlocked frame, a few % above a
+kept lock (sinM +0.8 %, signf2M +3 % against the golden numbers).</p>
+<p>Firmware 1.19.5 has the same exposure: its Prober keeps the first lock with l &lt;= u and
+retries a slower one up to 3 times, 8 frames each, and never boosts the relock frame.</p>
+</section>
 </section>
 </section>
 
@@ -798,6 +1182,10 @@ go.</p>
 <li><a class="reference internal" href="#code-layout">Code layout</a><ul>
 <li><a class="reference internal" href="#pinning-is-not-enough-the-pad-test">Pinning is not enough: the pad test</a></li>
 <li><a class="reference internal" href="#cache-lock">Cache lock</a></li>
+<li><a class="reference internal" href="#the-frame-s-rodata">The frame’s rodata</a></li>
+<li><a class="reference internal" href="#layout-independent-lock">Layout-independent lock</a></li>
+<li><a class="reference internal" href="#confirmed-relocks">Confirmed relocks</a></li>
+<li><a class="reference internal" href="#locks-that-fill-the-cache">Locks that fill the cache</a></li>
 </ul>
 </li>
 </ul>
