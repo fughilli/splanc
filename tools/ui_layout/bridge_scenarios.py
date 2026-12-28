@@ -42,6 +42,19 @@ PAIRED_SEED = {
     )
 }
 
+# ...and has a name for it.
+NAMED_SEED = {
+    "splanc.bridge.v1": json.dumps(
+        {
+            "relay": "https://splanc.pages.dev",
+            "token": "spl_pt_demo",
+            "clientId": "demodemo",
+            "name": "Phone",
+            "title": "Home bridge",
+        }
+    )
+}
+
 
 def demo(variant: str) -> str:
     return f"?demo=bridge-{variant}"
@@ -158,5 +171,76 @@ SCENARIOS = [
         # The sheet only: the live controls behind its scrim aren't pressable.
         root=".k-sheet",
         expect=".bridge-issue-list",
+    ),
+    # The bridge in Devices: its row, its fixtures under it, its sheet, and pairing.
+    Scenario(
+        "bridge-20-devices",
+        "#/devices",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[("wait_for", ".device-bridge-list .device-dot[data-state='reachable']", 15000)],
+        expect=".device-bridge",
+    ),
+    Scenario(
+        "bridge-21-devices-old",
+        "#/devices",
+        search="?demo=bridgelive-old",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge:has-text('needs an update')", 15000),
+            ("click", ".device-bridge"),
+            ("wait_for", ".bridge-sheet"),
+        ],
+        root=".bridge-sheet",
+        expect=".bridge-sheet",
+    ),
+    Scenario(
+        "bridge-22-devices-off",
+        "#/devices",
+        search="?demo=bridgelive-off",
+        seed=NAMED_SEED,
+        steps=[("wait_for", ".device-bridge:has-text('reach it')", 15000)],
+        expect=".device-bridge",
+    ),
+    Scenario(
+        "bridge-23-sheet",
+        "#/devices",
+        search="?demo=bridgelive-lan",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge:has-text('connected')", 15000),
+            ("click", ".device-bridge"),
+            ("wait_for", ".bridge-sheet .k-btn"),
+        ],
+        root=".bridge-sheet",
+        expect=".bridge-sheet .k-sheet-row",
+    ),
+    Scenario(
+        "bridge-24-fixture",
+        "#/devices",
+        search="?demo=bridgelive",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-bridge-list .device-dot[data-state='reachable']", 15000),
+            ("click", ".device-mesh-members .device-row:has-text('Kitchen')"),
+            ("wait_for", ".device-summary .k-btn"),
+        ],
+        root=".device-summary",
+        expect=".device-summary .k-btn",
+    ),
+    Scenario(
+        "bridge-25-pair",
+        "#/devices",
+        search="?demo=device",
+        steps=[
+            (
+                "click",
+                "[aria-label='Connect a fixture']:visible, button:has-text('Connect a fixture'):visible",
+            ),
+            ("click", ".connect-footer:has-text('Add a Splanc bridge')"),
+            ("wait_for", ".bridge-pair"),
+        ],
+        root=".bridge-pair",
+        expect=".bridge-pair .k-btn",
     ),
 ]

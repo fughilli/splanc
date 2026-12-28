@@ -26,10 +26,13 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { bridgeHub, lampUrl } from "../../net/bridgeHub";
+import { bridgeStatus, openBridgeSheet } from "./bridgeSheet";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
   deviceHost,
+  deviceIdForUrl,
   deviceDisambiguator,
   type KnownDevice,
 } from "../../store/deviceStore";
@@ -170,6 +173,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
   const unsubProbe = deviceProber.subscribe(refresh);
   void deviceProber.probeAllNow();
   const unsubFound = discovery.subscribe(refresh);
+  const unsubBridge = bridgeHub.subscribe(refresh);
   const stopDiscovery = discovery.start();
   const loadMeshes = (): void => {
     void meshStore
@@ -195,6 +199,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
       unsubApp();
       unsubProbe();
       unsubFound();
+      unsubBridge();
       unsubMesh();
       stopDiscovery();
     },
@@ -291,6 +296,40 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   });
   wrap.append(header, body);
   return wrap;
+}
+
+/** A fixture of the paired bridge: its saved record, or one made up from what the bridge
+ * says until it has been connected once. */
+function bridgeDevices(devices: readonly KnownDevice[]): KnownDevice[] {
+  if (!bridgeHub.paired) return [];
+  const saved = new Map<string, KnownDevice>();
+  for (const d of devices) {
+    const p = bridgeHub.lamp({ mac: d.bleMac, url: d.wssUrl });
+    if (p && !saved.has(p.id)) saved.set(p.id, d);
+  }
+  return bridgeHub.players
+    .map((p): KnownDevice => {
+      const url = lampUrl(p);
+      return saved.get(p.id) ?? { id: deviceIdForUrl(url), wssUrl: url, label: p.name, bleMac: normalizeMac(p.id), named: true, lastSeen: "", ...(p.fw ? { fwVersion: p.fw } : {}) };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The bridge's own row; tapping it opens its sheet. */
+function bridgeRow(actions: DeviceListActions): HTMLElement {
+  const st = bridgeStatus();
+  const mark = icon("bridge");
+  mark.classList.add("device-bridge-icon");
+  const info = document.createElement("span");
+  info.className = "device-info";
+  const name = document.createElement("span");
+  name.className = "device-name";
+  name.textContent = bridgeHub.title;
+  const meta = document.createElement("span");
+  meta.className = "device-url";
+  meta.textContent = st.text;
+  info.append(name, meta);
+  return libraryCard("device-row device-library-card device-bridge", "bridge", () => openBridgeSheet(actions.close), mark, info);
 }
 
 function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
@@ -410,14 +449,20 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
   const savedResults = query
     ? devices.filter((dev) => matches(dev.label, deviceHost(dev), dev.lanUrl, dev.bleMac, found.matched.get(dev.id)?.host))
     : devices;
-  const foundResults = query ? found.fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : found.fresh;
+  // (The bridge's fixtures are listed under it.)
+  const fresh = found.fresh.filter((f) => !bridgeHub.lamp({ mac: f.id, url: f.url }));
+  const foundResults = query ? fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : fresh;
   appendConnectionNotices(wrap);
 
-  if (query && savedResults.length === 0 && foundResults.length === 0) {
+  const ofBridge = bridgeDevices(devices);
+  const bridgeIds = new Set(ofBridge.map((d) => d.id));
+  const bridgeResults = query ? ofBridge.filter((dev) => matches(dev.label, deviceHost(dev), dev.bleMac)) : ofBridge;
+  if (query && savedResults.length === 0 && foundResults.length === 0 && bridgeResults.length === 0) {
     wrap.append(EmptyState({ icon: "device", title: "No devices match your search" }));
     return wrap;
   }
-  if (devices.length === 0 && found.fresh.length === 0 && !actions.close) {
+  const nothing = devices.length === 0 && found.fresh.length === 0 && !bridgeHub.paired;
+  if (nothing && !actions.close) {
     wrap.className = "device-browser-list--empty";
     const empty = document.createElement("section");
     empty.className = "k-empty device-browser-empty";
@@ -431,7 +476,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     empty.append(icon("device"), heading, hint);
     wrap.append(empty);
     return wrap;
-  } else if (devices.length === 0 && found.fresh.length === 0) {
+  } else if (nothing) {
     const empty = document.createElement("div");
     empty.className = "device-empty";
     empty.textContent = "No devices yet. Connect one to get started.";
@@ -441,8 +486,11 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
   // Display names that appear on more than one device — those rows get the
   // MAC-suffix disambiguator so a user with two "Kitchen"s can tell them apart.
   const nameCounts = new Map<string, number>();
-  for (const d of devices) nameCounts.set(d.label, (nameCounts.get(d.label) ?? 0) + 1);
-  const reachable = (id: string): boolean => deviceProber.isReachable(id) || found.matched.has(id);
+  for (const d of [...devices.filter((d) => !bridgeIds.has(d.id)), ...ofBridge]) nameCounts.set(d.label, (nameCounts.get(d.label) ?? 0) + 1);
+  const reachable = (id: string): boolean => {
+    const dev = ofBridge.find((d) => d.id === id) ?? deviceStore.get(id);
+    return !!dev && isReachable(dev, found);
+  };
   const rowOf = (dev: KnownDevice): HTMLElement =>
     deviceRow(
       dev,
@@ -452,7 +500,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
       reachable(dev.id),
       (nameCounts.get(dev.label) ?? 0) > 1,
       found.matched.get(dev.id),
-      deviceProber.hasProbed(dev.id),
+      hasLooked(dev),
     );
   // Looked for and not found (not the connected one, not a Bluetooth-only one).
   const inactive = (dev: KnownDevice): boolean =>
@@ -460,7 +508,13 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
 
   // Mesh members sit under their gateway's row, shown (each connects on its own; the field
   // missed them folded away); a group whose gateway is inactive is inactive as a whole.
-  const groups = query ? [] : meshGroups(devices, meshes, activeId, reachable);
+  // (Fixtures of the bridge group among themselves: they are listed under it.)
+  const groups = query
+    ? []
+    : [
+        ...meshGroups(ofBridge, meshes, activeId, reachable),
+        ...meshGroups(devices.filter((d) => !bridgeIds.has(d.id)), meshes, activeId, reachable),
+      ];
   const groupOf = new Map(groups.map((g) => [g.gateway.id, g] as const));
   const inGroup = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
   const rowOrGroup = (dev: KnownDevice): HTMLElement => {
@@ -475,12 +529,34 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     box.append(rowOf(dev), collapsible(`mesh:${g.mesh.meshId}`, label, g.members.length, members, "device-mesh-group", true));
     return box;
   };
+  if (bridgeHub.paired && (!query || bridgeResults.length > 0)) {
+    const box = document.createElement("div");
+    box.className = "maps-list device-bridge-list";
+    const list = document.createElement("div");
+    list.className = "device-mesh-members";
+    const rows = bridgeResults.filter((d) => !inGroup.has(d.id));
+    if (query) for (const d of rows) list.append(rowOf(d));
+    else appendGrouped(list, rows, (dev) => dev.folder, rowOrGroup, { scope: "bridge" });
+    const wrapRow = document.createElement("div");
+    wrapRow.className = "device-mesh";
+    wrapRow.append(bridgeRow(actions));
+    if (bridgeResults.length > 0) {
+      wrapRow.append(query ? list : collapsible("bridge", "Fixtures", bridgeResults.length, list, "device-mesh-group", true));
+    } else if (bridgeHub.state === "live") {
+      const none = document.createElement("p");
+      none.className = "device-hint";
+      none.textContent = "The bridge hasn't found any fixtures on its Wi-Fi yet.";
+      wrapRow.append(none);
+    }
+    box.append(wrapRow);
+    wrap.append(actions.close ? box : deviceBrowserSection("Bridge", box));
+  }
   const saved = actions.close ? wrap : document.createElement("div");
-  if (!actions.close && savedResults.length > 0) {
+  const top = savedResults.filter((d) => !inGroup.has(d.id) && !bridgeIds.has(d.id));
+  if (!actions.close && top.length > 0) {
     saved.className = "maps-list";
     wrap.append(deviceBrowserSection("Saved devices", saved));
   }
-  const top = savedResults.filter((d) => !inGroup.has(d.id));
   if (query) {
     for (const dev of top) saved.appendChild(rowOf(dev));
   } else {
@@ -584,6 +660,20 @@ function deviceRow(
   return libraryCard("device-row device-library-card", dev.id, () => openDeviceSummary(dev, actions), dot, info);
 }
 
+/** Heard on the network, by this browser or by the bridge. */
+function isReachable(dev: KnownDevice, found = discovery.view()): boolean {
+  if (deviceProber.isReachable(dev.id) || found.matched.has(dev.id)) return true;
+  const lamp = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl });
+  return lamp !== undefined && bridgeHub.reach(lamp) === "reachable";
+}
+
+/** Not reachable is a finding by now, not just "not asked yet". */
+function hasLooked(dev: KnownDevice): boolean {
+  const lamp = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl });
+  if (lamp && (bridgeHub.state === "live" || bridgeHub.reach(lamp) !== "unknown")) return true;
+  return deviceProber.hasProbed(dev.id);
+}
+
 function savedDeviceStatus(
   dev: KnownDevice,
   isActive: boolean,
@@ -598,9 +688,10 @@ function savedDeviceStatus(
       text: w && inLoader(w) ? `${connectedMeta(status)} · firmware updater` : connectedMeta(status),
     };
   }
-  if (reachable) return { state: "reachable", text: "on this network" };
+  const ofBridge = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl }) !== undefined;
+  if (reachable) return { state: "reachable", text: ofBridge ? "Available" : "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
-  return { state: "offline", text: probed ? "Can't reach it" : "Looking for it…" };
+  return { state: "offline", text: !probed ? "Looking for it…" : ofBridge ? "Not answering" : "Can't reach it" };
 }
 
 function connectionSubtitle(sheet: SheetHandle): (state: string, text: string) => void {
@@ -633,15 +724,9 @@ function appendDisconnect(host: HTMLElement): void {
 function connectedMeta(status = appState.status): string {
   const c = appState.client;
   if (!c?.isConnected) return status.text;
-  // NOT the clock offset: that's device-uptime minus tab-uptime — two unrelated
-  // monotonic epochs, so it's huge (hours in ms) and meaningless to a user. Show
-  // the round-trip latency (the kept min-RTT sample) instead: small, and an
-  // actual connection-quality signal. Infinity until the first clock sync lands.
-  const rtt = c.clock.rttMs;
-  const base = Number.isFinite(rtt) ? `${status.text} · ${Math.round(rtt)} ms RTT` : status.text;
   // Whole-mesh control (mesh M5): say so wherever this fixture's connection is shown.
   const peers = meshPeers(c.meshState).length;
-  return c.meshRelays && peers > 0 ? `${base} · controls ${peers + 1} fixtures` : base;
+  return c.meshRelays && peers > 0 ? `${status.text} · controls ${peers + 1} fixtures` : status.text;
 }
 
 function findDeviceRecord(dev: KnownDevice): KnownDevice | undefined {
@@ -786,11 +871,12 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
     // Its library ID may change once the welcome confirms the MAC.
     const connecting = connectingUrl !== undefined && appState.client?.url === connectingUrl && status.state !== "connected";
     const found = discovery.view().matched.get(record.id);
-    const reachable = !!found || deviceProber.isReachable(record.id);
-    const connection = savedDeviceStatus(record, active || connecting, status, reachable, deviceProber.hasProbed(record.id));
+    const reachable = isReachable(record);
+    const connection = savedDeviceStatus(record, active || connecting, status, reachable, hasLooked(record));
     sheet.title.textContent = record.label;
     setStatus(connection.state, connection.text);
-    renderHeader(record);
+    // (A fixture only the bridge knows has nothing saved to rename or forget yet.)
+    renderHeader(findDeviceRecord(record));
     notices.replaceChildren();
     connectionActions.replaceChildren();
     if (active || connecting || (connectingUrl && !appState.client && status.error)) appendConnectionNotices(notices);
@@ -838,7 +924,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
     }
   }
   sync();
-  const subscriptions = [appState, deviceStore, discovery, deviceProber].map((source) => source.subscribe(sync));
+  const subscriptions = [appState, deviceStore, discovery, deviceProber, bridgeHub].map((source) => source.subscribe(sync));
 }
 
 /** Technical information and controls for one saved fixture. */
@@ -945,8 +1031,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     const cur = current();
     const status = appState.status;
     const active = deviceStore.activeId() === cur.id;
-    const reachable = discovery.view().matched.has(cur.id) || deviceProber.isReachable(cur.id);
-    const connection = savedDeviceStatus(cur, active, status, reachable, deviceProber.hasProbed(cur.id));
+    const connection = savedDeviceStatus(cur, active, status, isReachable(cur), hasLooked(cur));
     setStatus(connection.state, connection.text);
     const client = active && status.state === "connected" && appState.client?.isConnected ? appState.client : null;
 
@@ -970,7 +1055,14 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         void import("./deviceLogSheet").then((m) => m.openDeviceLogSheet({ client, name }));
       },
     }));
-    if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
+    // The bridge doesn't pass on what could cut a fixture off or change its wiring.
+    const viaBridge = appState.throughBridge;
+    if (viaBridge) {
+      const p = document.createElement("p");
+      p.className = "device-stale-text";
+      p.textContent = "Connected through the bridge. Firmware, wiring, color correction and mapping need a direct connection on the same Wi-Fi.";
+      settings.append(p, Button({ label: "Connect directly", icon: "wifi", variant: "quiet", onClick: () => appState.connectDirect() }));
+    } else if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
       settings.append(SheetRow({
         label: "Firmware",
         icon: "chip",
@@ -981,7 +1073,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         },
       }));
     }
-    settings.append(
+    if (!viaBridge) settings.append(
       SheetRow({ label: "Color correction", icon: "gamma", onClick: () => navigate("#/settings/color-correction") }),
       SheetRow({ label: "Hardware", icon: "chip", onClick: () => navigate("#/settings/hardware") }),
     );
@@ -1089,6 +1181,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     deviceStore.subscribe(() => { renderRecord(); sync(); }),
     discovery.subscribe(sync),
     deviceProber.subscribe(sync),
+    bridgeHub.subscribe(sync),
   ];
 }
 

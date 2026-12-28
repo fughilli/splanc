@@ -14,10 +14,13 @@ import {
   type ClientOptions,
   type LitPattern,
   type SocketFactory,
+  type SocketLike,
 } from "../../net/client";
 import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry";
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
+import { bridgeHub } from "../../net/bridgeHub";
+import { LampPath, type LampPathName } from "../../net/lampPath";
 import { deviceStore } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
@@ -93,6 +96,23 @@ class AppState {
   /** The connected lamp's boot (when + why it last restarted), from its latest welcome;
    * null from firmware that doesn't report it. */
   boot: BootInfo | null = null;
+
+  /** The ways to the connected lamp, when the paired bridge knows it too. */
+  private path: LampPath | null = null;
+  /** Stops waiting for the bridge to come back (watchBridge). */
+  private bridgeWatch: (() => void) | null = null;
+
+  /** The lamp is used through the bridge: re-mapping, wiring and firmware updates need a
+   * direct connection ({@link connectDirect}). */
+  get throughBridge(): boolean {
+    return this.client !== null && this.path?.current === "bridge";
+  }
+
+  /** Connect to the current lamp at its own address, not through the bridge. */
+  connectDirect(): void {
+    const dev = deviceStore.active();
+    if (dev) this.connect(dev.wssUrl, dev.label, { path: "direct" });
+  }
 
   private connTimer: number | null = null;
 
@@ -218,6 +238,9 @@ class AppState {
        * this address (its lease went to another fixture) is not adopted: the app closes
        * it and stays on the chosen lamp, shown not answering (F5). */
       expectMac?: string;
+      /** Only this way to the lamp. Default: its own address or the paired bridge
+       * (net/lampPath.ts). */
+      path?: LampPathName;
     },
   ): void {
     this.hookForeground();
@@ -257,7 +280,9 @@ class AppState {
     // native this is undefined and the client uses the browser WebSocket.
     // An explicit factory (BLE transport — connect over Bluetooth, offline) wins
     // over the native cert-pinning bridge; both make cert-trust meaningless.
-    const factory = opts?.socketFactory ?? nativeSocketFactory();
+    const path = opts?.socketFactory || opts?.path === "direct" ? null : this.lampPath(dev.id, wssUrl, opts?.trustedBefore === true);
+    this.path = path;
+    const factory = opts?.socketFactory ?? path?.factory ?? nativeSocketFactory();
     // Reached over Wi-Fi in this browser before (or just trusted): a failure is then
     // not presumed to be the cert (ClientOptions.trustedBefore).
     const trustedBefore = !factory && (opts?.trustedBefore === true || deviceStore.wssTrusted(wssUrl));
@@ -270,7 +295,7 @@ class AppState {
     // The retries ended at "trust needed" (reset on welcome): a refused attempt after
     // that may also start a search (at most once a minute), beside the slow retries.
     let gaveUp = false;
-    const redialable = !opts?.socketFactory && !isBleUrl(wssUrl);
+    const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
@@ -323,6 +348,11 @@ class AppState {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
         if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
+        if (this.client === client && path) {
+          if (!path.hasDirect && bridgeHub.state === "offline") this.withoutBridge(wssUrl, label);
+          else this.setStatus({ error: `${name()} isn't answering. Retrying…` });
+          return;
+        }
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
           this.setStatus({ ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
@@ -798,9 +828,43 @@ class AppState {
     if (wasActive) void deviceProber.probeNow(wasActive);
   }
 
+  /** The ways to a lamp the paired bridge knows too; null: there is only its own address. */
+  private lampPath(devId: string, wssUrl: string, trusted: boolean): LampPath | null {
+    if (isBleUrl(wssUrl)) return null;
+    const ref = { mac: deviceStore.get(devId)?.bleMac, url: wssUrl };
+    const lamp = bridgeHub.lamp(ref);
+    if (!lamp || !bridgeHub.usable(lamp)) return null;
+    const native = nativeSocketFactory();
+    const direct = native ?? (trusted || deviceStore.wssTrusted(wssUrl) ? (u: string) => new WebSocket(u) as unknown as SocketLike : null);
+    return new LampPath({
+      direct,
+      bridge: () => bridgeHub.socket(lamp.id),
+      // Not when the bridge has the lamp in use, or when it was just looked for in vain.
+      directFirst: () => !bridgeHub.holds(ref) && (!deviceProber.hasProbed(devId) || deviceProber.isReachable(devId)),
+    });
+  }
+
+  /** The bridge can't be reached and this browser hasn't used the lamp's own address yet:
+   * try that (it may ask to trust the lamp), and return to the bridge once it is back. */
+  private withoutBridge(wssUrl: string, label?: string): void {
+    this.connect(wssUrl, label, { path: "direct" });
+    const client = this.client;
+    const release = bridgeHub.use();
+    const unsub = bridgeHub.subscribe(() => {
+      if (bridgeHub.state !== "live" || this.client !== client || client?.isConnected) return;
+      this.connect(wssUrl, label);
+    });
+    this.bridgeWatch = () => {
+      unsub();
+      release();
+    };
+  }
+
   /** Close the connection and clear the active device; returns the device it freed. */
   private detach(why: AppCloseCause = "closed"): string | null {
     this.clearReconnectWatch();
+    this.bridgeWatch?.();
+    this.bridgeWatch = null;
     const old = this.client;
     this.boot = null;
     // Detach first: closing fires onDisconnected, which must not treat this

@@ -7,7 +7,7 @@
  * hardware-dependent states a headless browser can't reach for real, so the
  * user-guide capturer (`docs/capture_user_guide.py`) can screenshot them:
  *
- *   device     — a connected controller ("Living Room") with a plausible RTT,
+ *   device     — a connected controller ("Living Room") with a plausible round trip,
  *                so the device sheet shows real connection status + latency.
  *   bluetooth  — a Web Bluetooth seam so the add-device BLE button appears
  *                (instead of the "not available in this browser" note).
@@ -75,7 +75,8 @@
  *                unreachable, relayblocked, notbridge, handoff (demo/bridgeSetupDemo.ts).
  *   bridgelive — Live via bridge (#/bridge, paired: seed splanc.bridge.v1) against a
  *                scripted bridge: fixtures connected / seen / unreachable / unknown,
- *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts).
+ *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts). Also the
+ *                bridge in Devices; `bridgelive-lan` (on the same Wi-Fi), `-old`, `-off`.
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
  *   groups     — the "Resting Deer" sample gets nested LED groups and opens on its
@@ -165,7 +166,8 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
   if (scenarios.has("ledroom")) setupNewFixture([1024, 1024], 1650);
-  if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
+  const live = [...scenarios].find((s) => s === "bridgelive" || s.startsWith("bridgelive-"));
+  if (live) setupBridgeLiveDemo(live.slice("bridgelive-".length));
   if (scenarios.has("groups") || scenarios.has("groups-device")) {
     const withDevice = scenarios.has("groups-device");
     void import("./groupsDemo").then((m) => m.setupGroupsDemo(withDevice));
@@ -288,15 +290,13 @@ function setupFlashDemo(): void {
   });
 }
 
-/** Inject a connected controller with a fixed RTT. The device sheet renders the
- * active client's `clock.rttMs` as "connected · N ms RTT" (deviceSheet.ts). */
+/** Inject a connected controller with a fixed round trip. */
 function setupConnectedDevice(): void {
   const dev = deviceStore.upsert("wss://living-room.local:8443/ws", "Living Room");
   deviceStore.setActive(dev.id);
   const client = new LedMapperClient(dev.wssUrl);
   client.clock.update({ offsetMs: 0, rttMs: 24 });
-  // The device sheet only shows the RTT when the active client reports connected
-  // (connectedMeta in deviceSheet.ts). There's no real socket here, so force it.
+  // (connectedMeta in deviceSheet.ts asks the client itself.) There's no real socket here, so force it.
   Object.defineProperty(client, "isConnected", { configurable: true, get: () => true });
   appState.setDemoConnection(client, {
     state: "connected",

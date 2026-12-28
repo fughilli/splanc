@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { BridgeLiveClient, type LiveSocket } from "../../web/src/net/bridgeLive";
-import { bridgeSocketFactory } from "../../web/src/net/bridgeSocket";
+import { BridgeSocket } from "../../web/src/net/bridgeSocket";
 import { LedMapperClient, ServerErrorReply } from "../../web/src/net/client";
 import { encodeClient } from "../../web/src/net/proto";
 import { refusedFrame } from "../src/bridge/frames";
@@ -104,7 +104,7 @@ function app(name: string, old = false): BridgeLiveClient {
 
 function lamp(link: BridgeLiveClient, p: FakePlayer): LedMapperClient {
   const c = new LedMapperClient(`wss://${p.host}/ws`, {
-    socketFactory: bridgeSocketFactory(() => link, idOf(p)),
+    socketFactory: () => new BridgeSocket(link, idOf(p)),
     certTrustPossible: false,
     backoffMs: [30, 60, 100],
   });

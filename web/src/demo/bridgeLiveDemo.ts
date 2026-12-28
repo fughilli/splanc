@@ -11,10 +11,14 @@
  * Controls to the unreachable ones come back as `err offline` frames, and queries
  * answer per player (failures for them), as a real bridge does. Needs the app to be
  * paired already (seed `splanc.bridge.v1`).
+ *
+ * `bridgelive-old`: the same bridge before lamp frames (it needs its update);
+ * `bridgelive-off`: one that can't be reached.
  */
 
 import type { LiveSocket } from "../net/bridgeLive";
 import type { LivePlayer, PerPlayer } from "../net/liveProtocol";
+import { bridgeHub } from "../net/bridgeHub";
 import { setBridgeLiveClientOptions } from "../ui/screens/bridgeLive";
 
 const OPEN = 1;
@@ -22,7 +26,7 @@ const OPEN = 1;
 function players(now: number): LivePlayer[] {
   const base = { features: ["crossfade", "decks", "keypoints", "time_base", "uniform_commit"], lock: null, effect: "aurora", fw: "1.24.0" };
   return [
-    { ...base, id: "58:E6:C5:00:00:11", name: "Living Room", host: "192.168.1.21", room: "Downstairs", connected: true, reach: "connected", last_seen: now, fps: { current: 60, target: 60, auto: true, lagging: false, achieved: 60 } },
+    { ...base, id: "58:E6:C5:00:00:11", name: "Living Room", host: "living-room.local:8443", room: "Downstairs", connected: true, reach: "connected", last_seen: now, fps: { current: 60, target: 60, auto: true, lagging: false, achieved: 60 } },
     { ...base, id: "58:E6:C5:00:00:12", name: "Kitchen", host: "192.168.1.22", room: "Downstairs", connected: true, reach: "connected", last_seen: now, fps: { current: 55, target: 60, auto: true, lagging: false, achieved: 55 } },
     { ...base, id: "58:E6:C5:00:00:13", name: "Porch Arch", host: "192.168.1.23", room: "Outside", connected: false, reach: "seen", last_seen: now - 40_000 },
     { ...base, id: "58:E6:C5:00:00:14", name: "Stair Rail", host: "192.168.1.24", room: "Downstairs", connected: false, reach: "unreachable", reach_error: "no reply to two heartbeat pings after 9 s of silence: it rebooted, moved to another IP, or dropped off Wi-Fi", last_seen: now - 3_600_000 },
@@ -46,8 +50,13 @@ class DemoBridgeSocket implements LiveSocket {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   private readonly list = players(Date.now());
 
-  constructor() {
+  constructor(private readonly variant: string) {
     setTimeout(() => {
+      if (variant === "off") {
+        this.readyState = 3;
+        this.onclose?.({ code: 1006 });
+        return;
+      }
       this.readyState = OPEN;
       this.onopen?.();
     }, 30);
@@ -73,9 +82,10 @@ class DemoBridgeSocket implements LiveSocket {
       this.reply({
         t: "welcome",
         v: 1,
-        bridge: { id: "demo-bridge" },
+        bridge: { id: "demo-bridge", ...(this.variant === "old" ? {} : { version: "1.24.0" }) },
+        ...(this.variant === "old" ? {} : { frames: 1 }),
         via: "relay",
-        lan: null,
+        lan: this.variant === "" ? null : { url: "wss://192.168.1.40:8443/live", page: "https://192.168.1.40:8443/", sha256: "" },
         players: this.list,
         rooms: { Downstairs: this.list.filter((p) => p.room === "Downstairs").map((p) => p.id), Outside: this.list.filter((p) => p.room === "Outside").map((p) => p.id) },
         tick_ms: 33,
@@ -101,6 +111,8 @@ class DemoBridgeSocket implements LiveSocket {
   }
 }
 
-export function setupBridgeLiveDemo(): void {
-  setBridgeLiveClientOptions({ factory: () => new DemoBridgeSocket(), preferLan: false });
+export function setupBridgeLiveDemo(variant = ""): void {
+  const options = { factory: () => new DemoBridgeSocket(variant), preferLan: false };
+  setBridgeLiveClientOptions(options);
+  bridgeHub.setOptions(options);
 }
