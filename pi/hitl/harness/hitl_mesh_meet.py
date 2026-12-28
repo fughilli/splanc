@@ -72,6 +72,9 @@ PLANS = [
 ]
 
 
+TRIES = 3  # per meeting: lamps that find each other before the planned return are parted again
+
+
 class Capture:
     """One analyzer capture in the background."""
 
@@ -159,8 +162,12 @@ async def meet(
     gone = [duts[n] for n in p.left]
     pair = len(gone) > 1
     for d in gone:
+        d.send("MESH BLE off")  # else a lamp without Wi-Fi peers meets the others over Bluetooth
         d.send(f"MESH CAMP ch {APART_CH}" if pair else "MESH AIR off")
-    await until(gw, time.time() + 7.0)  # past PEER_STALE_US: nobody pulls anyone back
+    await until(gw, time.time() + 4.0)
+    for d in gone:
+        d.send("MESH BLE off")  # a link that was just being set up outlives the first one
+    await until(gw, time.time() + 3.0)  # 7 s: past PEER_STALE_US: nobody pulls anyone back
     for d in gone:
         d.send(f"MESH TIMESTEP {p.ahead_us}")
     await until(gw, first + MINUTE - p.lead_s - 1.0)
@@ -168,16 +175,18 @@ async def meet(
     injected = [t for d in gone for t in d.since(marks[d.label]) if "ok timestep" in t]
     if len(injected) != len(gone):
         raise RuntimeError(f"{p.name}: MESH TIMESTEP answered {len(injected)} of {len(gone)} times")
+    early = core.early_jumps({n: d.since(marks[n]) for n, d in duts.items()}, p.left)
     cap = Capture(args.server, duts[p.tap].res._unit, args.capture_s)
     await asyncio.sleep(1.0)
     t_back = time.monotonic()
     back = {n: d.mark() for n, d in duts.items()}
     for d in gone:
         d.send(f"MESH CAMP ch {home}" if pair else "MESH AIR on")
+        d.send("MESH BLE on")
     _log(f"{p.name}: back together; steps while apart {apart}")
     polls: list = []
     await until(gw, first + 2 * MINUTE + 5.0, polls)
-    m = core.Meeting(p.name, p.yields, p.ahead_us, targets, clock_err_ms=err)
+    m = core.Meeting(p.name, p.yields, p.ahead_us, targets, clock_err_ms=err, early=early)
     for n, d in duts.items():
         # Rules count from the start of the meeting, jumps and loads from the return.
         m.lamps[n] = core.lamp_of(d.since(back[n]), rules_of(d, t0), is_reset)
@@ -214,7 +223,8 @@ async def user_sets(duts: dict, gw: cs.Conn, args, record: dict) -> tuple[list[s
             "unix_ms": int(round((time.time() + ahead_s) * 1000.0)),
             "at_device_ms": int(round(time.monotonic() * 1000.0 + dev)),
             "err_ms": int(max(1.0, rtt / 2 + clk.HOST_ERR_MS)),
-            "pushed_by": "WALL_CLOCK_PUSHER_APP",
+            # The user's choice: the app's own sync may not move a set clock by an hour.
+            "pushed_by": "WALL_CLOCK_PUSHER_MANUAL",
             "tz": tz,
         }
 
@@ -243,6 +253,7 @@ async def drive(duts: dict, args, record: dict) -> tuple[list[str], list[str]]:
     a = duts["a"]
     problems: list[str] = []
     missing: list[str] = []
+    record["so_far"] = (problems, missing)
     gw = await cs.Conn.open(a.url)
     try:
         await gw.call({"type": "get_mesh"}, "mesh")
@@ -277,9 +288,19 @@ async def drive(duts: dict, args, record: dict) -> tuple[list[str], list[str]]:
         if home == APART_CH:
             raise RuntimeError(f"the AP is on channel {APART_CH}, where the lamps should go apart")
         await until(gw, time.time() + 20.0)
-        record["meetings"] = []
+        record.update(meetings=[], early=[])
         for k, p in enumerate(PLANS):
-            m = await meet(p, k, duts, gw, home, args, err)
+            for _ in range(TRIES):
+                m = await meet(p, k, duts, gw, home, args, err)
+                if not m.early:
+                    break
+                bad = core.early_problems(m)
+                problems += bad
+                record["early"].append({"name": p.name, "jumps": m.early, "problems": bad})
+                _log(f"{p.name}: they met too soon {m.early}: {'; '.join(bad) or 'again'}")
+            else:
+                missing.append(f"{p.name}: never kept apart in {TRIES} tries")
+                continue
             why, miss = core.judge(m)
             if m.gw_clock["off"]:
                 why.append(f"{p.name}: the gateway's clock went off: {m.gw_clock}")
@@ -330,6 +351,7 @@ def run(args: argparse.Namespace) -> int:
                     try:
                         m = duts[n].mark()
                         duts[n].send("MESH AIR on")
+                        duts[n].send("MESH BLE on")
                         if record.get("camped"):  # else it never left the AP: no new lease
                             duts[n].send("MESH CAMP off")
                             cs._wait_lease(duts[n], m, 60.0)
@@ -346,8 +368,10 @@ def run(args: argparse.Namespace) -> int:
     except cs.Skip as e:
         problems = [f"bench: {e}"]
     except Exception as e:  # noqa: BLE001 - a failure of the driver is a FAIL
-        problems = [f"driver: {type(e).__name__}: {e}"]
+        problems, missing = record.get("so_far", ([], []))
+        problems.append(f"driver: {type(e).__name__}: {e}")
     verdict = core.verdict(problems, missing)
+    record.pop("so_far", None)
     record.update(verdict=verdict, problems=problems, missing=missing)
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(record, f, indent=1, default=str)

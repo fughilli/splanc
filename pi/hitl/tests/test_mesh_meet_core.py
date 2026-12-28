@@ -138,3 +138,25 @@ def test_a_clock_the_user_sets() -> None:
     assert "never" in why[0] and "printed no clock" in miss[0]
     st = "[mt] st synced now=1 mesh=1 off=0 rep=synced qoff=-41250 qerr=80 spread=1 src=3/3"
     assert core.own_off_ms(["x", st]) == -41.25 and core.own_off_ms([]) is None
+
+
+def _st(steps: int) -> str:
+    return (
+        f"[mt] st synced now=1 mesh=2 off=1 err=40 agree=4 conf=high slewed=0 steps={steps} peers=3"
+    )
+
+
+def test_a_meeting_that_came_too_soon_is_told_apart() -> None:
+    lines = {"a": [_st(3), _st(3)], "c": [_st(7), _st(8)]}
+    assert core.early_jumps(lines, ("c",)) == {}, "only the injected one"
+    lines["c"].append(_st(9))
+    assert core.early_jumps(lines, ("c",)) == {"c": 1}
+    lines["a"].append(_st(4))
+    assert core.early_jumps(lines, ("c",)) == {"a": 1, "c": 1}
+    m = core.Meeting("x", ("c",), 1, {}, early={"c": 1})
+    m.lamps = {n: core.lamp_of([], [], lambda t: False) for n in "ac"}
+    assert core.early_problems(m) == []
+    m.lamps["c"].steps_us.append(5)
+    assert len(core.early_problems(m)) == 1, "twice"
+    m.early["a"] = 1
+    assert len(core.early_problems(m)) == 2, "the side that stays"

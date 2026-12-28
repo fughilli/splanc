@@ -116,6 +116,7 @@ class Meeting:
     # The analyzer: (start s, pixels) of each frame, and the jump on the same time axis (s).
     frames: list | None = None
     jump_s: float | None = None
+    early: dict[str, int] = field(default_factory=dict)  # jumps before the planned return
     gw_clock: dict = field(default_factory=dict)  # the gateway's clock, read every second
 
 
@@ -133,6 +134,29 @@ def steps_count(lines: Sequence[str]) -> int | None:
     """The `steps=` counter of the last `[mt] st` line."""
     n = [int(m[5]) for t in lines if (m := _ST.search(t))]
     return n[-1] if n else None
+
+
+def early_jumps(lines: dict[str, Sequence[str]], gone: Sequence[str]) -> dict[str, int]:
+    """Jumps while the lamps should be apart, by the `steps=` counter, without the injected one:
+    a lamp that found the others too soon (a sweep, a followed advert) has met them already."""
+    out = {}
+    for n, ls in lines.items():
+        steps = [int(m[5]) for t in ls if (m := _ST.search(t))]
+        k = steps[-1] - steps[0] - (n in gone) if steps else 0
+        if k > 0:
+            out[n] = k
+    return out
+
+
+def early_problems(m: Meeting) -> list[str]:
+    """What a meeting that came too soon still has to keep: at most one jump, on the side that
+    gives way."""
+    why = []
+    for n, lamp in m.lamps.items():
+        k = m.early.get(n, 0) + len(lamp.steps_us)
+        if k > (n in m.yields):
+            why.append(f"{m.name}: {n}: {k} jumps in a meeting that came early")
+    return why
 
 
 def brightness_step_s(frames, n: int = 10) -> float | None:

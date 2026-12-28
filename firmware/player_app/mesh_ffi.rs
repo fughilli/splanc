@@ -56,7 +56,6 @@ use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSour
 use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
-use splanc_mesh::timesync::Adjust;
 use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wallclock::{LocalWall, Zone};
@@ -1254,7 +1253,8 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
         m.log(format_args!("[mt] state {} off={off} joined={j} founded={f}", state.name()));
     }
     if steps != adj_before.0 {
-        if let Adjust::Step(d) = m.stack.time.last_adjust {
+        // Not `last_adjust`: a second update in the same pass has replaced it.
+        if let Some((_, d)) = m.stack.time.last_step {
             m.log(format_args!("[mt] step {d} us"));
         }
     }
