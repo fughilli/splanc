@@ -231,7 +231,7 @@ static void test_power_cut_never_mixes_two_networks() {
         lm_wifi::finish_pair(s);
         const bool is_old = s.holds("Home", "home-password");
         assert(is_old || s.holds(n[0], n[1]));
-        assert(is_old == (a == 0));
+        assert(is_old == (a <= 1));  // before the new name is written, the old pair stands
         assert(!s.isKey(lm_wifi::kPairKey));
         (is_old ? kept_old : took_new) = true;
       }
@@ -249,10 +249,52 @@ static void test_pair_record_edge_cases() {
   s.no_room_for_record = true;  // a full store: as before the record existed
   assert(lm_wifi::store_pair(s, "Home", "home-password"));
   assert(s.holds("Home", "home-password"));
-  for (const char *bad : {"", "A", "AHome", "Dab", "zlong", "EHomeshort"}) {  // not a record
+  for (const char *bad : {"", "0", "01234567", "01234567password", "zzzzzzzzpassword"}) {  // not ours
     s.kv[lm_wifi::kPairKey] = bad;
     lm_wifi::finish_pair(s);
     assert(s.holds("Home", "home-password") && !s.isKey(lm_wifi::kPairKey));
+  }
+  // The new name doesn't fit: the old pair stays whole.
+  struct Full : Store {
+    size_t putString(const char *k, const char *v) { return strcmp(k, "ssid") ? Store::putString(k, v) : 0; }
+  } f;
+  f.kv = {{"ssid", "Home"}, {"pass", "home-password"}};
+  assert(!lm_wifi::store_pair(f, "Cafe", "coffee-please"));
+  assert(f.holds("Home", "home-password"));
+}
+
+// A record left by a power cut never undoes what other firmware (1.19.x doesn't know it) did
+// to the pair since: another network, another password, or none.
+static void test_a_left_record_never_undoes_a_later_change() {
+  for (int cut = 1; cut <= 3; cut++) {
+    Store left;
+    left.kv = {{"ssid", "Home"}, {"pass", "home-password"}};
+    left.writes_left = cut;
+    try {
+      lm_wifi::store_pair(left, "Cafe", "coffee-please");
+      assert(false);
+    } catch (PowerCut) {
+    }
+    assert(left.isKey(lm_wifi::kPairKey));
+    left.writes_left = 1 << 30;
+    const char *later[][2] = {{"Third", "third-password"}, {"Third", ""}, {"Home", "home-password"},
+                              {"Home", "new-home-password"}, {"Cafe", "new-coffee"}, {"Third", "home-password"}};
+    for (auto &n : later) {
+      Store s = left;
+      s.putString("ssid", n[0]);
+      s.putString("pass", n[1]);
+      lm_wifi::finish_pair(s);
+      assert(s.holds(n[0], n[1]) && !s.isKey(lm_wifi::kPairKey));
+    }
+    Store s = left;  // forgotten
+    s.remove("ssid");
+    s.remove("pass");
+    lm_wifi::finish_pair(s);
+    assert(s.kv.empty());
+    s = left;  // this firmware stores another one over the record
+    assert(lm_wifi::store_pair(s, "Third", "third-password"));
+    lm_wifi::finish_pair(s);
+    assert(s.holds("Third", "third-password") && !s.isKey(lm_wifi::kPairKey));
   }
 }
 
@@ -346,6 +388,8 @@ int main(int argc, char **argv) {
           {"failed_write_retries_after_grace", test_failed_write_retries_after_grace},
           {"power_cut_never_mixes_two_networks", test_power_cut_never_mixes_two_networks},
           {"pair_record_edge_cases", test_pair_record_edge_cases},
+          {"a_left_record_never_undoes_a_later_change",
+           test_a_left_record_never_undoes_a_later_change},
           {"old_network_stays_until_the_new_one_leases",
            test_old_network_stays_until_the_new_one_leases},
           {"persist_is_wrap_safe", test_persist_is_wrap_safe},
