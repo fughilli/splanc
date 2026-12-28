@@ -237,27 +237,49 @@ let
           suf = "" if str(a.dut) == "0" else "_" + str(a.dut)
           a.port = os.environ.get("HITL_TTY" + suf,
                                   "/dev/ttyACM" + ("0" if suf == "" else str(a.dut)))
+      # Failures go to stderr, never swallowed (#2135): a port that can't be opened
+      # used to look exactly like a silent board. Each distinct open error is said
+      # once, and so is the moment the port opens again.
+      def say(msg):
+          sys.stderr.write("hitl-monitor: " + msg + "\n"); sys.stderr.flush()
+      def why(e):
+          return "%s: %s" % (type(e).__name__, e)
       if a.reset:
           # esptool knows the native USB-Serial-JTAG reset sequence; a bare RTS
           # pulse does NOT reset a native-USB C6. Say which reset (see above).
-          subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
-                          "--after", "hard_reset", "run"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-      deadline = time.time() + a.seconds if a.seconds > 0 else None
-      ser = None
+          r = subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
+                              "--after", "hard_reset", "run"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          if r.returncode != 0:
+              tail = r.stdout.decode("utf-8", "replace").strip().splitlines()[-3:]
+              say("reset of %s failed (esptool exit %d): %s" % (a.port, r.returncode, " | ".join(tail)))
+      t0 = time.time()
+      deadline = t0 + a.seconds if a.seconds > 0 else None
+      ser, last_err, opened = None, None, False
       try:
           while deadline is None or time.time() < deadline:
               if ser is None:
                   try:
                       ser = serial.Serial(a.port, a.baud, timeout=0.2)
+                  except Exception as e:
+                      if why(e) != last_err:
+                          last_err = why(e)
+                          say("cannot open %s (%s), retrying" % (a.port, last_err))
+                      time.sleep(0.1); continue
+                  try:
                       ser.dtr = False; ser.rts = False
                   except Exception:
-                      time.sleep(0.1); continue
+                      pass  # no modem lines (a pty): nothing to set
+                  if last_err is not None:
+                      say("%s open again after %.1f s" % (a.port, time.time() - t0))
+                  last_err, opened = None, True
               try:
                   chunk = ser.read(4096)
                   if chunk:
                       sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-              except Exception:
+              except Exception as e:
+                  last_err = why(e)
+                  say("lost %s (%s), reopening" % (a.port, last_err))
                   try: ser.close()
                   except Exception: pass
                   ser = None; time.sleep(0.1)
@@ -266,6 +288,8 @@ let
       finally:
           if ser is not None:
               ser.close()
+          if not opened:
+              say("never opened %s in %.0f s (%s)" % (a.port, time.time() - t0, last_err))
     '';
   };
 
