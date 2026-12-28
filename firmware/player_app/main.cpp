@@ -2497,6 +2497,18 @@ static void poll_device_rename() {
   xSemaphoreGive(player_mutex);
   if (n <= 0) return;
   buf[n] = 0;
+  if (buf[0] == '#') {
+    // DEBUG (splanc.mini PD lab): a name starting with '#' is a console line ("MINI " + the
+    // rest), run once per distinct string and never stored. No wired console needed.
+    static char last_cmd[33];
+    if (strcmp(buf, last_cmd) == 0) return;
+    strcpy(last_cmd, buf);
+    char line[40];
+    const int k = snprintf(line, sizeof line, "MINI %s", buf + 1);
+    Log().printf("[player] debug command: %s\n", line);
+    mini_board::console(line, (size_t)k);
+    return;
+  }
   if (strncmp(buf, g_device_name, sizeof g_device_name) == 0) return;
   strncpy(g_device_name, buf, sizeof g_device_name - 1);
   g_device_name[sizeof g_device_name - 1] = 0;
@@ -7500,6 +7512,7 @@ static void boot_mark_poll() {
 
 void setup() {
   boot_step(lm_bootmark::kSetup);
+  mini_board::early();
   boot_step(lm_bootmark::kConsole);
   // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
   lm_devlog::boot();
