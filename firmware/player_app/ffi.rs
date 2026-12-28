@@ -2826,6 +2826,11 @@ unsafe fn apply_staged(s: StagedLoad) -> u32 {
         if let Some(p) = staged_first_prev(s.due, player().time_base_ms()) {
             FX_TB_PREV_SINCE = Some(p);
         }
+        // A group change pauses a running loop at its switch (a direct held load is the
+        // bridge's own and already went through the player's handler).
+        if !s.direct {
+            loop_ffi::share_applied();
+        }
     }
     let d = match client_arm(core::slice::from_raw_parts(s.frame, s.len)) {
         Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
