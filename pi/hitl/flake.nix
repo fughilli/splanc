@@ -59,7 +59,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/320c0d87b86d9b881002ba657e518fb71be051b3";
+      url = "github:fughilli/hitl-reserve/319440516e8718555e9fc0737aa1ca5197a93e36";
       flake = false;
     };
   };

@@ -571,7 +571,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "320c0d87b86d9b881002ba657e518fb71be051b3",
+    commit = "319440516e8718555e9fc0737aa1ca5197a93e36",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
