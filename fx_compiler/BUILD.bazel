@@ -131,6 +131,7 @@ rust_test(
     name = "driver_test",
     srcs = ["tests/driver.rs"],
     compile_data = [
+        "//docs:examples/hand_near.fx",
         "//firmware/sensor:drivers/mpu6050.fx",
         "//firmware/sensor:drivers/mpu6050_fifo.fx",
         "//firmware/sensor:drivers/ttp223_touch.fx",

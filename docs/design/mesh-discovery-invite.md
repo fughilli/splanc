@@ -1,5 +1,7 @@
 # Mesh discovery and invitations, over Wi-Fi or Bluetooth
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 Status: design + implementation plan (2026-12-20). Builds on [mesh.md](mesh.md),
 [M7 membership](mesh-m7.md) and the open-mode discovery of mesh.md §7.3a.
 

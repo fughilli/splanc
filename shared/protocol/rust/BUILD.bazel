@@ -17,6 +17,8 @@ load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["gen_main.rs"])  # //firmware/player_app:reply_arms_test
+
 genrule(
     name = "ledmapper_fdset",
     srcs = ["//shared/protocol/proto:ledmapper.proto"],
