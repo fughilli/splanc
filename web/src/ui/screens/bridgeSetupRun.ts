@@ -79,7 +79,7 @@ export function joinFailure(e: unknown): SetupEvent {
   const detail = e instanceof Error ? e.message : String(e);
   if (kind === "cancelled" || (e instanceof DOMException && e.name === "AbortError")) return { t: "cancelled" };
   if (kind === "not-found") return { t: "join-failed", kind: "not-found", detail };
-  if (kind === "wrong-password" || kind === "unable-to-connect") return { t: "join-failed", kind: "join-refused", detail };
+  if (kind === "wrong-password" || kind === "unsupported-network" || kind === "unable-to-connect") return { t: "join-failed", kind: "join-refused", detail };
   if (kind === "timeout") return { t: "join-failed", kind: "join-timeout", detail };
   return { t: "join-failed", kind: "bluetooth", detail };
 }

@@ -82,6 +82,10 @@ pub mod join_failure {
     pub const PASSWORD_REJECTED: u8 = 0x02;
     /// The password was rejected and the board is going back to its previous network.
     pub const PASSWORD_REJECTED_FELL_BACK: u8 = 0x03;
+    /// The network wants a user name as well (802.1X).
+    pub const ENTERPRISE: u8 = 0x04;
+    /// No password at all, or a kind of security the board doesn't speak.
+    pub const UNSUPPORTED: u8 = 0x05;
 }
 
 /// The error-state characteristic value: 1 byte, or 2 with Splanc's reason byte.
