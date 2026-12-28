@@ -817,6 +817,29 @@ the ECDSA signature themselves (that would cost every deliverer ~150 ms of crypt
 does, before it acts, so a member that alters an invite only gets it refused.</p></li>
 <li><p>The nonce is X’s own. An old invite captured on the air cannot be replayed to X later, or
 to another lamp.</p></li>
+<li><p><strong>The gateway keeps asking.</strong> An invite is a plain, unACKed frame, and the command to the
+members an unACKed broadcast; either can be lost (run 51744291154: one member missed the
+command, X missed all three copies of the other). So the gateway sends the command again
+after 0.6, 1.5, 4, 6 and then every 10 s (each jittered by a quarter, and never while a lamp
+control is being repeated) until X is a member, for 90 s at most. A member that missed the
+command gets it then; one that had it, and has used its three tries, makes two more.
+Repeats are harmless: a member carries an invite once per nonce, and X takes one only while
+it is in no mesh.</p></li>
+<li><p><strong>The gateway knows when X joined:</strong> a frame X sealed arrives (its first status goes out as
+soon as it may send). <code class="docutils literal notranslate"><span class="pre">MeshState.invites</span></code> tells the app: asking, joined, or gave up.</p></li>
+<li><p><strong>Old nonces are refused, not sent</strong> (#1814). X honours its last four nonces, so one is good
+for 3 minutes at least after the hello that gave it; past that X drops the invite and tells
+nobody. Only a hello (Wi-Fi, or a Bluetooth link) gives a nonce, not a beacon, so a lamp heard
+only by its beacon stays listed while its nonce ages. Members therefore stamp each nonce and
+report its age (spare bits of the entry’s flags; 0 from firmware before it), and the gateway
+keeps the newest, whoever hears X best. An invite that names an older nonce than the newest
+known, or one over 150 s old (<code class="docutils literal notranslate"><span class="pre">NONCE_OLD_US</span></code>: 30 s are left for the invite’s way), gets
+<code class="docutils literal notranslate"><span class="pre">MESH_ADMIN_STALE_NONCE</span></code>: nothing is sent, and the gateway asks its members at once. Until
+X’s next hello the list shows X without a key hash, as one that can’t be invited yet, which
+every app understands. While the list is open a member reads a Bluetooth-only X’s hello again
+after 2 minutes. An invite whose nonce gets too old while the gateway still asks reads
+expired. Either way the app asks again by itself, once.</p></li>
+<li><p>The gateway keeps two invites going at once; a third replaces the oldest, which reads gave up.</p></li>
 </ul>
 </section>
 <section id="how-x-decides">
@@ -1023,7 +1046,10 @@ stronger one at once. A Deliver or Parent link stays while its peer has no other
 path (only the air or IP counts: the peer’s own frames over the link make it a neighbour
 too). It closes once the peer is reachable elsewhere, 3 s after it came up at the earliest:
 until then neither lamp takes a phone’s Bluetooth connection. A
-discovery link closes once the hello is in, or after 12 s. A lamp that joined (its beacon
+discovery link closes once the hello is in, or after 12 s. An invite delivered over it makes
+it a Deliver link: the lamp joins over it, and it may be that lamp’s only path. (Closed at 12 s,
+it left the new member unreachable for 45 s on rig-2.) An invited lamp that has shown no frame
+of this mesh 20 s after the invite ended loses the link again. A lamp that joined (its beacon
 names this mesh) leaves the nearby table and any pending delivery.</p>
 <p><strong>What an attempt costs Wi-Fi.</strong> The lamp hears no Wi-Fi while it listens for the peer’s
 advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what

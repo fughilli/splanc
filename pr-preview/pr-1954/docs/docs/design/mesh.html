@@ -1789,10 +1789,71 @@ for another’s, once.</p>
 <li><p>The running effect isn’t loaded again. Its <code class="docutils literal notranslate"><span class="pre">time</span></code> jumps to the show’s; <code class="docutils literal notranslate"><span class="pre">dt</span></code> stays one frame.</p></li>
 <li><p>Queued <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> changes and glides move with the show epoch. Nothing is applied twice, and a
 change whose time has passed is applied with the next frame.</p></li>
-<li><p>The wall clock, and with it the schedules, doesn’t jump: the record in force is moved along, and
-a member takes a record that moves its clock by more than 1 s only when a second one confirms it.
-The gateway sends that one after 2 s.</p></li>
+<li><p>The wall clock, and with it the schedules, doesn’t jump: the record in force is moved along.</p></li>
 </ul>
+<p>A clock or a zone the user sets takes effect at once, also while two times are heard. The <code class="docutils literal notranslate"><span class="pre">CLOCK</span></code>
+record is made in the gateway’s mesh time and says when it was sent in it, so a member whose mesh
+time is another one converts it. It waits for the record’s second copy, 2 s later, in one case only:
+the sender’s time is more than 3 s behind its own and it hears no other time yet, which a record
+long on its way looks like too. The zone doesn’t wait. A record from firmware 1.19.x has no such
+stamp and is taken as it is.</p>
+<p>A lamp that comes into the session after the record went out gets it within 2 s, not with the
+refresh half a minute later.</p>
+<p>A member’s clock takes a new time from the mesh in place of the one it has from the mesh whenever the
+two differ by more than both errors allow, also if the new one is less certain: somebody set the clock
+on another lamp. Firmware up to 1.19.x keeps the more certain one, so such a lamp can stay on the old
+time for up to 10 min, until that has gone stale.</p>
+<ul class="simple">
+<li><p><strong>A late record undoes nothing.</strong> A record that its gateway made earlier (<code class="docutils literal notranslate"><span class="pre">gen</span></code>) and sent earlier
+(<code class="docutils literal notranslate"><span class="pre">sent_ms</span></code>) than the one in force is dropped. A gateway that restarted counts from 1 again but sends
+later, so its records count. Without a stamp, an older record is dropped for 10 s after the newer one.</p></li>
+<li><p><strong>Two gateways don’t take turns.</strong> The one with the smaller error counts, in three classes (up to
+100 ms, up to 1 s, more), and within a class the lower node id. The errors change with every record,
+so compared directly two good clocks would alternate. The other gateway takes over once the first
+has been quiet for a minute.</p></li>
+<li><p><strong>Schedules</strong> remember the instant each rule last ran, so a clock set back doesn’t run it again.</p></li>
+</ul>
+<p>The record ends in 13 bytes that firmware up to 1.19.x ignores:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Bytes</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sent_ms</span></code></p></td>
+<td><p>4</p></td>
+<td><p>the sender’s mesh time when it was sent, ms (wraps)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">set_by</span></code></p></td>
+<td><p>1</p></td>
+<td><p>the user’s last decision: bits 0–1 about the time, bits 2–3 about the zone</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">time_set</span></code></p></td>
+<td><p>4</p></td>
+<td><p>when the user decided about the time</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">zone_set</span></code></p></td>
+<td><p>4</p></td>
+<td><p>when the user decided about the zone</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The last three are reserved: sent as 0 and ignored, until a time the user sets always wins over an
+automatic one. A decision is 0 not stated, 1 picked by the user, 2 back to automatic; 3 and bits
+4–7 are unused. “When” is in Unix seconds (UTC) on the clock of the phone the user decided on, 0 for
+not stated. It is neither mesh time, which starts again when all lamps lose power, nor a lamp’s
+clock, which may be the thing being corrected.</p>
+<p>A phone’s clock can be wrong, so the lamp the user decides on never stamps a decision earlier than
+the latest one it knows plus 1. A later choice made where the earlier one is known therefore always
+wins, whether either phone is a year ahead or a year behind. A phone’s time after 2097 is taken as
+2097, so there is always room for a later choice.</p>
+<p>If two choices are made on lamps that don’t know of each other’s, nobody can tell which came later.
+Then the phones’ clocks decide once the lamps meet, even if one of them is wrong, and in the same
+second the values do, so every lamp picks the same one. The next choice wins over both.</p>
 </section>
 </section>
 <section id="mapping-the-show-clock">
