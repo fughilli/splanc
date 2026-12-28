@@ -249,3 +249,21 @@ py_test(
     data = ["//pi/hitl:flake_srcs"],
     deps = ["@rules_python//python/runfiles"],
 )
+
+# One deploy key per rig host (PR-47): the key move against a real sshd on loopback;
+# skipped on a machine without one.
+py_test(
+    name = "rig_keys_test",
+    size = "small",
+    srcs = [
+        "pytest_main.py",
+        "test_rig_keys.py",
+    ],
+    data = ["//pi/hitl:scripts/rig-keys.sh"],
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
+        "@rules_requirements//python",
+        requirement("pytest"),
+    ],
+)
