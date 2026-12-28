@@ -19,6 +19,10 @@ reservations), each phase on the device the previous one left:
                 DUT over USB but cannot cut its power; a reset aborts the flash write
                 the same way): the loader comes back in recovery, the client resumes
                 from the persisted offset, the image verifies and boots.
+  5b. powercut_live (not in the default list; #2012) — the same reset, but fired from a
+                background thread while the stream keeps going, so it lands at a random
+                moment, including in the middle of a sector erase; then the resumed image
+                must install and its first boot must come up healthy.
   6. badsig   — a manifest whose signature doesn't verify: the loader refuses it
                 (bad_signature), nothing is written, and the device returns to the app.
   7. keyrot   — key rotation after a compromise: B signed by the (test) backup key with
@@ -483,6 +487,37 @@ def run(args) -> int:
                     str(r.resumed_from if r else None),
                 )
             )
+        # -- 5b. resets at random moments of the stream (#2012) ------------------------
+        if "powercut_live" in args.phases:
+            import random
+            import threading
+
+            for rep_i in range(max(1, args.powercut_live_repeat)):
+                name = f"powercut_live{rep_i + 1}"
+                pkg = pkgs["pkg_b"] if rep_i % 2 == 0 else pkgs["pkg_a"]
+                size = oc.split_package(pkg)[2].size
+                at = int(size * random.uniform(0.15, 0.85))
+                fired = {"done": False}
+
+                async def cut_live(offset: int, at=at, fired=fired, name=name) -> bool:
+                    # Never drops the link itself: the reset lands while the next chunks
+                    # (and their erases) are in flight; the client sees the loader vanish.
+                    if not fired["done"] and offset >= at:
+                        fired["done"] = True
+                        _log(f"[{name}] resetting the DUT in the background from offset {offset}")
+                        threading.Thread(target=reset_dut, daemon=True).start()
+                    return False
+
+                r = ota_phase(name, pkg, "ok", allow_downgrade=True, interrupt=cut_live)
+                checks.append(
+                    oc.Check(
+                        f"{name}.resumed",
+                        bool(r and r.resumed_from),
+                        str(r.resumed_from if r else None),
+                    )
+                )
+                if not (r and r.outcome == "ok"):
+                    break  # keep the state for a look: stop at the first failure
         # -- 6. a bad signature is refused ------------------------------------------
         if "badsig" in args.phases:
             for rep_i in range(max(1, args.badsig_repeat)):
@@ -592,6 +627,12 @@ def main() -> None:
         default=1,
         help="run the badsig phase (refusal + return to the app) N times: a repro probe "
         "for a return that rolls back (stops at the first failure)",
+    )
+    ap.add_argument(
+        "--powercut-live-repeat",
+        type=int,
+        default=4,
+        help="powercut_live: updates each reset once at a random moment of the stream (#2012)",
     )
     ap.add_argument("--log-dir", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
     for k, env in RUNFILES.items():

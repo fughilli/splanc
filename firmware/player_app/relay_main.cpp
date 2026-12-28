@@ -1298,6 +1298,11 @@ void setup() {
   ota_app_boot();
   Log().printf("[flash] auto-suspend %s jedec=%06lx\n", fsus == LM_FLASH_SUSPEND_ON ? "on" : "off",
                (unsigned long)jedec);
+  {
+    const lm_flash_settle_t *st = lm_flash_settle_report();  // #2012
+    Log().printf("[flash] settle: sr1=%02x sr2=%02x before, sr1=%02x sr2=%02x after, %u window(s)\n",
+                 st->sr1_before, st->sr2_before, st->sr1_after, st->sr2_after, (unsigned)st->windows);
+  }
   g_fs_ok = fs_mount();
   if (!g_fs_ok) Log().printf("[relay] littlefs mount failed: the TLS identity is RAM-only\n");
   g_prefs.begin("ledmapper");

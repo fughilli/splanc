@@ -7521,8 +7521,16 @@ void setup() {
                  : fs == LM_FLASH_SUSPEND_UNSUPPORTED_FLASH ? "off (flash not supported)"
                  : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip < v0.2)"
                  : fs == LM_FLASH_SUSPEND_SETUP_FAILED      ? "off (setup failed)"
+                 : fs == LM_FLASH_SUSPEND_FLASH_BUSY        ? "off (flash stayed busy or suspended, #2012)"
+                 : fs == LM_FLASH_SUSPEND_READ_CHECK_FAILED ? "off (flash read check failed, #2012)"
                                                             : "off (no flash driver)",
                  (unsigned long)jedec);
+    {
+      const lm_flash_settle_t *st = lm_flash_settle_report();
+      Log().printf("[flash] settle: sr1=%02x sr2=%02x before, sr1=%02x sr2=%02x after, %u window(s), magic=%02x id=%06lx\n",
+                   st->sr1_before, st->sr2_before, st->sr1_after, st->sr2_after, (unsigned)st->windows,
+                   st->magic, (unsigned long)st->id);
+    }
   }
 #endif
   // Self-report WHY we last reset, first thing each boot. A clean power-on/USB reset is
