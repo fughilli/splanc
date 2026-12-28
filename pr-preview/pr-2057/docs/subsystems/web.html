@@ -677,6 +677,10 @@ bot posts the link on the PR
 (<code class="docutils literal notranslate"><span class="pre">//web:deploy_cloudflare</span></code>, creds from the <code class="docutils literal notranslate"><span class="pre">CLOUDFLARE_API_TOKEN</span></code> /
 <code class="docutils literal notranslate"><span class="pre">CLOUDFLARE_ACCOUNT_ID</span></code> repo secrets).</p></li>
 </ul>
+<p>Nothing but <code class="docutils literal notranslate"><span class="pre">gh-pages-publish.yaml</span></code> pushes to <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code>: every push starts a Pages build
+of about 10 minutes and cancels the one before. Previews, the main site and the
+traceability report push to <code class="docutils literal notranslate"><span class="pre">gh-pages-next</span></code>, and the publisher moves <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code> to it once
+per build, so a preview is live after 10 to 25 minutes.</p>
 <p>Because a Pages project site (and each PR preview) is served from a <strong>subpath</strong>,
 the bundle is built <strong>base-relative</strong> (<code class="docutils literal notranslate"><span class="pre">vite.config.ts</span></code> <code class="docutils literal notranslate"><span class="pre">base:</span> <span class="pre">&quot;./&quot;</span></code>): Vite
 rewrites the URLs it owns, <code class="docutils literal notranslate"><span class="pre">src/assetBase.ts</span></code> resolves the wasm-bundle URLs
