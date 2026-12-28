@@ -56,7 +56,7 @@ Source: [`firmware/player_app/led_config.h`](../firmware/player_app/led_config.h
 2. On the **Set up your device** screen tap the chip icon, **Flash new device
    (USB)**. Later, it's in the device sheet as **Flash firmware (USB)**.
 3. Leave **Firmware source** on **GitHub releases**. The newest release is
-   picked for you (**Netstack + OTA loader**, followed by its version).
+   picked for you.
 4. Tap **Connect a board & flash**, pick the board in the browser's port
    chooser, and keep it plugged in until **✓ Flashed successfully**.
 
