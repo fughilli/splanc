@@ -1691,15 +1691,19 @@ class Reservation:
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
-        res = subprocess.run(
-            argv,
-            check=False,
-            timeout=timeout,
-            capture_output=capture,
-            text=capture or None,
-            encoding="utf-8" if capture else None,
-            errors="replace" if capture else None,
-        )
+        try:
+            res = subprocess.run(
+                argv,
+                check=False,
+                timeout=timeout,
+                capture_output=capture,
+                text=capture or None,
+                encoding="utf-8" if capture else None,
+                errors="replace" if capture else None,
+            )
+        except subprocess.TimeoutExpired as e:
+            e.cmd = f"ssh {self.user}@{self.host}"  # not the whole script in the test log
+            raise
         if res.returncode == 255:  # ssh itself failed (connection), not the command
             self._raise_if_lost()
         return res
