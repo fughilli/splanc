@@ -98,7 +98,14 @@ export interface RedialDeps {
   onAttempt?(a: RedialAttempt): void;
   /** Don't dial the saved address (the app's own client keeps retrying it). */
   skipSaved?: boolean;
+  /** The user just confirmed the certificate under the lamp's own name: try that first, and
+   * a few times. The page they confirmed it on, or a try at the saved address, may still
+   * hold the lamp's one connection, and a refused socket looks like an untrusted one. */
+  nameConfirmed?: boolean;
 }
+
+const NAME_TRIES = 4;
+const NAME_RETRY_MS = 1_500;
 
 /** The lamp's mDNS host name, from its MAC ("splanc-ddeeff.local"), "" without one.
  * Matches firmware/mdns host_label and the certificate's DNS SAN. */
@@ -141,9 +148,16 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac">, de
   let nameUntrusted: string | null = null;
   let certChanged: { url: string; reported: string } | null = null;
   if (!mac) return { kind: "not_found", tried, nameUntrusted, certChanged };
-  for (const c of redialCandidates(dev, deps.found())) {
+  const list = redialCandidates(dev, deps.found());
+  if (deps.nameConfirmed) list.sort((a, b) => Number(b.source === "mdns_name") - Number(a.source === "mdns_name"));
+  const look = (url: string): Promise<ProbeOutcome> => deps.probe(url).catch((): ProbeOutcome => ({ kind: "failed" }));
+  for (const c of list) {
     if (deps.skipSaved && c.source === "saved") continue;
-    const o = await deps.probe(c.url).catch((): ProbeOutcome => ({ kind: "failed" }));
+    let o = await look(c.url);
+    for (let i = 1; deps.nameConfirmed && c.source === "mdns_name" && o.kind === "failed" && i < NAME_TRIES; i++) {
+      await new Promise((done) => setTimeout(done, NAME_RETRY_MS));
+      o = await look(c.url);
+    }
     const a: RedialAttempt = { ...c, outcome: o.kind };
     if (o.kind === "welcome") {
       if (normalizeMac(o.mac) !== mac) {

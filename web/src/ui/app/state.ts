@@ -106,6 +106,9 @@ class AppState {
    * answering with a certificate this browser doesn't trust yet (the trust prompt then
    * points there, so the trust survives later address changes). */
   private readonly redialTrust = new Map<string, string>();
+  /** Lamps whose saved address refused the last attempt, instead of not answering: something
+   * is there, so most likely the lamp itself with a certificate not trusted yet. */
+  private readonly savedRefused = new Set<string>();
   /** When a lamp's link went, by device id; until it is connected again. */
   private readonly lostAt = new Map<string, number>();
 
@@ -350,6 +353,8 @@ class AppState {
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
+        if (kind === "failed") this.savedRefused.add(dev.id);
+        else if (kind === "timeout") this.savedRefused.delete(dev.id);
         if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
@@ -482,11 +487,9 @@ class AppState {
         this.setStatus({
           state: "connecting",
           text: warm ? this.unreachableText(dev.id, true) : "trust needed",
-          ...(!warm
-            ? { certUrl: certApprovalUrl(url), trustKind: "first" as const }
-            : deviceStore.get(dev.id)?.certNew
-              ? { certUrl: certApprovalUrl(url), trustKind: "renewed" as const }
-              : { certUrl: moved ?? certApprovalUrl(url), trustKind: moved ? ("moved" as const) : ("again" as const) }),
+          ...(moved
+            ? this.movedTrust(dev.id)
+            : { certUrl: certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
           error: null,
         });
         if (warm && redialable) {
@@ -730,7 +733,7 @@ class AppState {
 
   /** The search itself (see net/redial.ts), then reconnect: at the address where the
    * lamp's welcome carried its MAC (the record follows it there), else at the saved one. */
-  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false): Promise<void> {
+  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false, nameConfirmed = false): Promise<void> {
     const dev = deviceStore.get(devId)!;
     this.redialing = { devId, client, beside };
     const from = hostOf(dev.wssUrl);
@@ -752,6 +755,7 @@ class AppState {
         found: () => found,
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
+        nameConfirmed,
         onAttempt: (a) =>
           logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
             device: opaque,
@@ -818,8 +822,9 @@ class AppState {
     const url = this.redialTrust.get(devId);
     if (!url) return { certUrl: null };
     const dev = deviceStore.get(devId);
-    // It said so itself at its saved address, so that is where it is.
+    // It said so itself at its saved address, or something refuses there: that page first.
     if (dev?.certNew) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "renewed" };
+    if (dev && this.savedRefused.has(devId)) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "again" };
     return { certUrl: url, trustKind: "moved" };
   }
 
@@ -839,7 +844,7 @@ class AppState {
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
    * prompt, which disconnected to free the lamp's TLS slot): look for it now, instead
    * of redialing the saved address it stopped answering at. */
-  redialDevice(devId: string): void {
+  redialDevice(devId: string, nameConfirmed = false): void {
     const dev = deviceStore.get(devId);
     if (!dev) return;
     if (!dev.bleMac || isBleUrl(dev.wssUrl) || this.redialing !== null || this.client !== null) {
@@ -848,7 +853,7 @@ class AppState {
     }
     deviceStore.setActive(devId);
     this.redialAt.set(devId, Date.now());
-    void this.redial(devId, null, "trusted under its name", false);
+    void this.redial(devId, null, nameConfirmed ? "trusted under its name" : "its new certificate was accepted", false, nameConfirmed);
   }
 
   disconnect(): void {
