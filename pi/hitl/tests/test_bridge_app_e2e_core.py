@@ -16,6 +16,8 @@ def good() -> dict:
     return {
         "connect": {"ok": True},
         "pair": {"ok": True},
+        "idle": {"ok": True},
+        "bridge_search": {"ok": True},
         "create": {"ok": True},
         "offer": {"ok": True},
         "add": {"ok": True, "done": True, "stages": stages()},
@@ -92,3 +94,16 @@ def test_mcp_reply_parsing() -> None:
     assert core.mcp_result(body) == {"members": []}
     err = {"result": {"isError": True, "content": [{"type": "text", "text": "no gateway"}]}}
     assert core.mcp_result(err) == {"error": "no gateway"}
+
+
+def test_lost_and_back() -> None:
+    lines = [
+        (1.0, "*** WS UPGRADED - LED Mapper protocol over heapless TLS ***"),
+        (20.0, "*** SERVER session 1 idle 15s - taken over by a new client ***"),
+        (20.01, "[wss] closed: takeover (4001) session 1 ws=1 tls=1"),
+        (None, "noise"),
+        (21.024, "[wss] closed: tcp fin (0) session 1 ws=0 tls=0 (counted)"),
+    ]
+    assert core.lost_and_back(lines) is None
+    back = [*lines, (22.6, "*** WS UPGRADED - LED Mapper protocol over heapless TLS ***")]
+    assert core.lost_and_back(back) == {"held_s": 1.024, "back_s": 2.6}

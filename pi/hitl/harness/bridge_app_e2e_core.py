@@ -106,11 +106,32 @@ def send_ok(r: dict, want_members: int) -> tuple[bool, str]:
     return True, ""
 
 
+TAKEN = "taken over by a new client"  # firmware/player_app
+
+
+def lost_and_back(lines: list[tuple[float | None, str]]) -> dict | None:
+    """From a lamp's log (seconds, text): how long the client that took its session held it
+    (`held_s`, None: not seen to let go), and when the next one was served (`back_s`)."""
+    t0 = held = None
+    for t, text in lines:
+        if t is None:
+            continue
+        if t0 is None:
+            t0 = t if TAKEN in text else None
+        elif "[wss] closed: tcp fin" in text:
+            held = round(t - t0, 3)
+        elif "WS UPGRADED" in text:
+            return {"held_s": held, "back_s": round(t - t0, 3)}
+    return None
+
+
 def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
     """The gate (missing evidence fails):
 
     connect   the app connected to the C6s
     pair      the app paired with the bridge (credentials saved) through its own screen
+    idle      the app kept its own unused connection to a lamp with the bridge connected
+    bridge_search  a search by the bridge took that lamp; the app came back by itself, each time
     create    the app made a mesh of the C6s (all set up, all joined)
     offer     the C6's Mesh section offered "Add bridge to mesh"
     add       the flow ended on its done screen, all five stages ok
@@ -121,7 +142,7 @@ def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
     restore   the bridge left the mesh and runs as found (relay and players restored)
     """
     why: list[str] = []
-    for name in ("connect", "pair", "create", "offer"):
+    for name in ("connect", "pair", "idle", "bridge_search", "create", "offer"):
         if not steps.get(name, {}).get("ok"):
             why.append(f"{name}: {steps.get(name, {}).get('fail') or 'not ok'}")
     add = steps.get("add", {})

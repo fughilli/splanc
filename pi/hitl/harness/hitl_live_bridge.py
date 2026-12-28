@@ -183,7 +183,7 @@ def wire_rgb(server: str, unit: str, capture: bool):
 
 
 async def drive(args, relay: str, token: str) -> None:
-    async with Live(f"{relay.replace('https', 'wss', 1)}/live", token) as c:
+    async with Live(f"{relay.replace('http', 'ws', 1)}/live", token) as c:
         w = c.welcome
         _log(
             f"RESULT welcome via={w['via']} players={[p['name'] for p in w['players']]} lan={w.get('lan')}"

@@ -20,6 +20,10 @@ here; the client falls back to the relay by design).
   connect  the app connects to both C6s (seeded as known devices)
   pair     "Live via bridge": the bridge's pairing code (its status file) and the relay
            under Advanced; the app saves its credentials
+  idle     unused for longer than a lamp keeps an idle session, then the devices list: the
+           app still has its own connection to a (the bridge didn't take it)
+  bridge_search  a search by the bridge takes a, unused, five times (once its own, which comes
+           every 5 minutes): the app is back on it without a tap
   create   "Create a mesh" with both C6s: all set up, mesh ready
   offer    a's Mesh section offers "Add bridge to mesh"
   add      the flow: check, "Add bridge", the five stages, "Your bridge is in ..."
@@ -57,7 +61,14 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import bridge_recovery
-from bridge_app_e2e_core import mcp_result, mesh_id_int, route_mesh_id, sse_json, verdict
+from bridge_app_e2e_core import (
+    lost_and_back,
+    mcp_result,
+    mesh_id_int,
+    route_mesh_id,
+    sse_json,
+    verdict,
+)
 from hitl_bridge_mesh_join import KEY, TOKEN, Bridge
 from hitl_client import Reservation
 from hitl_mesh_app_e2e import DESKTOP, TOPO_ROWS_JS, App, _chromium, _layout
@@ -70,6 +81,24 @@ from provision import ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "ab"
+SEARCH_ROUNDS = 5
+SEARCH_JS = """([relay, token]) => new Promise((done, fail) => {
+  const w = new WebSocket(relay.replace(/^http/, "ws") + "/live", ["splanc-live.v1", "bearer." + token]);
+  const say = (m) => w.send(JSON.stringify(m));
+  setTimeout(() => { w.close(); fail(new Error("no answer from the bridge")); }, 15000);
+  w.onopen = () => say({ t: "hello", v: 1, client_id: "hitl-bridge-search-01", name: "HITL search" });
+  w.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "welcome") say({ t: "q", id: 1, op: "players", refresh: true });
+    if (m.t === "r" && m.id === 1) { w.close(); done(m.ok); }
+  };
+})"""
+SEARCH_WAIT_S = 330  # the bridge searches every 5 minutes (agent/src/bridge/lanBridge.ts)
+PILL_JS = (
+    "() => { const p = document.querySelector('.desktop-connection.k-pill');"
+    " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
+)
+IDLE_S = 20  # over the 15 s of firmware/player_app/session_takeover.h
 BRIDGE_LABEL = "Splanc bridge"  # web/src/ui/screens/meshModel.ts
 STATUS = "/run/splanc-bridge/status.json"
 PLAYERS = "/var/lib/splanc-hitl/players"
@@ -501,10 +530,7 @@ def run(args: argparse.Namespace) -> int:
                 end = time.monotonic() + args.connect_timeout
                 pill = ""
                 while time.monotonic() < end:
-                    pill = page.evaluate(
-                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
-                        " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
-                    )
+                    pill = page.evaluate(PILL_JS)
                     if pill.startswith("connected"):
                         break
                     page.wait_for_timeout(500)
@@ -541,6 +567,40 @@ def run(args: argparse.Namespace) -> int:
                 app.shot("bridge-paired")
                 s["ok"] = bool(st["token"]) and creds.get("relay") == relay.url
             need("pair")
+
+            with step("idle") as s:
+                app.go("#/effects")
+                page.wait_for_timeout(IDLE_S * 1000)  # unused: any newcomer may take the lamp
+                app.go("#/devices")
+                page.wait_for_timeout(8000)
+                s["ok"] = app.visible(
+                    ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
+                )
+            need("idle")
+
+            with step("bridge_search") as s:
+                # A search by the bridge takes the unused lamp; the app gets it back without
+                # a tap. Round 2 is the bridge's own (every 5 minutes), the others the same
+                # search on request. Losses are over a minute apart: the app doesn't fight
+                # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
+                app.go("#/effects")
+                s["rounds"] = rounds = []
+                for n in range(SEARCH_ROUNDS):
+                    page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
+                    m = duts[0].mark()
+                    if n != 1:
+                        page.evaluate(SEARCH_JS, [relay.url, st["token"]])
+                    end = time.monotonic() + (SEARCH_WAIT_S if n == 1 else 15)
+                    while time.monotonic() < end and not lost_and_back(duts[0].since_timed(m)):
+                        page.wait_for_timeout(500)
+                    page.wait_for_timeout(12_000)
+                    r = lost_and_back(duts[0].since_timed(m)) or {}
+                    r["own"] = n == 1
+                    r["connected"] = page.evaluate(PILL_JS).startswith("connected")
+                    rounds.append(r)
+                    _log(f"bridge_search round {n + 1}: {json.dumps(r)}")
+                s["ok"] = all(r["connected"] and r.get("back_s") is not None for r in rounds)
+            need("bridge_search")
 
             with step("create") as s:
                 app.open_device_sheet()
