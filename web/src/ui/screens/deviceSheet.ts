@@ -329,6 +329,16 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** A card's buttons: side by side, or below each other with room between them on a phone. */
+function buttonRow(...buttons: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.flexWrap = "wrap";
+  row.style.gap = "var(--sp-2)";
+  row.append(...buttons);
+  return row;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
   // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
@@ -349,7 +359,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
       label: "Try again",
       onClick: () => appState.connect(lanUrl!, undefined, { coldRetryLimit: 6 }),
     });
-    card.append(p, retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() }));
+    card.append(p, buttonRow(retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() })));
     wrap.append(card);
     return;
   }
@@ -377,7 +387,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
     const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, btn, ble);
+    card.append(p, buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
