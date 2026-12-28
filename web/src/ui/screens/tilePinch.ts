@@ -25,10 +25,13 @@ export interface TilePinch {
   size: number | undefined;
   /** The pinch ended on a new size. */
   onSize: (size: number) => void;
+  /** What scrolls the tiles (default: the page). */
+  scroller?: HTMLElement;
 }
 
 export function installTilePinch(list: HTMLElement, opts: TilePinch): void {
   let size = opts.size;
+  let resized = false;
   let pinch: { distance: number; tile: number; columns: number } | undefined;
   let wheelTimer: ReturnType<typeof setTimeout> | undefined;
   if (size !== undefined) list.style.setProperty("--tile-size", `${size}px`);
@@ -46,8 +49,9 @@ export function installTilePinch(list: HTMLElement, opts: TilePinch): void {
     const before = items.map((item) => item.getBoundingClientRect());
     const held = nearest(before, x, y);
     size = tileSize(width, gap, columns);
+    resized = true;
     list.style.setProperty("--tile-size", `${size}px`);
-    const scroller = list.closest<HTMLElement>(".shell-outlet");
+    const scroller = opts.scroller ?? list.closest<HTMLElement>(".shell-outlet");
     if (scroller && held >= 0) {
       const now = items[held]!.getBoundingClientRect();
       scroller.scrollTop += now.top + now.height / 2 - (before[held]!.top + before[held]!.height / 2);
@@ -87,7 +91,8 @@ export function installTilePinch(list: HTMLElement, opts: TilePinch): void {
   function end(): void {
     if (!pinch) return;
     pinch = undefined;
-    if (size !== undefined) opts.onSize(size);
+    if (resized && size !== undefined) opts.onSize(size);
+    resized = false;
   }
 
   const spread = (t: TouchList) => Math.hypot(t[0]!.clientX - t[1]!.clientX, t[0]!.clientY - t[1]!.clientY);

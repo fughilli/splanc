@@ -62,6 +62,7 @@
     "clicks": [
       ".show-row:has-text(\"Texture map\") .show-cue-b",
       ".show-row:has-text(\"Rainbow sweep\") .show-cue-a",
+      ".k-confirm button:has-text(\"Cue to A\")",
       ".show-xfader-grab",
       ".show-fixture:has-text(\"Tree of Light\")"
     ],
