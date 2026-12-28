@@ -1,0 +1,128 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Diodes_Incorporated_AP63205WU_7: @type {
+    /// -40℃~+85℃@(TA) 1 1.1MHz 22uA 2A 3.8V~32V 5V Buck Built-in Fixed Overcurrent Protection、Light load efficient mode、Cycle-by-cycle current limiting、Hiccup current limiting、EMI optimization (spread spectrum) Step-down type Yes TSOT-23-6 DC-DC Converters ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C2071056"
+        .date &= "2026-09-10T20:05:12.765195479Z"
+        .checksum &= "853ac007c56a90ace9b1b70c3aed7ec6d483f21417013edcc19aec716cfbaaeb"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Diodes_Incorporated_AP63205WU_7.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Diodes_Incorporated_AP63205WU_7.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Diodes_Incorporated_AP63205WU_7.pcb.hl/assets/3d_models/Diodes_Incorporated_AP63205WU_7/Diodes_Incorporated_AP63205WU_7.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Diodes_Incorporated_AP63205WU_7.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Diodes_Incorporated_AP63205WU_7.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Diodes Incorporated"
+        .partnumber &= "AP63205WU-7"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C2071056"
+        .manufacturer &= "Diodes Incorporated"
+        .partno &= "AP63205WU-7"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "U"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "TSOT-23-6"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Power Management (PMIC),DC-DC Converters"
+    }
+
+    .BST: ELEC::Interfaces::Electrical
+    .'6': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ BST
+    }
+    .EN: ELEC::Interfaces::Electrical
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ EN
+    }
+    .FB: ELEC::Interfaces::Electrical
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ FB
+    }
+    .GND: ELEC::Interfaces::Electrical
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND
+    }
+    .SW: ELEC::Interfaces::Electrical
+    .'5': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ SW
+    }
+    .VIN: ELEC::Interfaces::Electrical
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ VIN
+    }
+
+    # ---- hand-added for the board power simulation ----
+    # Local copy of jlc C2071056. VIN as a power sink: AP63205 datasheet p.4,
+    # recommended operating conditions, VIN 3.8 V..32 V.
+    # The user states the current drawn.
+    .supply: ELEC::V2::ElectricPowerPeripheral {
+        .active                  &= true
+        .role                    &= ELEC::V2::ElectricPowerRole.SINK
+        .rated_voltage.operating &= 3.8V..32V
+    }
+    .supply.interface.vcc ~ .VIN
+    .supply.interface.gnd ~ .GND
+}

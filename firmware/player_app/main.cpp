@@ -109,12 +109,14 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
+#include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #if defined(LM_PDM)
@@ -2408,15 +2410,16 @@ static bool kiosk_boot_attract() {
 // Runs in setup() before the render task starts, so no player_mutex is needed.
 static void stored_files_close();
 static void fs_begin_and_restore() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  esp_err_t err = esp_vfs_littlefs_register(&conf);
-  if (err != ESP_OK) {
-    Log().printf("littlefs mount failed (%d); map persistence disabled\n", (int)err);
+  // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  const lm_fs::State st = lm_fs::mount_keep_data(ops);
+  if (st == lm_fs::State::kFailed) {
+    Log().printf("[fs] storage does not mount and is not blank: left untouched, nothing can be saved\n");
+    lm_set_storage_lost(true);
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage", 0, 0);
     return;
   }
+  if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
@@ -2622,7 +2625,18 @@ static void poll_kiosk_config() {
   Log().printf("[kiosk] config saved (%s)\n", lm_kiosk_enabled() ? "enabled" : "disabled");
 }
 
+// An accepted reset_storage (the user's choice, only for a storage that didn't mount): clear it
+// and restart once the reply is out. A restart, so every module starts on the new storage.
+static void poll_storage_reset() {
+  if (!lm_take_storage_reset()) return;
+  const esp_err_t err = esp_littlefs_format(kFsPartition);
+  Log().printf("[fs] storage reset by the user: format %s; restarting\n", err == ESP_OK ? "ok" : "FAILED");
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+
 static void poll_after_message() {
+  poll_storage_reset();
   // The usage walk reads all of littlefs's metadata back (tens of ms): the writer task does it
   // after its writes (C13), so loopTask does it only for its own (synchronous) writes.
   if (!g_fs_writer_on) LOOP_TIMED("fs_usage", fs_usage_refresh());
@@ -2967,7 +2981,8 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
   // EFFECT, GROUPS and MODULE frames are dispatched whole (<= kRxCap): RAM.
   if (ch->kind == 2 || ch->kind == 3 || ch->kind == 4) return process_effect_chunk_ram(ch, payload);
 #endif
-  if (!fs_ok) return -1;  // uploads need the fs (stream-decode + persistence)
+  // Uploads need the storage (stream-decode + persistence): say so, don't drop the phone.
+  if (!fs_ok) return lm_storage_unavailable_reply(tx, sizeof tx);
 
   if (ch->seq == 0) {
     Log().printf("[upload] kind %d id %u: first window %u B%s\n", (int)ch->kind, (unsigned)ch->upload_id,
@@ -4487,11 +4502,15 @@ static uint32_t render_once() {
   uint16_t power_q8 = 256;
   const bool power_render = (lm_power_frame(millis(), &power_q8) & 1) != 0;
   if (power_render) g_power_dark = false;
+  // The board's current limiter (splanc.mini: the input's power budget; 256 elsewhere).
+  const uint16_t board_q8 = mini_board::limit_q8();
+  if (board_q8 < 256) power_q8 = (uint16_t)(((uint32_t)power_q8 * board_q8) >> 8);
   g_frame_scale = power_q8 >= 256 ? g_brightness
                                   : (uint8_t)(((uint32_t)g_brightness * power_q8) >> 8);
 #if defined(LM_PDM)
   g_scale_q16 = (uint32_t)(((uint64_t)(g_brightness == 255 ? 65536u : g_brightness * 257u) *
                             lm_power_level_q16()) >> 16);
+  if (board_q8 < 256) g_scale_q16 = (uint32_t)(((uint64_t)g_scale_q16 * board_q8) >> 8);
   // Still and only dithered (pdm.h): dim enough, a 16-bit frame to hold, an effect too
   // heavy for the dither rate, and no shared time base (slowing a synced show would
   // break its sync with the other fixtures).
@@ -7217,8 +7236,16 @@ static void tx_atten_begin() {
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include <soc/extmem_reg.h>  // EXTMEM_L1_CACHE_CTRL_REG: the cache's bus-shut bits
 // The systimer guard's tick hook (clock_watch.h): the IRAM shim around the flash check.
+// spi_flash_cache_enabled() alone is not enough: a flash operation SUSPENDS the C6 cache
+// (cache_hal_suspend), which shuts its buses but leaves that flag set, so with flash
+// auto-suspend off (any flash but the C6FH4's XMC, e.g. the GD25Q64 of splanc.mini's
+// ESP32-C6-WROOM-1) this ran tick() from flash inside every flash read/write. The fetch
+// faulted, and so did the flash-resident panic handler, until the interrupt watchdog reset
+// the chip with nothing logged. The bus-shut bits are the cache's actual state.
 void IRAM_ATTR cw::tick_hook() {
+  if (REG_READ(EXTMEM_L1_CACHE_CTRL_REG) & (EXTMEM_L1_CACHE_SHUT_IBUS | EXTMEM_L1_CACHE_SHUT_DBUS)) return;
   if (spi_flash_cache_enabled()) tick();
 }
 #endif
@@ -7260,6 +7287,7 @@ static void poll_flash_load() {
 #endif  // LM_TRACKER_BENCH
 #endif
 void netstack_console_hook(const char *line, size_t len) {
+  if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -7828,6 +7856,9 @@ void setup() {
     if (prefs.isKey("sens_cal")) cal_len = prefs.getBytes("sens_cal", cal, sizeof cal);
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
+    // splanc.mini: PD contract, LED rail, eFuse ports, monitors, and the Qwiic port's power,
+    // which must be up before sensor_begin probes the sensor bus there (no-op elsewhere).
+    mini_board::begin();
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
                  lm_pins::usable(prefs.getInt("sens_sda", LM_SENSOR_SDA), LM_SENSOR_SDA),
                  lm_pins::usable(prefs.getInt("sens_scl", LM_SENSOR_SCL), LM_SENSOR_SCL),
@@ -8218,7 +8249,7 @@ void loop() {
 #endif
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
-    Log().printf("[led] restarting to resize the LED buffers\n");
+    Log().printf("[boot] planned restart (LED buffers resized or storage reset)\n");
     lm_planned_restart();
   }
 #if !defined(LM_NETSTACK)
@@ -8518,6 +8549,7 @@ void loop() {
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();
+    mini_board::log_status();
 #endif
     for (int i = 0; i < g_n_modules; i++) {
       if (g_modules[i]->status) g_modules[i]->status();
