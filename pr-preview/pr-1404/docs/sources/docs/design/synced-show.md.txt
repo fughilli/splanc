@@ -1,5 +1,7 @@
 # A synced show: ~10 fixtures in step for hours
 
+> Background for developers. To use this feature, start with [Time sync](https://fughilli.github.io/splanc/docs/network/time.html).
+
 Status: drift correction (bridge), shared-time `dt` (firmware) and scheduled
 changes (`apply_at`, C6/P4 firmware + bridge) implemented; the Pi/host player has
 the time base but doesn't schedule changes yet; the HITL long-run measurement is
