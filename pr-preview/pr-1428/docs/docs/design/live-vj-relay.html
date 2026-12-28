@@ -206,10 +206,58 @@
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Pieces that work together</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../network/mesh.html">Mesh networking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/time.html">Time sync</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/localization.html">Localization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/example.html">One wave across the room</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/engine.html">How the driver engine works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/agent.html">Write a driver with an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/README.html">The peripheral registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../user-guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Work on Splanc</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
@@ -222,37 +270,16 @@
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
@@ -270,6 +297,21 @@
 <li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh.html">Mesh networking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-discovery-invite.html">Finding and inviting pieces</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-messaging.html">Topics, neighbors and scenes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m4.html">Mesh time, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m5.html">The gateway, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m6.html">Effect sharing, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m7.html">Membership and admin sessions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-led-heap.html">LEDs and mesh memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="synced-show.html">A synced show without a mesh</a></li>
+<li class="toctree-l2"><a class="reference internal" href="schedule.html">Schedules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="wall-clock.html">Wall clock</a></li>
+<li class="toctree-l2"><a class="reference internal" href="multi-fixture-localization.html">Locating several pieces in one capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mapping-solve-paths.html">How a map is solved</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-ftm.html">Distance by radio</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sensor-core.html">Sensors and drivers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
@@ -280,6 +322,7 @@
 <li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
@@ -462,6 +505,12 @@ ideas with no protobuf arm;</p></li>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ping</span> <span class="pre">{id}</span></code></p></td>
 <td><p>→ <code class="docutils literal notranslate"><span class="pre">pong</span></code> (app ⇄ bridge round trip)</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">open</span> <span class="pre">{ch,</span> <span class="pre">to}</span></code> / <code class="docutils literal notranslate"><span class="pre">shut</span> <span class="pre">{ch}</span></code></p></td>
+<td><p>a lamp channel (below), when the welcome says <code class="docutils literal notranslate"><span class="pre">frames</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">f</span> <span class="pre">{f:</span> <span class="pre">[{c,</span> <span class="pre">d,</span> <span class="pre">r?}]}</span></code></p></td>
+<td><p>lamp frames of every channel, one message per tick</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -492,6 +541,34 @@ ideas with no protobuf arm;</p></li>
 </table>
 </div>
 <p>Nothing acknowledges a control: acks would be billed relay messages.</p>
+</section>
+<section id="lamp-frames">
+<h3>Lamp frames<a class="headerlink" href="#lamp-frames" title="Link to this heading">¶</a></h3>
+<p>The <code class="docutils literal notranslate"><span class="pre">c</span></code> and <code class="docutils literal notranslate"><span class="pre">q</span></code> messages above cover what the first live screen needed. For everything else the
+app talks the normal lamp protocol (<code class="docutils literal notranslate"><span class="pre">ledmapper.proto</span></code>) <strong>through</strong> the bridge: a channel is one
+app’s session with one player, and to the app it is a socket like wss or Bluetooth
+(<code class="docutils literal notranslate"><span class="pre">web/src/net/bridgeSocket.ts</span></code>), so maps, stored effects, keypoints, scenes and in-step previews
+need no arms of their own. <code class="docutils literal notranslate"><span class="pre">agent/src/bridge/frames.ts</span></code>:</p>
+<ul class="simple">
+<li><p><strong>Turns.</strong> Replies carry no owner, so frames that get one go one at a time per player, through
+the same session queue as agents’ calls and <code class="docutils literal notranslate"><span class="pre">c</span></code> controls. The app names the reply type it waits
+for (<code class="docutils literal notranslate"><span class="pre">r</span></code>). An upload in windows keeps its turn to the end (at most 5 s between windows).</p></li>
+<li><p><strong>Who gets what.</strong> A reply goes to the app that asked; <code class="docutils literal notranslate"><span class="pre">fps_state</span></code>, <code class="docutils literal notranslate"><span class="pre">perf_report</span></code>,
+<code class="docutils literal notranslate"><span class="pre">power_state</span></code>, <code class="docutils literal notranslate"><span class="pre">kiosk_status</span></code> and <code class="docutils literal notranslate"><span class="pre">mesh</span></code> announcements go to every channel of the player. A
+welcome doesn’t: an app waiting for its own would take it for that.</p></li>
+<li><p><strong>Limits.</strong> Re-mapping, wiring and lamp firmware updates are refused (<code class="docutils literal notranslate"><span class="pre">direct_only</span></code>), also inside
+an <code class="docutils literal notranslate"><span class="pre">upload_chunk</span></code> or a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>; another app’s Show Mode lock refuses changes (<code class="docutils literal notranslate"><span class="pre">locked</span></code>) and
+lets reads through. A message this bridge can’t decode is refused, not passed on.</p></li>
+<li><p><strong>Drops.</strong> A player that restarted or was lost ends its channels (<code class="docutils literal notranslate"><span class="pre">shut</span></code>), and the app’s client
+reconnects and says hello again. An idle release doesn’t: the next frame reopens the session.</p></li>
+<li><p><strong>Changing path</strong> (relay to direct): the app waits until no lamp owes it an answer, then opens
+its channels on the new socket; the lamps’ sessions carry on.</p></li>
+<li><p><strong>Relay.</strong> Unchanged. All frames of a tick share one message in both directions, so any number
+of lamps stays under its 60 messages/s.</p></li>
+<li><p><strong>Compatibility.</strong> An app that doesn’t know frames never opens a channel. A bridge without
+<code class="docutils literal notranslate"><span class="pre">frames</span></code> in its welcome gets none: the app says that it needs its update.</p></li>
+</ul>
+<p>Tests: <code class="docutils literal notranslate"><span class="pre">//agent:live_frames_test</span></code>.</p>
 </section>
 <section id="coalescing-and-rate-limits">
 <h3>Coalescing and rate limits<a class="headerlink" href="#coalescing-and-rate-limits" title="Link to this heading">¶</a></h3>
@@ -789,6 +866,7 @@ slider → LED. Both targets hold with margin: ~10–35 ms direct, ~35–80 ms v
 <section id="not-done-yet-follow-ups">
 <h2>Not done yet / follow-ups<a class="headerlink" href="#not-done-yet-follow-ups" title="Link to this heading">¶</a></h2>
 <ul class="simple">
+<li><p>Lamp firmware updates over a channel.</p></li>
 <li><p>Show Mode (the direct-to-device screen) and MIDI mapping on top of the bridge client.</p></li>
 <li><p>iOS wrapper: pin the bridge certificate’s SHA-256 in the native socket (the value is
 already delivered over the relay).</p></li>
@@ -840,6 +918,7 @@ already delivered over the relay).</p></li>
 <li><a class="reference internal" href="#decisions">Decisions</a><ul>
 <li><a class="reference internal" href="#transport">Transport</a></li>
 <li><a class="reference internal" href="#protocol">Protocol</a></li>
+<li><a class="reference internal" href="#lamp-frames">Lamp frames</a></li>
 <li><a class="reference internal" href="#coalescing-and-rate-limits">Coalescing and rate limits</a></li>
 <li><a class="reference internal" href="#free-tier-cost-workers-free-checked-2026-10">Free-tier cost (Workers Free, checked 2026-10)</a></li>
 <li><a class="reference internal" href="#latency">Latency</a></li>
