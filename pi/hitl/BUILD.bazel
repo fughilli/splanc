@@ -79,7 +79,10 @@ filegroup(
         "//pi/hitl/autochan:agent.py",
         "//pi/hitl/autochan:iwparse.py",
         "//pi/hitl/autochan:model.py",
+        # hitl-flash: nix/container.nix reads the harness's source in.
+        "//pi/hitl/harness:hitl_flash.py",
     ],
+    visibility = ["//pi/hitl/tests:__pkg__"],  # test_flake_srcs
 )
 
 # Default to the tracked placeholder so a fresh checkout / CI builds; a local

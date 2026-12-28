@@ -636,6 +636,91 @@ fn splanc_touch_driver_survives_hotplug() {
     assert_eq!(get(&vm, "touch_tap"), before);
 }
 
+/// An APDS-9960 as docs/examples/hand_near.fx uses it: ID, ENABLE and PDATA. It measures
+/// only while ENABLE has power and proximity on, and loses ENABLE when unplugged.
+struct ApdsBus {
+    present: bool,
+    enable: u8,
+    distance: u8,
+}
+
+impl I2cBus for ApdsBus {
+    fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        if addr != 0x39 || !self.present {
+            return false;
+        }
+        assert_eq!(bytes.len(), 2, "one register byte at a time");
+        if bytes[0] == 0x80 {
+            self.enable = bytes[1];
+        }
+        true
+    }
+    fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if addr == 0x83 {
+            out[0] = (self.present && reg == 0x39) as u8;
+            return true;
+        }
+        if addr != 0x39 || !self.present {
+            return false;
+        }
+        out[0] = match reg {
+            0x80 => self.enable,
+            0x92 => 0xAB,
+            0x9C if self.enable & 0b101 == 0b101 => self.distance,
+            _ => 0,
+        };
+        true
+    }
+}
+
+/// The docs' driver for a module outside the registry (docs/_sphinx/drivers/agent.md): it
+/// switches the sensor on, fires once per approach, and recovers from a replug.
+#[test]
+fn docs_hand_near_driver_runs() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner());
+    let c = compile(include_str!("../../docs/examples/hand_near.fx")).expect("the docs' driver compiles");
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    let mut vm = Vm::new();
+    let prog = Program::parse(&c.fxb).unwrap();
+    let mut bus = ApdsBus { present: false, enable: 0, distance: 0 };
+    let mut step = |vm: &mut Vm, bus: &mut ApdsBus| {
+        assert_eq!(vm.run_poll(&prog, &Frame::default(), bus, &Budget::default()).0, Outcome::Ok);
+    };
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_ok"), 0.0, "nothing plugged in");
+    bus.present = true;
+    step(&mut vm, &mut bus); // identifies it and switches it on
+    assert_eq!(bus.enable, 0x05);
+    step(&mut vm, &mut bus);
+    assert_eq!((get(&vm, "hand_ok"), get(&vm, "hand_near")), (1.0, 0.0));
+    let before = get(&vm, "hand_arrive");
+    for d in [255, 200, 60, 120, 255] {
+        bus.distance = d; // stays above half the threshold: one approach
+        step(&mut vm, &mut bus);
+    }
+    assert_eq!(get(&vm, "hand_near"), 1.0);
+    assert_eq!(get(&vm, "hand_arrive") - before, 1.0);
+    bus.distance = 10; // the hand leaves, then comes back
+    step(&mut vm, &mut bus);
+    bus.distance = 200;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_arrive") - before, 2.0);
+    bus.present = false;
+    bus.enable = 0;
+    step(&mut vm, &mut bus);
+    assert_eq!((get(&vm, "hand_ok"), get(&vm, "hand_near")), (0.0, 0.0));
+    bus.present = true;
+    bus.distance = 0;
+    step(&mut vm, &mut bus);
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "hand_ok"), 1.0, "back after a replug");
+}
+
 /// A driver export published as a topic (docs/design/mesh-messaging.md §2.2): the export
 /// table names it by its topic, so the driver host's pool entry (and the mesh) use the topic.
 #[test]

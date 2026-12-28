@@ -60,9 +60,13 @@ pub unsafe extern "C" fn ns_mesh_ble_beacon(m: *mut Mesh, rec: *const u8, now_us
 
 /// A BLE link event (improv_ble_netstack.cpp, blehost ns_ble_mesh_event): 1 up as central,
 /// 2 up as peripheral, 3 down (or the attempt failed). `addr`: the peer's BLE address.
+/// 4: the last time beacon had arrived at `now_us` (the controller's report).
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_ble_event(m: *mut Mesh, ev: u32, addr: *const u8, now_us: i64) {
     let m = &mut *m;
+    if ev == 4 {
+        return m.stack.node.backhaul.ble.delivered(now_us);
+    }
     let a = if addr.is_null() { [0; 6] } else { *(addr as *const [u8; 6]) };
     let rssi = m.stack.ble_rssi(a, now_us).unwrap_or(-70);
     let b = &mut m.stack.node.backhaul.ble;
@@ -134,6 +138,9 @@ struct FwBle {
     now_us: i64,
     anchor_us: i64,
     interval_us: i64,
+    confirms: bool,
+    /// A time beacon went out whose arrival will be confirmed.
+    time: core::cell::Cell<bool>,
 }
 
 /// A frame handed over this close to the next connection event waits for the one after.
@@ -157,11 +164,17 @@ impl BleTx for FwBle {
         let k = (self.now_us + BLE_EVENT_MARGIN_US - self.anchor_us + iv - 1) / iv;
         Some((self.anchor_us + k.max(1) * iv, BLE_DEPART_ERR_US))
     }
+    fn confirms(&self) -> Option<i64> {
+        let yes = self.confirms && self.interval_us > 0;
+        self.time.set(yes);
+        yes.then_some(self.interval_us)
+    }
 }
 
 /// Send what the tick queued for the BLE link (after the tick, on loopTask, like the IP
 /// flush). `anchor_us` / `interval_us`: the start of the last connection event and the
-/// interval (0: unknown). Returns frames sent.
+/// interval (0: unknown). `confirms`: event 4 follows for each time beacon. Returns frames sent,
+/// with bit 31 set if a time beacon now waits for that.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_ble_flush(
     m: *mut Mesh,
@@ -170,13 +183,15 @@ pub unsafe extern "C" fn ns_mesh_ble_flush(
     interval_us: i64,
     send: extern "C" fn(*const u8, u32) -> u32,
     ready: extern "C" fn() -> u32,
+    confirms: bool,
 ) -> u32 {
     let m = &mut *m;
     if m.stack.node.backhaul.ble.tx_pending() == 0 {
         return 0;
     }
-    let mut tx = FwBle { send, ready, now_us, anchor_us, interval_us };
-    m.stack.node.backhaul.flush_ble(now_us, &mut tx) as u32
+    let mut tx = FwBle { send, ready, now_us, anchor_us, interval_us, confirms, time: core::cell::Cell::new(false) };
+    let n = m.stack.node.backhaul.flush_ble(now_us, &mut tx) as u32;
+    n | (tx.time.get() as u32) << 31
 }
 
 /// The `[ble]` MESH INFO line (design §7).
@@ -187,7 +202,7 @@ pub(crate) fn report_ble(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
     let link = b.link.map(|l| (l.role, l.why, l.node.unwrap_or(0), l.rssi, (now - l.up_us) / 1000, l.rx, l.tx));
     write!(
         w,
-        "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} other_mesh={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} foreign={} silent={} prove_ms={}/{} link_beacons={}",
+        "[ble] on={} air={} orphan={} link={:?} pending={} rx={} taken={} no_link={} not_splanc={} bad_src={} other_mesh={} limited={} full={} tx={} tx_err={} dropped={} drops={}/{}/{} once={} connects={} timeouts={} up={} down={} closed={} foreign={} silent={} prove_ms={}/{} link_beacons={} confirmed={}/{}/{}",
         b.enabled as u8,
         !m.radio.air_cut as u8,
         b.orphan(now, m.stack.may_orphan(now, m.conns != 0)) as u8,
@@ -197,6 +212,7 @@ pub(crate) fn report_ble(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
         st.tx, st.tx_err, st.tx_dropped, st.dropped[0], st.dropped[1], st.dropped[2], st.tx_once, st.connects, st.connect_timeouts, st.links_up, st.links_down, st.closed_idle,
         st.closed_foreign, st.closed_silent, st.prove_ms, st.prove_ms_max,
         ts.link_beacons_tx,
+        st.confirmed[0], st.confirmed[1], st.confirmed[2],
     )
     .is_ok()
 }

@@ -892,7 +892,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       status = "Stopped. The lamp stays on the effect it was showing.";
       statusErr = false;
     } catch (e) {
-      status = `Couldn't stop it: ${e instanceof Error ? e.message : String(e)}`;
+      status = `Couldn't stop it: ${storeErrorText(e)}`;
       statusErr = true;
     } finally {
       busy = false;
@@ -921,7 +921,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       opts.onDone(null);
     } catch (e) {
       busy = false;
-      status = `Couldn't delete it: ${e instanceof Error ? e.message : String(e)}`;
+      status = `Couldn't delete it: ${storeErrorText(e)}`;
       statusErr = true;
       render();
     }

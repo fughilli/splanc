@@ -260,6 +260,66 @@ rust_library(
     ],
 )
 
+# The same against the FIRMWARE profile of the bindings (fewer reply arms, small containers),
+# for :reply_arms_fw_test.
+rust_library(
+    name = "player_ffi_host_fwpb",
+    srcs = [
+        "clock_ffi.rs",
+        "driver_ffi.rs",
+        "effect_store.rs",
+        "ffi.rs",
+        "fx_smp.rs",
+        "fxdbg.rs",
+        "gm.rs",
+        "kiosk_ffi.rs",
+        "live_move.rs",
+        "loop_ffi.rs",
+        "member_record.rs",
+        "power_ffi.rs",
+        "rtc_ffi.rs",
+        "scene_ffi.rs",
+        "sched_ffi.rs",
+        "sensor_ffi.rs",
+        "sntp_ffi.rs",
+        "uniform_pool.rs",
+        "wifi_ffi.rs",
+    ],
+    # The host tests never allocate the per-LED store: lm_player_init binds a
+    # static one for the whole cap (the firmware sizes its own at boot).
+    crate_features = ["host_store"],
+    crate_name = "ledmapper_player_ffi",
+    crate_root = "ffi.rs",
+    edition = "2021",
+    # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
+    rustc_env = led_cap_rustc_env(),
+    deps = [
+        "//firmware/arena",
+        "//firmware/bss",
+        "//firmware/clock",
+        "//firmware/fps",
+        "//firmware/fx_jit",
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+        "//firmware/mdns",
+        "//firmware/netout",
+        "//firmware/osc",
+        "//firmware/ota",
+        "//firmware/player:player_fw",
+        "//firmware/power",
+        "//firmware/rtc",
+        "//firmware/schedule",
+        "//firmware/sensor",
+        "//firmware/sntp",
+        "//firmware/store",
+        "//firmware/sysmode",
+        "//shared/protocol/rust:ledmapper_pb_fw",
+        "//shared/protocol/rust:ledmapper_view",
+        "@crates//:micropb",
+        "@pbview",
+    ],
+)
+
 # The same ffi.rs for the desktop host player's firmware effects engine
 # (//pi/player_rs:player_host --engine firmware): the host store, at the host
 # player's capacity profile (64Ki LEDs on one channel, 16 MiB FX arena, 1 MiB
@@ -1242,6 +1302,17 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
+# power-cut point of an effect save, in either write order.
+cc_test(
+    name = "fx_sel_tag_test",
+    srcs = [
+        "fx_sel_tag.h",
+        "fx_sel_tag_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "pdm_test",
     srcs = ["pdm_test.cc"],
@@ -1837,6 +1908,19 @@ cc_library(
     alwayslink = True,
 )
 
+# Stubs for the two references that pull the IDF core-dump writer into the players
+# (coredump_off.c): nothing reads a core dump, and the OTA layout has no partition for one.
+cc_library(
+    name = "coredump_off",
+    srcs = ["coredump_off.c"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32c3": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    alwayslink = True,
+)
+
 [cc_binary(
     name = "player_app_netstack" + sfx,
     # SAME main.cpp as the vendor build, gated by -DLM_NETSTACK: the WiFi/WSS/mDNS/OSC
@@ -1865,6 +1949,7 @@ cc_library(
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "planned_restart.h",
         "restart_quiesce.h",
         "player_module.h",
@@ -1923,6 +2008,7 @@ cc_library(
         ":board_caps_res",
         ":board_caps_xiao_res",
         ":color_correction",
+        ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
         ":mesh_grid",
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
@@ -2553,6 +2639,7 @@ P4_PLAYER_MODULES = select({
         "eth_p4.cpp",
         "eth_p4.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
@@ -2803,6 +2890,7 @@ cc_binary(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2902,6 +2990,7 @@ cc_binary(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2997,6 +3086,34 @@ rr_rust_test(
         "@rules_requirements//rust:rr",
     ],
 )
+
+# Which reply each request gets, read off the raw bytes: the same table through the host
+# profile and the firmware profile of the bindings, so leaving a reply's generated encoder
+# out of the image (//shared/protocol/rust gen_main.rs) can't lose the reply.
+[rust_test(
+    name = name,
+    srcs = [
+        "tests/reply_arms.rs",
+        "tests/reply_arms_table.rs",
+    ],
+    aliases = {lib: "ffi"},
+    args = ["--test-threads=1"],
+    crate_root = "tests/reply_arms.rs",
+    data = [
+        "//shared/protocol/proto:ledmapper.proto",
+        "//shared/protocol/rust:gen_main.rs",
+    ],
+    edition = "2021",
+    env = {
+        "GEN": "$(rootpath //shared/protocol/rust:gen_main.rs)",
+        "PROTO": "$(rootpath //shared/protocol/proto:ledmapper.proto)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [lib],
+) for name, lib in [
+    ("reply_arms_test", ":player_ffi_host"),
+    ("reply_arms_fw_test", ":player_ffi_host_fwpb"),
+]]
 
 # Runaway-effect guards: per-call instruction-budget aborts, update-outcome +
 # overrun notification, switch-off (+ an untraced deadline-flag mechanism case).
@@ -3744,6 +3861,7 @@ py_test(
         "devlog_wire.h",
         "eth_p4.cpp",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
@@ -3788,6 +3906,7 @@ py_test(
         "devlog_keep.h",
         "devlog_wire.h",
         "fs_write_queue.h",
+        "fx_sel_tag.h",
         "main.cpp",
         "pdm.h",
         "planned_restart.h",

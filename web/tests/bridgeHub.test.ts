@@ -76,6 +76,9 @@ test("one connection for every user; its fixtures by MAC or, without one, by add
   assert.equal(bridgeHub.lamp({ mac: "58:E6:C5:00:00:99", url: "wss://192.168.1.22/ws" }), undefined);
   assert.equal(bridgeHub.holds({ mac: player(1).id }), true);
   assert.equal(bridgeHub.holds({ mac: player(2).id }), false);
+  // Let go because nobody used it: free for a direct connection.
+  FakeSock.all[0]!.recv({ t: "players", players: [player(1, { connected: true, reach: "connected", idle: true })], rooms: {} });
+  assert.equal(bridgeHub.holds({ mac: player(1).id }), false);
   a();
   b();
 });

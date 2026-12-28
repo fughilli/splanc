@@ -304,7 +304,7 @@ test("the way to the bridge changes: the lamp stays connected and no answer is l
   assert.equal(down, 0);
 });
 
-test("a lamp that was reset: listed as such, unused until the user confirms it", async () => {
+for (const known of ["before the bridge started", "while the bridge knew it"]) test(`a lamp that was reset ${known}: listed as such, unused until the user confirms it`, async () => {
   const pin = { players: {} as Record<string, unknown>, groups: {}, poses: {} };
   const mac = "8C:FD:49:10:3A:13";
   const mk = async (identity: 1 | 2, port = 0): Promise<FakePlayer> => {
@@ -318,14 +318,15 @@ test("a lamp that was reset: listed as such, unused until the user confirms it",
   const hubOf = (p: FakePlayer): Hub =>
     new Hub({ hosts: [p.host], root: HOST_ROOT, mdns: false, config: pin as never, persist: () => undefined, registryDeps: { sweepHosts: () => [] } });
   let p = await mk(1);
-  const first = hubOf(p);
-  assert.ok((await first.each("all", (s) => s.device())).every((r) => r.ok));
-  first.close();
+  let h = hubOf(p);
+  assert.ok((await h.each("all", (s) => s.device())).every((r) => r.ok));
+  if (known === "before the bridge started") h.close();
+  else h.openSession(mac)!.release("idle");
   const { port } = p;
   await p.stop();
   p = await mk(2, port);
   const main = mux;
-  const h = hubOf(p);
+  if (known === "before the bridge started") h = hubOf(p);
   mux = new LiveMux({ hub: h, bridgeId: () => "bridge-test", pollMs: 50 });
   try {
     const link = app("reset");

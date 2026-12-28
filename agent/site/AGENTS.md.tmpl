@@ -8,8 +8,10 @@ Each fixture is driven by a small player on the local network. The player runs
 **effects**: tiny shader-like programs evaluated per LED, per frame, with named
 knobs (**uniforms**) you can set or glide. A mapped fixture knows each LED's
 3-D position in metres. A fixture placed in a room also has a pose, so one
-effect can span several fixtures. Poses are set by the user or a phone capture;
-fixtures don't track their own movement.
+effect can span several fixtures. Poses are set by the user or a phone capture
+and suit fixed installations. For a fixture that moves, real-time localization
+can come from a Vive tracker on an ESP32-P4 player. Our own ranging over 2.4 GHz
+or UWB combined with IMUs is in development, so don't rely on it.
 
 You need: Node.js >= 20 and a machine on the same LAN as the lights.
 

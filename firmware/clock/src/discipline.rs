@@ -26,6 +26,10 @@
 //! twice as certain steps it too, so a coarse first SNTP sample (a slow round
 //! trip at boot) is not slewed out for minutes. Every later correction under
 //! the threshold, and any from another source, is slewed.
+//!
+//! The mesh is one source with one word at a time: an offer from it that
+//! contradicts the time held from it (further off than both errors allow)
+//! replaces it, however large its error. The user set the clock on another lamp.
 
 use crate::carry::CarryRecord;
 use crate::civil::DateTime;
@@ -409,7 +413,10 @@ impl WallClock {
                 let new_unc = offer.uncertainty_us(now_mono_us).max(self.cfg.floor_err_us);
                 let better = new_unc < cur_unc
                     || (new_unc == cur_unc && offer.source.rank() < cur.source.rank());
-                if fresh && !better {
+                let replaced = offer.source == Source::Mesh
+                    && cur.source == Source::Mesh
+                    && delta.saturating_abs() > new_unc.saturating_add(cur_unc);
+                if fresh && !better && !replaced {
                     return Err(Reject::NotBetter {
                         offer_err_us: new_unc,
                         current_err_us: cur_unc,

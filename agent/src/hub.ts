@@ -23,7 +23,7 @@ import { neighbourHint } from "./netdiag";
 import { ms, progress } from "./progress";
 import { Registry, isMacId, type PlayerRecord, type RefreshOptions, type RegistryDeps } from "./registry";
 import { DeviceSession, ToolError } from "./session";
-import { nodeSocketFactory } from "./socket";
+import { nodeSocketFactory, type TlsPolicy } from "./socket";
 import { RESYNC_MS, TimeDiscipline, deviceEpochs, skewBoundMs, type ClockSync, type DriftOptions } from "./timesync";
 import { Toolchains, type ToolchainChoice } from "./toolchain";
 import { decideTrust, trustError, trusted } from "./trust";
@@ -401,7 +401,14 @@ export class Hub {
     // the search): the old socket must prove itself before it is used.
     const movedOn = have !== undefined && this.sessionHost.has(have) && this.sessionHost.get(have) !== (this.registry.get(p.id) ?? p).host;
     if (have?.released) {
-      if (!movedOn) return this.resume(have, p);
+      if (!movedOn) {
+        try {
+          return await this.resume(have, p);
+        } catch (e) {
+          if (this.opts.pin || !/pin mismatch/.test((e as Error).message)) throw e;
+          // A new certificate: connect afresh (trust.ts).
+        }
+      }
       // Released, and the player has since been found elsewhere: dial the new address.
       for (const [k, v] of [...this.sessions]) if (v === have) this.sessions.delete(k);
       this.forgetSession(have);
@@ -697,12 +704,15 @@ export class Hub {
     let live: Liveness | undefined;
     const lastErr = { msg: "", at: -Infinity };
     const connectTimeoutMs = this.opts.connectTimeoutMs ?? 8000; // a C6 handshake is ~1 s, 3 s at worst
+    const tls: TlsPolicy = usePin ? { pinSha256: usePin } : {};
     const s = new DeviceSession({
       url: opts.url ?? `wss://${host}/ws`,
-      socketFactory: nodeSocketFactory(usePin ? { pinSha256: usePin } : {}, {
+      socketFactory: nodeSocketFactory(tls, {
         onPeer: (x) => (fp = x),
         onError: (e) => {
           sockErr ??= e.message;
+          // (Closing a socket that isn't open yet says so too: the reason came just before.)
+          if (/closed before the connection/.test(e.message) && performance.now() - lastErr.at < 1000) return;
           lastErr.msg = e.message;
           lastErr.at = performance.now();
         },
@@ -715,6 +725,8 @@ export class Hub {
     this.sockErrors.set(s, lastErr);
     try {
       const w = await s.connect();
+      // Remember the certificate from the first connection.
+      if (fp) tls.pinSha256 ??= fp;
       progress(`${w.deviceName || name}: connected ${ms(t0)}${w.fwVersion ? ` (firmware ${w.fwVersion})` : ""}`);
       live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
       this.watchSession(s, host, live);
