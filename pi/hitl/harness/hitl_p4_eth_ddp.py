@@ -32,6 +32,7 @@ from hitl_p4_eth_runtime import parse_args as eth_args
 from map_upload_core import synth_output_map
 from p4_eth_ddp_core import SHAPES, Seen, Shape, verdict, wire_fps
 from p4_eth_runtime_core import ETH_DHCP
+from private_target import local_target
 from provision import HarnessError, dut_target, provision_dut
 
 NET_CHANNEL = 2
@@ -78,6 +79,7 @@ async def _configure(url: str, shape: Shape, ethernet: bool = True) -> None:
             # The gateway: the one address on the cable that surely answers ARP (sends to one
             # that doesn't fail with ENOMEM). DDP is UDP to a closed port there.
             gateway = await _gateway(sock)
+            local_target(gateway)
             output = {
                 "channel": NET_CHANNEL,
                 "protocol": "NET_PROTOCOL_DDP",

@@ -65,6 +65,8 @@ import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
 import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
 import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
+import { deviceHasStorageReset, storageLost, storageResetFailed } from "../../net/storageLost";
+import { storageAtStart } from "../app/storageAsked";
 import { trackerOffNote } from "../../net/trackerOff";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
@@ -355,6 +357,53 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** The connected lamp couldn't read its storage at the start (net/storageLost.ts): what that
+ * means and the reset, after a question. Empty (and quiet) on every other lamp. */
+function storageLostSlot(name: string): HTMLElement {
+  const slot = document.createElement("div");
+  const client = appState.client?.isConnected ? appState.client : null;
+  const w = client?.welcome;
+  if (!client || !w || !deviceHasStorageReset(w)) return slot;
+  void storageAtStart(client).then((m) => {
+    const lost = storageLost(m, frontEndOf(w) !== null);
+    if (!lost) return;
+    const el = document.createElement("div");
+    el.className = "k-card storage-lost-card";
+    el.setAttribute("role", "alert");
+    el.style.borderColor = "var(--warn)";
+    el.style.marginBottom = "var(--sp-3)";
+    const head = document.createElement("strong");
+    head.textContent = lost.title;
+    const p = document.createElement("div");
+    p.textContent = lost.body;
+    p.style.margin = "var(--sp-1) 0 var(--sp-2)";
+    const reset = Button({
+      label: "Reset storage",
+      onClick: () => void (async () => {
+        const ok = await confirmDialog({
+          title: `Reset the storage of “${name}”?`,
+          message: lost.confirm,
+          confirmLabel: "Reset storage",
+          danger: true,
+        });
+        if (!ok) return;
+        reset.disabled = true;
+        try {
+          await client.resetStorage();
+          p.textContent = "The storage is being reset. The lamp restarts now.";
+          reset.remove();
+        } catch (e) {
+          reset.disabled = false;
+          p.textContent = storageResetFailed(e);
+        }
+      })(),
+    });
+    el.append(head, p, reset);
+    slot.replaceChildren(el);
+  });
+  return slot;
+}
+
 /** A card's buttons: side by side, or below each other with room between them on a phone. */
 function buttonRow(...buttons: HTMLElement[]): HTMLElement {
   const row = document.createElement("div");
@@ -474,6 +523,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   wrap.append(...lampNoteCards((hash) => {
     location.hash = hash;
   }, active?.label));
+  wrap.append(storageLostSlot(active?.label ?? "the lamp"));
   // The trust card of a lamp that worked here before already says that it isn't reachable.
   if (status.error && !(status.certUrl && status.trustKind !== "first")) {
     const e = document.createElement("div");
@@ -1165,7 +1215,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
-    live.append(...lampNoteCards(navigate));
+    live.append(...lampNoteCards(navigate), storageLostSlot(cur.label));
     logSlot.append(SheetRow({
       label: "Device log",
       icon: "docs",
