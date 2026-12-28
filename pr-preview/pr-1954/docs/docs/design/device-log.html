@@ -485,7 +485,7 @@ append-only):</p>
 </tr>
 <tr class="row-even"><td><p>13</p></td>
 <td><p>takeover</p></td>
-<td><p>an idle session handed to a newcomer (WS 4001)</p></td>
+<td><p>an idle session, or one whose client is gone, handed to a newcomer (WS 4001)</p></td>
 </tr>
 <tr class="row-odd"><td><p>14</p></td>
 <td><p>tcp rst</p></td>
@@ -513,7 +513,7 @@ append-only):</p>
 </tr>
 <tr class="row-odd"><td><p>20</p></td>
 <td><p>reclaim</p></td>
-<td><p>a served-and-closing slot whose FIN never came (8 s)</p></td>
+<td><p>a closing slot whose FIN never came: a served one-shot GET (8 s), a WS goodbye (2.5 s)</p></td>
 </tr>
 <tr class="row-even"><td><p>21</p></td>
 <td><p>ip changed</p></td>

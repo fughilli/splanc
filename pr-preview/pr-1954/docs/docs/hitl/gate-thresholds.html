@@ -580,6 +580,28 @@ hidden slack.</p>
 <td><p>(border)</p></td>
 <td><p>Keep. The boot phase has a 51 s outlier: a Wi-Fi rejoin plus a TLS handshake on a busy core.</p></td>
 </tr>
+<tr class="row-odd"><td><p>heavy*effect_reachability · slot, next client after a goodbye / a frozen client (<code class="docutils literal notranslate"><span class="pre">SLOT*\*</span></code>)</p></td>
+<td><p>5 / 60 s</p></td>
+<td><p>new</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>New (2026-12-27). First runs on one C6: 3.4-3.5 s and 49.8 s; the design is 2.5 s + the newcomer’s SYN repeat at 3 s, and 48 s + the next try.</p></td>
+</tr>
+<tr class="row-even"><td><p>heavy_effect_reachability · slot, silent live capture keeps the lamp</p></td>
+<td><p>≥ 180 s</p></td>
+<td><p>new</p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p></p></td>
+<td><p>New (2026-12-27). A floor on how long it is watched, not a latency.</p></td>
+</tr>
 <tr class="row-odd"><td><p>map_upload · bulk chunk p90 (<code class="docutils literal notranslate"><span class="pre">map_upload_core</span></code> :145)</p></td>
 <td><p>1000 ms</p></td>
 <td><p>213</p></td>
