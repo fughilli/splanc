@@ -18,6 +18,11 @@ console, with the same output the Linux path parses:
 The port is opened DTR-first (DTR on, then RTS off), so attaching never resets the
 board: the native-USB C6 resets only on RTS asserted with DTR deasserted. Only `flash`
 resets it, on purpose (ios_serial_diag.app_reset: into the app, not download mode).
+
+Every console line is the decoded text: the firmware's `Log().printf` lines arrive as
+deferred-log records, rendered by deflog_live (staged beside this file with
+tools/logstrings.py), which asks the board for their strings (LOG ID / LOGSTR). Without
+it the console is read raw.
 """
 
 from __future__ import annotations
@@ -31,6 +36,11 @@ import sys
 import tarfile
 import tempfile
 import time
+
+try:
+    from deflog_live import Reader
+except ImportError:  # not staged: the console is read raw
+    Reader = None
 
 BOOT_MARKER = "SPI_FAST_FLASH_BOOT"  # provision.BOOT_MARKER: the ROM booted from flash
 APP_MARKER = re.compile(r'\[ble\] advertising "')  # the netstack app's own boot banner
@@ -89,10 +99,18 @@ class Console:
     def __init__(self) -> None:
         self.sp = open_port()
         self.buf = b""
+        self.rd = Reader(self._ask) if Reader is not None else None
 
     def write(self, data: bytes) -> None:
         self.sp.write(data)
         self.sp.flush()
+
+    def _ask(self, data: bytes) -> None:
+        """The decoder's questions to the board (LOG ID / LOGSTR)."""
+        try:
+            self.write(data)
+        except Exception:  # noqa: BLE001 — the port went away: it re-asks after reopen
+            pass
 
     def lines(self, deadline: float, partial: bool = True):
         """Yield decoded console lines until `deadline` (monotonic); with `partial`, an
@@ -101,8 +119,13 @@ class Console:
             try:
                 chunk = self.sp.read(4096)
             except Exception:  # noqa: BLE001 — the board reset: its port went away
+                if self.rd is not None:
+                    yield from (ln for _, ln in self.rd.lost())
                 self.close()
                 self.sp = open_port(max(1.0, deadline - time.monotonic()))
+                continue
+            if self.rd is not None:
+                yield from (ln for _, ln in self.rd.feed(chunk))
                 continue
             if not chunk:
                 continue
@@ -110,6 +133,10 @@ class Console:
             while b"\n" in self.buf:
                 raw, self.buf = self.buf.split(b"\n", 1)
                 yield raw.decode("utf-8", "replace").rstrip("\r")
+        if partial and self.rd is not None:
+            last = self.rd.partial()
+            if last:
+                yield last
         if partial and self.buf:
             yield self.buf.decode("utf-8", "replace").rstrip("\r")
             self.buf = b""

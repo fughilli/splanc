@@ -68,9 +68,10 @@ def default_flashbundle() -> str | None:
 def _console(res, line: str, seconds: float = 2.0) -> str:
     """Write one line to the DUT's USB-serial console and capture its answer (the
     hitl_wifi_cadence recipe: attach the reader first, then write)."""
-    # The write is bounded too: a tty write can block (seen on rig-2: the whole ssh hung
-    # past its 62 s timeout), and an unbounded one would wedge the gate.
-    cmd = dut_console.window_cmd(seconds, line, write_timeout=5)
+    # Decoded (dut_console): the player's log lines are deferred records. Its write is
+    # bounded too (pyserial write_timeout=5) (a tty write can block: seen on rig-2, the whole ssh hung past its 62 s
+    # timeout), and an unbounded one would wedge the gate.
+    cmd = dut_console.exchange_cmd(line, seconds, lead=0.5)
     try:
         proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     except subprocess.TimeoutExpired:

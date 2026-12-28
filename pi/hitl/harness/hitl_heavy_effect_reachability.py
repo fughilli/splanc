@@ -131,7 +131,11 @@ def _console(
     the Reservation's background capture is paused around it). With `tag`, the reader's
     pid lands in _pidfile(tag) once it runs: _await_console waits for it and
     _end_console ends the window early."""
-    cmd = dut_console.window_cmd(seconds, line, lead, _pidfile(tag) if tag else None)
+    # Decoded (dut_console): the player's log lines are deferred records. No line: a
+    # bare newline, as before.
+    cmd = dut_console.exchange_cmd(
+        line or "", seconds, lead=lead, pidfile=_pidfile(tag) if tag else None
+    )
     proc = res.ssh_serialized(cmd, capture=True, timeout=seconds + 60)
     return (proc.stdout or "") + (proc.stderr or "")
 

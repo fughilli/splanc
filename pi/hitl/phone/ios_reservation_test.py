@@ -19,6 +19,9 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("phone_e2e.py", arcs)
         self.assertIn("driver_server.py", arcs)
         self.assertIn("serial_discovery.py", arcs)
+        # ios_serial_diag's deferred-log decoder, beside it.
+        self.assertIn("deflog_live.py", arcs)
+        self.assertIn("logstrings.py", arcs)
         self.assertIn("web/dist", arcs)
         self.assertIn("solver", arcs)
         self.assertIn("journeys", arcs)

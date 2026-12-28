@@ -22,6 +22,25 @@ import tempfile
 # finds the tools on the toolbox PATH instead.
 HITL_MONITOR = "@hitlMonitor@"
 ESPTOOL5 = "@esptool5@"
+# Where deflog_live.py (and tools/logstrings.py) live; the harness copy has them beside it.
+DEFLOG_DIR = "@deflogDir@"
+
+
+def deflog_reader(port_write):
+    """A deferred-log decoder for the console (deflog_live.Reader), or None without one.
+    The player's Log() lines are binary records on the wire: the boot and settings lines
+    post_flash waits for are only text once decoded."""
+    try:
+        for d in (DEFLOG_DIR, os.path.dirname(os.path.abspath(__file__))):
+            if d and not d.startswith("@") and d not in sys.path:
+                sys.path.insert(0, d)
+        import deflog_live
+
+        os.makedirs("/tmp/hitl-deflog", exist_ok=True)
+        return deflog_live.Reader(port_write, cache_dir="/tmp/hitl-deflog")
+    except Exception as e:  # noqa: BLE001 — raw bytes still flow
+        sys.stderr.write("hitl-flash: boot log not decoded (%s: %s)\n" % (type(e).__name__, e))
+        return None
 
 
 def tool_path(filled, name):
@@ -237,6 +256,15 @@ def post_flash(
             )
         )
     ser, buf, seen = None, b"", 0
+
+    def port_write(b):
+        if ser is not None:
+            ser.write(b)
+
+    rd = deflog_reader(port_write)
+
+    def text(pieces):
+        return "".join(t for _, t in pieces).encode("utf-8", "replace")
     t0 = time.time()
     step, step_end, last = 0, t0 + (steps[0][3] if steps else 0), 0.0
     boot_end, whole_at = None, None
@@ -291,7 +319,12 @@ def post_flash(
                     pass
                 ser = None
                 time.sleep(0.2)
+                if rd is not None:
+                    buf += text(rd.lost())
                 continue
+            if rd is not None:
+                # Decoded: records become their lines (string asks go out on the port).
+                chunk = text(rd.pieces(chunk))
             if not chunk:
                 continue
             sys.stdout.buffer.write(chunk)
@@ -323,6 +356,18 @@ def post_flash(
                 if step < len(steps):
                     step_end = time.time() + steps[step][3]
     finally:
+        if rd is not None and ser is not None:
+            # Records still waiting on a string answer get up to 1.5 s more.
+            stop = time.time() + 1.5
+            try:
+                while rd.waiting and time.time() < stop:
+                    tail = text(rd.pieces(ser.read(4096)))
+                    sys.stdout.buffer.write(tail)
+                tail = text(rd.lost()) + (rd.partial() or "").encode("utf-8", "replace")
+                sys.stdout.buffer.write(tail)
+                sys.stdout.buffer.flush()
+            except Exception:  # noqa: BLE001
+                pass
         if ser is not None:
             ser.close()
 

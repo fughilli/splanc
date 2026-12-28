@@ -193,14 +193,38 @@ let
     # One source with the harness's copy (which hitl_client ships into every
     # reservation, first on PATH): ../harness/hitl_flash.py.
     text = "#!${pyEnv}/bin/python3\n" + builtins.replaceStrings
-      [ "@hitlMonitor@" "@esptool5@" ]
-      [ "${hitlMonitor}/bin/hitl-monitor" "${esptool5}/bin/esptool5" ]
+      [ "@hitlMonitor@" "@esptool5@" "@deflogDir@" ]
+      [ "${hitlMonitor}/bin/hitl-monitor" "${esptool5}/bin/esptool5" deflogDir ]
       (builtins.readFile ../harness/hitl_flash.py);
   };
+
+  # The deferred-log decoder hitl-monitor imports: tools/logstrings.py (the one decoder;
+  # //pi/hitl:nix_logstrings copies it into the staged flake tree as nix/gen/, since the
+  # flake sees only pi/hitl) and harness/deflog_live.py (the live-port layer the harness's
+  # serial readers use too). Both come from the Bazel-staged flake (flake_srcs); a flake
+  # evaluated straight from the workspace has no nix/gen/, and hitl-monitor then prints
+  # the console undecoded (and says so on stderr).
+  deflogPy =
+    let
+      ls = ./gen/logstrings.py;
+      live = ../harness/deflog_live.py;
+    in
+    if builtins.pathExists ls && builtins.pathExists live then
+      p.runCommand "hitl-deflog-py" { } ''
+        mkdir -p $out
+        cp ${ls} $out/logstrings.py
+        cp ${live} $out/deflog_live.py
+      ''
+    else
+      null;
+  deflogDir = if deflogPy == null then "" else "${deflogPy}";
 
   # hitl-monitor: robust serial reader for the ESP32-C6's native USB-Serial-JTAG.
   # Reopens on disconnect (a chip reset re-enumerates the device), so it catches
   # the boot logs that follow a reset. --reset issues esptool's native-USB reset.
+  # The player's deferred-log records (binary frames) are decoded to text: the strings
+  # come from the board (LOG ID / LOGSTR on the port, deflog_live) and are cached per
+  # build in /tmp/hitl-deflog. --raw prints the bytes as they came.
   hitlMonitor = p.writeTextFile {
     name = "hitl-monitor";
     executable = true;
@@ -232,6 +256,7 @@ let
       ap.add_argument("--baud", type=int, default=115200)
       ap.add_argument("--seconds", type=float, default=0.0, help="0 = until interrupted")
       ap.add_argument("--reset", action="store_true", help="esptool hard-reset first (catch boot logs)")
+      ap.add_argument("--raw", action="store_true", help="the console's bytes as they came (no record decoding)")
       a = ap.parse_args()
       if a.port is None:
           suf = "" if str(a.dut) == "0" else "_" + str(a.dut)
@@ -245,8 +270,35 @@ let
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
       deadline = time.time() + a.seconds if a.seconds > 0 else None
       ser = None
+      def port_write(b):
+          if ser is not None:
+              ser.write(b)
+      live = None
+      if not a.raw:
+          try:
+              if "${deflogDir}":
+                  sys.path.insert(0, "${deflogDir}")
+              import deflog_live
+              live = deflog_live.Live(port_write, cache_dir="/tmp/hitl-deflog")
+              os.makedirs("/tmp/hitl-deflog", exist_ok=True)
+          except Exception as e:
+              sys.stderr.write("hitl-monitor: records not decoded (%s: %s)\n" % (type(e).__name__, e))
+      def out(data):
+          sys.stdout.buffer.write(data); sys.stdout.buffer.flush()
+      def decoded(fn, *args):
+          # live.<fn>() to stdout; on a decoder bug, its undecoded bytes raw, and raw from here
+          global live
+          try:
+              out("".join(s for _, s in fn(*args)).encode("utf-8", "replace"))
+          except Exception as e:
+              rest = bytes(live.buf) + bytes(live.tail)
+              live = None
+              sys.stderr.write("hitl-monitor: decoder failed (%s); raw from here\n" % e)
+              out(rest)
       try:
-          while deadline is None or time.time() < deadline:
+          # Past --seconds, up to 1.5 s more while records wait on a string answer.
+          while (deadline is None or time.time() < deadline
+                 or (live is not None and live.held and time.time() < deadline + 1.5)):
               if ser is None:
                   try:
                       ser = serial.Serial(a.port, a.baud, timeout=0.2)
@@ -255,15 +307,23 @@ let
                       time.sleep(0.1); continue
               try:
                   chunk = ser.read(4096)
-                  if chunk:
-                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
               except Exception:
                   try: ser.close()
                   except Exception: pass
                   ser = None; time.sleep(0.1)
+                  if live is not None:
+                      decoded(live.port_lost)
+                  continue
+              if live is None:
+                  if chunk:
+                      out(chunk)
+              else:
+                  decoded(live.feed if chunk else live.poll, *((chunk,) if chunk else ()))
       except KeyboardInterrupt:
           pass
       finally:
+          if live is not None:
+              decoded(live.close)
           if ser is not None:
               ser.close()
     '';

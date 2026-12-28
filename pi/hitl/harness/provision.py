@@ -22,6 +22,7 @@ import sys
 import time
 from urllib.parse import urlparse
 
+import dut_console
 import hitl_metrics
 import phase_timer
 from ble_lock_core import PROVISION_LOCK_WAIT_S

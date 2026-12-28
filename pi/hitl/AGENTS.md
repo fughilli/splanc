@@ -51,7 +51,8 @@ hitl flash --monitor bazel-bin/firmware/player_app/esp32c6_flashbundle.tar
 hitl monitor --reset --seconds 15               # --reset to catch boot logs
 
 # 4. Interactive shell in the container (esptool, python+pyserial, picocom, the
-#    passed-through /dev/ttyACM0):
+#    passed-through /dev/ttyACM0). Read the console with hitl-monitor, not picocom:
+#    the player's log lines are binary records there.
 hitl reserve                                    # drops you in; logout releases
 
 # 5. BLE: scan for the DUT and introspect its GATT (drives the rig's Bluetooth
@@ -185,9 +186,21 @@ with `pyserial`, `picocom`, `coreutils`, `openssh`. The DUT is `/dev/ttyACM0`
 
 - `hitl-flash <bundle.tar> [--monitor] [--port DEV]` — flash from a bundle;
   offsets come from the bundle's `flash.json`, esptool v4/v5 syntax auto-picked.
-- `hitl-monitor [--reset] [--seconds N] [--port DEV]` — serial reader that
+- `hitl-monitor [--reset] [--seconds N] [--port DEV] [--raw]` — serial reader that
   reopens on disconnect, so it survives the native-USB reset re-enumeration and
-  captures boot logs.
+  captures boot logs. The player logs deferred records (binary frames,
+  `firmware/player_app/deflog.h`); hitl-monitor decodes them to text, asking the
+  board for the strings (`LOG ID` / `LOGSTR`); `--raw` prints the bytes as they came.
+
+The player's console is binary by default, so a driver never reads the tty with
+`cat`: `dut_console.exchange_cmd(line, seconds, lead=…)` is the decoded
+"attach, write a command, capture" recipe (it ships its decoder, no image change
+needed), and the always-on serial capture decodes too. A rig-side script that
+owns the port reads it through `deflog_live.Reader`: `Reservation.scp_to`/`put`
+ship the decoder beside the ones in `serial_capture.CONSOLE_READERS`, and
+`dut_console.python_cmd(script, args)` runs an inline one with it. Exactly one test,
+`//pi/hitl/harness:log_text_smoke`, puts the console in `LOG TEXT` (device-side
+formatting) and benches it.
 
 ImprovBLE onboarding isn't a baked tool: the `//pi/hitl/harness:e2e` suite ships
 its own provisioner (`pi/hitl/harness/hitl_improv.py`) into the reservation and

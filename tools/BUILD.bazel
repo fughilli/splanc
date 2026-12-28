@@ -9,7 +9,10 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 # Static RAM auditor for a firmware ELF (stdlib only; shells to host nm/readelf).
 # Exported so the `ram_chart` macro (//tools:ram_chart.bzl) can build a
 # per-image `.ram_chart` run target in the firmware package.
-exports_files(["fw_memaudit.py"])
+exports_files([
+    "fw_memaudit.py",
+    "logstrings.py",  # //pi/hitl:nix_logstrings (the rig image's hitl-monitor)
+])
 
 py_binary(
     name = "player_probe",
@@ -48,11 +51,24 @@ py_binary(
 # Host-side flash + serial-log helper. Run on the machine the board is plugged
 # into (`bazel run //tools:flash_server`); drive it over HTTP from the
 # container. It shells back out to `bazel` under $BUILD_WORKSPACE_DIRECTORY to
-# run the flash target, and reads the serial console for logs. Stdlib-only
-# (pyserial used if importable, else a termios fallback).
+# run the flash target, and reads the serial console for logs (deferred-log records
+# decoded with logstrings). Stdlib-only (pyserial used if importable, else a termios
+# fallback).
 py_binary(
     name = "flash_server",
     srcs = ["flash_server.py"],
+    deps = [":logstrings_lib"],  # /logs decodes the player's deferred-log records
+)
+
+py_test(
+    name = "flash_server_test",
+    size = "small",
+    srcs = [
+        "flash_server.py",
+        "flash_server_test.py",
+    ],
+    main = "flash_server_test.py",
+    deps = [":logstrings_lib"],
 )
 
 # Host-side Capacitor/Xcode build helper for the Splanc iOS wrapper (FUG-92).

@@ -21,12 +21,20 @@ which is why that tool resets on attach and throws away a DUT's lease.) So a res
 the log is real. It also reopens after a disconnect: a chip reset re-enumerates the
 native USB port.
 
+The player firmware logs deferred records (binary frames, firmware/player_app/deflog.h)
+by default. The logger decodes them before it splits lines (deflog_live + the one decoder,
+tools/logstrings.py, shipped beside logger.py by install_cmd): it asks the board for the
+build (`LOG ID`) and the strings it meets (`LOGSTR`) on the port it owns, and caches the
+answers per build in its dir. Plain text (the ROM, direct Serial lines, a panic) passes
+through unchanged; a record it can't decode is logged as its hex, never dropped.
+
 The client-side helpers here are pure (no ssh) so they unit-test offline.
 """
 
 from __future__ import annotations
 
 import base64
+import os
 import re
 import shlex
 
@@ -76,19 +84,73 @@ def _logger(action: str, remote_dir: str, *extra: str) -> str:
     ).rstrip()
 
 
+def _repo_tools_logstrings() -> str:
+    """tools/logstrings.py in a source checkout (pi/hitl/harness -> repo root)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.normpath(os.path.join(here, "..", "..", "..", "tools", "logstrings.py"))
+
+
+def decoder_paths() -> dict[str, str]:
+    """{module file name: local path} of the deferred-log decoder the rig-side readers
+    import: tools/logstrings.py (the one decoder; //tools:logstrings_lib, a dep of
+    :harness, else the checkout's file) and deflog_live.py (this directory)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    paths = {"deflog_live.py": os.path.join(here, "deflog_live.py")}
+    try:
+        import logstrings  # //tools:logstrings_lib
+
+        paths["logstrings.py"] = os.path.abspath(logstrings.__file__)
+    except ImportError:
+        paths["logstrings.py"] = _repo_tools_logstrings()
+    return paths
+
+
+# Rig-side scripts that read the player's console and import deflog_live from their own
+# directory: Reservation.scp_to / put ship the decoder beside them (console_companions).
+CONSOLE_READERS = frozenset(
+    {"led_freeze_probe.py", "mesh_serial_bridge.py", "rejoin_probe.py"}
+)
+
+
+def console_companions(locals_: list[str]) -> list[str]:
+    """The decoder files to ship with `locals_` (none unless one is a console reader)."""
+    names = {os.path.basename(p) for p in locals_}
+    if not names & CONSOLE_READERS:
+        return []
+    return [p for n, p in sorted(decoder_paths().items()) if n not in names and os.path.exists(p)]
+
+
+def decoder_sources() -> dict[str, str]:
+    """{module file name: source} of decoder_paths(). Read at install time, never
+    copied, so the rig always runs this tree's decoder. Empty when either is missing: the
+    readers then pass the console through undecoded (and say so)."""
+    out = {}
+    for name, path in decoder_paths().items():
+        try:
+            with open(path, encoding="utf-8") as f:
+                out[name] = f.read()
+        except OSError:
+            return {}
+    return out
+
+
 def install_cmd(remote_dir: str = REMOTE_DIR) -> str:
-    """Shell command that writes the logger into the reservation and starts it.
-    Prints `serial-capture: <ports>` (or `serial-capture: none`) for the caller."""
-    b64 = base64.b64encode(REMOTE_LOGGER.encode()).decode()
+    """Shell command that writes the logger (and the record decoder it imports) into the
+    reservation and starts it. Prints `serial-capture: <ports>` (or
+    `serial-capture: none`) for the caller."""
+    files = {"logger.py": REMOTE_LOGGER, **decoder_sources()}
+    args = " ".join(
+        f"{name} {base64.b64encode(src.encode()).decode()}" for name, src in files.items()
+    )
     # Python, not mkdir/base64(1): the rig reservation shell is a minimal busybox.
     write = (
-        "import base64,os,sys;os.makedirs(sys.argv[1],exist_ok=True);"
-        "open(sys.argv[1]+'/logger.py','wb').write(base64.b64decode(sys.argv[2]))"
+        "import base64,os,sys;d=sys.argv[1];os.makedirs(d,exist_ok=True);a=sys.argv[2:]\n"
+        "for i in range(0,len(a),2):open(os.path.join(d,a[i]),'wb').write(base64.b64decode(a[i+1]))"
     )
     return (
         PY_SELECT
         + 'if [ -z "$PY" ]; then echo "serial-capture: no python3 with pyserial"; exit 0; fi; '
-        + f'"$PY" -c {shlex.quote(write)} {remote_dir} {b64} && '
+        + f'"$PY" -c {shlex.quote(write)} {remote_dir} {args} && '
         + f'"$PY" {remote_dir}/logger.py start {remote_dir}'
     )
 
@@ -150,6 +212,18 @@ import os, signal, sys, threading, time
 
 MAX_BYTES = 32 * 1024 * 1024
 
+# The deferred-log decoder (deflog_live.py + tools/logstrings.py), written beside this file
+# by install_cmd. Without it the console is captured undecoded, as before.
+try:
+    _here = os.path.dirname(os.path.abspath(globals().get("__file__") or ""))
+    if globals().get("__file__") and _here not in sys.path:
+        sys.path.insert(0, _here)
+    import deflog_live
+    DECODER_ERR = ""
+except Exception as _e:  # noqa: BLE001
+    deflog_live = None
+    DECODER_ERR = "%s: %s" % (type(_e).__name__, _e)
+
 
 def norm_serial(s):
     return "".join(ch for ch in (s or "") if ch.isalnum()).upper()
@@ -195,8 +269,8 @@ def ports():
     return found
 
 
-def stamp():
-    t = time.time()
+def stamp(t=None):
+    t = time.time() if t is None else t
     return time.strftime("%H:%M:%S", time.gmtime(t)) + ".%03dZ " % int((t % 1) * 1000)
 
 
@@ -205,14 +279,35 @@ class Log:
         self.f = open(path, "ab", buffering=0)
         self.size = os.path.getsize(path)
 
-    def line(self, text):
+    def line(self, text, t=None):
         if self.size > MAX_BYTES:
             return
-        b = (stamp() + text.rstrip("\r\n") + "\n").encode("utf-8", "replace")
+        b = (stamp(t) + text.rstrip("\r\n") + "\n").encode("utf-8", "replace")
         self.f.write(b)
         self.size += len(b)
         if self.size > MAX_BYTES:
             self.f.write(b"[capture] log size cap reached; capture truncated\n")
+
+
+class Lines:
+    """Decoded console text -> stamped log lines. A line is stamped when its newline
+    ARRIVED (a record: when its frame did), even if a string lookup held it back."""
+
+    def __init__(self, log):
+        self.log, self.text, self.t = log, "", None
+
+    def add(self, pieces):
+        for t, s in pieces:
+            self.text += s
+            self.t = t
+            while "\n" in self.text:
+                line, self.text = self.text.split("\n", 1)
+                self.log.line(line, t)
+
+    def flush(self):
+        if self.text:
+            self.log.line(self.text)
+            self.text = ""
 
 
 def capture(port, log, stop):
@@ -220,6 +315,38 @@ def capture(port, log, stop):
 
     ser, buf, last, waiting = None, b"", time.time(), False
     log.line("[capture] started on %s (non-resetting)" % port)
+    # Deferred-log records (0x02 frames) are decoded before line splitting; the strings
+    # come from the board (LOG ID / LOGSTR on this port) and are cached per build in the
+    # capture dir. Plain text passes through unchanged.
+    live, lines = None, Lines(log)
+    port_box = [None]
+
+    def write(b):
+        if port_box[0] is not None:
+            port_box[0].write(b)
+
+    if deflog_live is not None:
+        live = deflog_live.Live(write, cache_dir=os.path.dirname(log.f.name) or None)
+    else:
+        log.line("[capture] deferred-log records NOT decoded (%s)" % DECODER_ERR)
+
+    def decode(fn, *a):
+        """live.<fn>(...) into the log; on a decoder bug, fall back to raw for good."""
+        nonlocal live
+        try:
+            lines.add(fn(*a))
+            return True
+        except Exception as e:  # noqa: BLE001 — never lose the console to a decoder bug
+            held = []
+            for item in getattr(live, "held", []):
+                held.append((time.time(), item if isinstance(item, str) else "<?rec %s>\n" % item.hex()))
+            rest = bytes(getattr(live, "buf", b"")) + bytes(getattr(live, "tail", b""))
+            live = None
+            lines.add(held)
+            lines.flush()
+            log.line("[capture] record decoder failed (%s: %s); raw from here" % (type(e).__name__, e))
+            return rest
+
     while not stop.is_set():
         if ser is None:
             try:
@@ -236,6 +363,7 @@ def capture(port, log, stop):
                 except Exception:  # no modem lines (e.g. a pty): nothing to reset
                     pass
                 ser = s
+                port_box[0] = ser
                 if waiting:
                     log.line("[capture] %s is back" % port)
                 waiting = False
@@ -254,16 +382,38 @@ def capture(port, log, stop):
             except Exception:
                 pass
             ser, waiting = None, True
+            port_box[0] = None
+            if live is not None:
+                decode(live.port_lost, time.time())
+                lines.flush()
             continue
+        if live is not None:
+            if chunk:
+                last = time.time()
+                r = decode(live.feed, chunk, last)
+                if r is not True:
+                    buf += r  # the decoder's undecoded bytes, raw
+                    chunk = b""
+            else:
+                r = decode(live.poll, time.time())
+                if r is not True:
+                    buf += r
+                elif lines.text and time.time() - last > 0.5 and not live.held:
+                    lines.flush()  # a partial line
+            if live is not None:
+                continue
         if chunk:
             buf += chunk
             last = time.time()
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
-                log.line(line.decode("utf-8", "replace"))
-        elif buf and time.time() - last > 0.5:
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            log.line(line.decode("utf-8", "replace"))
+        if not chunk and buf and time.time() - last > 0.5:
             log.line(buf.decode("utf-8", "replace"))  # flush a partial line
             buf = b""
+    if live is not None:
+        decode(live.close, time.time())
+    lines.flush()
     if buf:
         log.line(buf.decode("utf-8", "replace"))
     if ser is not None:
