@@ -20,11 +20,11 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6219,
-    "test_cases_owned": 1108,
+    "test_cases": 6221,
+    "test_cases_owned": 1110,
     "test_cases_unowned": 5111,
     "test_cases_quarantined": 0,
-    "gaps": 170
+    "gaps": 172
   },
   "attribution": {
     "mode": "model",
@@ -5485,8 +5485,8 @@
         "ran": true
       },
       "//web:deviceRedial_test": {
-        "cases": 10,
-        "owned": 10,
+        "cases": 12,
+        "owned": 12,
         "quarantined": 0,
         "owners": [
           "PR-35"
@@ -8763,6 +8763,24 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
         "entities": [
@@ -8835,7 +8853,7 @@
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 790,
+      "owned_by_pattern": 792,
       "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -54744,6 +54762,17 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
@@ -54758,6 +54787,17 @@
       "case": "//web:deviceRedial_test#deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -85335,8 +85375,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 29,
-        "passed": 29,
+        "members": 31,
+        "passed": 31,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -85502,6 +85542,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
           "target": "//web:deviceRedial_test",
           "selector": "*",
@@ -85512,6 +85561,15 @@
         },
         {
           "case": "//web:deviceRedial_test#deviceRedial::candidates: the saved address, then discovery by MAC, then the mDNS name; never another lamp's report",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -90430,6 +90488,18 @@
       "kind": "unlocked-member",
       "entity": "PR-37",
       "message": "//web:appearance_test#appearance::the stop colour is the accent a sixth of the way round the hue wheel is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

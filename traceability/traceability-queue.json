@@ -1007,6 +1007,18 @@
     },
     {
       "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
