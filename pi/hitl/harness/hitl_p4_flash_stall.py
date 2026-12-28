@@ -281,20 +281,17 @@ def wait(text, until, want):
             return text, True
     return text, False
 end = time.monotonic() + budget
-more()
-send(b"CLOCK STATUS")
-text, ok = wait("", time.monotonic() + 5, ["[clock] "])
-print(json.dumps({"probe": ok, "tty": tty, "tail": text[-1500:]}), flush=True)
-if not ok:
-    sys.exit(0)
+# No probe: on the P4 the console's own replies (Serial) go to its unwired USB port; only
+# the log (UART0) reaches the recorder. A restart shows as a new boot with reset_reason=SW.
+print(json.dumps({"probe": True, "tty": tty, "tail": ""}), flush=True)
 i = 0
 no_ack = 0
 while i < n and time.monotonic() < end - 70:
     more()
     t0 = time.monotonic()
     send(b"CLOCK RESTART")
-    text, ok = wait("", t0 + 20, ["[clock] restarting", "ESP-ROM:", "[flash] auto-suspend", "[ota] layout="])
-    rec = {"i": i, "ack": "[clock] restarting" in text, "booted": ok}
+    text, ok = wait("", t0 + 20, ["ESP-ROM:", "[flash] auto-suspend", "[ota] layout="])
+    rec = {"i": i, "ack": "ESP-ROM:" in text, "booted": ok}
     if not ok:
         text, ok = wait(text, t0 + 60, ["ESP-ROM:", "[ota] layout="])
         rec["late_boot"] = ok
@@ -313,7 +310,7 @@ while i < n and time.monotonic() < end - 70:
     print(json.dumps(rec), flush=True)
     i += 1
     no_ack = 0 if rec["ack"] else no_ack + 1
-    if no_ack >= 2 or not ok:
+    if no_ack >= 2 or (rec["ack"] and not ok):
         break  # a board that didn't come back is left as it is, for a look
     # the app's console starts about 2 s after its slot line
     wait("", time.monotonic() + random.uniform(2.5, 5.0), ["never"])
