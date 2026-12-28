@@ -644,7 +644,7 @@ class AppState {
           text: certUrl ? "trust needed" : "connection failed",
           certUrl,
           trustKind: trustedBefore ? "again" : "first",
-          error: certUrl ? null : "connection failed — retrying",
+          error: certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
         });
         // Watch for a background reconnect in BOTH cases. A cert-trust target whose
         // client was given a retry budget (the trust flow / the HITL journey pass
