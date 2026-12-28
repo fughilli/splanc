@@ -27,7 +27,10 @@ import time
 
 import ota_core as oc
 import websockets
-from minilab import KEYFILE, load_key
+
+# This folder before tools/: there "minilab" is the folder itself, a package under bazel run.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from minilab import KEYFILE, load_key  # noqa: E402
 
 pb = oc.pb
 

@@ -1,5 +1,5 @@
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 # TEST ONLY (branch lab/mini-field): the recorder is stdlib only (run it with python3).
 py_binary(
@@ -18,4 +18,11 @@ py_binary(
         "//pi/hitl/harness",
         requirement("websockets"),
     ],
+)
+
+py_test(
+    name = "update_start_test",
+    size = "small",
+    srcs = ["update_start_test.py"],
+    data = [":update"],
 )
