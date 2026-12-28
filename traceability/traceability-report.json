@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6221,
+    "test_cases": 6225,
     "test_cases_owned": 1110,
-    "test_cases_unowned": 5111,
+    "test_cases_unowned": 5115,
     "test_cases_quarantined": 0,
     "gaps": 172
   },
@@ -4241,7 +4241,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1732,
+        "cases": 1735,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -4540,6 +4540,14 @@
         "ran": true
       },
       "//tools/ci:gh_pages_preview_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//tools/ci:gh_pages_upkeep_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -39332,6 +39340,36 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_codes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_exit_codes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_silence_proves_nothing",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_silence_proves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_verdicts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_verdicts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_routing::test_a_down_ap_leaves_units_that_do_not_need_it",
@@ -45223,6 +45261,16 @@
     {
       "case": "//tools/ci:gh_pages_preview_test#[target]",
       "target": "//tools/ci:gh_pages_preview_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/ci:gh_pages_upkeep_test#[target]",
+      "target": "//tools/ci:gh_pages_upkeep_test",
       "path": "[target]",
       "owner": null,
       "via": null,
