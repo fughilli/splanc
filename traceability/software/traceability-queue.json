@@ -9,6 +9,20 @@
       "provided_level": "simulation"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-5",
+      "message": "9/10 passed; 1 missing (//web:informationalUi_test)",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-5",
+      "message": "selector 'informationalUi::reduced motion shows the finished frame instead of playing it' of //web:informationalUi_test matched no case (//web:informationalUi_test ran without it); nearest existing case: 'informationalUi::reduced motion shows the finished mark instead of playing it'",
+      "route": "autonomous"
+    },
+    {
       "kind": "under-verified",
       "entity": "PR-18",
       "message": "demands hil, best passing evidence is simulation",
@@ -238,6 +252,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-5",
+      "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
       "route": "autonomous"
     },
     {

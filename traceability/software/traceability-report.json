@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 0,
     "requirements": 54,
-    "requirements_verified": 16,
+    "requirements_verified": 15,
     "requirements_under_verified": 5,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 9,
-    "requirements_incomplete": 24,
+    "requirements_incomplete": 25,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5948,
-    "test_cases_owned": 1042,
-    "test_cases_unowned": 4906,
+    "test_cases": 5946,
+    "test_cases_owned": 1041,
+    "test_cases_unowned": 4905,
     "test_cases_quarantined": 0,
-    "gaps": 86
+    "gaps": 89
   },
   "attribution": {
     "mode": "model",
@@ -6246,8 +6246,8 @@
         "in_lane": true
       },
       "//web:informationalUi_test": {
-        "cases": 12,
-        "owned": 10,
+        "cases": 11,
+        "owned": 9,
         "quarantined": 0,
         "owners": [
           "PR-5"
@@ -7446,7 +7446,7 @@
         "in_lane": true
       },
       "//web:splashMotion_test": {
-        "cases": 5,
+        "cases": 4,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7819,6 +7819,18 @@
         ]
       },
       {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+        "case": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it",
+        "entities": [
+          "PR-5"
+        ],
+        "declared": [
+          "PR-5"
+        ]
+      },
+      {
         "code": "unlocked-member",
         "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ci_orchestration::test_a_merge_train_keeps_its_class_current_while_it_runs is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
@@ -7991,7 +8003,7 @@
       }
     ],
     "granularity": {
-      "owned_by_literal": 252,
+      "owned_by_literal": 251,
       "owned_by_pattern": 783,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
@@ -57188,13 +57200,12 @@
       "file": "web/dist-test/tests/informationalUi.test.js"
     },
     {
-      "case": "//web:informationalUi_test#informationalUi::reduced motion shows the finished frame instead of playing it",
+      "case": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it",
       "target": "//web:informationalUi_test",
-      "path": "informationalUi::reduced motion shows the finished frame instead of playing it",
-      "owner": "PR-5",
-      "via": "model",
+      "path": "informationalUi::reduced motion shows the finished mark instead of playing it",
+      "owner": null,
+      "via": null,
       "status": "passed",
-      "level": "simulation",
       "declared": [
         "PR-5"
       ],
@@ -57237,16 +57248,6 @@
       "declared": [
         "PR-5"
       ],
-      "file": "web/dist-test/tests/informationalUi.test.js"
-    },
-    {
-      "case": "//web:informationalUi_test#informationalUi::the splash mark takes the samples' own fill on dark, the logo's blue on light",
-      "target": "//web:informationalUi_test",
-      "path": "informationalUi::the splash mark takes the samples' own fill on dark, the logo's blue on light",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
       "file": "web/dist-test/tests/informationalUi.test.js"
     },
     {
@@ -66500,9 +66501,9 @@
       "file": "web/dist-test/tests/splashMotion.test.js"
     },
     {
-      "case": "//web:splashMotion_test#splashMotion::the LED colours are the bridge's",
+      "case": "//web:splashMotion_test#splashMotion::the final sample is the logo's own mark, centred on the stage",
       "target": "//web:splashMotion_test",
-      "path": "splashMotion::the LED colours are the bridge's",
+      "path": "splashMotion::the final sample is the logo's own mark, centred on the stage",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -66510,9 +66511,9 @@
       "file": "web/dist-test/tests/splashMotion.test.js"
     },
     {
-      "case": "//web:splashMotion_test#splashMotion::the bridge layout constants belong to this logo",
+      "case": "//web:splashMotion_test#splashMotion::the splash is short: the motion, a brief rest, then the app",
       "target": "//web:splashMotion_test",
-      "path": "splashMotion::the bridge layout constants belong to this logo",
+      "path": "splashMotion::the splash is short: the motion, a brief rest, then the app",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -66523,16 +66524,6 @@
       "case": "//web:splashMotion_test#splashMotion::the splash plays the approved source, unchanged",
       "target": "//web:splashMotion_test",
       "path": "splashMotion::the splash plays the approved source, unchanged",
-      "owner": null,
-      "via": null,
-      "status": "passed",
-      "declared": [],
-      "file": "web/dist-test/tests/splashMotion.test.js"
-    },
-    {
-      "case": "//web:splashMotion_test#splashMotion::the timeline is the bridge's HDMI timeline",
-      "target": "//web:splashMotion_test",
-      "path": "splashMotion::the timeline is the bridge's HDMI timeline",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -70394,17 +70385,17 @@
     {
       "id": "PR-5",
       "title": "Informational UI elements never obstruct primary workflows",
-      "status": "VERIFIED",
+      "status": "INCOMPLETE",
       "description": "Informational UI elements such as banners and tooltips shall not obstruct primary workflows and shall be dismissible or self-clearing when appropriate.",
       "basis": "own",
       "set": {
-        "complete": true,
+        "complete": false,
         "members": 10,
-        "passed": 10,
+        "passed": 9,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 0,
+        "missing": 1,
         "not_run": 0,
         "moved": 0,
         "quarantined": 0
@@ -70451,9 +70442,10 @@
           "target": "//web:informationalUi_test",
           "selector": "informationalUi::reduced motion shows the finished frame instead of playing it",
           "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//web:informationalUi_test ran without it"
         },
         {
           "case": "//web:informationalUi_test#informationalUi::skipping the tutorial removes its whole overlay and remembers the choice",
@@ -86071,6 +86063,20 @@
     },
     {
       "kind": "incomplete",
+      "entity": "PR-5",
+      "message": "9/10 passed; 1 missing (//web:informationalUi_test)",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-5",
+      "message": "selector 'informationalUi::reduced motion shows the finished frame instead of playing it' of //web:informationalUi_test matched no case (//web:informationalUi_test ran without it); nearest existing case: 'informationalUi::reduced motion shows the finished mark instead of playing it'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "incomplete",
       "entity": "PR-10",
       "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
       "route": "human-gate",
@@ -86510,6 +86516,12 @@
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_the_timeout_check_sees_a_short_pool_test declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-5",
+      "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
       "route": "autonomous"
     },
     {
