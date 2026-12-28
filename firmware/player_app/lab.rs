@@ -16,6 +16,7 @@
 //!      after the beat it was lit (µs)
 //!   @E t peer seq t1us t1sub span t2us t2sub turn ppb rttx4 rejected phase-self phase-peer
 //!      (mesh_ffi.rs) a ranging exchange, raw 1/640 µs
+//!   @G t gap pass show      the light task came round late (lab.h), µs
 //!   @H t boots temp_c100 heap heap_min largest drops synth     once a second (main.cpp)
 //!   @A m first-sample hex      microphone samples, mu-law 16 kHz (LAB PCM <ms>)
 

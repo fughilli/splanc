@@ -26,6 +26,8 @@ static volatile bool g_lab_log = true, g_lab_led = true;
 static bool g_lab_mic = true;
 static uint32_t g_lab_pcm_end = 0;  // loop task; 0: not streaming
 
+static uint32_t g_lab_pass_us = 0;  // render task: how long the last full render pass took
+
 static int g_lab_pcm_req = -1;  // the console's LAB PCM, seconds
 
 // Every loop pass, under the player mutex.
@@ -96,6 +98,16 @@ static bool lab_frame() {
   static uint32_t last = 0, wait_count = 0, wait_phase = 0, wait_period = 0;
   static int64_t wait_start = 0, wait_beat = 0, wait_off = 0;
   if (!g_lab_led) return false;
+  // @G t gap pass wait: this task came round late (µs since its last turn; of them in the full
+  // render pass), and how long the LED output took to accept the last frame.
+  static int64_t turn = 0;
+  static uint32_t show_us = 0;
+  const int64_t in = esp_timer_get_time();
+  if (turn != 0 && in - turn > 15000 && g_lab_log)
+    Log().textf("@G %lld %lu %lu %lu\n", (long long)in, (unsigned long)(in - turn),
+                (unsigned long)g_lab_pass_us, (unsigned long)show_us);
+  turn = in;
+  g_lab_pass_us = 0;
   if (wait_start != 0) {
     taskENTER_CRITICAL(&g_lit_mux);
     const int64_t s = g_lit_start_us, lit = g_lit_us;
@@ -122,7 +134,9 @@ static bool lab_frame() {
     wait_start = t;
   }
   s_fx_frame_start_us = t;
+  const int64_t show = esp_timer_get_time();
   led_show_async(true, n / 2, n - n / 2, nullptr);
+  show_us = (uint32_t)(esp_timer_get_time() - show);
   return true;
 }
 #endif  // LM_MINI_LAB

@@ -323,6 +323,23 @@ static inline unsigned heap_largest() {
 // spare_for. The largest piece is looked for without the low-power RAM, as it is allocated.
 extern "C" bool lm_heap_spare(uint32_t n, bool app_open) {
   constexpr uint32_t kInternal = MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL;
+#if defined(LM_MINI_LAB)
+  // TEST ONLY (lab/mini-field): 28 KB stay free, not 40: after a restart the stored mesh comes
+  // first and the microphone would never find room (61,212 B free, 24,200 needed).
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(kInternal);
+  const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(kInternal | MALLOC_CAP_DMA);
+  constexpr uint32_t kKeep = 28 * 1024, kPiece = lm_mesh_disc_pause::kSpareLargest;
+  const bool ok = free_now >= kKeep + n && largest >= kPiece + n;
+  static uint32_t told = 0, tries = 0;
+  if (!ok) tries++;
+  if (!ok && (told == 0 || millis() - told > 30000)) {
+    told = millis() | 1;
+    Log().printf("[lab] no room: needs %lu B, %lu free (keeps %lu), largest %lu (keeps %lu), try %lu\n",
+                 (unsigned long)n, (unsigned long)free_now, (unsigned long)kKeep, (unsigned long)largest,
+                 (unsigned long)kPiece, (unsigned long)tries);
+  }
+  return ok;
+#endif
   return lm_mesh_disc_pause::spare_for((uint32_t)heap_caps_get_free_size(kInternal),
                                        (uint32_t)heap_caps_get_largest_free_block(kInternal | MALLOC_CAP_DMA), n,
                                        app_open);
@@ -5581,7 +5598,11 @@ static void render_task(void *) {
     if (g_lab_beat) {
       // The rest of the render pass (scheduled changes, brightness) still runs, less often.
       static uint32_t pass = 0;
-      if (++pass % 16 == 0) render_once();
+      if (++pass % 16 == 0) {
+        const int64_t t = esp_timer_get_time();
+        render_once();
+        g_lab_pass_us = (uint32_t)(esp_timer_get_time() - t);
+      }
       g_render_ticks = g_render_ticks + 1;
       vTaskDelay(pdMS_TO_TICKS(5));
       continue;
