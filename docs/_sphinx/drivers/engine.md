@@ -191,6 +191,7 @@ need the UPDI wire again ([#984](https://github.com/fughilli/splanc/issues/984))
 ## Going deeper
 
 - {doc}`line-by-line`: the splanc.touch driver, explained.
+- {doc}`agent`: let an AI agent find a module and write its driver.
 - {doc}`../peripherals/README`: modules with a ready-made driver.
 - {doc}`Sensor design <../docs/design/sensor-core>`: how the engine is built, with
   measurements.
