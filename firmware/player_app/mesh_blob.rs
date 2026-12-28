@@ -1481,6 +1481,8 @@ pub struct LastLook {
     pub len: u32,
     /// Mesh seconds + 1, as [`LocalLook::at_s`].
     pub at_s: u32,
+    /// The latest of them known, for an `at_s` of 0 ([`LocalLook::observe`]).
+    pub floor_s: u32,
     /// The effect the mesh last applied here, if `has_mesh_fx`.
     pub mesh_fx: Hash,
     pub has_mesh_fx: bool,
@@ -1520,6 +1522,7 @@ pub unsafe extern "C" fn ns_mesh_take_last(m: *mut Mesh, now_us: i64, l: *mut La
     let own = m.bs.share.filter(|s| s.local).and_then(|s| m.blobs.held(&s.hash));
     let late = staged.or(own); // loaded after the mesh, as this fixture's own
     l.at_s = look_now_s(m, now_us);
+    l.floor_s = m.bs.look_floor_s;
     let mut gen = 0u32;
     // (No record: fx.pb may only have been unreadable, for want of memory.)
     l.seen = shows.or(late).is_none() && m.bs.look.is_some() && lm_mesh_fx_gen(&mut gen) != 0 && m.bs.look_gen == Some(gen);
@@ -1549,7 +1552,7 @@ pub unsafe extern "C" fn ns_mesh_last_look(l: *const LastLook) -> u32 {
     let mut b = [0u8; LocalLook::LEN];
     let n = lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) as usize;
     let prev = LocalLook::decode(&b[..n.min(b.len())]);
-    let rec = LocalLook::observe(prev, hash, l.has_mesh_fx.then_some(l.mesh_fx), l.at_s);
+    let rec = LocalLook::observe(prev, hash, l.has_mesh_fx.then_some(l.mesh_fx), l.at_s, l.floor_s);
     if prev == Some(rec) {
         return 0;
     }
@@ -1871,7 +1874,7 @@ mod tests {
 
     /// The phone net switches the mesh off: what it takes out, and the record afterwards.
     fn switch_off(b: &mut Member, loaded: *mut u8) -> LastLook {
-        let mut l = LastLook { frame: loaded, len: 0, at_s: 0, mesh_fx: [0; 32], has_mesh_fx: false, loaded: false, seen: false };
+        let mut l = LastLook { frame: loaded, len: 0, at_s: 0, floor_s: 0, mesh_fx: [0; 32], has_mesh_fx: false, loaded: false, seen: false };
         unsafe { ns_mesh_take_last(b.m, 5_000_000, &mut l) };
         b.m().blobs.free_all();
         l
@@ -1931,6 +1934,26 @@ mod tests {
             let want = LocalLook { hash: sha256(&new), local: case != 0, at_s: 200 };
             assert_eq!(stored_look(), Some(want));
         }
+    }
+
+    /// Mesh time is lost when the mesh goes off: an effect it hadn't recorded gets the latest
+    /// second known, as with the mesh on.
+    #[test]
+    fn the_phone_net_keeps_the_latest_time_known() {
+        reset_fx();
+        test_fx::MESH_S.with(|c| c.set(Some(100)));
+        let mut b = Member::boot();
+        test_fx::write(&fx_pb(b'1', 0x10), true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        test_fx::MESH_S.with(|c| c.set(Some(180)));
+        unsafe { ns_mesh_look(b.m, 2_000_000) };
+        test_fx::MESH_S.with(|c| c.set(Some(0)));
+        let new = fx_pb(b'2', 0x80);
+        test_fx::write(&new, true);
+        let l = switch_off(&mut b, core::ptr::null_mut());
+        assert!(!l.seen && l.at_s == 0);
+        assert_eq!(unsafe { ns_mesh_last_look(&l) }, 1);
+        assert_eq!(stored_look(), Some(LocalLook { hash: sha256(&new), local: true, at_s: 180 }));
     }
 
     #[test]

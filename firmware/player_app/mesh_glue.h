@@ -107,7 +107,7 @@ uint32_t ns_mesh_rx(void *m, const uint8_t *frame, uint32_t len, uint32_t have_r
 void ns_mesh_look(void *m, int64_t now_us) __attribute__((weak));
 struct LastLook {  // mesh_blob.rs
   uint8_t *frame;
-  uint32_t len, at_s;
+  uint32_t len, at_s, floor_s;
   uint8_t mesh_fx[32];
   bool has_mesh_fx, loaded, seen;
 };
