@@ -306,6 +306,31 @@ jobs:
               --platforms=@embedded//platforms:$p //firmware/mesh/...
           done
 
+      # THROWAWAY (#2012 board proof, never merged): the OTA-layout bundles of the late switch-on
+      # and its two fault-injection test images (die in the switch-on: always / once).
+      - name: 'TEST ONLY: #2012 forced test images (main + stretched switch-on, with/without #1372)'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fsg"
+          P=firmware/player_app
+          b() { bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" "$@" \
+                  //$P:esp32c6_ota_flashbundle //$P:esp32c6_netstack_elf \
+                  //$P:esp32c6_ota_testkey_flashbundle //$P:esp32c6_netstack_testsigned; }
+          cp_out() { cp -L bazel-bin/$P/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/fsg/$1.tar"
+                     cp -L bazel-bin/$P/esp32c6_netstack.elf "$RUNNER_TEMP/fsg/$1.elf"
+                     cp -L bazel-bin/$P/esp32c6_ota_testkey_flashbundle.tar "$RUNNER_TEMP/fsg/$1_testkey.tar"
+                     cp -L bazel-bin/$P/esp32c6_netstack_testsigned.ota "$RUNNER_TEMP/fsg/$1_testsigned.ota"; }
+          S=--per_file_copt=firmware/player_app/flash_suspend/spi_flash_os_func_app.c@-DLM_FSUS_STRETCH_US=20000
+          b $S && cp_out stretch1372
+          b $S --per_file_copt=firmware/player_app/main.cpp@-DLM_NO_1372 && cp_out stretchmain
+          ls -la "$RUNNER_TEMP/fsg"
+      - name: 'TEST ONLY: upload #2012 images'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stretch-images
+          path: ${{ runner.temp }}/fsg
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload flash bundle artifacts
         uses: actions/upload-artifact@v4
         with:
