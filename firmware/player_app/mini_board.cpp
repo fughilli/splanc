@@ -6,6 +6,9 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include "esp_timer.h"
+#include "esp_app_desc.h"  // esp_app_get_elf_sha256 (DEBUG vreplug)
+#include "esp_private/esp_clk.h"  // esp_clk_rtc_time: us since power-on (DEBUG timing)
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <esp_timer.h>
@@ -37,6 +40,9 @@ constexpr uint16_t kSoftStartQ8 = 26;  // ~1/10  // INA soft alert per port, bel
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot g_snap;                       // published under g_mux
 volatile uint16_t g_limit_q8 = 256;    // read by the render task
+// TMP117 sits by Q3 and reads copper (bring-up notes §5.4): derate from 85 C, dark at 100 C.
+constexpr int32_t kTempDerateMdeg = 85000, kTempDarkMdeg = 100000;
+volatile uint32_t g_task_alive_ms = 0;  // the power task's last completed cycle (watchdog)
 volatile bool g_want_12v = false;
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
@@ -138,21 +144,62 @@ i2c_master_dev_handle_t dev(uint8_t addr) {
   return nullptr;
 }
 
+// DEBUG (I2C error hunt): per-address transfer / error counts, the last error code, and the
+// slowest transfer, logged every 5 s (i2c_stats_task).
+struct I2cStat {
+  uint32_t n, err, max_us;
+  int16_t last;
+};
+I2cStat g_i2c_stat[128];
+uint32_t g_bus_wait_max_us = 0;
 int xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
   if (!g_bus_mtx) return -1;
+  const int64_t tw = esp_timer_get_time();
   xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
+  const int64_t t0 = esp_timer_get_time();
+  if ((uint32_t)(t0 - tw) > g_bus_wait_max_us) g_bus_wait_max_us = (uint32_t)(t0 - tw);
   int r = -1;
+  esp_err_t e = ESP_FAIL;
   if (bus_up()) {
     i2c_master_dev_handle_t h = dev(addr);
     if (h) {
-      const esp_err_t e = rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs)
-                             : i2c_master_transmit(h, wr, wn, kXferMs);
+      e = rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs) : i2c_master_transmit(h, wr, wn, kXferMs);
       r = e == ESP_OK ? 0 : -1;
+      // A timeout leaves the driver's state machine stuck (every later transfer then fails
+      // with ESP_ERR_INVALID_STATE until a reset), which turns one glitch into a run.
+      if (e == ESP_ERR_TIMEOUT || e == ESP_ERR_INVALID_STATE) i2c_master_bus_reset(g_bus);
+    } else {
+      e = ESP_ERR_NO_MEM;
     }
+  }
+  I2cStat &st = g_i2c_stat[addr & 0x7F];
+  st.n++;
+  const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+  if (us > st.max_us) st.max_us = us;
+  if (r != 0) {
+    st.err++;
+    st.last = (int16_t)e;
   }
   xSemaphoreGive(g_bus_mtx);
   if (r != 0) g_i2c_errors++;
   return r;
+}
+void i2c_stats_task(void *) {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    char line[400];
+    size_t o = snprintf(line, sizeof line, "[mini] i2c t=%lus wait_max %luus |", (unsigned long)(millis() / 1000),
+                        (unsigned long)g_bus_wait_max_us);
+    g_bus_wait_max_us = 0;
+    for (int a = 0; a < 128 && o < sizeof line - 40; a++) {
+      I2cStat &st = g_i2c_stat[a];
+      if (!st.n) continue;
+      o += snprintf(line + o, sizeof line - o, " %02x:%lu/%lu e%d %luus", a, (unsigned long)st.err,
+                    (unsigned long)st.n, st.last, (unsigned long)st.max_us);
+      st = I2cStat{};
+    }
+    Log().printf("%s\n", line);
+  }
 }
 bool wr8(uint8_t addr, uint8_t reg, uint8_t v) {
   const uint8_t b[2] = {reg, v};
@@ -177,6 +224,330 @@ int pd_read(uint8_t reg, uint8_t *data, size_t n) {
   if (xfer(kAddrPd, &reg, 1, buf, n + 1) != 0) return -1;
   memcpy(data, buf + 1, n);
   return buf[0];
+}
+
+// The TPS25730's default Discover Identity answer (TX Identity, 0x47) claims a USB host that
+// cannot be a USB device and is not a UFP (ID Header 0x81000451). A Mac asks right after the
+// contract and, told that, takes USB data off the port: the console drops about 2 s after a
+// direct USB-C plug-in, CC stays attached, and data never returns (a USB-A path has no PD, so
+// it never asks). Rewrite it as what the board is, a USB 2.0 device (PDUSB peripheral), and
+// add the UFP VDO that PD 3.0 requires for that product type. The register is volatile: this
+// runs every boot, ahead of the source's Discover Identity.
+constexpr uint8_t kPdRegTxIdentity = 0x47;
+constexpr uint32_t kIdHdrHost = 1u << 31, kIdHdrDevice = 1u << 30, kIdHdrUfpTypeMask = 7u << 27,
+                   kIdHdrUfpPeripheral = 2u << 27;
+constexpr uint32_t kUfpVdoUsb2Device = (3u << 29) | (1u << 24);  // UFP VDO v1.3, USB 2.0 device
+bool g_pd_id_done = false;
+uint32_t g_pd_id_ms = 0, g_pd_id_first_ms = 0;  // DEBUG: power-on ms of the write / of the first answer
+uint32_t g_pd_snk_before = 0, g_pd_snk_after = 0, g_pd_snk_ms = 0;
+uint32_t g_pd_snk_rewrites = 0, g_pd_snk_last_ms = 0, g_pd_snk_first_rebuild_ms = 0;
+uint32_t rd_le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+void wr_le32(uint8_t *p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+bool pd_identity_fix() {
+  uint8_t d[25];
+  const int n = pd_read(kPdRegTxIdentity, d, sizeof d);
+  if (n < (int)sizeof d) return false;  // not answering yet (dead-battery boot): retry
+  if (!g_pd_id_first_ms) g_pd_id_first_ms = (uint32_t)(esp_clk_rtc_time() / 1000);
+  const uint32_t hdr = rd_le32(d + 1);
+  const uint32_t want = (hdr & ~(kIdHdrHost | kIdHdrUfpTypeMask)) | kIdHdrDevice | kIdHdrUfpPeripheral;
+  if (hdr == want && (d[0] & 7) >= 4) return true;
+  uint8_t w[2 + sizeof d];
+  w[0] = kPdRegTxIdentity;
+  w[1] = sizeof d;
+  memcpy(w + 2, d, sizeof d);
+  uint8_t *v = w + 2;
+  wr_le32(v + 1, want);
+  if ((v[0] & 7) < 4) {
+    // VDO 4 (after ID Header, Cert Stat, Product) is the UFP VDO.
+    wr_le32(v + 13, kUfpVdoUsb2Device);
+    v[0] = (uint8_t)((v[0] & ~7) | 4);
+  }
+  if (xfer(kAddrPd, w, sizeof w, nullptr, 0) != 0) return false;
+  g_pd_id_ms = (uint32_t)(esp_clk_rtc_time() / 1000);
+  uint8_t r[25];
+  const bool ok = pd_read(kPdRegTxIdentity, r, sizeof r) == (int)sizeof r && memcmp(r, v, sizeof r) == 0;
+  Log().printf("[mini] pd identity: id header %08lx -> %08lx, ufp vdo %08lx: %s\n", (unsigned long)hdr,
+               (unsigned long)want, (unsigned long)rd_le32(r + 13), ok ? "ok" : "readback differs");
+  return true;  // written (a part that ignores the write is logged, not retried forever)
+}
+
+// DEBUG (USB-C drop hunt): the PD controller's status over the first 8 s after power-up,
+// one entry per change, kept in NVS so it survives the move back to a console.
+struct PdTlEntry {
+  uint16_t ms;
+  uint8_t st[4];  // 0x1A Status
+  uint8_t pp[2];  // 0x3F Power Path Status
+  uint8_t pd[4];  // 0x40 PD Status
+};
+constexpr int kPdTlN = 40;
+void pdtl_task(void *) {
+  PdTlEntry tl[kPdTlN] = {};
+  int n = 0;
+  uint8_t last[10] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  uint16_t fails = 0;
+  while (esp_clk_rtc_time() < 8000000ull && n < kPdTlN) {
+    PdTlEntry e = {};
+    e.ms = (uint16_t)(esp_clk_rtc_time() / 1000);  // power-on time, not app time
+    uint8_t b[8];
+    bool ok = pd_read(0x1A, b, 4) >= 4;
+    if (ok) memcpy(e.st, b, 4);
+    ok = ok && pd_read(0x3F, b, 2) >= 2;
+    if (ok) memcpy(e.pp, b, 2);
+    ok = ok && pd_read(0x40, b, 4) >= 4;
+    if (ok) memcpy(e.pd, b, 4);
+    if (!ok) {
+      fails++;
+    } else if (memcmp(last, e.st, 10) != 0) {
+      memcpy(last, e.st, 10);
+      tl[n++] = e;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  // Keep the previous boot's recording too: on a PD source a boot looks different from the
+  // console's USB-A boot that reads it back. A soft boot (OTA, reset) records nothing: keep
+  // the last power-on's.
+  Preferences p;
+  if (n > 0 && p.begin("ledmapper", false)) {
+    {
+      PdTlEntry prev[kPdTlN];
+      const size_t got = p.isKey("mini_pdtl") ? p.getBytes("mini_pdtl", prev, sizeof prev) : 0;
+      if (got) p.putBytes("mini_pdtl0", prev, got);
+      p.putULong("mini_id1ms0", p.getULong("mini_id1ms", 0));
+      p.putULong("mini_idms0", p.getULong("mini_idms", 0));
+    }
+    p.putBytes("mini_pdtl", tl, sizeof(PdTlEntry) * n);
+    p.putUShort("mini_pdtlf", fails);
+    p.putULong("mini_idms", g_pd_id_ms);
+    p.putULong("mini_id1ms", g_pd_id_first_ms);
+    p.end();
+  }
+  vTaskDelete(nullptr);
+}
+// DEBUG: re-run the contract ('GSrC': the source resends its caps, the sink re-requests; VBUS
+// stays up) once the identity is fixed, so a Mac that read the factory identity at attach
+// reads ours. Result kept in NVS.
+void pd_gsrc_task(void *) {
+  vTaskDelay(pdMS_TO_TICKS(4000));
+  uint8_t pdo[6] = {};
+  char res[48];
+  if (!g_pd_id_done || pd_read(kPdRegActivePdo, pdo, sizeof pdo) < 4 || !(pdo[0] | pdo[1] | pdo[2] | pdo[3])) {
+    snprintf(res, sizeof res, "skip id=%d", g_pd_id_done);
+  } else {
+    const uint8_t cmd[6] = {0x08, 4, 'G', 'S', 'r', 'C'};
+    const bool sent = xfer(kAddrPd, cmd, sizeof cmd, nullptr, 0) == 0;
+    uint8_t c[4] = {0xFF, 0xFF, 0xFF, 0xFF}, d[4] = {};
+    uint32_t t = 0;
+    for (; sent && t < 3000; t += 20) {
+      vTaskDelay(pdMS_TO_TICKS(20));
+      if (pd_read(0x08, c, 4) >= 4 && !(c[0] | c[1] | c[2] | c[3])) break;
+    }
+    pd_read(0x09, d, 4);
+    snprintf(res, sizeof res, "sent=%d t=%lu cmd=%02x%02x%02x%02x data=%02x", sent, (unsigned long)t,
+             c[0], c[1], c[2], c[3], d[0]);
+  }
+  Preferences p;
+  if (p.begin("ledmapper", false)) {
+    p.putString("mini_gsrc", res);
+    p.end();
+  }
+  Log().printf("[mini] pd GSrC: %s\n", res);
+  vTaskDelete(nullptr);
+}
+// DEBUG (bench, hands-free OTA rounds): on the first boot of each new image, once it has been
+// marked valid and a PD contract is up, reset the PD controller once ('GAID') so the source
+// sees a fresh attach, then rewrite the identity as fast as the controller answers. Records
+// the controller's status from the reset (ms since the reset) under mini_pdtlR.
+void pd_vreplug_task(void *) {
+  vTaskDelay(pdMS_TO_TICKS(30000));  // past the OTA probation (marked valid at 20 s)
+  char sha[17] = {};
+  esp_app_get_elf_sha256(sha, sizeof sha);
+  uint8_t pdo[6] = {};
+  Preferences p;
+  if (!p.begin("ledmapper", false)) {
+    vTaskDelete(nullptr);
+    return;
+  }
+  const bool fresh = p.getString("mini_vrph", "") != String(sha);
+  const bool pd = pd_read(kPdRegActivePdo, pdo, sizeof pdo) >= 4 && (pdo[0] | pdo[1] | pdo[2] | pdo[3]);
+  if (!fresh || !pd) {
+    p.end();
+    vTaskDelete(nullptr);
+    return;
+  }
+  p.putString("mini_vrph", sha);  // one shot per image, before the reset
+  p.end();
+  // Round 2 (capability mismatch): lower 0x37's max current (bits 21:12, 10 mA) to 1.5 A and
+  // its probable min-power field (bits 31:22) to 60, then re-request ('GSrC': no controller
+  // reset, so the write survives). Readback and the new RDO go to NVS.
+  {
+    uint8_t a[24];
+    char res[120];
+    if (pd_read(0x37, a, sizeof a) >= (int)sizeof a) {
+      uint8_t rdo0[12] = {};
+      pd_read(kPdRegActiveRdo, rdo0, sizeof rdo0);
+      Log().printf("[mini] mismatch round: rdo before %08lx\n", (unsigned long)rd_le32(rdo0));
+      const uint32_t w0 = rd_le32(a);
+      const uint32_t n0 = (w0 & ~((0x3FFu << 12) | (0x3FFu << 22))) | (150u << 12) | (60u << 22);
+      uint8_t w[2 + sizeof a];
+      w[0] = 0x37;
+      w[1] = sizeof a;
+      memcpy(w + 2, a, sizeof a);
+      wr_le32(w + 2, n0);
+      const bool wok = xfer(kAddrPd, w, sizeof w, nullptr, 0) == 0;
+      uint8_t r[24] = {};
+      pd_read(0x37, r, sizeof r);
+      const uint8_t cmd[6] = {0x08, 4, 'G', 'S', 'r', 'C'};
+      const bool sent = xfer(kAddrPd, cmd, sizeof cmd, nullptr, 0) == 0;
+      uint8_t c[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+      for (int t = 0; sent && t < 150; t++) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (pd_read(0x08, c, 4) >= 4 && !(c[0] | c[1] | c[2] | c[3])) break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(500));
+      uint8_t rdo[12] = {};
+      pd_read(kPdRegActiveRdo, rdo, sizeof rdo);
+      snprintf(res, sizeof res, "37 %08lx->%08lx wr=%d rb=%08lx gsrc=%d cmd=%02x%02x%02x%02x rdo=%08lx",
+               (unsigned long)w0, (unsigned long)n0, wok, (unsigned long)rd_le32(r), sent, c[0], c[1], c[2],
+               c[3], (unsigned long)rd_le32(rdo));
+    } else {
+      snprintf(res, sizeof res, "37 read failed");
+    }
+    if (p.begin("ledmapper", false)) {
+      p.putString("mini_gsrc", res);
+      p.end();
+    }
+    for (;;) {  // keep the result in the device log's short tail (read_device_log)
+      uint8_t rdo2[12] = {}, st[4] = {};
+      pd_read(kPdRegActiveRdo, rdo2, sizeof rdo2);
+      pd_read(0x1A, st, sizeof st);
+      Log().printf("[mini] mismatch round: %s | now rdo=%08lx st=%08lx\n", res, (unsigned long)rd_le32(rdo2),
+                   (unsigned long)rd_le32(st));
+      vTaskDelay(pdMS_TO_TICKS(15000));
+    }
+  }
+  Log().printf("[mini] vreplug: GAID\n");
+  const uint8_t cmd[6] = {0x08, 4, 'G', 'A', 'I', 'D'};
+  const uint32_t t0 = (uint32_t)(esp_clk_rtc_time() / 1000);
+  const bool sent = xfer(kAddrPd, cmd, sizeof cmd, nullptr, 0) == 0;
+  g_pd_id_done = false;
+  g_pd_id_first_ms = g_pd_id_ms = 0;
+  PdTlEntry tl[kPdTlN] = {};
+  int n = 0;
+  uint8_t last[10];
+  memset(last, 0xFF, sizeof last);
+  uint16_t fails = 0;
+  for (uint32_t now = t0; now - t0 < 8000 && n < kPdTlN; now = (uint32_t)(esp_clk_rtc_time() / 1000)) {
+    if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
+    PdTlEntry e = {};
+    e.ms = (uint16_t)(now - t0);
+    uint8_t b[8];
+    bool ok = pd_read(0x1A, b, 4) >= 4;
+    if (ok) memcpy(e.st, b, 4);
+    ok = ok && pd_read(0x3F, b, 2) >= 2;
+    if (ok) memcpy(e.pp, b, 2);
+    ok = ok && pd_read(0x40, b, 4) >= 4;
+    if (ok) memcpy(e.pd, b, 4);
+    if (!ok) fails++;
+    else if (memcmp(last, e.st, 10) != 0) {
+      memcpy(last, e.st, 10);
+      tl[n++] = e;
+    }
+    vTaskDelay(1);
+  }
+  if (p.begin("ledmapper", false)) {
+    p.putBytes("mini_pdtlR", tl, sizeof(PdTlEntry) * n);
+    p.putULong("mini_vrp_id1", g_pd_id_first_ms ? g_pd_id_first_ms - t0 : 0);
+    p.putULong("mini_vrp_idw", g_pd_id_ms ? g_pd_id_ms - t0 : 0);
+    p.putUShort("mini_vrp_f", fails);
+    p.putUChar("mini_vrp_s", sent);
+    p.end();
+  }
+  Log().printf("[mini] vreplug: sent %d, identity answered +%lu ms, written +%lu ms, %d entries, %u fails\n",
+               sent, (unsigned long)(g_pd_id_first_ms ? g_pd_id_first_ms - t0 : 0),
+               (unsigned long)(g_pd_id_ms ? g_pd_id_ms - t0 : 0), n, fails);
+  vTaskDelete(nullptr);
+}
+void vreplug_print() {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  PdTlEntry tl[kPdTlN];
+  const size_t got = p.isKey("mini_pdtlR") ? p.getBytes("mini_pdtlR", tl, sizeof tl) : 0;
+  Log().printf("[mini] vreplug last: sent %d, identity answered +%lu ms, written +%lu ms, %u fails\n",
+               p.getUChar("mini_vrp_s", 0), (unsigned long)p.getULong("mini_vrp_id1", 0),
+               (unsigned long)p.getULong("mini_vrp_idw", 0), p.getUShort("mini_vrp_f", 0));
+  p.end();
+  for (size_t i = 0; i < got / sizeof(PdTlEntry); i++) {
+    const PdTlEntry &e = tl[i];
+    Log().printf("[mini] vrp %5u ms st %02x%02x%02x%02x pp %02x%02x pd %02x%02x%02x%02x\n", e.ms, e.st[0],
+                 e.st[1], e.st[2], e.st[3], e.pp[0], e.pp[1], e.pd[0], e.pd[1], e.pd[2], e.pd[3]);
+  }
+}
+volatile bool g_log_slow = false;  // DEBUG: pace pdtl_print (the device log holds ~3 KB)
+void snk_print() {
+  struct SnkEv { uint16_t ms; uint8_t what; uint8_t pad; uint32_t v; };
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  for (int k = 0; k < 2; k++) {
+    SnkEv ev[24];
+    const char *key = k ? "mini_snk" : "mini_snk0";
+    const size_t got = p.isKey(key) ? p.getBytes(key, ev, sizeof ev) : 0;
+    Log().printf("[mini] snklog %s: %d events, %lu rewrites\n", k ? "last power-on" : "previous power-on",
+                 (int)(got / sizeof(SnkEv)), (unsigned long)p.getULong(k ? "mini_snkn" : "mini_snkn0", 0));
+    for (size_t i = 0; i < got / sizeof(SnkEv); i++) {
+      if (g_log_slow) vTaskDelay(pdMS_TO_TICKS(300));
+      Log().printf("[mini] snklog%s %5u ms %s pdo1 %08lx\n", k ? "" : "-prev", ev[i].ms,
+                   ev[i].what ? "WROTE" : "seen ", (unsigned long)ev[i].v);
+    }
+  }
+  p.end();
+}
+void pdtl_print() {
+  snk_print();
+  PdTlEntry tl[kPdTlN];
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  PdTlEntry t0[kPdTlN];
+  const size_t got0 = p.isKey("mini_pdtl0") ? p.getBytes("mini_pdtl0", t0, sizeof t0) : 0;
+  const size_t got = p.isKey("mini_pdtl") ? p.getBytes("mini_pdtl", tl, sizeof tl) : 0;
+  const uint32_t boots = p.getULong("mini_boots", 0);
+  const uint16_t fails = p.getUShort("mini_pdtlf", 0);
+  const uint32_t id1 = p.getULong("mini_id1ms", 0), idw = p.getULong("mini_idms", 0);
+  const uint32_t id1p = p.getULong("mini_id1ms0", 0), idwp = p.getULong("mini_idms0", 0);
+  p.end();
+  Log().printf("[mini] pdtl-prev identity (power-on ms): first answered %lu, written %lu\n",
+               (unsigned long)id1p, (unsigned long)idwp);
+  {
+    Preferences g;
+    if (g.begin("ledmapper", true)) {
+      Log().printf("[mini] last GSrC: %s\n", g.isKey("mini_gsrc") ? g.getString("mini_gsrc").c_str() : "-");
+      g.end();
+    }
+  }
+  Log().printf("[mini] sink caps pdo1 %08lx -> %08lx at %lu ms (power-on)\n", (unsigned long)g_pd_snk_before,
+               (unsigned long)g_pd_snk_after, (unsigned long)g_pd_snk_ms);
+  Log().printf("[mini] sink caps: %lu rewrites, first rebuild by the controller at %lu ms, last rewrite %lu ms\n",
+               (unsigned long)g_pd_snk_rewrites, (unsigned long)g_pd_snk_first_rebuild_ms,
+               (unsigned long)g_pd_snk_last_ms);
+  Log().printf("[mini] pdtl identity (power-on ms): first answered %lu, written %lu (0 = already right)\n",
+               (unsigned long)id1, (unsigned long)idw);
+  Log().printf("[mini] pdtl: boots %lu, %d entries, %u failed polls\n", (unsigned long)boots,
+               (int)(got / sizeof(PdTlEntry)), fails);
+  for (size_t i = 0; i < got0 / sizeof(PdTlEntry); i++) {
+    const PdTlEntry &e = t0[i];
+    if (g_log_slow) vTaskDelay(pdMS_TO_TICKS(700));
+    Log().printf("[mini] pdtl-prev %5u ms st %02x%02x%02x%02x pp %02x%02x pd %02x%02x%02x%02x\n", e.ms,
+                 e.st[0], e.st[1], e.st[2], e.st[3], e.pp[0], e.pp[1], e.pd[0], e.pd[1], e.pd[2], e.pd[3]);
+  }
+  for (size_t i = 0; i < got / sizeof(PdTlEntry); i++) {
+    const PdTlEntry &e = tl[i];
+    if (g_log_slow) vTaskDelay(pdMS_TO_TICKS(700));
+    Log().printf("[mini] pdtl %5u ms st %02x%02x%02x%02x pp %02x%02x pd %02x%02x%02x%02x\n", e.ms,
+                 e.st[0], e.st[1], e.st[2], e.st[3], e.pp[0], e.pp[1], e.pd[0], e.pd[1], e.pd[2], e.pd[3]);
+  }
 }
 
 bool g_ina_up[4] = {};
@@ -290,6 +661,7 @@ void task(void *) {
     // (Re)bring-up of anything that is not answering, at most every 2 s.
     if (first || (int32_t)(now - t_retry) >= 2000) {
       t_retry = now;
+      if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
       for (int i = 0; i < 4; i++) {
         if (!g_ina_up[i]) g_ina_up[i] = ina_setup(i);
       }
@@ -459,8 +831,17 @@ void task(void *) {
       } else if (limit < 256) {
         limit = limit + 2 > 256 ? 256 : limit + 2;  // ~6 s from floor to full
       }
+      // Overtemp (TMP117): full output to 85 C, linear derate to dark at 100 C.
+      uint16_t therm = 256;
+      if (s.temp_ok && s.temp_mdeg > kTempDerateMdeg) {
+        therm = s.temp_mdeg >= kTempDarkMdeg
+                    ? 0
+                    : (uint16_t)(256 * (kTempDarkMdeg - s.temp_mdeg) / (kTempDarkMdeg - kTempDerateMdeg));
+      }
+      if (therm < limit) limit = therm;
       g_limit_q8 = limit;
     }
+    g_task_alive_ms = now;
     s.limit_q8 = limit;
     for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
     s.rail = rail.state();
@@ -491,7 +872,7 @@ void task(void *) {
 constexpr uint8_t kImuAddr = 0x68, kImuWho = 0x67;
 constexpr uint8_t kImuRegSignalPathReset = 0x02, kImuRegTemp1 = 0x09, kImuRegAccelX1 = 0x0B,
                   kImuRegPwrMgmt0 = 0x1F, kImuRegGyroConfig0 = 0x20, kImuRegAccelConfig0 = 0x21,
-                  kImuRegWhoAmI = 0x75;
+                  kImuRegWhoAmI = 0x75, kImuRegDriveConfig2 = 0x04, kImuRegIntfConfig1 = 0x36;
 constexpr uint8_t kImuOdr200 = 0x08;  // ODR code 8 = 200 Hz
 constexpr uint32_t kImuPeriodMs = 5;
 constexpr int kImuRing = 256;  // 1.3 s at 200 Hz: the loop task drains it between renders
@@ -514,6 +895,15 @@ bool imu_setup() {
   }
   wr8(kImuAddr, kImuRegSignalPathReset, 0x10);  // SOFT_RESET_DEVICE_CONFIG
   vTaskDelay(pdMS_TO_TICKS(2));
+  // Bus robustness under converter load (rev 1 fails ~15 % of reads at full LED power):
+  // I3C off (INTF_CONFIG1 I3C_SDR_EN/I3C_DDR_EN), slowest I2C and pin edges (DRIVE_CONFIG2
+  // code 0). Register map from memory of DS-000451: UNVERIFIED, so read back and log.
+  uint8_t intf = 0, drv = 0, intf2 = 0, drv2 = 0;
+  if (rd8(kImuAddr, kImuRegIntfConfig1, &intf)) wr8(kImuAddr, kImuRegIntfConfig1, intf & ~0x0Cu);
+  if (rd8(kImuAddr, kImuRegDriveConfig2, &drv)) wr8(kImuAddr, kImuRegDriveConfig2, drv & ~0x3Fu);
+  rd8(kImuAddr, kImuRegIntfConfig1, &intf2);
+  rd8(kImuAddr, kImuRegDriveConfig2, &drv2);
+  Log().printf("[mini] ICM-42670 intf_config1 %02x->%02x drive_config2 %02x->%02x\n", intf, intf2, drv, drv2);
   bool ok = wr8(kImuAddr, kImuRegGyroConfig0, (1u << 5) | kImuOdr200) &&  // ±1000 dps
             wr8(kImuAddr, kImuRegAccelConfig0, (1u << 5) | kImuOdr200) &&  // ±8 g
             wr8(kImuAddr, kImuRegPwrMgmt0, 0x0F);  // gyro + accel low-noise
@@ -659,10 +1049,15 @@ void aux_step(uint32_t n, uint64_t t_us) {
 }
 
 void imu_task(void *) {
-  uint32_t retry_at = 0, n = 0;
+  uint32_t retry_at = 0, n = 0, imu_run = 0;
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
-    vTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs));
+    // Never catch up: an overrun (slow or failing transfers) would otherwise loop back to back
+    // at this priority and starve the power task of the bus.
+    if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs)) == pdFALSE) {
+      vTaskDelay(1);
+      wake = xTaskGetTickCount();
+    }
     aux_step(n++, (uint64_t)esp_timer_get_time());
     if (!g_imu_up) {
       const uint32_t now = millis();
@@ -673,9 +1068,16 @@ void imu_task(void *) {
     }
     uint8_t reg = kImuRegTemp1, d[14];
     if (xfer(kImuAddr, &reg, 1, d, sizeof d) != 0) {
-      if (++g_imu_errors % 50 == 0) g_imu_up = false;  // re-set up after a run of errors
+      g_imu_errors++;
+      if (++imu_run >= 50) {  // re-set up only after 50 consecutive failures; else skip it
+        imu_run = 0;
+        g_imu_up = false;
+      }
+      vTaskDelay(pdMS_TO_TICKS(20));  // back off: leave the bus to the power task
+      wake = xTaskGetTickCount();
       continue;
     }
+    imu_run = 0;
     auto be = [&](int i) { return (int16_t)((d[i] << 8) | d[i + 1]); };
     ImuSample s;
     for (int i = 0; i < 3; i++) {
@@ -705,6 +1107,115 @@ const char *contract_str(const Contract &c, char *b, size_t n) {
 }
 
 }  // namespace
+
+// DEBUG timing: the first thing setup() runs. The PD controller boots from VBUS on its own and
+// answers the source's Discover Identity with its factory identity unless 0x47 is rewritten
+// first, so this polls for it as early as the app can.
+// TX Sink Capabilities (0x33): the factory PDO1 claims Dual-Role Data (b25), and on some
+// boots Dual-Role Power (b29) without USB Communications Capable (b26). A Mac reads these
+// once per attach, right after the contract, and takes USB data off the port ~2.5 s later
+// with no reset or swap on either side. Present a plain USB device: USB comm capable, not
+// dual-role. Volatile like 0x47: rewritten every boot, ahead of the source's Get_Sink_Cap.
+bool pd_sinkcaps_fix() {
+  uint8_t d[53];
+  const int cnt = pd_read(0x33, d, sizeof d);
+  if (cnt < 5) return false;
+  const uint32_t v = rd_le32(d + 1);
+  g_pd_snk_before = v;
+  if ((v >> 30) != 0) return true;  // PDO1 not fixed: leave it
+  const uint32_t want = (v | (1u << 26)) & ~((1u << 29) | (1u << 25));
+  if (want != v) {
+    uint8_t b[2 + 53];
+    b[0] = 0x33;
+    b[1] = (uint8_t)cnt;
+    memcpy(b + 2, d, cnt);
+    wr_le32(b + 3, want);
+    if (xfer(kAddrPd, b, 2 + cnt, nullptr, 0) != 0) return false;
+  }
+  uint8_t r[8];
+  if (pd_read(0x33, r, 5) < 5) return false;
+  g_pd_snk_after = rd_le32(r + 1);
+  g_pd_snk_ms = (uint32_t)(esp_clk_rtc_time() / 1000);
+  return g_pd_snk_after == want;
+}
+void pd_early_task(void *) {
+  // The controller rebuilds 0x33 from its ROM config when it forms the contract (~43 ms),
+  // discarding an earlier write. Keep it right for the first 4 s of power-on, whenever the
+  // source's single Get_Sink_Cap lands: rewrite whenever PDO1 differs.
+  bool first = true;
+  struct SnkEv { uint16_t ms; uint8_t what; uint8_t pad; uint32_t v; };  // what: 0 seen, 1 rewritten
+  SnkEv ev[24] = {};
+  int nev = 0;
+  uint32_t last_seen = 0xFFFFFFFF;
+  const bool power_on = esp_clk_rtc_time() < 1000000ull;
+  while (esp_clk_rtc_time() < 4000000ull) {
+    if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
+    uint8_t r[8];
+    if (pd_read(0x33, r, 5) >= 5) {
+      const uint32_t v = rd_le32(r + 1);
+      const uint32_t want = (v | (1u << 26)) & ~((1u << 29) | (1u << 25));
+      if (v != last_seen && nev < 24) {
+        ev[nev++] = {(uint16_t)(esp_clk_rtc_time() / 1000), 0, 0, v};
+        last_seen = v;
+      }
+      if ((v >> 30) == 0 && v != want) {
+        if (!first && !g_pd_snk_first_rebuild_ms) g_pd_snk_first_rebuild_ms = (uint32_t)(esp_clk_rtc_time() / 1000);
+        if (pd_sinkcaps_fix()) {
+          g_pd_snk_rewrites++;
+          g_pd_snk_last_ms = (uint32_t)(esp_clk_rtc_time() / 1000);
+          if (nev < 24) ev[nev++] = {(uint16_t)g_pd_snk_last_ms, 1, 0, g_pd_snk_after};
+          last_seen = g_pd_snk_after;
+        }
+        first = false;
+      }
+    }
+    vTaskDelay(1);
+  }
+  if (power_on) {
+    Preferences p;
+    if (p.begin("ledmapper", false)) {
+      uint8_t prev[sizeof ev];
+      const size_t got = p.isKey("mini_snk") ? p.getBytes("mini_snk", prev, sizeof prev) : 0;
+      if (got) p.putBytes("mini_snk0", prev, got);
+      p.putULong("mini_snkn0", p.getULong("mini_snkn", 0));
+      p.putBytes("mini_snk", ev, sizeof(SnkEv) * nev);
+      p.putULong("mini_snkn", g_pd_snk_rewrites);
+      p.end();
+    }
+  }
+  vTaskDelete(nullptr);
+}
+// If the power task stops cycling for 1.5 s (starved or stuck), nothing enforces the port limits: hold the
+// expander in reset, which drops both eFuse enables to their pull-downs (ports off), until it
+// runs again; it then re-initializes the expander.
+void power_watchdog_task(void *) {
+  bool held = false;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(100));
+    const uint32_t alive = g_task_alive_ms;
+    if (!alive) continue;  // not started yet
+    const bool stale = (int32_t)(millis() - alive) > 1500;  // > the 12 V switch trace (600 ms) + ramp
+    if (stale && !held) {
+      gpio_set_level((gpio_num_t)kGpioExpReset, 0);
+      g_limit_q8 = 0;
+      held = true;
+      Log().printf("[mini] WATCHDOG: power task silent %lu ms: ports off (expander held in reset)\n",
+                   (unsigned long)(millis() - alive));
+    } else if (!stale && held) {
+      g_exp_up = false;  // the power task re-initializes it on its next cycle
+      gpio_set_level((gpio_num_t)kGpioExpReset, 1);
+      held = false;
+      Log().printf("[mini] WATCHDOG: power task back: expander released\n");
+    }
+  }
+}
+void early() {
+  if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
+  xTaskCreate(pd_early_task, "mini_pdid", 3072, nullptr, configMAX_PRIORITIES - 2, nullptr);
+  xTaskCreate(pdtl_task, "mini_pdtl", 3072, nullptr, 3, nullptr);
+  xTaskCreate(i2c_stats_task, "mini_i2cst", 3072, nullptr, 2, nullptr);
+  xTaskCreate(power_watchdog_task, "mini_wdog", 2560, nullptr, configMAX_PRIORITIES - 3, nullptr);
+}
 
 void begin() {
   // Safe states first: 5 V rail, expander out of reset (its outputs come up with both ENs
@@ -742,11 +1253,18 @@ void begin() {
   // and scan_i2c bring the bus up on demand either way).
   gpio_set_level((gpio_num_t)kGpioQwiicEnN, g_qwiic_on ? 0 : 1);
   if (g_qwiic_on) delay(5);  // the switch's soft start + a module's power-on
-  g_bus_mtx = xSemaphoreCreateMutex();
+  if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
+  {
+    Preferences bp;
+    if (bp.begin("ledmapper", false)) {
+      bp.putULong("mini_boots", bp.getULong("mini_boots", 0) + 1);
+      bp.end();
+    }
+  }
   if (xTaskCreate(imu_task, "mini_imu", 3072, nullptr, 5, nullptr) != pdPASS) {
     Log().printf("[mini] imu task create FAILED\n");
   }
-  if (xTaskCreate(task, "mini", 4096, nullptr, 4, &g_task) != pdPASS) {
+  if (xTaskCreate(task, "mini", 4096, nullptr, 6, &g_task) != pdPASS) {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
   }
@@ -938,6 +1456,133 @@ bool console(const char *line, size_t len) {
     Log().printf("[mini] faults cleared (rail re-sequences, locked-out ports retry)\n");
     return true;
   }
+  if (!strcasecmp(cmd, "PDTL")) {
+    xTaskCreate([](void *) {
+      g_log_slow = true;
+      pdtl_print();
+      g_log_slow = false;
+      vTaskDelete(nullptr);
+    }, "mini_pdtlp", 4096, nullptr, 1, nullptr);
+    return true;
+  }
+  // DEBUG PD lab (USB-C data drop): raw TPS25730 host-interface access.
+  //   MINI PDR <reg> [n]             read (logs count byte + up to 64 data bytes)
+  //   MINI PDW <reg> <hexbytes>      write (the count byte is added)
+  //   MINI PDC <4CC> [hexbytes]      4CC command: data to 0x09, cmd to 0x08, wait, log result
+  //   MINI PDTL                      slow-print the last power-on PD timeline (below)
+  if (!strcasecmp(cmd, "PDX")) {
+    // Named PD experiments (too long for a 32-char command):
+    //   SNK   TX sink caps (0x33): clear Dual-Role Power (b29) and Dual-Role Data (b25) in
+    //         every sink PDO; keeps USB Communications Capable (b26)
+    //   ID    rewrite TX Identity as a USB device (pd_identity_fix)
+    //   NOMM  autonegotiate sink (0x37): operating current 0 (no Capability Mismatch)
+    const char *x = strtok_r(nullptr, " \t\r\n", &save);
+    uint8_t d[64];
+    if (x && !strcasecmp(x, "SNK")) {
+      const int cnt = pd_read(0x33, d, 53);
+      if (cnt >= 5) {
+        const int k = d[0] & 7;
+        for (int i = 0; i < k && 1 + 4 * i + 4 <= cnt; i++) {
+          uint32_t v = rd_le32(d + 1 + 4 * i);
+          if ((v >> 30) == 0) v &= ~((1u << 29) | (1u << 25));  // fixed PDO bits only on PDO1 matter
+          d[1 + 4 * i] = v & 0xFF; d[2 + 4 * i] = (v >> 8) & 0xFF; d[3 + 4 * i] = (v >> 16) & 0xFF; d[4 + 4 * i] = v >> 24;
+        }
+        uint8_t b[2 + 53];
+        b[0] = 0x33; b[1] = (uint8_t)cnt;
+        memcpy(b + 2, d, cnt);
+        const int e = xfer(kAddrPd, b, 2 + cnt, nullptr, 0);
+        uint8_t r[64];
+        pd_read(0x33, r, 21);
+        Log().printf("[mini] pdx snk: write %s, readback pdo1 %08lx pdo2 %08lx\n", e ? "ERROR" : "ok",
+                     (unsigned long)rd_le32(r + 1), (unsigned long)rd_le32(r + 5));
+      }
+    } else if (x && !strcasecmp(x, "ID")) {
+      g_pd_id_done = pd_identity_fix();
+      Log().printf("[mini] pdx id: %s\n", g_pd_id_done ? "ok" : "FAILED");
+    } else if (x && !strcasecmp(x, "NOMM")) {
+      const int cnt = pd_read(0x37, d, 24);
+      if (cnt >= 8) {
+        uint32_t w0 = rd_le32(d);
+        w0 &= ~0x3FFu;  // bits 9:0: operating current (10 mA units), by the 0x37 decode so far
+        d[0] = w0 & 0xFF; d[1] = (w0 >> 8) & 0xFF; d[2] = (w0 >> 16) & 0xFF; d[3] = w0 >> 24;
+        uint8_t b[2 + 24];
+        b[0] = 0x37; b[1] = (uint8_t)cnt;
+        memcpy(b + 2, d, cnt);
+        const int e = xfer(kAddrPd, b, 2 + cnt, nullptr, 0);
+        uint8_t r[24];
+        pd_read(0x37, r, 8);
+        Log().printf("[mini] pdx nomm: write %s, readback %08lx %08lx\n", e ? "ERROR" : "ok",
+                     (unsigned long)rd_le32(r), (unsigned long)rd_le32(r + 4));
+      }
+    } else {
+      Log().printf("[mini] usage: MINI PDX SNK|ID|NOMM\n");
+    }
+    return true;
+  }
+  if (!strcasecmp(cmd, "PDR") || !strcasecmp(cmd, "PDW") || !strcasecmp(cmd, "PDC")) {
+    const char *a1 = strtok_r(nullptr, " \t\r\n", &save);
+    const char *a2 = strtok_r(nullptr, " \t\r\n", &save);
+    auto hexbytes = [](const char *h, uint8_t *out, int cap) {
+      int k = 0;
+      for (; h && h[0] && h[1] && k < cap; h += 2) {
+        char t[3] = {h[0], h[1], 0};
+        out[k++] = (uint8_t)strtoul(t, nullptr, 16);
+      }
+      return k;
+    };
+    auto dump = [](const char *what, uint8_t reg, const uint8_t *d, int cnt) {
+      char o[140];
+      size_t k = 0;
+      for (int i = 0; i < cnt && k + 3 < sizeof o; i++) k += snprintf(o + k, sizeof o - k, "%02x", d[i]);
+      o[k] = 0;
+      Log().printf("[mini] %s 0x%02x [%d] %s\n", what, reg, cnt, o);
+    };
+    if (!a1) return true;
+    if (!strcasecmp(cmd, "PDR")) {
+      const uint8_t reg = (uint8_t)strtoul(a1, nullptr, 16);
+      int n = a2 ? atoi(a2) : 64;
+      uint8_t d[64];
+      const int cnt = pd_read(reg, d, n > 64 ? 64 : n);
+      dump("pdr", reg, d, cnt < 0 ? 0 : (cnt > 64 ? 64 : cnt));
+      return true;
+    }
+    if (!strcasecmp(cmd, "PDW")) {
+      const uint8_t reg = (uint8_t)strtoul(a1, nullptr, 16);
+      uint8_t b[66];
+      const int n = hexbytes(a2, b + 2, 64);
+      b[0] = reg;
+      b[1] = (uint8_t)n;
+      const int e = xfer(kAddrPd, b, 2 + n, nullptr, 0);
+      uint8_t d[64];
+      const int cnt = pd_read(reg, d, 64);
+      Log().printf("[mini] pdw 0x%02x %d bytes: %s\n", reg, n, e ? "ERROR" : "ok");
+      dump("pdw readback", reg, d, cnt < 0 ? 0 : (cnt > 64 ? 64 : cnt));
+      return true;
+    }
+    // PDC
+    if (strlen(a1) != 4) return true;
+    uint8_t b[66];
+    const int n = hexbytes(a2, b + 2, 64);
+    if (n) {
+      b[0] = 0x09;
+      b[1] = (uint8_t)n;
+      xfer(kAddrPd, b, 2 + n, nullptr, 0);
+    }
+    const uint8_t c[6] = {0x08, 4, (uint8_t)a1[0], (uint8_t)a1[1], (uint8_t)a1[2], (uint8_t)a1[3]};
+    const int e = xfer(kAddrPd, c, sizeof c, nullptr, 0);
+    uint8_t st[4] = {0xFF, 0xFF, 0xFF, 0xFF}, d[64] = {};
+    uint32_t t = 0;
+    for (; !e && t < 3000; t += 10) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      if (pd_read(0x08, st, 4) >= 4 && (!(st[0] | st[1] | st[2] | st[3]) || !memcmp(st, "!CMD", 4))) break;
+    }
+    const int cnt = pd_read(0x09, d, 64);
+    Log().printf("[mini] pdc %s: send %s, %lu ms, cmd reg '%c%c%c%c' (%02x%02x%02x%02x)\n", a1, e ? "ERROR" : "ok",
+                 (unsigned long)t, st[0] >= 32 ? st[0] : '.', st[1] >= 32 ? st[1] : '.', st[2] >= 32 ? st[2] : '.',
+                 st[3] >= 32 ? st[3] : '.', st[0], st[1], st[2], st[3]);
+    dump("pdc data", 0x09, d, cnt < 0 ? 0 : (cnt > 16 ? 16 : cnt));
+    return true;
+  }
   if (!strcasecmp(cmd, "PD")) {
     // Read-only survey of the PD controller's host interface: every register's byte count,
     // and the contract and source caps decoded. Reads only.
@@ -966,7 +1611,7 @@ bool console(const char *line, size_t len) {
     if (nc > 0) {
       const int k = d[0] & 7;
       for (int i = 0; i < k; i++) {
-        const Pdo p = decode_pdo(le32(d + 1 + 4 * i));
+        const Pdo p = decode_pdo(rd_le32(d + 1 + 4 * i));
         Log().printf("[mini] source pdo %d: kind %d %lu-%lu mV %lu mA %lu mW\n", i + 1, (int)p.kind,
                      (unsigned long)p.mv_min, (unsigned long)p.mv_max, (unsigned long)p.ma,
                      (unsigned long)pdo_max_mw(p));
@@ -1057,6 +1702,7 @@ extern "C" int32_t lm_board_power_set(int32_t rail_mv, int32_t port_mask, int32_
 #else  // !LM_BOARD_SPLANC_MINI
 
 namespace mini_board {
+void early() {}
 void begin() {}
 uint16_t limit_q8() { return 256; }
 void snapshot(Snapshot *out) { *out = Snapshot(); }
