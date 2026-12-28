@@ -1,10 +1,11 @@
-// Host tests for the RAM upload reassembly (upload_ram.h): sized to what arrived, and a
-// window that can't be held is answered at once.
+// Host tests for the RAM upload reassembly (upload_ram.h): the frame's own size, taken once
+// from its first window, and a window that can't be held is answered at once.
 #include "firmware/player_app/upload_ram.h"
 
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include "rr_case.h"
@@ -14,95 +15,160 @@ using lm_upload_ram::Out;
 using lm_upload_ram::State;
 using lm_upload_ram::window;
 
-// A heap whose largest block is `g_largest` bytes; counts what is live.
+// A heap whose largest block is `g_largest` bytes and which never extends a block in place
+// (the worst case: realloc = a new block, copy, free the old), counting the bytes live at once.
 static size_t g_largest = 1u << 20;
-static long g_live = 0, g_peak_ask = 0;
+static long g_live = 0, g_peak = 0, g_allocs = 0;
+static std::map<void *, size_t> g_size;
 static void *t_realloc(void *p, size_t n) {
-  if ((long)n > g_peak_ask) g_peak_ask = (long)n;
   if (n > g_largest) return nullptr;
-  if (p == nullptr) g_live++;
-  return realloc(p, n);
+  void *q = malloc(n);
+  g_allocs++;
+  g_live += (long)n;
+  if (g_live > g_peak) g_peak = g_live;
+  if (p != nullptr) {
+    memcpy(q, p, g_size[p] < n ? g_size[p] : n);
+    g_live -= (long)g_size[p];
+    g_size.erase(p);
+    free(p);
+  }
+  g_size[q] = n;
+  return q;
 }
 static void t_free(void *p) {
-  g_live--;
+  g_live -= (long)g_size[p];
+  g_size.erase(p);
   free(p);
 }
 static const Hooks H{t_realloc, t_free};
-static const size_t kMax = 4608;
+static const size_t kMax = 4608;  // main.cpp kRxCap on the C6: LM_FX_MAX_BYTES + 512
 
-static std::vector<uint8_t> bytes(size_t n, uint8_t seed) {
-  std::vector<uint8_t> v(n);
-  for (size_t i = 0; i < n; i++) v[i] = (uint8_t)(seed + i);
+static void reset_heap(size_t largest) {
+  g_largest = largest;
+  g_peak = g_live;
+  g_allocs = 0;
+}
+
+// An encoded frame of `total` bytes, as a client sends it: ClientMessage { submit_effect (21)
+// = <len> bytes }: key 0xAA 0x01, the length varint, then the field.
+static std::vector<uint8_t> frame(size_t total) {
+  std::vector<uint8_t> v = {0xAA, 0x01};
+  size_t body = total - 2 - (total - 2 > 129 ? 2 : 1);
+  size_t x = body;
+  while (x >= 0x80) {
+    v.push_back((uint8_t)(x | 0x80));
+    x >>= 7;
+  }
+  v.push_back((uint8_t)x);
+  while (v.size() < total) v.push_back((uint8_t)v.size());
+  assert(v.size() == total && lm_upload_ram::frame_len(v.data(), v.size()) == total);
   return v;
 }
 
-// A 1,967 B effect in 1 KB windows needs 1,967 B in one piece, never the 4,608 B cap: it goes
-// through with a 4,020 B largest block (the 580+580 refusal).
+// Sends `f` in `win`-byte windows; the last result.
+static Out send(State &s, uint32_t id, const std::vector<uint8_t> &f, size_t win) {
+  Out o = Out::kAck;
+  for (size_t off = 0, seq = 0; off < f.size(); off += win, seq++) {
+    const size_t n = f.size() - off < win ? f.size() - off : win;
+    o = window(s, H, id, (uint32_t)seq, off + n == f.size(), 2, f.data() + off, n, kMax);
+    if (o != Out::kAck) return o;
+  }
+  return o;
+}
+
+// The 580+580 case: a 1,967 B effect with a 4,020 B largest block goes through, taking
+// exactly 1,967 B once (one allocation: the peak is the frame, not the 4,608 B cap).
 static void test_sized_to_the_upload() {
-  g_largest = 4020;
-  g_peak_ask = 0;
+  reset_heap(4020);
   State s;
-  auto f = bytes(1967, 7);
-  assert(window(s, H, 7, 0, false, 2, f.data(), 1024, kMax) == Out::kAck);
-  assert(window(s, H, 7, 1, true, 2, f.data() + 1024, 943, kMax) == Out::kDone);
+  auto f = frame(1967);
+  assert(send(s, 7, f, 1024) == Out::kDone);
   assert(s.total == 1967);
-  assert(g_peak_ask == 1967);
+  assert(g_allocs == 1);
+  assert(g_peak - 0 == 1967);
   uint8_t *b = lm_upload_ram::take(s);
   assert(memcmp(b, f.data(), 1967) == 0);
   t_free(b);
   assert(g_live == 0);
-  g_largest = 1u << 20;
 }
 
-// No heap for the first window: answered (no_memory), not dropped; the client's further
-// windows in flight get no reply; the next upload starts clean.
-static void test_no_memory_is_answered() {
-  g_largest = 512;
+// The largest permitted effect (the whole 4,608 B cap) in 1 KB windows needs 4,608 B in one
+// piece, once: never old + new at the same time.
+static void test_largest_effect_peak_is_its_size() {
+  reset_heap(4608);
   State s;
-  auto f = bytes(3000, 1);
-  assert(window(s, H, 9, 0, false, 2, f.data(), 1024, kMax) == Out::kNoMemory);
-  assert(window(s, H, 9, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kIgnore);
-  assert(window(s, H, 9, 2, true, 2, f.data() + 2048, 952, kMax) == Out::kIgnore);
-  assert(g_live == 0);
-  g_largest = 1u << 20;
-  assert(window(s, H, 10, 0, true, 2, f.data(), 600, kMax) == Out::kDone);
+  auto f = frame(kMax);
+  assert(send(s, 8, f, 1024) == Out::kDone);
+  assert(g_allocs == 1 && g_peak == (long)kMax);
+  t_free(lm_upload_ram::take(s));
+  // Over Bluetooth's smaller windows the same.
+  reset_heap(4608);
+  assert(send(s, 9, f, 180) == Out::kDone);
+  assert(g_allocs == 1 && g_peak == (long)kMax);
   t_free(lm_upload_ram::take(s));
   assert(g_live == 0);
 }
 
-// Room for the first window, none to grow: answered at the window that doesn't fit, its
-// buffer freed.
-static void test_no_memory_mid_upload() {
-  g_largest = 1500;
+// What growing window by window would cost: a first window too short for the key and length
+// (2 bytes) falls back to growing, and on a heap that can't extend in place the peak is the
+// old and the new buffer together. (Kept as the fallback only.)
+static void test_growing_fallback_costs_old_plus_new() {
+  reset_heap(1u << 20);
   State s;
-  auto f = bytes(3000, 2);
-  assert(window(s, H, 3, 0, false, 2, f.data(), 1024, kMax) == Out::kAck);
-  assert(window(s, H, 3, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kNoMemory);
-  assert(window(s, H, 3, 2, true, 2, f.data() + 2048, 952, kMax) == Out::kIgnore);
+  auto f = frame(3000);
+  assert(window(s, H, 11, 0, false, 2, f.data(), 2, kMax) == Out::kAck);
+  assert(window(s, H, 11, 1, false, 2, f.data() + 2, 1500, kMax) == Out::kAck);
+  assert(window(s, H, 11, 2, true, 2, f.data() + 1502, 1498, kMax) == Out::kDone);
+  assert(g_allocs == 3);
+  assert(g_peak == 1502 + 3000);  // old + new during the last copy
+  t_free(lm_upload_ram::take(s));
   assert(g_live == 0);
-  g_largest = 1u << 20;
 }
 
-// Over the cap: effect_too_large, as before; out of order: dropped (a protocol error).
-static void test_too_large_and_out_of_order() {
+// The largest effect with a 4,020 B largest block: refused at the first window, answered
+// (no_memory), nothing held; its windows in flight get no reply; the next upload starts clean.
+static void test_no_memory_is_answered() {
+  reset_heap(4020);
   State s;
-  auto f = bytes(6000, 3);
-  assert(window(s, H, 4, 0, false, 2, f.data(), 4096, kMax) == Out::kAck);
-  assert(window(s, H, 4, 1, false, 2, f.data() + 4096, 1024, kMax) == Out::kTooLarge);
-  assert(window(s, H, 4, 2, true, 2, f.data(), 10, kMax) == Out::kIgnore);
+  auto f = frame(kMax);
+  assert(window(s, H, 12, 0, false, 2, f.data(), 1024, kMax) == Out::kNoMemory);
+  assert(window(s, H, 12, 1, false, 2, f.data() + 1024, 1024, kMax) == Out::kIgnore);
+  assert(window(s, H, 12, 4, true, 2, f.data() + 4096, 512, kMax) == Out::kIgnore);
   assert(g_live == 0);
-  assert(window(s, H, 5, 0, false, 3, f.data(), 100, kMax) == Out::kAck);
-  assert(window(s, H, 5, 2, true, 3, f.data(), 100, kMax) == Out::kDrop);
+  reset_heap(1u << 20);
+  assert(send(s, 13, frame(600), 1024) == Out::kDone);
+  t_free(lm_upload_ram::take(s));
   assert(g_live == 0);
-  assert(window(s, H, 6, 1, true, 3, f.data(), 100, kMax) == Out::kDrop);  // nothing open
+}
+
+// A frame whose first bytes say it is over the cap: effect_too_large at once; one that grows
+// past what it declared is grown (never written past its buffer); out of order is a drop.
+static void test_too_large_and_out_of_order() {
+  reset_heap(1u << 20);
+  State s;
+  auto big = frame(6000);
+  assert(window(s, H, 4, 0, false, 2, big.data(), 1024, kMax) == Out::kTooLarge);
+  assert(window(s, H, 4, 1, false, 2, big.data() + 1024, 1024, kMax) == Out::kIgnore);
+  assert(g_live == 0);
+  auto small = frame(500);
+  std::vector<uint8_t> longer(small);
+  longer.resize(900, 0x55);  // declares 500, sends 900
+  assert(send(s, 5, longer, 400) == Out::kDone);
+  assert(s.total == 900);
+  t_free(lm_upload_ram::take(s));
+  assert(window(s, H, 6, 0, false, 3, small.data(), 100, kMax) == Out::kAck);
+  assert(window(s, H, 6, 2, true, 3, small.data(), 100, kMax) == Out::kDrop);
+  assert(g_live == 0);
+  assert(window(s, H, 7, 1, true, 3, small.data(), 100, kMax) == Out::kDrop);  // nothing open
 }
 
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "upload_ram",
                       {
-      {"sized_to_the_upload", test_sized_to_the_upload},
-      {"no_memory_is_answered", test_no_memory_is_answered},
-      {"no_memory_mid_upload", test_no_memory_mid_upload},
-      {"too_large_and_out_of_order", test_too_large_and_out_of_order},
-  });
+                          {"sized_to_the_upload", test_sized_to_the_upload},
+                          {"largest_effect_peak_is_its_size", test_largest_effect_peak_is_its_size},
+                          {"growing_fallback_costs_old_plus_new", test_growing_fallback_costs_old_plus_new},
+                          {"no_memory_is_answered", test_no_memory_is_answered},
+                          {"too_large_and_out_of_order", test_too_large_and_out_of_order},
+                      });
 }
