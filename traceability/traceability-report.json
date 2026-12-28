@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6147,
+    "test_cases": 6150,
     "test_cases_owned": 1101,
-    "test_cases_unowned": 5046,
+    "test_cases_unowned": 5049,
     "test_cases_quarantined": 0,
     "gaps": 157
   },
@@ -567,6 +567,14 @@
         "ran": true
       },
       "//agent:wifiPolicy_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//docs:examples_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4217,7 +4225,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1730,
+        "cases": 1732,
         "owned": 200,
         "quarantined": 0,
         "owners": [
@@ -9328,6 +9336,16 @@
     {
       "case": "//agent:wifiPolicy_test#[target]",
       "target": "//agent:wifiPolicy_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//docs:examples_test#[target]",
+      "target": "//docs:examples_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -32383,6 +32401,26 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_lan_relay.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_a_capture_the_broker_got_on_its_second_try_is_logged",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_a_capture_the_broker_got_on_its_second_try_is_logged",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_a_double_abort_from_the_broker_is_not_retried_again",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_a_double_abort_from_the_broker_is_not_retried_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_a_trigger_that_waited_out_its_deadline_is_a_finding",
