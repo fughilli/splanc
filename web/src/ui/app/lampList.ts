@@ -6,6 +6,7 @@
 import { bridgeHub, lampUrl } from "../../net/bridgeHub";
 import { deviceProber } from "../../net/deviceProber";
 import { discovery, normalizeMac } from "../../net/discovery";
+import { nativeSocketFactory } from "../../net/nativeSocket";
 import type { LivePlayer } from "../../net/liveProtocol";
 import { deviceIdForUrl, deviceStore, type KnownDevice } from "../../store/deviceStore";
 
@@ -38,7 +39,11 @@ export function isReachable(dev: KnownDevice, found = discovery.view()): boolean
 
 /** The app can open a session with it without asking the user anything. */
 export function canControl(dev: KnownDevice): boolean {
-  return bridgeHub.usable(bridgePlayer(dev)) || deviceProber.isReachable(dev.id);
+  const lamp = bridgePlayer(dev);
+  if (bridgeHub.usable(lamp) || deviceProber.isReachable(dev.id)) return true;
+  // A bridge that doesn't pass lamp messages on (before 1.20.0) says "connected" even after it
+  // let the lamp go, so the prober leaves it alone. Its own address works if this app may use it.
+  return lamp !== undefined && bridgeHub.reach(lamp) === "reachable" && (nativeSocketFactory() !== undefined || deviceStore.wssTrusted(dev.wssUrl));
 }
 
 /** The bridge's fixtures, then the other saved ones. */
