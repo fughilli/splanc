@@ -56,7 +56,6 @@ use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSour
 use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
-use splanc_mesh::timesync::Adjust;
 use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wallclock::{LocalWall, Zone};
@@ -496,6 +495,10 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 /// - 39,592: the test receive counters (MESH TESTRX, 888 B) on their own allocation, made by
 ///   MESH TESTRESET and freed at MESH OFF (`TestRxs`): -888 B. Room under the limit: 1,260 B,
 ///   kept as margin (not to be filled on purpose).
+/// - 39,560: when mesh time is confirmed, and which side gives way (`Dissent`, two flags and the
+///   step's size in `MeshTime`; two marks in `WallMesh`): +40 B. Late time beacons over Bluetooth
+///   (the wait for their arrival, the link's interval, three counters): +40 B. Each peer's receive
+///   times without padding and its latency in 32 bits: -112 B. The same heap class.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -1252,7 +1255,8 @@ fn time_log(m: &mut Mesh, now_us: i64, adj_before: (u32, u32)) {
         m.log(format_args!("[mt] state {} off={off} joined={j} founded={f}", state.name()));
     }
     if steps != adj_before.0 {
-        if let Adjust::Step(d) = m.stack.time.last_adjust {
+        // Not `last_adjust`: a second update in the same pass has replaced it.
+        if let Some((_, d)) = m.stack.time.last_step {
             m.log(format_args!("[mt] step {d} us"));
         }
     }
@@ -2223,7 +2227,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 p.theta(now).map_or(i64::MIN, |t| t.0),
                 q.map_or(-1, |q| q.rms),
                 q.map_or(0, |q| q.drift_ppb),
-                p.lat_us.unwrap_or(i64::MIN),
+                p.lat_us.map_or(i64::MIN, i64::from),
                 p.off_us,
                 p.samples,
                 p.outliers,
