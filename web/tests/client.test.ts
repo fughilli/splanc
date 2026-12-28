@@ -94,6 +94,7 @@ function makeClient() {
     schedule: (fn) => {
       scheduled.push(fn);
     },
+    idleCheck: false, // the tests count the timers (idleCheck.test.ts covers it)
   });
   return {
     client,
