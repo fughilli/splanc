@@ -36,7 +36,7 @@ import { LedMapperClient } from "../src/net/client";
 import { deviceProber } from "../src/net/deviceProber";
 import { deviceStore } from "../src/store/deviceStore";
 import { appState } from "../src/ui/app/state";
-import { openDeviceSheet } from "../src/ui/screens/deviceSheet";
+import { openDeviceSheet, trustText } from "../src/ui/screens/deviceSheet";
 import {
   FakeLan,
   FakePlayerGatt,
@@ -498,6 +498,28 @@ test("a lamp that loses power while connected is not reachable, with how long; t
   player.mode = "answer";
   await advance(20_000);
   assert.equal(appState.status.text, "connected");
+});
+
+test("a lamp known to come back with a new certificate asks for trust, not whether it is off", async () => {
+  const player = lan.add("10.0.0.66", { mac: mac(0x66), deviceName: "Porch" });
+  appState.connect("wss://10.0.0.66/ws");
+  await settle();
+  assert.equal(appState.status.state, "connected");
+  deviceStore.expectNewCert(deviceStore.activeId()!); // it couldn't read its storage
+  player.mode = "refuse";
+  lan.dropAll("10.0.0.66");
+  await advance(60_000);
+  assert.equal(appState.status.text, "trust needed");
+  assert.equal(appState.status.trustKind, "renewed");
+  assert.match(trustText("renewed", "Porch"), /^Porch has a new certificate.*Confirm it once more/);
+  player.mode = "answer"; // trusted
+  await advance(20_000);
+  assert.equal(appState.status.text, "connected");
+  // Its storage works again: the next loss is a lamp that is off.
+  player.mode = "refuse";
+  lan.dropAll("10.0.0.66");
+  await advance(60_000);
+  assert.match(appState.status.text, /^not reachable/);
 });
 
 test("a device nothing answers is reported as not answering, never as a cert to trust, and is retried (#444)", async () => {

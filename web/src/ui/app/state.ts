@@ -71,8 +71,9 @@ export interface ConnStatus {
    * its cert most likely needs trusting; "again" = it did (or the user just trusted
    * it), so the failure is far likelier the device being busy with another client
    * (it serves one Wi-Fi session) or unreachable — the sheet says so and the client
-   * keeps retrying by itself (#444). */
-  trustKind?: "first" | "again" | "moved";
+   * keeps retrying by itself (#444). "moved": as "again", with the page of the lamp's own
+   * name. "renewed": it did, but the lamp has a new certificate since (KnownDevice.certNew). */
+  trustKind?: "first" | "again" | "moved" | "renewed";
   /** Last server/connection error detail (surfaced in the device sheet). */
   error: string | null;
   /** The connected device reported a DIFFERENT certificate than the one first seen
@@ -110,8 +111,8 @@ class AppState {
 
   /** The short state of a lamp that worked here before and now doesn't answer. "trust needed"
    * only once it is known to answer with another certificate. */
-  private unreachableText(devId: string): string {
-    if (this.status.certChanged) return "trust needed";
+  private unreachableText(devId: string, refused = !!this.status.certUrl): string {
+    if (this.status.certChanged || (refused && deviceStore.get(devId)?.certNew)) return "trust needed";
     const at = this.lostAt.get(devId);
     return unreachableStatus(at === undefined ? null : Date.now() - at);
   }
@@ -356,7 +357,7 @@ class AppState {
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
           unreachable = true;
-          this.setStatus({ text: this.unreachableText(dev.id), ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
+          this.setStatus({ text: this.unreachableText(dev.id, false), ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
         } else if ((trustedBefore || client.everConnected) && !this.status.certUrl) {
           this.setStatus({ error: refusedMessage(name()) });
         }
@@ -480,9 +481,9 @@ class AppState {
         unreachable = warm;
         this.setStatus({
           state: "connecting",
-          text: warm ? this.unreachableText(dev.id) : "trust needed",
+          text: warm ? this.unreachableText(dev.id, true) : "trust needed",
           certUrl: moved ?? certApprovalUrl(url),
-          trustKind: moved ? "moved" : warm ? "again" : "first",
+          trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : moved ? "moved" : "again",
           error: null,
         });
         if (warm && redialable) {
@@ -628,9 +629,9 @@ class AppState {
         const certUrl = factory ? null : certApprovalUrl(wssUrl);
         this.setStatus({
           state: certUrl ? "connecting" : "error",
-          text: !certUrl ? "connection failed" : trustedBefore ? this.unreachableText(dev.id) : "trust needed",
+          text: !certUrl ? "connection failed" : trustedBefore ? this.unreachableText(dev.id, true) : "trust needed",
           certUrl,
-          trustKind: trustedBefore ? "again" : "first",
+          trustKind: !trustedBefore ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again",
           error: certUrl ? null : "connection failed — retrying",
         });
         // Watch for a background reconnect in BOTH cases. A cert-trust target whose
@@ -786,7 +787,7 @@ class AppState {
       if (result.certChanged && client && !client.isConnected) this.setStatus({ text: "trust needed" });
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
-        this.setStatus({ text: this.unreachableText(devId), ...this.movedTrust(devId) });
+        this.setStatus({ text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
       }
       return;
     }
@@ -794,7 +795,7 @@ class AppState {
     // there), with the prompt to trust it under its name standing meanwhile.
     if (client) this.resume(devId, client);
     else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
-    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: this.unreachableText(devId), ...this.movedTrust(devId) });
+    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
     else if (result.certChanged) this.setStatus({ state: "connecting", text: "trust needed" });
   }
 
@@ -812,7 +813,7 @@ class AppState {
    * search found its mDNS name with a certificate not trusted yet); else no prompt. */
   private movedTrust(devId: string): Pick<ConnStatus, "certUrl" | "trustKind"> | { certUrl: null } {
     const url = this.redialTrust.get(devId);
-    return url ? { certUrl: url, trustKind: "moved" } : { certUrl: null };
+    return url ? { certUrl: url, trustKind: deviceStore.get(devId)?.certNew ? "renewed" : "moved" } : { certUrl: null };
   }
 
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust

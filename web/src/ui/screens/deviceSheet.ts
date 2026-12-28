@@ -377,10 +377,10 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     // The browser's own question, which may be on screen already: before the rest.
     if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
-    const again = status.trustKind === "again";
+    const again = status.trustKind === "again" || status.trustKind === "renewed";
     if (status.trustKind === "again" || status.trustKind === "moved") {
       const second = document.createElement("div");
-      second.textContent = again ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
+      second.textContent = status.trustKind === "again" ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
       second.style.marginTop = "var(--sp-2)";
       p.append(second);
     }
@@ -1198,7 +1198,8 @@ export const TRUST_AGAIN_TEXT =
 /** The same for a lamp its own name may still find ("moved"). */
 export function movedText(certUrl: string): string {
   return (
-    "If it is on, it may have a new address (after a power cut or a router restart). Trust it once " +
+    "If it is on, it may have a new address (after a power cut or a router restart) or a new " +
+    "certificate (after its storage was reset or couldn't be read). Trust it once " +
     `under its own name, ${new URL(certUrl).host}, and it stays reachable when its address changes.`
   );
 }
@@ -1208,8 +1209,14 @@ export function movedText(certUrl: string): string {
  * ONE Wi-Fi session and refuses others while it is live — so the card names both
  * causes and what to do about each, leading with the likelier one. A device that worked
  * here before is most often just off: its certificate comes second ({@link TRUST_AGAIN_TEXT}, {@link movedText}). */
-export function trustText(kind: "first" | "again" | "moved", name?: string): string {
+export function trustText(kind: "first" | "again" | "moved" | "renewed", name?: string): string {
   const who = name || "This device";
+  if (kind === "renewed") {
+    return (
+      `${who} has a new certificate, because its storage couldn't be read or was reset. Confirm it ` +
+      "once more to connect. If its page doesn't open, the lamp is off or still starting."
+    );
+  }
   if (kind !== "first") {
     return (
       `${who} isn't reachable over Wi-Fi. It may be switched off, restarting or on another ` +
