@@ -193,6 +193,7 @@ namespace {
 constexpr uint32_t kRingBytes = 2304;
 constexpr uint16_t kRingWrap = 0xFFFF;
 alignas(4) uint8_t s_rbuf[kRingBytes];
+constexpr uint32_t kPlayerWriteMax = 244;  // ble_ffi.rs PLAYER_WRITE_MAX (gatt ATT_MTU 247 - 3)
 volatile uint32_t s_head = 0, s_tail = 0;  // byte offsets
 
 // Producer: room for a record of `n` packet bytes; returns where the packet goes, or
@@ -588,8 +589,9 @@ void improv_ble_poll() {
     // The reassembler is set aside at its fixed size (ble_ffi.rs PLAYER_RX_CAP): a packet
     // that wouldn't fit waits in the ring until the player loop has taken a frame. The
     // ring is what the write credits size, so nothing is lost.
-    // Only ACL data (H4 0x02) waits: controller events always go through.
-    if (len > 1 && s_rbuf[t + 2] == 0x02 && len > ns_ble_player_rx_room()) break;
+    // Only ACL data (H4 0x02) waits: controller events always go through. The check is
+    // for a whole write (ATT MTU 247 - 3), as a fragment can complete a longer PDU.
+    if (len > 1 && s_rbuf[t + 2] == 0x02 && ns_ble_player_rx_room() < kPlayerWriteMax) break;
     uint32_t n = ns_ble_on_hci(s_rbuf + t + 2, len, out, sizeof out);
     if (n) hci_send(out, n);
     __atomic_signal_fence(__ATOMIC_SEQ_CST);

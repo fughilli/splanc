@@ -79,11 +79,12 @@ static mut L2CAP: L2capReassembler = L2capReassembler::new();
 /// frame is one window + envelope; this also bounds a non-sharded control
 /// message (rename/set_effect/…). A frame past this is dropped (use WS instead).
 const PLAYER_FRAME_MAX: usize = 1536;
-/// One whole frame plus one more write: the ring drain (improv_ble_netstack.cpp) moves a
-/// packet out of the HCI ring only when it fits here (ns_ble_player_rx_room), so the rest
-/// waits in the ring, which the write credits already size. A write can carry the end of
-/// one frame and the start of the next, hence the extra write.
-const PLAYER_WRITE_MAX: usize = 512;
+/// One whole frame plus one more write: while a whole frame waits to be taken, the ring
+/// drain (improv_ble_netstack.cpp) moves ACL data out of the HCI ring only if a whole
+/// write still fits here (ns_ble_player_rx_room), so the rest waits in the ring, which
+/// the write credits already size. A write can carry the end of one frame and the start
+/// of the next, hence the extra write. A write's value is at most our ATT MTU - 3.
+const PLAYER_WRITE_MAX: usize = ledmapper_netstack::gatt::ATT_MTU as usize - 3;
 const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 4 + PLAYER_WRITE_MAX;
 /// Largest reply (matches the firmware's tx buffer); notified back in MTU chunks.
 const PLAYER_REPLY_MAX: usize = 2048;
