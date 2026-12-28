@@ -44,6 +44,7 @@ import os
 import random
 import re
 import shlex
+import signal
 import statistics
 import subprocess
 import sys
@@ -97,7 +98,22 @@ def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
     res.scp_to([bundle])
     cmd = f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}"
     t0 = time.monotonic()
-    proc = res.ssh_serialized(cmd, capture=True, timeout=monitor_seconds + 480)
+    # A stop while the chip is erased or half written would leave it with no app at all
+    # (12-28 13:29Z: a SIGTERM 32 s into this --erase-all left p4-c rebooting forever, both
+    # slots unbootable). So a SIGTERM waits for the flash to finish, then takes effect.
+    pending: list[int] = []
+
+    def defer(signum, _frame):
+        pending.append(signum)
+        log("[flash] SIGTERM while flashing: finishing the flash first")
+
+    old = signal.signal(signal.SIGTERM, defer)
+    try:
+        proc = res.ssh_serialized(cmd, capture=True, timeout=monitor_seconds + 480)
+    finally:
+        signal.signal(signal.SIGTERM, old)
+        if pending:
+            os.kill(os.getpid(), signal.SIGTERM)
     out = (proc.stdout or "") + (proc.stderr or "")
     log(f"[flash] {time.monotonic() - t0:.0f} s, rc {proc.returncode}")
     if proc.returncode != 0:
@@ -229,37 +245,35 @@ class Resetter:
 
 # -- software restarts (the start-up's switch to auto-suspend, #2012 on the C6) ---------
 
-# Runs on the rig, holding the CH343 port as _RESETTER does: writes the app's console
-# "CLOCK RESTART" (esp_restart), follows the capture logger's files for the boot, and prints
+# Runs on the rig with the serial capture paused (ssh_serialized): it alone reads the CH343
+# port (a write beside the running capture never reached the app's console). It opens the
+# port without passing EN low, writes the app's console "CLOCK RESTART" (esp_restart), reads
+# the boot, and prints
 # one JSON line per restart. A boot that never reaches the app's slot line within 20 s is a
 # hang: it waits 40 s more for a watchdog's own reset, then resets through EN.
 _RESTARTER = r"""
-import glob, json, os, random, serial, sys, time
-s = serial.Serial(os.environ.get("HITL_TTY", "/dev/ttyACM0"), 115200)
+import json, os, random, serial, sys, time
+s = serial.Serial()
+s.port = os.environ.get("HITL_TTY", "/dev/ttyACM0")
+s.baudrate = 115200
+s.timeout = 0.2
 s.rts = False
 s.dtr = False
-d, n, budget = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
-pos = {f: os.path.getsize(f) for f in glob.glob(d + "/*.log")}
+s.open()
+n, budget = int(sys.argv[1]), float(sys.argv[2])
 def more():
-    out = ""
-    for f in glob.glob(d + "/*.log"):
-        with open(f, "rb") as h:
-            h.seek(pos.get(f, 0))
-            b = h.read()
-            pos[f] = pos.get(f, 0) + len(b)
-            out += b.decode("utf-8", "replace")
-    return out
+    return s.read(65536).decode("utf-8", "replace")
 def wait(text, until, want):
     while time.monotonic() < until:
-        time.sleep(0.25)
         text += more()
         if all(w in text for w in want):
             return text, True
     return text, False
 end = time.monotonic() + budget
+text, _ = wait("", time.monotonic() + 3, ["never"])
+s.write(b"\n")
 more()
-s.write(b"\r\nCLOCK STATUS\r\n")
-s.flush()
+s.write(b"CLOCK STATUS\n")
 text, ok = wait("", time.monotonic() + 5, ["[clock] "])
 print(json.dumps({"probe": ok, "tty": s.port, "tail": text[-1500:]}), flush=True)
 if not ok:
@@ -284,10 +298,13 @@ while i < n and time.monotonic() < end - 70:
             rec["en_reset"] = True
             rec["after_en"] = ok
         rec["tail"] = text[-3000:]
+    text, _ = wait(text, time.monotonic() + 1.0, ["never"])  # the boot's next lines
     rec["s"] = round(time.monotonic() - t0, 2)
     rec["roms"] = text.count("ESP-ROM:")
+
     def after(key, n):
         return [l.split(key, 1)[1][:n] for l in text.splitlines() if key in l]
+
     rec["rst"] = ["0x" + x for x in after("rst:0x", 38)]
     rec["prev"] = after("[boot] previous boot", 200)
     rec["suspend"] = after("[flash] auto-suspend", 80)
@@ -297,25 +314,28 @@ while i < n and time.monotonic() < end - 70:
     no_ack = 0 if rec["ack"] else no_ack + 1
     if no_ack >= 2:
         break
-    time.sleep(random.uniform(1.0, 4.0))
+    wait("", time.monotonic() + random.uniform(1.0, 4.0), ["never"])
 print(json.dumps({"done": i}), flush=True)
 """
 
 
-def restart_run(res: Reservation, n: int, budget_s: float, tag: str) -> dict:
+def restart_run(res: Reservation, n: int, budget_s: float, tag: str, out_dir: str) -> dict:
     import base64
 
     b64 = base64.b64encode(_RESTARTER.encode()).decode()
-    d = res._serial_dir()
     remote = (
         serial_capture.PY_SELECT
-        + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))" {shlex.quote(d)} {n} {budget_s:.0f}'
+        + f'"$PY" -u -c "import base64;exec(base64.b64decode(\'{b64}\'))" {n} {budget_s:.0f}'
     )
+    remote = serial_capture.wrap_port_cmd(remote, res._serial_dir())
     argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(remote)]
     recs: list[dict] = []
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, bufsize=1)
+    raw = open(os.path.join(out_dir, "restarts.jsonl"), "a")
     try:
         for line in p.stdout:
+            raw.write(line)
+            raw.flush()
             try:
                 r = json.loads(line)
             except ValueError:
@@ -332,6 +352,7 @@ def restart_run(res: Reservation, n: int, budget_s: float, tag: str) -> dict:
     finally:
         if p.poll() is None:
             p.terminate()
+        raw.close()
     alltext = [x for r in recs for x in r["rst"]]
     out = {
         "restarts": len(recs),
@@ -347,6 +368,7 @@ def restart_run(res: Reservation, n: int, budget_s: float, tag: str) -> dict:
             for r in recs
             if r["booted"] and not any(x.strip().startswith("on ") for x in r["suspend"])
         ],
+        "first_suspend": next((x for r in recs for x in r["suspend"]), ""),
         "boot_s": [
             min((r["s"] for r in recs if r["booted"]), default=0),
             max((r["s"] for r in recs if r["booted"]), default=0),
@@ -826,12 +848,14 @@ def run(args) -> int:
             if results["sfdp"].get("verdict") != "ok":
                 why.append(f"sfdp: {results['sfdp'].get('verdict')}: do not flash the new image")
         elif args.restarts:
-            boot = flash(res, args.bundle, args.monitor_seconds)
+            boot = "" if args.no_flash else flash(res, args.bundle, args.monitor_seconds)
             m = SUSPEND_LINE.search(boot)
             results["boot_line"] = m.group(0) if m else ""
             log(f"[{args.visit}] {results['boot_line'] or 'no [flash] auto-suspend line'}")
-            r = restart_run(res, args.restarts, hold.left_s() - 60, args.visit)
+            r = restart_run(res, args.restarts, hold.left_s() - 60, args.visit, args.out)
             results["restarts"] = r
+            if args.no_flash and r.get("first_suspend"):
+                results["boot_line"] = "[flash] auto-suspend" + r["first_suspend"]
             if args.expect_suspend and "auto-suspend on" not in results["boot_line"]:
                 why.append(f"boot: {results['boot_line'] or 'no auto-suspend line'}")
             if r["hangs"] or r["tg1_wdt"] or r["other_rst"] or r["prev_died"] or r["suspend_off"]:
@@ -879,6 +903,7 @@ def parse_args(argv=None):
     ap.add_argument(
         "--restarts", type=int, default=0, help="software restarts (CLOCK RESTART) only"
     )
+    ap.add_argument("--no-flash", action="store_true", help="restarts on the image already there")
     ap.add_argument("--expect-suspend", action="store_true", help="the boot line must say on")
     ap.add_argument("--hold-min", type=float, default=30.0)
     ap.add_argument("--update-s", type=float, default=150.0, help="one update + its boot")
