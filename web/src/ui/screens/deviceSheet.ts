@@ -477,7 +477,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
       },
     });
     const off = Button({ label: "Disconnect", onClick: () => appState.disconnect() });
-    card.append(p, btn, off);
+    card.append(p, buttonRow(btn, off));
     wrap.append(card);
   }
   // -- an ESP32-P4 lamp whose Wi-Fi chip (its C6 front end) runs older firmware the lamp
