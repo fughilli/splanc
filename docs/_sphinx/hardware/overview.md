@@ -50,11 +50,9 @@ wires: ground, 3.3 V, SDA and SCL.
 - **LEDs get their own supply.** Don't power a strip from the controller board. Connect the
   grounds of the supply, the strip and the controller.
 - **Add up the current** of everything on the 3.3 V pin, and compare it with what your
-  controller
-  board can deliver. Its data sheet has the number.
-- **Unplug the power before you change wires.** A plugged-in Qwiic module may be swapped
-  while the
-  piece runs, if its driver handles that. Ours does.
+  controller board can deliver. Its data sheet has the number.
+- **Unplug the power before you change wires.** A plugged-in Qwiic module may be swapped while
+  the piece runs, if its driver handles that. Ours does.
 
 ## Next steps
 

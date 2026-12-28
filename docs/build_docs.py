@@ -51,6 +51,9 @@ NESTED_READMES = [
     "peripherals/CONTRIBUTING.md",
     "peripherals/splanc.touch/REGISTERS.md",
     "peripherals/splanc.touch/driver.fx",
+    "peripherals/splanc.touch/examples/touch_lamp.fx",
+    "peripherals/splanc.touch/hardware/docs/product_shots/touch_3_top.png",
+    "agent/skill/examples/imu_tilt.fx",
 ]
 
 # App icons that the raw-HTML banners in README/design docs reference. Mirrored
