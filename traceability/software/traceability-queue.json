@@ -69,7 +69,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-37",
-      "message": "10/11 passed; 1 missing (//web:appearance_test)",
+      "message": "11/12 passed; 1 missing (//web:appearance_test)",
       "route": "autonomous",
       "demanded_level": "simulation",
       "provided_level": "simulation"
@@ -89,7 +89,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "66/69 passed; 1 missing (//firmware/ota:ota_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "73/76 passed; 1 missing (//firmware/ota:ota_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -256,6 +256,18 @@
     },
     {
       "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
       "route": "autonomous"
@@ -359,6 +371,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
       "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -372,6 +390,48 @@
       "kind": "unlocked-member",
       "entity": "PR-37",
       "message": "//web:appearance_test#appearance::the stop colour is the accent a sixth of the way round the hue wheel is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

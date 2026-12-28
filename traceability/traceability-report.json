@@ -20,11 +20,11 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6161,
-    "test_cases_owned": 1101,
-    "test_cases_unowned": 5060,
+    "test_cases": 6184,
+    "test_cases_owned": 1109,
+    "test_cases_unowned": 5075,
     "test_cases_quarantined": 0,
-    "gaps": 157
+    "gaps": 167
   },
   "attribution": {
     "mode": "model",
@@ -4945,8 +4945,8 @@
         "ran": true
       },
       "//web:appearance_test": {
-        "cases": 10,
-        "owned": 10,
+        "cases": 11,
+        "owned": 11,
         "quarantined": 0,
         "owners": [
           "PR-37"
@@ -5342,7 +5342,7 @@
         "ran": true
       },
       "//web:demoScene_test": {
-        "cases": 4,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5384,7 +5384,7 @@
         "ran": true
       },
       "//web:deviceDiscovery_test": {
-        "cases": 13,
+        "cases": 15,
         "owned": 8,
         "quarantined": 0,
         "owners": [
@@ -5489,7 +5489,7 @@
         "ran": true
       },
       "//web:deviceStore_test": {
-        "cases": 12,
+        "cases": 13,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6138,6 +6138,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:lampRecovery_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:largeInstallation_test": {
         "cases": 11,
         "owned": 11,
@@ -6607,8 +6615,8 @@
         "ran": true
       },
       "//web:otaUpdate_test": {
-        "cases": 26,
-        "owned": 26,
+        "cases": 33,
+        "owned": 33,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -7078,7 +7086,7 @@
         "ran": true
       },
       "//web:showDeckControls_test": {
-        "cases": 2,
+        "cases": 3,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7086,7 +7094,7 @@
         "ran": true
       },
       "//web:showFolders_test": {
-        "cases": 5,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7102,7 +7110,7 @@
         "ran": true
       },
       "//web:showPreviewMode_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8515,6 +8523,30 @@
       {
         "code": "unclaimed-tag",
         "severity": "warning",
+        "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
         "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
         "case": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it",
         "entities": [
@@ -8671,6 +8703,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off",
+        "entities": [
+          "PR-37"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow",
         "entities": [
@@ -8694,11 +8735,74 @@
         "entities": [
           "PR-37"
         ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater",
+        "entities": [
+          "PR-39"
+        ]
       }
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 783,
+      "owned_by_pattern": 791,
       "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -47436,6 +47540,17 @@
       "file": "web/dist-test/tests/appLog.test.js"
     },
     {
+      "case": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off",
+      "target": "//web:appearance_test",
+      "path": "appearance::cueing to a live deck asks unless turned off",
+      "owner": "PR-37",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/appearance.test.js"
+    },
+    {
       "case": "//web:appearance_test#appearance::custom accent overrides the preset hex",
       "target": "//web:appearance_test",
       "path": "appearance::custom accent overrides the preset hex",
@@ -52898,6 +53013,16 @@
       "file": "web/dist-test/tests/demoScene.test.js"
     },
     {
+      "case": "//web:demoScene_test#demoScene::every built-in that moves keeps in step on a mesh",
+      "target": "//web:demoScene_test",
+      "path": "demoScene::every built-in that moves keeps in step on a mesh",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/demoScene.test.js"
+    },
+    {
       "case": "//web:demoScene_test#demoScene::existing installs get the canned scene once, and deletion stays respected",
       "target": "//web:demoScene_test",
       "path": "demoScene::existing installs get the canned scene once, and deletion stays respected",
@@ -52921,6 +53046,16 @@
       "case": "//web:demoScene_test#demoScene::tutorial creates an editable Maxa scene, restores a deleted fixture, and preserves subsequent edits",
       "target": "//web:demoScene_test",
       "path": "demoScene::tutorial creates an editable Maxa scene, restores a deleted fixture, and preserves subsequent edits",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/demoScene.test.js"
+    },
+    {
+      "case": "//web:demoScene_test#demoScene::updating an install refreshes the built-ins it has and leaves the deleted ones out",
+      "target": "//web:demoScene_test",
+      "path": "demoScene::updating an install refreshes the built-ins it has and leaves the deleted ones out",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -53223,6 +53358,18 @@
       "file": "web/dist-test/tests/deviceDiscovery.test.js"
     },
     {
+      "case": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update",
+      "target": "//web:deviceDiscovery_test",
+      "path": "deviceDiscovery::a connected lamp waiting in its updater offers to finish the update",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/deviceDiscovery.test.js"
+    },
+    {
       "case": "//web:deviceDiscovery_test#deviceDiscovery::a device the app disconnects from is re-probed at once and shown still on the network",
       "target": "//web:deviceDiscovery_test",
       "path": "deviceDiscovery::a device the app disconnects from is re-probed at once and shown still on the network",
@@ -53256,6 +53403,18 @@
       "via": "model",
       "status": "passed",
       "level": "simulation",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/deviceDiscovery.test.js"
+    },
+    {
+      "case": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back",
+      "target": "//web:deviceDiscovery_test",
+      "path": "deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
       "declared": [
         "PR-13"
       ],
@@ -54498,6 +54657,16 @@
       "case": "//web:deviceStore_test#deviceStore::a queued rename on the absorbed record is carried onto the survivor",
       "target": "//web:deviceStore_test",
       "path": "deviceStore::a queued rename on the absorbed record is carried onto the survivor",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceStore.test.js"
+    },
+    {
+      "case": "//web:deviceStore_test#deviceStore::an unfinished update and who set the Wi-Fi up follow the lamp to its new address, and survive a reload",
+      "target": "//web:deviceStore_test",
+      "path": "deviceStore::an unfinished update and who set the Wi-Fi up follow the lamp to its new address, and survive a reload",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -61086,6 +61255,56 @@
       "file": "web/dist-test/tests/kiosk.test.js"
     },
     {
+      "case": "//web:lampRecovery_test#lampRecovery::a backup never carries the id of this phone, and never replaces it",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::a backup never carries the id of this phone, and never replaces it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
+      "case": "//web:lampRecovery_test#lampRecovery::a password that isn't the lamp's is never offered",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::a password that isn't the lamp's is never offered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
+      "case": "//web:lampRecovery_test#lampRecovery::on another phone there is no Show button, only what to use",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::on another phone there is no Show button, only what to use",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
+      "case": "//web:lampRecovery_test#lampRecovery::the guide shows the password only after Show, and hides it again",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::the guide shows the password only after Show, and hides it again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
+      "case": "//web:lampRecovery_test#lampRecovery::the password is offered only on the phone that set the lamp up",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::the password is offered only on the phone that set the lamp up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
       "case": "//web:largeInstallation_test#largeInstallation::a chunk_ack for the wrong window aborts the upload instead of streaming on",
       "target": "//web:largeInstallation_test",
       "path": "largeInstallation::a chunk_ack for the wrong window aborts the upload instead of streaming on",
@@ -65167,6 +65386,17 @@
       "file": "web/dist-test/tests/otaPull.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
@@ -65203,6 +65433,39 @@
       "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -65365,6 +65628,28 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::packages and versions parse",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::packages and versions parse",
@@ -65379,6 +65664,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::rollbackMessage: every reason the P4 reports has a text; unknown and empty ones still help",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::rollbackMessage: every reason the P4 reports has a text; unknown and empty ones still help",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::the app hears which network the lamp needs before it is sent to its updater",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -69313,6 +69609,16 @@
       "file": "web/dist-test/tests/showDeckControls.test.js"
     },
     {
+      "case": "//web:showDeckControls_test#showDeckControls::the adjustments open and close for both decks together",
+      "target": "//web:showDeckControls_test",
+      "path": "showDeckControls::the adjustments open and close for both decks together",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showDeckControls.test.js"
+    },
+    {
       "case": "//web:showDeckControls_test#showDeckControls::the lamp's values don't move a control in use, and a rounded one isn't a change",
       "target": "//web:showDeckControls_test",
       "path": "showDeckControls::the lamp's values don't move a control in use, and a rounded one isn't a change",
@@ -69321,6 +69627,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/showDeckControls.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::a deck is on the lights unless the fader is all the way over to the other",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a deck is on the lights unless the fader is all the way over to the other",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
     },
     {
       "case": "//web:showFolders_test#showFolders::a finger anywhere moves the fader by its travel, without a jump",
@@ -69353,9 +69669,29 @@
       "file": "web/dist-test/tests/showFolders.test.js"
     },
     {
+      "case": "//web:showFolders_test#showFolders::a moving finger scrolls the tiles or carries one; a mouse always carries",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a moving finger scrolls the tiles or carries one; a mouse always carries",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
       "case": "//web:showFolders_test#showFolders::a remembered folder that is gone falls back to All",
       "target": "//web:showFolders_test",
       "path": "showFolders::a remembered folder that is gone falls back to All",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showFolders.test.js"
+    },
+    {
+      "case": "//web:showFolders_test#showFolders::a tile lands on the deck it is over, and nowhere else",
+      "target": "//web:showFolders_test",
+      "path": "showFolders::a tile lands on the deck it is over, and nowhere else",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -69436,6 +69772,16 @@
       "case": "//web:showPreviewMode_test#showPreviewMode::an effect cued to picked members names them in the share",
       "target": "//web:showPreviewMode_test",
       "path": "showPreviewMode::an effect cued to picked members names them in the share",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPreviewMode.test.js"
+    },
+    {
+      "case": "//web:showPreviewMode_test#showPreviewMode::in HSV a dark deck keeps the other one's colours saturated, as on the lamp",
+      "target": "//web:showPreviewMode_test",
+      "path": "showPreviewMode::in HSV a dark deck keeps the other one's colours saturated, as on the lamp",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -85683,8 +86029,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 11,
-        "passed": 10,
+        "members": 12,
+        "passed": 11,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -85694,6 +86040,15 @@
         "quarantined": 0
       },
       "members": [
+        {
+          "case": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off",
+          "target": "//web:appearance_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
         {
           "case": "//web:appearance_test#appearance::custom accent overrides the preset hex",
           "target": "//web:appearance_test",
@@ -85917,8 +86272,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 68,
-        "passed": 67,
+        "members": 75,
+        "passed": 74,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -86272,6 +86627,15 @@
           "level": "hitl"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -86300,6 +86664,33 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -86434,6 +86825,24 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::packages and versions parse",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -86444,6 +86853,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::rollbackMessage: every reason the P4 reports has a text; unknown and empty ones still help",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -88717,7 +89135,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-37",
-      "message": "10/11 passed; 1 missing (//web:appearance_test)",
+      "message": "11/12 passed; 1 missing (//web:appearance_test)",
       "route": "autonomous",
       "demanded_level": "simulation",
       "provided_level": "simulation"
@@ -88737,7 +89155,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "67/68 passed; 1 missing (//firmware/ota:ota_test)",
+      "message": "74/75 passed; 1 missing (//firmware/ota:ota_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -89473,6 +89891,18 @@
     },
     {
       "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp whose update was interrupted stays in view, with the way back declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
       "route": "autonomous"
@@ -89576,6 +90006,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-37",
+      "message": "//web:appearance_test#appearance::cueing to a live deck asks unless turned off is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-37",
       "message": "//web:appearance_test#appearance::default render settings match MapView's original constants, with a small glow is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -89589,6 +90025,48 @@
       "kind": "unlocked-member",
       "entity": "PR-37",
       "message": "//web:appearance_test#appearance::the stop colour is the accent a sixth of the way round the hue wheel is a member of PR-37's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::no update starts unless the lamp is on its Wi-Fi and reached over it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::older firmware that doesn't report its Wi-Fi still updates over a Wi-Fi connection is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
