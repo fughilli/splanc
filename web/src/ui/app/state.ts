@@ -482,8 +482,11 @@ class AppState {
         this.setStatus({
           state: "connecting",
           text: warm ? this.unreachableText(dev.id, true) : "trust needed",
-          certUrl: moved ?? certApprovalUrl(url),
-          trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : moved ? "moved" : "again",
+          ...(!warm
+            ? { certUrl: certApprovalUrl(url), trustKind: "first" as const }
+            : deviceStore.get(dev.id)?.certNew
+              ? { certUrl: certApprovalUrl(url), trustKind: "renewed" as const }
+              : { certUrl: moved ?? certApprovalUrl(url), trustKind: moved ? ("moved" as const) : ("again" as const) }),
           error: null,
         });
         if (warm && redialable) {
@@ -813,7 +816,24 @@ class AppState {
    * search found its mDNS name with a certificate not trusted yet); else no prompt. */
   private movedTrust(devId: string): Pick<ConnStatus, "certUrl" | "trustKind"> | { certUrl: null } {
     const url = this.redialTrust.get(devId);
-    return url ? { certUrl: url, trustKind: deviceStore.get(devId)?.certNew ? "renewed" : "moved" } : { certUrl: null };
+    if (!url) return { certUrl: null };
+    const dev = deviceStore.get(devId);
+    // It said so itself at its saved address, so that is where it is.
+    if (dev?.certNew) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "renewed" };
+    return { certUrl: url, trustKind: "moved" };
+  }
+
+  /** The other page the active lamp's certificate can be trusted at, while a trust prompt
+   * stands: its saved address or its own name. A browser can't tell a name this network
+   * doesn't look up (many phones) from an untrusted certificate, so neither page is sure
+   * to open. Null when there is only one. */
+  trustAlternative(): string | null {
+    const dev = deviceStore.active();
+    const shown = this.status.certUrl;
+    const named = dev && this.redialTrust.get(dev.id);
+    if (!dev || !shown || !named) return null;
+    const other = shown === named ? certApprovalUrl(dev.wssUrl) : named;
+    return other === shown ? null : other;
   }
 
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
