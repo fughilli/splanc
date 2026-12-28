@@ -18,6 +18,7 @@ from unittest import mock
 
 import dut_console
 import hitl_client
+import serial
 import serial_capture as sc
 
 PY = f"PY={shlex.quote(sys.executable)}; "
@@ -276,7 +277,9 @@ class ConsoleTests(unittest.TestCase):
         self.master, self.slave = pty.openpty()
         self.dir = tempfile.mkdtemp()
         tty = os.ttyname(self.slave)
-        self.env = dict(os.environ, HITL_TTY=tty, PYTHONPATH=os.pathsep.join(sys.path))
+        # Only pyserial: run_python's python3 can be another version than this one.
+        pyserial = os.path.dirname(os.path.dirname(serial.__file__))
+        self.env = dict(os.environ, HITL_TTY=tty, PYTHONPATH=pyserial)
         py = mock.patch.object(sc, "PY_SELECT", PY)  # the python with pyserial, as on a rig
         py.start()
         self.addCleanup(py.stop)
