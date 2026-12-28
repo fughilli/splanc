@@ -25,7 +25,7 @@ import { defaultConfig, updateAiConfig } from "../src/effects/ai/provider";
 import { HelpTip, toast } from "../src/ui/kit";
 import type { Router } from "../src/ui/app/router";
 import { Shell } from "../src/ui/app/shell";
-import { markColour, maybeShowSplash } from "../src/ui/app/splash";
+import { maybeShowSplash } from "../src/ui/app/splash";
 import { maybeShowFirstRunHint, startTour } from "../src/ui/guide/tour";
 import { loadTourState, resetTour } from "../src/ui/guide/tourStore";
 
@@ -248,16 +248,13 @@ test("skipping the tutorial removes its whole overlay and remembers the choice [
 
 // -- startup splash --------------------------------------------------------------------
 
-// Short vector fixtures. The app entry supplies the approved shared samples and
-// the logo's wordmark (splashMotion.test.ts pins those and the bridge timeline).
+// Short vector fixtures. The app entry supplies the approved shared samples
+// (splashMotion.test.ts pins those).
 const splashSamples = Array.from({ length: 19 }, (_, i) => ({
   time: (i * 1001) / 60_000,
   markup: `<path d="M0 0 H${i} V1 Z"/>`,
 }));
-const splashAssets = {
-  titleFrames: splashSamples,
-  wordmark: { d: "M1 1 H2 V2 Z", transforms: ["translate(-52.309011,-126.31726)"] },
-};
+const splashAssets = { titleFrames: splashSamples };
 const visible = (el: FakeElement): FakeElement[] => el.querySelectorAll('[visibility="visible"]');
 
 test("the startup splash plays the samples at their own timing, then hands off [rr:PR-5]", async (t) => {
@@ -276,33 +273,23 @@ test("the startup splash plays the samples at their own timing, then hands off [
     await pending;
     const stage = overlay.querySelector(".splash-stage")!;
     assert.ok(stage, "the stage is built on the same backdrop");
-    const mark = stage.querySelector(".splash-mark")!;
-    const groups = mark.querySelectorAll("[visibility]");
-    assert.deepEqual(groups.map((g) => g.innerHTML), splashSamples.map((s) => s.markup), "samples as saved");
+    const groups = stage.querySelectorAll("[visibility]");
+    assert.deepEqual(groups.map((g) => g.innerHTML), splashSamples.map((s) => s.markup), "only the samples, as saved");
     assert.deepEqual(visible(stage), [], "the initial hold is the bare backdrop");
 
     const at = (ms: number) => dom.flushAnimationFrames(1000 + ms);
     at(0); // the clock starts on the first frame
-    assert.deepEqual(visible(mark), [], "still in the 1/30 s hold");
+    assert.deepEqual(visible(stage), [], "still in the 1/30 s hold");
     // Each 60000/1001 fps sample shows at its own time after the hold.
     for (const i of [0, 5, 8, 18]) {
       at(1000 / 30 + splashSamples[i]!.time * 1000);
-      assert.deepEqual(visible(mark).map((g) => g.innerHTML), [splashSamples[i]!.markup], `sample ${i}`);
+      assert.deepEqual(visible(stage).map((g) => g.innerHTML), [splashSamples[i]!.markup], `sample ${i}`);
     }
-    at(600);
-    assert.match(mark.getAttribute("transform")!, /^translate\(-\d/, "gliding from the centre");
-    at(1000);
-    assert.equal(stage.querySelector(".splash-word")!.getAttribute("visibility"), "visible", "wordmark wiping in");
-    assert.equal(stage.querySelector(".splash-bar")!.getAttribute("visibility"), "visible", "behind its scan line");
-    at(1500);
-    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 13, "the LED chase");
-    assert.equal(stage.querySelector(".splash-glint")!.getAttribute("visibility"), "visible");
-    assert.equal(overlay.classList.contains("splash--out"), false);
-    at(2000);
-    assert.equal(mark.getAttribute("transform"), "translate(0 0)", "the mark rests in the logo");
-    assert.deepEqual(visible(mark).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup], "final vectors");
-    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 15);
-    assert.ok(overlay.classList.contains("splash--out"), "hands off after the 2 s intro, no user action");
+    at(700);
+    assert.equal(overlay.classList.contains("splash--out"), false, "the finished mark rests");
+    at(740);
+    assert.deepEqual(visible(stage).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup], "final vectors");
+    assert.ok(overlay.classList.contains("splash--out"), "then hands off, no user action");
     assert.equal(dom.pendingAnimationFrames, 0, "stops ticking");
     fire(overlay, "animationend");
     assert.equal(splash(), null, "removed after the backdrop fades");
@@ -317,13 +304,7 @@ test("the startup splash plays the samples at their own timing, then hands off [
   }
 });
 
-test("the splash mark takes the samples' own fill on dark, the logo's blue on light", () => {
-  const sample = '<circle cx="1" cy="2" r="3" fill="#c7eea4"/>';
-  assert.equal(markColour(sample, "dark"), "#c7eea4");
-  assert.equal(markColour(sample, "light"), "#084de7");
-});
-
-test("reduced motion shows the finished frame instead of playing it [rr:PR-5]", async (t) => {
+test("reduced motion shows the finished mark instead of playing it [rr:PR-5]", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   resetAppearance();
   dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
@@ -332,14 +313,9 @@ test("reduced motion shows the finished frame instead of playing it [rr:PR-5]", 
     await maybeShowSplash(async () => splashAssets);
     const overlay = splash()!;
     const stage = overlay.querySelector(".splash-stage")!;
-    assert.deepEqual(visible(stage.querySelector(".splash-mark")!).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup]);
-    assert.equal(stage.querySelector(".splash-mark")!.getAttribute("transform"), "translate(0 0)");
-    assert.equal(stage.querySelector(".splash-word")!.getAttribute("visibility"), "visible");
-    assert.equal(stage.querySelector(".splash-bar")!.getAttribute("visibility"), "hidden");
-    assert.equal(stage.querySelector(".splash-glint")!.getAttribute("visibility"), "hidden");
-    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 15);
+    assert.deepEqual(visible(stage).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup]);
     assert.equal(dom.pendingAnimationFrames, 0, "nothing animates");
-    t.mock.timers.tick(899);
+    t.mock.timers.tick(599);
     assert.equal(overlay.classList.contains("splash--out"), false);
     t.mock.timers.tick(1);
     assert.ok(overlay.classList.contains("splash--out"));
