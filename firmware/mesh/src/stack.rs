@@ -2027,9 +2027,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 Some((r, sent_ms)) => {
                     #[cfg(feature = "host")]
                     let sent_ms = sent_ms.filter(|_| !self.wall.v1);
-                    let r = if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
+                    let r = if self.wall.late(now_us, &r, sent_ms) {
+                        None
+                    } else if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
                     if let Some(r) = r {
                         if self.wall.take(now_us, self.me(), r) {
+                            self.wall.stamped(sent_ms);
                             on(Event::WallClock { gen: r.gen, origin: r.origin });
                         }
                     }

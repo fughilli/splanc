@@ -929,6 +929,20 @@ stamp and is taken as it is.
 A lamp that comes into the session after the record went out gets it within 2 s, not with the
 refresh half a minute later.
 
+A member's clock takes a new time from the mesh in place of the one it has from the mesh whenever the
+two differ by more than both errors allow, also if the new one is less certain: somebody set the clock
+on another lamp. Firmware up to 1.19.x keeps the more certain one, so such a lamp can stay on the old
+time for up to 10 min, until that has gone stale.
+
+- **A late record undoes nothing.** A record that its gateway made earlier (`gen`) and sent earlier
+  (`sent_ms`) than the one in force is dropped. A gateway that restarted counts from 1 again but sends
+  later, so its records count. Without a stamp, an older record is dropped for 10 s after the newer one.
+- **Two gateways don't take turns.** The one with the smaller error counts, in three classes (up to
+  100 ms, up to 1 s, more), and within a class the lower node id. The errors change with every record,
+  so compared directly two good clocks would alternate. The other gateway takes over once the first
+  has been quiet for a minute.
+- **Schedules** remember the instant each rule last ran, so a clock set back doesn't run it again.
+
 The record ends in 13 bytes that firmware up to 1.19.x ignores:
 
 | Field      | Bytes | Meaning                                                                    |

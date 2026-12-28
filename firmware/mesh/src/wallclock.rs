@@ -55,6 +55,8 @@ pub const DRIFT_PPM: i64 = 40;
 /// A node that sent a record this recently ignores another gateway's (its own source is
 /// at hand; members could otherwise see two gateways' records alternate).
 pub const OWN_HOLD_US: i64 = 2 * REFRESH_US;
+/// A record without a stamp that is older than the one held this shortly after it is a late one.
+const LATE_OLD_US: i64 = 10_000_000;
 
 /// `STATUS` port tag of a [`ClockStatus`] (next to the status `0x23` and topology `0x24`).
 pub const T_CLOCK_STATUS: u8 = 0x25;
@@ -148,6 +150,13 @@ impl Zone {
         }
         h
     }
+}
+
+/// Which of two gateways' records counts: the smaller error, in classes (up to 100 ms, up to 1 s,
+/// more), then the lower node id. In classes, because the errors change with every record: two
+/// good clocks a little apart would take turns.
+fn rank(r: &WallRecord) -> (u8, NodeId) {
+    (u8::from(r.err_us > 100_000) + u8::from(r.err_us > 1_000_000), r.origin)
 }
 
 /// The wall clock on mesh time (module docs). Body of the `CLOCK` port.
@@ -270,6 +279,8 @@ pub struct WallMesh {
     again: bool,
     /// How late (µs) a record came that waits for a second one ([`WallMesh::to_ours`]; 0: none).
     doubt_us: i64,
+    /// `sent_ms` of the record in force (None: from firmware up to 1.19).
+    stamp: Option<u32>,
     /// The clock status last broadcast, and when.
     status_sent: Option<(ClockStatus, i64)>,
     pub stats: WallStats,
@@ -280,7 +291,7 @@ pub struct WallMesh {
 
 impl WallMesh {
     pub const fn new() -> WallMesh {
-        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, doubt_us: 0, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 }, #[cfg(feature = "host")] v1: false }
+        WallMesh { rec: None, rec_us: 0, own: false, local: None, reported: false, zone: Zone::UTC, sent: None, again: false, doubt_us: 0, stamp: None, status_sent: None, stats: WallStats { sent: 0, taken: 0, ignored: 0, bad: 0 }, #[cfg(feature = "host")] v1: false }
     }
 
     /// Forget everything (left the mesh).
@@ -343,6 +354,27 @@ impl WallMesh {
         c
     }
 
+    /// `r` left its gateway before the record in force did (it took a longer way): it must not
+    /// undo a newer choice. A gateway that restarted counts from 1 again, but sends later. A
+    /// record without a stamp (firmware up to 1.19) can only be late shortly after the newer one.
+    pub fn late(&mut self, now_us: i64, r: &WallRecord, sent_ms: Option<u32>) -> bool {
+        let since = now_us - self.rec_us;
+        let late = !self.own
+            && since < OWN_HOLD_US
+            && self.rec.is_some_and(|h| h.origin == r.origin && (r.gen.wrapping_sub(h.gen) as i32) < 0)
+            && match (sent_ms, self.stamp) {
+                (Some(s), Some(h)) => (s.wrapping_sub(h) as i32) < 0,
+                _ => since < LATE_OLD_US,
+            };
+        self.stats.ignored += u32::from(late);
+        late
+    }
+
+    /// The record just taken was sent at `sent_ms` ([`WallMesh::late`]).
+    pub fn stamped(&mut self, sent_ms: Option<u32>) {
+        self.stamp = sent_ms;
+    }
+
     /// A record on its way in, turned into this member's mesh time. The sender's can be another
     /// one: two parts of a mesh that just met, not settled yet. Taken as it is, the record would
     /// move the clock by the gap between the two; refused, a clock the user sets would not take
@@ -380,6 +412,7 @@ impl WallMesh {
         } else if late > LATE_US && had.is_some_and(|h| (r.wall_minus_mesh_us - h).abs() > STEP_US) {
             if waited == 0 {
                 self.doubt_us = late;
+                self.stamp = Some(sent_ms);
                 if let Some(h) = self.rec.as_mut() {
                     (h.gen, h.zone) = (r.gen, r.zone); // (the firmware looks at a new generation)
                 }
@@ -410,11 +443,11 @@ impl WallMesh {
         // Two gateways can originate at once (one kept its grant after the app moved on,
         // D-534): a member keeps one origin's records instead of taking each in turn. A
         // different origin's record replaces the one in force only when it ranks better
-        // (smaller error, then the lower node id: every member picks the same one) or the
+        // ([`rank`]: every member picks the same one, whatever it heard first) or the
         // held origin went quiet (no refresh for `OWN_HOLD_US`: its gateway is gone).
         if let Some(h) = self.rec.filter(|_| !self.own) {
             let quiet = now_us - self.rec_us >= OWN_HOLD_US;
-            if h.origin != r.origin && !quiet && (h.err_us, h.origin) <= (r.err_us, r.origin) {
+            if h.origin != r.origin && !quiet && rank(&h) <= rank(&r) {
                 self.stats.ignored += 1;
                 return false;
             }
@@ -601,22 +634,23 @@ mod tests {
     #[test]
     fn a_member_keeps_one_origin_when_two_gateways_send() {
         // HITL mesh_sync_fight run 2: the old gateway (err 50 ms) and the new one (err 21 ms)
-        // both sent every 30 s; members took each in turn, gen 23, 25, 24, 26.
+        // both sent every 30 s; members took each in turn, gen 23, 25, 24, 26. (Errors here
+        // times ten: under 100 ms they count the same.)
         let a = |gen, at_err| WallRecord { gen, origin: 0x1a1a, err_us: at_err, ..rec() };
         let b = |gen, at_err| WallRecord { gen, origin: 0x2b2b, err_us: at_err, wall_minus_mesh_us: rec().wall_minus_mesh_us + 3_500, ..rec() };
         let mut m = WallMesh::new();
-        assert!(m.take(0, 0x2002, a(25, 50_693)));
+        assert!(m.take(0, 0x2002, a(25, 506_930)));
         assert!(m.take(1_000, 0x2002, b(23, 21_278)), "a better record replaces the one in force");
-        assert!(!m.take(30_000_000, 0x2002, a(26, 51_893)), "the worse origin no longer flips it");
+        assert!(!m.take(30_000_000, 0x2002, a(26, 518_930)), "the worse origin no longer flips it");
         assert!(m.take(31_000_000, 0x2002, b(24, 22_478)), "its own origin's refresh");
         assert_eq!(m.rec.map(|r| r.origin), Some(0x2b2b));
         // The same pair the other way round ends on the same origin.
         let mut n = WallMesh::new();
         assert!(n.take(0, 0x2003, b(23, 21_278)));
-        assert!(!n.take(1_000, 0x2003, a(25, 50_693)));
+        assert!(!n.take(1_000, 0x2003, a(25, 506_930)));
         assert_eq!(n.rec.map(|r| r.origin), Some(0x2b2b));
         // The better origin goes quiet (its gateway left): the other takes over.
-        assert!(n.take(1_000 + OWN_HOLD_US, 0x2003, a(27, 52_000)));
+        assert!(n.take(1_000 + OWN_HOLD_US, 0x2003, a(27, 520_000)));
         assert_eq!(n.rec.map(|r| r.origin), Some(0x1a1a));
     }
 
@@ -676,6 +710,39 @@ mod tests {
         // The stamp wraps.
         let wrap = (1i64 << 32) * 1000;
         assert_eq!(m.to_ours(wrap + 20_000, 0, set(5_000_000), Some(u32::MAX - 9)), Some(set(5_000_000)));
+    }
+
+    #[test]
+    fn a_late_old_record_does_not_undo_a_newer_one() {
+        let r = |gen| WallRecord { gen, origin: 0x1001, ..rec() };
+        for (new, old) in [(Some(9_000), Some(6_900)), (Some(5), Some(u32::MAX - 40)), (None, None)] {
+            let mut m = WallMesh::new();
+            assert!(!m.late(0, &r(7), new) && m.take(0, 0x2002, r(7)));
+            m.stamped(new);
+            assert!(m.late(2_000_000, &r(6), old), "an older one, on its way for longer");
+            assert!(!m.late(2_000_000, &r(8), new) && !m.late(2_000_000, &r(7), new), "the next one, and a copy");
+            assert!(!m.late(2_000_000, &WallRecord { origin: 0x1002, ..r(6) }, old), "another gateway's: ranked");
+            // The gateway restarted and counts from 1 again: not late.
+            assert!(!m.late(20_000_000, &r(1), new.map(|s| s + 20_000)), "{new:?}");
+            assert!(!m.late(OWN_HOLD_US, &r(6), old), "the held one went quiet");
+        }
+    }
+
+    #[test]
+    fn two_good_clocks_do_not_take_turns() {
+        // Errors as a phone and internet time have them; they change with every record.
+        let g = |origin, err_us| WallRecord { origin, err_us, ..rec() };
+        for first in [0x1a1a, 0x2b2b] {
+            let mut m = WallMesh::new();
+            let mut changes = 0;
+            for (k, e) in [16_041, 18_041, 15_040, 2_300, 39_000, 17_000, 16_000, 97_000].into_iter().enumerate() {
+                let from = if k % 2 == 0 { first } else { 0x1a1a + 0x2b2b - first };
+                let had = m.rec.map(|r| r.origin);
+                m.take(k as i64 * 15_000_000, 0x2002, g(from, e));
+                changes += u32::from(had.is_some() && m.rec.map(|r| r.origin) != had);
+            }
+            assert_eq!((m.rec.map(|r| r.origin), changes), (Some(0x1a1a), u32::from(first == 0x2b2b)));
+        }
     }
 
     #[test]
