@@ -70,8 +70,8 @@ why = "Single frames of 18.76-19.5 ms against 18.75 ms while an effect or a look
 [[failure]]
 limit = "flash-write-late-frames"
 cause = "main"
-runs = [52028301111, 52114905983, 52134734622]
-why = "With #1789 in. One frame of 19.95-20.0 ms against 18.75 ms in the map phase, on the frame after the 4.5 KB map.pb write, where the cache lock is probed again for the new map (cachelock gen=2 retry, then keep). The retry of each run made the same frame 14.0, 15.0 and 18.0 ms long, so every run comes close. Not fixed."
+runs = [52028301111, 52114905983, 52134734622, 52245092742]
+why = "With #1789 in. One frame of 19.0-20.0 ms against 18.75 ms in the map phase, right after the 4.5 KB map.pb write. The map was decoded under the lock the render task needs, so frames waited 4-11 ms (measured on a board, #2071); the cache lock, suspected first, took no time. Fix: #2073, 0 late in 50 map writes against 25 before."
 
 [[failure]]
 limit = "mesh-invite-joined"
