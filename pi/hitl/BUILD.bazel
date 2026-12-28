@@ -54,6 +54,9 @@ exports_files(["nix/hitl-darwin.nix"])
 # Run by //pi/hitl/tests:hitl_test (test_bridge_recovery_freshness: its ssh/scp arguments).
 exports_files(["scripts/seed-bridge-recovery.sh"])
 
+# Run against a local sshd by //pi/hitl/tests:rig_keys_test.
+exports_files(["scripts/rig-keys.sh"])
+
 # EXACTLY the files the nix flake build reads, staged by sbc_application into a
 # hermetic TreeArtifact so `nix build path:` sees deterministic content instead of
 # the live workspace (whose .bazelisk cache Bazel rewrites mid-deploy — the churn

@@ -216,7 +216,8 @@ jobs:
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c6_netstack \
             //firmware/player_app:esp32c6_netstack_elf \
-            //firmware/player_app:esp32c6_netstack_flashbundle
+            //firmware/player_app:esp32c6_netstack_flashbundle \
+            //firmware/player_app:esp32c6_ota_flashbundle
           # The mesh is in every C6 player (off by default), its dev-only site key never
           # (owner desk #67): the key's entry point exists only in the _meshdev HITL image.
           if grep -qa ns_mesh_dev_provision bazel-bin/firmware/player_app/esp32c6_netstack.elf; then
@@ -309,7 +310,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: esp32c6-flashbundle
-          path: bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
+          # _ota_: what a release installs (staged for the app's "This build" source).
+          # _netstack_: the same app without the updater, for the simulator (pi/hitl/sim).
+          path: |
+            bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar
+            bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
           retention-days: 3
           if-no-files-found: error
 
@@ -437,6 +442,25 @@ jobs:
 
       - name: Run lints (prek)
         run: prek run --all-files --show-diff-on-failure --color=always
+
+  # Private data (addresses, network names, fingerprints, keys) in what a PR adds. Warns
+  # only: by now the commits are public. The pre-push hook is what keeps them in
+  # (tools/privacy/privacy_check.py).
+  privacy:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Look for private data (warns only)
+        run: python3 tools/privacy/privacy_check.py --warn --base origin/main "$HEAD_SHA"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
   # Requirements traceability report (FUG-89, via rules_requirements).
   #
@@ -619,7 +643,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # Deploy the PWA to GitHub Pages (FUG-26).
   #
-  # Hosting model: the gh-pages branch is the Pages source. The main site lives
+  # Hosting model: the gh-pages branch is the Pages source; changes collect on
+  # gh-pages-next and gh-pages-publish.yaml publishes them. The main site lives
   # at its root (https://fughilli.github.io/splanc/) and every open PR gets a
   # staging copy under pr-preview/pr-N/. The web bundle is built base-relative
   # (web/vite.config.ts), so the same tree works at both the root and a subpath.
@@ -739,12 +764,12 @@ jobs:
         run: python3 tools/whatsnew/whatsnew_mirror.py --repo "$GITHUB_REPOSITORY" --out "$GITHUB_WORKSPACE/_whatsnew"
 
       - name: Stage site
-        # LEDMAPPER_FLASHBUNDLE(_NETSTACK) point stage_site.lib.sh at the downloaded
-        # flash bundles so both variants are staged under /firmware/ as the "This
-        # build (dev)" flash source (FUG-60); LEDMAPPER_DOCS_SITE points it at the
+        # LEDMAPPER_FLASHBUNDLE points stage_site.lib.sh at the downloaded flash
+        # bundle so it is staged under /firmware/ as the "This build (dev)" flash
+        # source (FUG-60); LEDMAPPER_DOCS_SITE points it at the
         # docs built above so they're staged under /docs/.
         env:
-          LEDMAPPER_FLASHBUNDLE_NETSTACK: ${{ github.workspace }}/_flashbundle/esp32c6_netstack_flashbundle.tar
+          LEDMAPPER_FLASHBUNDLE: ${{ github.workspace }}/_flashbundle/esp32c6_ota_flashbundle.tar
           LEDMAPPER_DOCS_SITE: ${{ github.workspace }}/docs/site/html
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"
@@ -760,9 +785,9 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # Per-PR staging preview: publish _site under pr-preview/pr-N/ on gh-pages and
+  # Per-PR staging preview: publish _site under pr-preview/pr-N/ on gh-pages-next and
   # drop a sticky comment on the PR with the link. Same-repo PRs only: a fork PR
-  # gets a read-only token, so its gh-pages push fails with a 403 (it does not
+  # gets a read-only token, so its push fails with a 403 (it does not
   # no-op), and that red check blocked fork PRs in the merge queue. Skip it there.
   deploy-preview:
     if: >-
@@ -773,14 +798,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    # One group per PR: a newer push of the same PR cancels its older deploy.
-    # PRs no longer queue behind each other: a shared group keeps only ONE
-    # pending job, so a third PR's deploy silently cancelled the second's
-    # (#879). Concurrent gh-pages writes are made safe by the publisher instead
-    # (fetch, re-apply, push without force, retry: tools/ci/gh_pages_preview.py).
-    concurrency:
-      group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
+      actions: write # start the publisher
+    # No concurrency group: a push doesn't cancel the older commit's run, and whichever deploy
+    # started last cancelled the other, so an older commit could replace the newer preview
+    # (#2105). The check below lets only the PR's current head deploy. Parallel writes to
+    # gh-pages-next are safe (fetch, re-apply, push without force, retry:
+    # tools/ci/gh_pages_preview.py).
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
@@ -791,10 +814,34 @@ jobs:
           name: site
           path: _site
 
+      # A PR can close, or get a newer commit, while this site is still building. Deploying it
+      # then would leave the preview behind for good (#2066), or put an old one in its place.
+      - name: Check that the PR is open and still at this commit
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" -q '.state + " " + .head.sha')
+          echo "PR #$PR is $now; this run built $HEAD"
+          if [ "$now" = "open $HEAD" ]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Deploy PR preview
+        if: steps.pr.outputs.current == 'true'
         run: python3 tools/ci/gh_pages_preview.py deploy --pr "${{ github.event.pull_request.number }}" --site _site
 
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        if: steps.pr.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
+
       - name: Comment with the preview link
+        if: steps.pr.outputs.current == 'true'
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           # Same header as the earlier pr-preview-action comment: it updates in place.
@@ -802,7 +849,7 @@ jobs:
           message: |
             :rocket: Preview: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.pull_request.number }}/
 
-            Built from ${{ github.event.pull_request.head.sha }} to branch [`gh-pages`](https://github.com/${{ github.repository }}/tree/gh-pages). It is live once the [GitHub Pages deployment](https://github.com/${{ github.repository }}/deployments) finishes.
+            Built from ${{ github.event.pull_request.head.sha }}. It goes live with the next [GitHub Pages build](https://github.com/${{ github.repository }}/actions/workflows/gh-pages-publish.yaml), usually within 25 minutes.
 
   # PR closed/merged: remove its pr-preview/pr-N/ directory and update the
   # comment. Runs without a build — hence a separate, cheap job.
@@ -814,16 +861,21 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    # The PR's own group: closing it cancels a deploy still in flight.
-    concurrency:
-      group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: true
+      actions: write # start the publisher
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
 
       - name: Remove PR preview
         run: python3 tools/ci/gh_pages_preview.py remove --pr "${{ github.event.pull_request.number }}"
+
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
 
       - name: Update the preview comment
         uses: marocchino/sticky-pull-request-comment@v2

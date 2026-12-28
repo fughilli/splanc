@@ -10,6 +10,10 @@ rig_deploy_keys_test: which deploy key deploys each HITL rig host, read from
 the rig deploy config (pi/hitl BUILD, the fleet catalog, sbc-deploy's key
 rule). Every rig host has one, and no key deploys two hosts (a strict expected
 failure until per-host keys exist).
+
+pr_need_test: the check that a pull request's description names the need it
+moves (pr_need.py, run by .github/workflows/pr-need.yaml), and that the
+template agrees with it.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
@@ -54,6 +58,23 @@ py_test(
     main = "pytest_main.py",
     deps = [
         "@rules_python//python/runfiles",
+        "@rules_requirements//python",
+        requirement("pytest"),
+    ],
+)
+
+py_test(
+    name = "pr_need_test",
+    size = "small",
+    srcs = [
+        "pr_need.py",
+        "pytest_main.py",
+        "test_pr_need.py",
+    ],
+    data = ["//:.github/pull_request_template.md"],
+    legacy_create_init = False,
+    main = "pytest_main.py",
+    deps = [
         "@rules_requirements//python",
         requirement("pytest"),
     ],

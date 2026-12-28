@@ -4,12 +4,12 @@ Grafana: `splanc.grafana.net/d/ram-attribution`. It shows the static and runtime
 shipping firmware image, one data point per main commit, down to objects and symbols, so a
 RAM-down (or a regression) shows up as the commit and the symbol that moved.
 
-| target              | image                                            | chip     |
-| ------------------- | ------------------------------------------------ | -------- |
-| `esp32c6_netstack`  | the C6 player (release `esp32c6-netstack-*.tar`) | ESP32-C6 |
-| `esp32p4_player_c6` | the P4 player as released (tracker module)       | ESP32-P4 |
-| `esp32c6_frontend`  | the P4 board's C6 front end (relay)              | ESP32-C6 |
-| `esp32c3_netstack`  | the C3 player (build-only)                       | ESP32-C3 |
+| target              | image                                       | chip     |
+| ------------------- | ------------------------------------------- | -------- |
+| `esp32c6_netstack`  | the C6 player (release `esp32c6-ota-*.tar`) | ESP32-C6 |
+| `esp32p4_player_c6` | the P4 player as released (tracker module)  | ESP32-P4 |
+| `esp32c6_frontend`  | the P4 board's C6 front end (relay)         | ESP32-C6 |
+| `esp32c3_netstack`  | the C3 player (build-only)                  | ESP32-C3 |
 
 ## Static attribution (`elfattr.py`, `snapshot.py`)
 

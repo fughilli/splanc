@@ -35,6 +35,10 @@ export class LampPath {
     return this.o.direct !== null;
   }
 
+  /** The client's idle check is for the direct link. Through the bridge its pings would keep a
+   * lamp nobody uses connected; the bridge checks its lamps itself and closes the socket. */
+  readonly idleCheck = (): boolean => this.current !== "bridge";
+
   readonly factory: SocketFactory = (url) => {
     const { direct } = this.o;
     const next: LampPathName =

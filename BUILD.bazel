@@ -61,6 +61,8 @@ filegroup(
 )
 
 exports_files([
+    # The pull request template, checked by //tools/ci_policy:pr_need_test.
+    ".github/pull_request_template.md",
     # The HITL CI workflow, read by //pi/hitl/tests:hitl_test to pin its
     # contention/storage/retry orchestration settings (PR-36).
     ".github/workflows/hitl.yaml",

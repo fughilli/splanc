@@ -18,6 +18,8 @@ import type { LiveSocket } from "../src/net/bridgeLive";
 import type { SocketLike } from "../src/net/client";
 import { LampPath } from "../src/net/lampPath";
 import type { LivePlayer } from "../src/net/liveProtocol";
+import { deviceStore } from "../src/store/deviceStore";
+import { canControl } from "../src/ui/app/lampList";
 
 const tick = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -125,6 +127,18 @@ test("an older bridge: its fixtures are listed but not usable through it", async
   release();
 });
 
+test("an older bridge: Show mode offers its lamps whose own address this app has used", async () => {
+  pair("t6");
+  const release = bridgeHub.use();
+  // "connected" is also what it says of a lamp it has let go.
+  FakeSock.all.at(-1)!.welcome([player(1, { connected: true, reach: "connected" }), player(2), player(3, { reach: "unreachable" })], 0);
+  await tick();
+  const lamps = [1, 2, 3].map((n) => deviceStore.upsert(`wss://192.168.1.2${n}/ws`, `Lamp ${n}`));
+  for (const n of [1, 3]) deviceStore.markWssOk(`wss://192.168.1.2${n}/ws`);
+  assert.deepEqual(lamps.map(canControl), [true, false, false]);
+  release();
+});
+
 test("the user's name for the bridge survives what the connection saves", async () => {
   pair("t5");
   bridgeHub.rename("Home bridge");
@@ -146,8 +160,9 @@ function sock(name: string, log: string[]): SocketLike {
 test("a failed attempt or a dropped link is followed by the other way", () => {
   const log: string[] = [];
   const p = new LampPath({ direct: () => sock("direct", log), bridge: () => sock("bridge", log), directFirst: () => true, directTimeoutMs: 50 });
-  for (let i = 0; i < 3; i++) p.factory("wss://x/ws");
+  const idleChecks = [0, 1, 2].map(() => (p.factory("wss://x/ws"), p.idleCheck()));
   assert.deepEqual(log, ["direct", "bridge", "direct"]);
+  assert.deepEqual(idleChecks, [true, false, true]);
   assert.equal(p.current, "direct");
 });
 

@@ -32,6 +32,7 @@
  * device, so every caller (Flash screen, agent, bridge) handles both.
  */
 
+import type { WifiLink } from "./wifiPolicy";
 import type { WelcomeMessage } from "@ledmapper/protocol";
 import type { OtaStatusFlat } from "./proto";
 
@@ -41,6 +42,8 @@ export const MANIFEST_LEN = 108;
 export interface OtaDevice {
   readonly welcome: WelcomeMessage | null;
   getOtaStatus(): Promise<OtaStatusFlat>;
+  /** How the device is reached, and whether it is on its own Wi-Fi (updateWifiProblem). */
+  updateLink(): Promise<UpdateLink>;
   otaBegin(manifest: Uint8Array, allowDowngrade?: boolean, keyEpoch?: Uint8Array, sourceUrl?: string): Promise<OtaStatusFlat>;
   /** `inflatedLen` > 0: `data` is raw deflate of that many image bytes (a device whose
    * welcome lists "ota_deflate"). */
@@ -57,6 +60,17 @@ export interface OtaDevice {
    * socket so the reconnect starts now instead of when TCP keepalive notices the
    * half-open connection. Optional (a transport that sees the drop itself). */
   expectRestart?(): void;
+}
+
+/** What decides whether a device with an update loader may start an update. */
+export interface UpdateLink {
+  /** This connection runs over Bluetooth. */
+  bluetooth: boolean;
+  /** The device's own report: "joined" = it has an address on its stored network.
+   * null: older firmware that doesn't report it. */
+  wifi: WifiLink | null;
+  /** The name of its stored network, when it reports one. */
+  ssid?: string;
 }
 
 export interface OtaManifest {
@@ -103,6 +117,9 @@ export interface OtaProgress {
 }
 
 export interface OtaOptions {
+  /** The lamp is about to be sent to its separate updater (never called for a device that
+   * updates in its app): `ssid` is the network it needs until it is done, "" if unknown. */
+  onLeavingApp?: (ssid: string) => void;
   allowDowngrade?: boolean;
   onProgress?: (p: OtaProgress) => void;
   /** How long to wait for the device to come back after each restart (the app ->
@@ -181,6 +198,44 @@ export function inLoader(w: WelcomeMessage | null): boolean {
   return ota?.mode === "MODE_LOADER";
 }
 
+/** Shown wherever an update can be started, and while it runs. */
+export function keepPoweredText(board: DeviceBoard): string {
+  const takes = board === "max" ? "5 to 15 minutes" : "about 2 minutes";
+  return `Keep the lamp switched on until the update is done. It usually takes ${takes}.`;
+}
+
+/**
+ * Why an update must not start on this link, or null when it may.
+ *
+ * Once the update has started, the C6's update loader can be reached over the stored Wi-Fi
+ * only (it has no Bluetooth), and its app slot is partly rewritten. If that Wi-Fi doesn't
+ * work, an interrupted update leaves a lamp nobody can reach without a cable. So the lamp
+ * has to be on that Wi-Fi now, and this connection has to run over it.
+ */
+export function updateWifiProblem(link: UpdateLink): string | null {
+  if (link.wifi === "unprovisioned") {
+    return (
+      "This lamp has no Wi-Fi network set up, and an update needs one. Set up its Wi-Fi over Bluetooth, connect to it " +
+      "over Wi-Fi, then start the update."
+    );
+  }
+  // Before the Bluetooth text: a lamp whose network is gone can only be reached over Bluetooth,
+  // so "connect to it over Wi-Fi" alone wouldn't get anyone further.
+  if (link.wifi !== null && link.wifi !== "joined") {
+    return (
+      `The lamp isn't connected to its Wi-Fi network${link.ssid ? ` "${link.ssid}"` : ""}, and an update needs that. ` +
+      "Switch that network on, or set the lamp up with another one. Then connect to the lamp over Wi-Fi and start the update."
+    );
+  }
+  if (link.bluetooth) {
+    return (
+      "You're connected over Bluetooth. An update needs Wi-Fi: connect to the lamp over Wi-Fi, " +
+      "then start the update."
+    );
+  }
+  return null;
+}
+
 function failed(st: OtaStatusFlat): boolean {
   return st.state === "STATE_FAILED";
 }
@@ -191,6 +246,12 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 export const RECOVERY_TEXT =
   "If it is in its updater (recovery mode), reload this page and reconnect to it, then press " +
   "Update over Wi-Fi again — that works from the updater.";
+
+/** …and, when the stored network itself is gone, what lets an updater without Bluetooth
+ * finish (measured on 1.19.5: it joins within about a minute and resumes). */
+export const SAME_NETWORK_TEXT =
+  "If its Wi-Fi network is gone, set up a 2.4 GHz network (WPA2) with exactly the same name and password: " +
+  "the lamp joins it, usually within a minute or two, and the update can continue.";
 
 /** …and when the update never started (the handoff): the updater gives the device
  * back by itself (loader idle timeout for reason "update", firmware/ota boot.rs). */
@@ -324,6 +385,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   };
   let handoffs = 0;
   const inApp = updatesInApp(dev.welcome);
+  const lostText = inApp ? TRANSFER_RECOVERY_TEXT : `${TRANSFER_RECOVERY_TEXT} ${SAME_NETWORK_TEXT}`;
 
   /** From the app: ask it to restart into the loader and wait for the loader. An
    * in-app device takes the image where it is. */
@@ -334,6 +396,16 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       throw new OtaError("legacy_layout", "This device needs a one-time USB update before it can update over Wi-Fi.");
     }
     if (inApp) return;
+    // Here, so that no way to start an update can skip it (the app, the agent, the bridge).
+    let link: UpdateLink;
+    try {
+      link = await dev.updateLink();
+    } catch (e) {
+      throw new OtaError("needs_wifi", `The lamp didn't say whether its Wi-Fi works, so the update didn't start. Try again. (${String(e)})`);
+    }
+    const problem = updateWifiProblem(link);
+    if (problem) throw new OtaError("needs_wifi", `${problem} Nothing was changed.`);
+    opts.onLeavingApp?.(link.ssid ?? "");
     for (;;) {
       if (++handoffs > MAX_HANDOFFS) {
         throw new OtaError(
@@ -439,10 +511,10 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
         const back = dev.waitForWelcome(() => true, reconnectMs);
         dev.expectRestart();
         w = await awaitDevice(dev, () => true, reconnectMs, waiting("Reconnecting to the updater", at),
-          "resume_timeout", `Lost the connection to the updater mid-transfer. ${TRANSFER_RECOVERY_TEXT}`, back);
+          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`, back);
       } else if (!w) {
         w = await awaitDevice(dev, () => true, reconnectMs, waiting("Reconnecting to the updater", at),
-          "resume_timeout", `Lost the connection to the updater mid-transfer. ${TRANSFER_RECOVERY_TEXT}`);
+          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`);
       }
       // The updater gave the device back to its app (nothing was left installed):
       // hand it over again and start the transfer over. (An in-app device resumes

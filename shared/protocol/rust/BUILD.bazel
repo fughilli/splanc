@@ -13,7 +13,7 @@ packing behavior to canonical protobuf.
 
 load("@pbview//:defs.bzl", "pbview_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+load("//firmware:rust_size.bzl", "TINY_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -80,7 +80,7 @@ rust_library(
     crate_root = ":ledmapper_rs_gen_firmware",
     edition = "2021",
     # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
-    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    rustc_flags = TINY_CRATE_RUSTC_FLAGS,
     deps = ["@crates//:micropb"],
 )
 
@@ -111,7 +111,7 @@ pbview_library(
     # Protocol handling, never on the render path: built for size on the ESP32 images
     # (//firmware:rust_size.bzl), like ledmapper_pb. The app image must stay 64 KiB under
     # its OTA slot (//firmware/loader:layout_test).
-    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    rustc_flags = TINY_CRATE_RUSTC_FLAGS,
 )
 
 # The views against the same cross-language golden frames as the micropb leg:

@@ -226,7 +226,8 @@ def run(args) -> int:
             }
             raw: dict = {}
             for ph in args.phases.split(","):
-                _log(f"[{name}/{ph}] {lines[ph] or '(no command)'} for {secs[ph]:g}s")
+                what = " ".join((lines[ph] or "(no command)").split()[:2])  # PROV: the SSID
+                _log(f"[{name}/{ph}] {what} for {secs[ph]:g}s")
                 with phase(f"{name}/{ph}"):
                     log, la = _phase(res, unit, secs[ph], lines[ph])
                 short = core.capture_short(la)

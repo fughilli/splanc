@@ -2,7 +2,7 @@
 # gated on per-component version tags (deploys never happen on a plain push to main;
 # see test.yaml / macos.yaml, which only build + preview per commit):
 #
-#   firmware-vX.Y.Z  -> build both ESP32-C6 flashbundles and the ESP32-P4 player's,
+#   firmware-vX.Y.Z  -> build the ESP32-C6 and ESP32-P4 players' flashbundles,
 #                       attach them and their signed .ota packages as Release assets;
 #                       then (job `max`) the signed Splanc MAX over-the-air images
 #                       (docs/design/max-ota.md), one per board, on the same release.
@@ -34,7 +34,7 @@ on:
       - 'pi-v*'
 
 permissions:
-  contents: write # create GitHub Releases + push gh-pages (webapp)
+  contents: write # create GitHub Releases + push gh-pages-next (webapp)
 
 jobs:
   # --- agent-vX.Y.Z : the agent bundle alone (MCP hub, bridge, CLI, skill) ------
@@ -172,7 +172,7 @@ jobs:
           make_latest: false
           target_commitish: ${{ github.sha }}
 
-  # --- firmware-v* : both ESP32-C6 variants as release assets ------------------
+  # --- firmware-v* : the ESP32-C6 and ESP32-P4 players as release assets --------
   firmware:
     if: startsWith(github.ref, 'refs/tags/firmware-v')
     runs-on: ubuntu-latest
@@ -241,34 +241,31 @@ jobs:
       - name: Show tracked-file changes (dirty-stamp diagnostic)
         run: git status --porcelain --untracked-files=no
 
-      # The vendor player firmware was deprecated/removed; only the heapless-netstack
-      # variant ships now. (The webapp's release source still recognizes an
-      # esp32c6-vendor-*.tar for OLD releases; new releases carry only -netstack-.)
-      - name: Build the netstack flashbundle
+      # One C6 image, in one flash layout: the player with its updater (docs/design/ota.md).
+      # Releases up to 1.19.x also carried esp32c6-netstack-<ver>.tar, the layout without
+      # the updater; nothing installs that any more (#2031).
+      - name: Build the ESP32-C6 flashbundle
         run: |
           # The discovery manifest names this release's agent bundle (built above).
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --//firmware/player_app:agent_bundle_url="${AGENT_BUNDLE_URL}" \
             --//firmware/player_app:agent_bundle_sha256="${AGENT_BUNDLE_SHA256}" \
-            //firmware/player_app:esp32c6_netstack_flashbundle \
             //firmware/player_app:esp32c6_ota_flashbundle \
             //firmware/ota:ota_sign
 
-      # Rename to a versioned, variant-tagged asset name the webapp's release source
-      # matches (web/src/flash/githubReleaseRepo.ts ASSET_RE = esp32c6-<variant>-*.tar).
       - name: Stage release assets
         run: |
           VER="${GITHUB_REF_NAME#firmware-v}"
           mkdir -p _assets
-          cp bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar "_assets/esp32c6-netstack-${VER}.tar"
           cp "bazel-bin/agent/splanc-agent-${VER}.tgz" "bazel-bin/agent/splanc-agent-${VER}.tgz.sha256" _assets/
           # The mesh HITL image carries the dev-only site key (owner desk #67): never published.
           if ls _assets | grep -qi meshdev; then echo "refusing to publish a meshdev image" >&2; exit 1; fi
 
       # Over-the-air updates (docs/design/ota.md): sign the app with the release key
       # (the loader in esp32c6-ota-<ver>.tar trusts only firmware/ota/keys/release.pub)
-      # -> esp32c6-netstack-<ver>.ota (what update_firmware / "Update over Wi-Fi"
-      # stream) + esp32c6-ota-<ver>.tar (the loader + app USB bundle, package inside).
+      # -> esp32c6-netstack-<ver>.ota (the Wi-Fi update; keep this name, installed agents
+      # and bridges download it by it) + esp32c6-ota-<ver>.tar (the loader + app USB
+      # bundle, package inside).
       # A release without the key can't ship an OTA layout nobody could update, so
       # this fails loudly instead of skipping.
       # Fail before anything is published if the secret isn't the key whose public
@@ -684,7 +681,10 @@ jobs:
     needs: app_review # nothing ships before the owner approved the notes + previews
     runs-on: ubuntu-latest
     environment: Deploy environment
-    # gh-pages writers each have a group the others can't evict (a group keeps only
+    permissions:
+      contents: write
+      actions: write # start the Pages publisher
+    # gh-pages-next writers each have a group the others can't evict (a group keeps only
     # ONE pending job; a newer job cancels the waiting one: app-v1.21.0's webapp was
     # cancelled that way behind Traceability runs). The two site-root deploys
     # (this and deploy-web.yml) share gh-pages-root: both rewrite the root (clean: true), so
@@ -811,18 +811,26 @@ jobs:
       - name: Deploy to GitHub Pages (main site)
         uses: JamesIves/github-pages-deploy-action@v4
         with:
-          # Never force-push gh-pages: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # Never force-push gh-pages-next: PR previews (tools/ci/gh_pages_preview.py) write it in
           # parallel. On a rejected push the action fetches, rebases this deploy onto the
           # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
           # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
           force: false
           attempt-limit: 10
           folder: _site
-          branch: gh-pages
+          branch: gh-pages-next
           clean: true
           clean-exclude: |
             pr-preview/
             traceability/
+
+      # Publishes it with whatever else has collected, one Pages build at a time (#2066).
+      - name: Start the GitHub Pages publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run gh-pages-publish.yaml --ref main -R "$GITHUB_REPOSITORY" ||
+          echo "::warning::could not start the publisher; the next one publishes this"
 
       - name: Deploy to Cloudflare Pages (production)
         if: env.CLOUDFLARE_API_TOKEN != ''

@@ -1910,9 +1910,14 @@ cc_library(
 
 # Stubs for the two references that pull the IDF core-dump writer into the players
 # (coredump_off.c): nothing reads a core dump, and the OTA layout has no partition for one.
+# arduino_unused_off.c: the same for the RMT driver, which only the Arduino core's digitalWrite
+# reaches.
 cc_library(
     name = "coredump_off",
-    srcs = ["coredump_off.c"],
+    srcs = [
+        "arduino_unused_off.c",
+        "coredump_off.c",
+    ],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
         "@embedded//platforms:is_esp32c3": [],
@@ -2462,8 +2467,8 @@ OTA_BUNDLE_JSON = json.encode({
 ) for sfx, _ in NETSTACK_VARIANTS if sfx]
 
 # The shipping OTA-layout bundle (the loader trusts --//firmware/ota:trust, release by
-# default). Release CI publishes it as esp32c6-netstack-<ver>.tar plus the signed
-# esp32c6-netstack-<ver>.ota (tools/ota_release.sh).
+# default). Release CI publishes it as esp32c6-ota-<ver>.tar plus the signed
+# esp32c6-netstack-<ver>.ota (tools/ota_release.py).
 ota_flash(
     name = "flash_esp32c6_ota",
     app = ":esp32c6_netstack",
