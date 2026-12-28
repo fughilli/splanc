@@ -1667,6 +1667,13 @@ body.is-locked {
 .show-adjust > * {
   flex: none;
 }
+/* Each under its own deck, also when the other deck has nothing to adjust. */
+.show-adjust[data-deck="0"] {
+  grid-area: 2 / 1;
+}
+.show-adjust[data-deck="1"] {
+  grid-area: 2 / 2;
+}
 /* Half a phone wide: the name and its value on one line, the control below them. */
 @container show-adjust (max-width: 15rem) {
   .show-adjust .upanel-grid {
