@@ -18,6 +18,8 @@ import { appState } from "../ui/app/state";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 import { meshStore } from "../store/meshStore";
 import { unlockMeshOnConnect } from "../store/meshSession";
+import { ServerErrorReply } from "../net/client";
+import { versionHash } from "../ui/screens/showEmptyDeck";
 import { keyHash } from "../net/meshKeys";
 import { provisionFixture } from "../net/meshAdmin";
 import type { MeshAdminOp, MeshAdminResultInfo, MeshResultInfo, MeshStateInfo } from "../net/mesh";
@@ -108,7 +110,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
     sync: member ? syncOf(f) : 0,
     timeErrUs: 38,
     members: member
-      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80 }), sync: syncOf(o), timeErrUs: 41 }))
+      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80, firmware: versionHash("1.20.0") }), sync: syncOf(o), timeErrUs: 41 }))
       : [],
     ...(member && f.session && nearbyOn
       ? {
@@ -143,7 +145,7 @@ function topologyOf(f: SimFixture): MeshStateInfo {
     neighbours: nbs(f),
     members: (s.members ?? []).map((m) => {
       const o = inMesh.find((x) => x.node === m.node)!;
-      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: o.firmware ?? 0x5e1f, uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
+      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: o.firmware ?? versionHash("1.20.0"), uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
     }),
   };
 }
@@ -274,7 +276,7 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
   const base = client.welcome;
   // `p4`: an ESP32-P4 lamp on firmware before its front end was the gateway (1.19): "mesh"
   // without "mesh_gw", so it can't pass whole-mesh control on (net/mesh.ts deviceCanGateway).
-  const welcome = { ...base, features: [...(base?.features ?? []), ...(opts.p4 ? ["ota_inapp"] : []), "mesh"] };
+  const welcome = { ...base, fwVersion: opts.p4 ? "1.19.0" : "1.20.0", features: [...(base?.features ?? []), ...(opts.p4 ? ["ota_inapp"] : []), "mesh"] };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
   const c = client as unknown as Record<string, unknown>;
   if (opts.p4) c["welcome_"] = welcome;
@@ -300,7 +302,19 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   // Whole-mesh effect changes (mesh M6): every member answers after its fetch + switch.
   const submit = c["submitEffect"] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+  // What each deck holds, for a screen that reads it back (Show Mode).
+  const decks = ["", ""];
+  c["getEffectUniforms"] = async (_id?: string, deck = 0) => {
+    await sleep(30);
+    if (!decks[deck]) throw new ServerErrorReply("no_effect", "no active effect to describe");
+    return { type: "effect_uniforms", effectId: decks[deck], manifest: new Uint8Array(), current: [] };
+  };
+  c["setEffect"] = async (effectId: string, deck = 0) => {
+    if (!effectId) decks[deck] = "";
+    return { type: "playback_state" };
+  };
   c["submitEffect"] = async (effectId: string, ...rest: unknown[]) => {
+    decks[rest[2] === 1 ? 1 : 0] = effectId;
     if (!client.meshAll) return submit ? submit.call(client, effectId, ...rest) : { type: "result_ready", id: effectId };
     await sleep(250);
     const peers = sims.filter((o) => o !== gw && o.on && o.phase === 3 && o.meshId === gw.meshId);

@@ -174,6 +174,7 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // FX decks (docs/design/uniform-keypoints.md): the deck the effect arm just
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
+bool lm_fx_a_is_black(void);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an

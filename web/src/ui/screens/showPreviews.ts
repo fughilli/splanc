@@ -63,6 +63,7 @@ export class ShowPreviews {
   readonly decks: [HTMLElement, HTMLElement];
   private readonly rows = new Map<string, Row>();
   private readonly playing: [PreviewDeck | null, PreviewDeck | null] = [null, null];
+  private readonly black: [boolean, boolean] = [true, true];
   private readonly values: [readonly UniformValueFlat[], readonly UniformValueFlat[]] = [[], []];
   private worker: Worker | null = null;
   private failed = typeof HTMLCanvasElement === "undefined" || !("transferControlToOffscreen" in HTMLCanvasElement.prototype);
@@ -153,6 +154,13 @@ export class ShowPreviews {
     return this.rows.get(key)?.layout === null;
   }
 
+  /** Whether a deck with nothing on it is black, or leaves the other one at full. */
+  setBlack(deck: Deck, black: boolean): void {
+    if (this.black[deck] === black) return;
+    this.black[deck] = black;
+    for (const row of this.rows.values()) this.sync(row);
+  }
+
   setDeck(deck: Deck, next: PreviewDeck | null): void {
     const before = this.playing[deck];
     if (before?.effectId !== next?.effectId || before?.source !== next?.source) {
@@ -234,17 +242,20 @@ export class ShowPreviews {
     this.sendValues(deck, id);
   }
 
-  /** Blend what the two tiles show now; a paused or empty deck is dark on the lamp. */
+  /** Blend what the two tiles show now. */
   private syncOutput(row: Row): void {
-    const source = (deck: Deck): number | null =>
-      this.playing[deck]?.playing ? row.tiles[deck].shown?.id ?? null : null;
+    const source = (deck: Deck): number | "black" | null => {
+      const on = this.playing[deck];
+      if (!on) return this.black[deck] ? "black" : null;
+      return on.playing ? row.tiles[deck].shown?.id ?? null : null;
+    };
     const a = source(0);
     const b = source(1);
     if (row.output) {
       this.send({ mixSources: { id: row.output.id, a, b } });
       return;
     }
-    if (a === null && b === null) return;
+    if (typeof a !== "number" && typeof b !== "number") return;
     const id = ++this.nextId;
     const canvas = document.createElement("canvas");
     try {

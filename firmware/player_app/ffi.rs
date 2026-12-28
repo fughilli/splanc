@@ -5315,6 +5315,25 @@ pub unsafe extern "C" fn lm_fx_last_deck() -> u32 {
     FX_LAST_DECK
 }
 
+/// Show mode's black on an empty deck (web/src/ui/screens/showEmptyDeck.ts BLACK_ID).
+const SHOW_BLACK_ID: &str = "__show_black";
+
+/// Deck A was last cleared of Show mode's black.
+static mut A_BLACK_OFF: bool = false;
+
+/// Deck A holds Show mode's black, or it was just taken off again: nothing about it is saved, or a lamp that lost power
+/// in a show would start dark instead of with the effect it had.
+///
+/// # Safety
+/// As [`lm_fx_last_deck`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_a_is_black() -> bool {
+    match (*addr_of!(DECK_A)).effect_id() {
+        "" => A_BLACK_OFF,
+        id => id == SHOW_BLACK_ID,
+    }
+}
+
 /// A wire `deck` field → a deck index (anything but 1 is deck A, so an older
 /// client that never sets it keeps today's single-deck behaviour).
 fn deck_index(deck: u32) -> usize {
@@ -5347,6 +5366,9 @@ unsafe fn apply_set_effect(id: &str, d: usize) {
         if d == DECK_B_IDX && deck_renders(DECK_B_IDX) {
             fx_set_active(DECK_B_IDX, false);
         } else {
+            if d == DECK_A_IDX {
+                A_BLACK_OFF = (*addr_of!(DECK_A)).effect_id() == SHOW_BLACK_ID;
+            }
             fx_clear(d);
         }
     } else {

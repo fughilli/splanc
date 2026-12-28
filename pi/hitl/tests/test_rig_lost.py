@@ -5,6 +5,7 @@ running reservations) is NOT a loss. Pure logic: ssh and HTTP are stubbed.
 """
 
 import io
+import subprocess
 import urllib.error
 
 import hitl_client
@@ -43,6 +44,19 @@ def test_ssh_failure_with_the_reservation_gone_is_rig_lost(monkeypatch):
     r = _res(monkeypatch, 255, _http(404))
     with pytest.raises(RigLost, match=r"^rig-lost: reservation ab12 on http://hitl-rig-4:8087"):
         r.ssh("true")
+
+
+def test_ssh_timeout_names_the_host_not_the_script(monkeypatch):
+    r = _res(monkeypatch, 0, _http(404))
+
+    def hang(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    monkeypatch.setattr(hitl_client.subprocess, "run", hang)
+    for call in (r.ssh, r.ssh_serialized):
+        with pytest.raises(subprocess.TimeoutExpired) as e:
+            call("echo a long script", timeout=5)
+        assert str(e.value) == "Command 'ssh agent@hitl-rig-4' timed out after 5 seconds"
 
 
 def test_ssh_failure_with_the_reservation_no_longer_active_is_rig_lost(monkeypatch):
