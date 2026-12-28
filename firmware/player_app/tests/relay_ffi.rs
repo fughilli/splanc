@@ -230,7 +230,7 @@ fn reports_its_own_lost_storage() {
     let n = unsafe { lm_relay_storage_lost_info(out.as_mut_ptr(), out.len()) };
     let mut m = pb::ServerMessage::default();
     m.decode_from_bytes(&out[..n as usize]).unwrap();
-    assert!(matches!(m.r#msg, Some(SMsg::StorageInfo(s)) if s.r#unavailable && s.r#total_bytes == 0));
+    assert!(matches!(m.r#msg, Some(SMsg::StorageInfo(s)) if s.r#unavailable && s.r#link_only && s.r#total_bytes == 0));
     assert_eq!(unsafe { lm_relay_storage_lost_info(out.as_mut_ptr(), 1) }, -2);
 }
 

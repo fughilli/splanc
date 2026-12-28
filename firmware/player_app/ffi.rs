@@ -5737,6 +5737,7 @@ fn handle_get_storage() -> pb::ServerMessage {
         r#total_bytes: FS_USAGE[1].load(core::sync::atomic::Ordering::Relaxed),
         r#reserve_bytes: FS_USAGE[2].load(core::sync::atomic::Ordering::Relaxed),
         r#unavailable: STORAGE_LOST.load(core::sync::atomic::Ordering::Relaxed),
+        r#link_only: false,
     };
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::StorageInfo(s)) }
 }
