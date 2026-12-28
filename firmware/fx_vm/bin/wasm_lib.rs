@@ -282,6 +282,12 @@ impl FxPreview {
         self.arena.clone()
     }
 
+    /// Put the effect clock at `ticks` (Q16.16 seconds, wrapping), so a preview that joins a
+    /// running show has the show's [`Frame::ticks`] and a `phase_sync()` phase lands in step.
+    pub fn seek(&mut self, ticks: u32) {
+        self.ticks = ticks;
+    }
+
     /// Restore an arena from [`Self::arena`] (rebound on the next update()).
     pub fn set_arena(&mut self, bytes: &[u8]) {
         self.arena = bytes.to_vec();

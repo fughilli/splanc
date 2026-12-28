@@ -74,6 +74,7 @@ import {
 } from "./showFixtures";
 import { DeckControls } from "./showDeckControls";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
+import { LAMP_CLOCK_FEATURE, LampShowClock } from "./lampShowClock";
 import type { FxUniform } from "../../fx/preview";
 import type { UniformValueFlat } from "../../net/proto";
 import type { FixtureLayout } from "./effectFixturePreview";
@@ -428,10 +429,25 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         followDeck(deck, r?.effectId || null, r?.current ?? [], asked, unread[deck]);
         unread[deck] = false;
       }
+      await followClock(c);
     } catch {
       // A missed read keeps what is shown; the next one catches up.
     } finally {
       polling = false;
+    }
+  }
+
+  let lampClock: { client: LedMapperClient; clock: LampShowClock } | null = null;
+  /** Keep the previews on the lamp's clock, in the same phase. */
+  async function followClock(c: LedMapperClient): Promise<void> {
+    if (!c.welcome?.features?.includes(LAMP_CLOCK_FEATURE)) return;
+    if (lampClock?.client !== c) lampClock = { client: c, clock: new LampShowClock(c) };
+    const asked = performance.now();
+    const read = await lampClock.clock.read(decks.map((d) => (d.playing ? d.effectId : null)));
+    if (!mounted || appState.client !== c) return;
+    for (const sync of read) {
+      // Not the state from before a cue or a pause made here meanwhile.
+      if (!sync.lamp || asked > changedAt[sync.lamp.deck as 0 | 1]) previews.follow(sync);
     }
   }
 

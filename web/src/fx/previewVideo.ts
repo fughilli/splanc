@@ -14,6 +14,7 @@
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
 import { compileScript, FxPreview, deriveLedTopology } from "./preview";
+import { sharedSlots } from "./sharedState";
 import { encodeWebmVideo } from "./videoEncode";
 import { isStripEffect, isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { buildVirtualTree } from "./treeGeometry";
@@ -47,6 +48,8 @@ interface PreviewOptions {
 
 export interface PreparedEffectFrames extends FrameProducer {
   preview: FxPreview;
+  /** Its `shared state` slots (sharedState.ts). */
+  shared: [number, number][];
 }
 
 export async function prepareEffectFrames(
@@ -60,7 +63,7 @@ export async function prepareEffectFrames(
     for (const u of sceneUniformValues(compiled.uniforms, options?.uniforms ?? {})) {
       preview.setUniform(u.slot, u.value);
     }
-    return { preview, ...makeFrameProducer(preview, source, options) };
+    return { preview, shared: sharedSlots(compiled.bytecode), ...makeFrameProducer(preview, source, options) };
   } catch (err) {
     preview.dispose();
     throw err;

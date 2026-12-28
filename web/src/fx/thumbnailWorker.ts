@@ -37,6 +37,7 @@ worker.onmessage = ({ data }) => {
   if ("mix" in data) return live.addMix(data.mix);
   if ("mixSources" in data) return live.setMixSources(data.mixSources);
   if ("fader" in data) return live.setFader(data.fader.position, data.fader.mode);
+  if ("sync" in data) return live.sync(data.sync);
   if ("freeze" in data) return live.setFrozen(data.freeze.id, data.freeze.on);
   if ("values" in data) return live.setValues(data.values.id, data.values.values);
   const job = data.render;

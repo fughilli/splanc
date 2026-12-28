@@ -179,6 +179,8 @@ interface FxPreviewWasm {
   set_state?(words: Uint32Array): void;
   arena?(): Uint8Array;
   set_arena?(bytes: Uint8Array): void;
+  /** Absent from VM builds before Show Mode's shared preview clock. */
+  seek?(ticks: number): void;
   buffer?(id: number, ledCount: number): Uint8Array;
   free(): void;
 }
@@ -433,6 +435,15 @@ export class FxPreview {
       q = ticks / 65536;
     }
     this.inner.update(time, q, frame, ledCount);
+  }
+
+  /** Put the effect clock at `time` seconds without running anything (a preview joining a
+   * running show); the next {@link tick} carries on from there. */
+  seek(time: number): void {
+    const exact = Math.max(0, time) * 65536;
+    const ticks = Math.floor(exact);
+    this.dtCarry = exact - ticks;
+    this.inner.seek?.(ticks % 2 ** 32);
   }
 
   /** Shade every LED. `positions` is flat xyz (3*N); returns flat RGB (3*N). */

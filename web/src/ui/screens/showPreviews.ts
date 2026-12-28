@@ -2,10 +2,13 @@
  * Show Mode's live previews: for every fixture in the show, what each deck's effect looks
  * like on it, and what comes out through the crossfader. They run the firmware VM in a worker
  * (fx/liveTiles.ts), so cueing and crossfading work the same with no fixture connected.
+ * They share one clock, the connected lamp's when there is one, so they are in step with each
+ * other and with the lights.
  */
 
 import type { FixtureLayout } from "./effectFixturePreview";
 import type { UniformValueFlat } from "../../net/proto";
+import { wallNow, type ShowSync } from "../../fx/liveTiles";
 import type { ThumbnailReply, ThumbnailRequest } from "../../fx/thumbnailFrames";
 
 type Deck = 0 | 1;
@@ -59,6 +62,9 @@ export class ShowPreviews {
   private worker: Worker | null = null;
   private failed = typeof HTMLCanvasElement === "undefined" || !("transferControlToOffscreen" in HTMLCanvasElement.prototype);
   private fader = { position: 0, mode: 0 };
+  /** When the show's time was 0, and when each deck's effect was cued (wallNow ms). */
+  private origin = wallNow();
+  private readonly since: [number, number] = [wallNow(), wallNow()];
   private nextId = 0;
   private disposed = false;
 
@@ -138,7 +144,10 @@ export class ShowPreviews {
 
   setDeck(deck: Deck, next: PreviewDeck | null): void {
     const before = this.playing[deck];
-    if (before?.effectId !== next?.effectId || before?.source !== next?.source) this.values[deck] = [];
+    if (before?.effectId !== next?.effectId || before?.source !== next?.source) {
+      this.values[deck] = [];
+      this.since[deck] = wallNow();
+    }
     this.playing[deck] = next;
     this.decks[deck].classList.toggle("show-deck-previews--paused", !!next && !next.playing);
     for (const row of this.rows.values()) this.sync(row);
@@ -151,6 +160,12 @@ export class ShowPreviews {
     for (const { tiles } of this.rows.values()) {
       for (const job of [tiles[deck].shown, tiles[deck].next]) if (job) this.sendValues(deck, job.id);
     }
+  }
+
+  /** Follow the connected lamp's show clock and `shared state`. */
+  follow(sync: ShowSync): void {
+    this.origin = sync.origin;
+    this.send({ sync });
   }
 
   setFader(position: number, mode: number): void {
@@ -196,6 +211,7 @@ export class ShowPreviews {
           // A cue sends the program alone, so the deck starts on its defaults.
           uniforms: undefined,
           assetRoot: new URL(".", document.baseURI).href,
+          show: { deck, since: this.since[deck] },
         },
       } satisfies ThumbnailRequest, [offscreen]);
     } catch {
@@ -244,6 +260,7 @@ export class ShowPreviews {
     worker.onmessage = this.onReply;
     worker.onerror = () => this.fail();
     this.send({ fader: this.fader });
+    this.send({ sync: { origin: this.origin } });
     if (document.hidden) this.send({ pause: true });
     return worker;
   }

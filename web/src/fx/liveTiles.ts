@@ -9,12 +9,30 @@ import { isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { PREVIEW_FPS } from "./previewGrid";
 import { planPreviewLevels, PreviewCost } from "./previewQuality";
 import { makeFrameProducer, prepareEffectFrames, type FrameProducer, type PreparedEffectFrames } from "./previewVideo";
+import { withShared } from "./sharedState";
 import type { ThumbnailRender } from "./thumbnailFrames";
 
 export interface LiveRender extends ThumbnailRender {
   canvas: OffscreenCanvas;
   /** Native edge of the tile, in device pixels. */
   size: number;
+  /** On the show's clock (Show Mode): tiles of one deck run in step, as a mesh does. */
+  show?: { deck: number; since: number } | undefined;
+}
+
+/** The show's clock, and what a deck of the connected lamp held on it. Times on the page
+ * and in the worker are both ms since 1970 on the monotonic clock ({@link wallNow}). */
+export interface ShowSync {
+  /** When the show's time was 0. */
+  origin: number;
+  /** The lamp's state words for `deck` at show time `time` (s), for its `shared state`. */
+  lamp?: { deck: number; time: number; words: Uint32Array } | undefined;
+}
+
+/** ms since 1970 that never step: the page's and its worker's performance clocks start at
+ * different moments. */
+export function wallNow(now: number = performance.now()): number {
+  return performance.timeOrigin + now;
 }
 
 /** Which tiles a mix blends; null = that deck shows nothing. */
@@ -44,6 +62,11 @@ const PLAN_EVERY_MS = 500;
 /** After a stall, catch up at most this many simulation frames. */
 const MAX_CATCH_UP = 4;
 const FRAMES_PER_MS = PREVIEW_FPS / 1000;
+/** A tile on the show's clock runs every frame it missed: the last of them one by one, and
+ * a longer gap before those in at most this many larger steps. */
+const FINE_FRAMES = 120;
+const MAX_COARSE_STEPS = 600;
+const COARSE_FRAMES = 6;
 
 interface Tile {
   job: LiveRender;
@@ -78,6 +101,10 @@ export class LiveTiles {
   private readonly mixes = new Map<number, Mix>();
   private fader = { position: 0, mode: 0 };
   private mixDue = false;
+  /** The show's clock: {@link wallNow} at show time 0. */
+  private origin: number | null = null;
+  /** The last frame's time (rAF's clock). */
+  private now = 0;
 
   constructor(private readonly painted: (id: number) => void, private readonly schedule: Schedule = nextFrame) {}
 
@@ -108,6 +135,10 @@ export class LiveTiles {
       this.painted(job.id);
       return;
     }
+    if (job.show) {
+      this.origin ??= job.show.since;
+      this.join(tile, job.show);
+    }
     this.tiles.set(job.id, tile);
     this.advance(tile, 1);
     this.painted(job.id);
@@ -126,8 +157,105 @@ export class LiveTiles {
 
   /** Hold a tile on its current frame (a paused deck). */
   setFrozen(id: number, on: boolean): void {
-    if (on) this.frozen.add(id);
-    else this.frozen.delete(id);
+    if (on) {
+      this.frozen.add(id);
+      return;
+    }
+    if (!this.frozen.delete(id)) return;
+    // The show went on meanwhile; the effect carries on from where it was paused.
+    const tile = this.tiles.get(id);
+    if (!tile?.job.show) return;
+    this.seek(tile, this.showFrame());
+    this.copyShared(tile);
+  }
+
+  /** Follow the show's clock and the lamp's `shared state`. */
+  sync({ origin, lamp }: ShowSync): void {
+    const before = this.origin;
+    const moved = before === null ? 0 : (before - origin) * FRAMES_PER_MS;
+    // Less than a frame is the clocks' noise: leave the previews running smoothly.
+    if (before === null || Math.abs(moved) > 1) {
+      this.origin = origin;
+      for (const tile of this.tiles.values()) {
+        if (tile.job.show) this.seek(tile, Math.max(0, tile.frame + Math.round(moved)));
+      }
+    }
+    if (!lamp) return;
+    for (const tile of this.tiles.values()) {
+      if (tile.job.show?.deck === lamp.deck && !this.frozen.has(tile.job.id)) this.takeLamp(tile, lamp.time, lamp.words);
+    }
+  }
+
+  /** Simulation frames of the show due by now. */
+  private showFrame(): number {
+    return Math.max(0, Math.round((wallNow(Math.max(this.now, performance.now())) - (this.origin ?? 0)) * FRAMES_PER_MS));
+  }
+
+  private seek(tile: Tile, frame: number): void {
+    tile.frame = frame;
+    tile.prepared.preview.seek(frame / PREVIEW_FPS);
+  }
+
+  /** Start a tile that was cued at `since`: run what it missed while it compiled, then take
+   * the shared values from a tile that is already running. */
+  private join(tile: Tile, { since }: { since: number }): void {
+    const due = this.showFrame();
+    const cued = Math.round((since - (this.origin ?? since)) * FRAMES_PER_MS);
+    this.seek(tile, Math.min(due, Math.max(0, cued)));
+    this.catchUp(tile, due);
+    this.copyShared(tile);
+  }
+
+  private catchUp(tile: Tile, due: number): void {
+    const { prepared: { preview }, producer: { ledCount } } = tile;
+    const far = due - tile.frame - FINE_FRAMES;
+    if (far > 0) {
+      const steps = Math.min(MAX_COARSE_STEPS, Math.ceil(far / COARSE_FRAMES));
+      const from = tile.frame;
+      for (let i = 1; i <= steps; i++) {
+        const at = from + (far * i) / steps;
+        preview.tick(at / PREVIEW_FPS, far / steps / PREVIEW_FPS, Math.floor(at), ledCount);
+      }
+      tile.frame = from + far;
+    }
+    while (tile.frame < due) tile.producer.frame(tile.frame++, false);
+  }
+
+  /** As a lamp rejoining a mesh: its `shared state` is what the others hold. */
+  private copyShared(tile: Tile): void {
+    const { preview, shared } = tile.prepared;
+    if (!shared.length || !preview.canWatch) return;
+    for (const other of this.tiles.values()) {
+      if (other === tile || other.job.show?.deck !== tile.job.show?.deck || other.job.source !== tile.job.source) continue;
+      if (this.frozen.has(other.job.id)) continue;
+      this.setShared(tile, other.frame, other.prepared.preview.state());
+      return;
+    }
+  }
+
+  private takeLamp(tile: Tile, time: number, words: Uint32Array): void {
+    const { shared, preview } = tile.prepared;
+    if (shared.length && preview.canWatch) this.setShared(tile, Math.round(time * PREVIEW_FPS), words);
+  }
+
+  /** Give a tile the shared values another fixture held at `frame`, run on to the tile's own
+   * frame. Everything else it holds is its own and stays. */
+  private setShared(tile: Tile, frame: number, words: Uint32Array): void {
+    const { prepared: { preview, shared }, producer: { ledCount } } = tile;
+    const own = preview.state();
+    const behind = tile.frame - frame;
+    let from = words;
+    // Further apart than this, the two clocks don't agree: the values alone are the best guess.
+    if (behind > 0 && behind <= FINE_FRAMES * 5) {
+      const arena = preview.arena();
+      preview.setState(withShared(own, words, shared));
+      preview.seek(frame / PREVIEW_FPS);
+      for (let i = frame; i < tile.frame; i++) preview.tick(i / PREVIEW_FPS, 1 / PREVIEW_FPS, i, ledCount);
+      from = preview.state();
+      preview.setArena(arena);
+    }
+    preview.setState(withShared(own, from, shared));
+    preview.seek(tile.frame / PREVIEW_FPS);
   }
 
   /** Set a tile's uniforms live, by slot. */
@@ -187,6 +315,12 @@ export class LiveTiles {
     this.schedule((now) => {
       this.scheduled = false;
       if (this.paused) return;
+      this.now = now;
+      if (this.origin !== null) {
+        // Ease the clock into step with the display (as drawIfDue does a tile's own).
+        const elapsed = (wallNow(now) - this.origin) * FRAMES_PER_MS;
+        this.origin += ((elapsed - Math.round(elapsed)) / FRAMES_PER_MS) * 0.1;
+      }
       for (const tile of [...this.tiles.values()]) {
         try {
           this.drawIfDue(tile, now);
@@ -205,6 +339,7 @@ export class LiveTiles {
 
   private drawIfDue(tile: Tile, now: number): void {
     if (this.frozen.has(tile.job.id)) return;
+    if (tile.job.show) return this.drawOnShow(tile, now);
     tile.epoch ??= now - tile.frame / FRAMES_PER_MS;
     const elapsed = (now - tile.epoch) * FRAMES_PER_MS;
     const due = Math.round(elapsed) + 1;
@@ -222,6 +357,20 @@ export class LiveTiles {
     tile.epoch += ((elapsed - Math.round(elapsed)) / FRAMES_PER_MS) * 0.1;
     const start = performance.now();
     this.advance(tile, steps);
+    const end = performance.now();
+    tile.cost.record(end - start, end);
+  }
+
+  /** Draw the show's frame for now. Where a tile of its own drops time it can't keep up
+   * with, this one catches up without drawing: it must stay in step with the rest. */
+  private drawOnShow(tile: Tile, now: number): void {
+    const due = Math.round((wallNow(now) - this.origin!) * FRAMES_PER_MS) + 1;
+    const { every } = tile.cost.settings;
+    const steps = due - tile.frame;
+    if (steps < 1 || ((due + tile.job.id) % every !== 0 && steps < every)) return;
+    if (steps > MAX_CATCH_UP) this.catchUp(tile, due - 1);
+    const start = performance.now();
+    this.advance(tile, due - tile.frame);
     const end = performance.now();
     tile.cost.record(end - start, end);
   }
@@ -245,6 +394,10 @@ export class LiveTiles {
       return;
     }
     if (fresh) {
+      if (job.show && old.preview.canWatch) {
+        fresh.preview.setState(old.preview.state());
+        fresh.preview.seek(tile.frame / PREVIEW_FPS);
+      }
       old.preview.dispose();
       tile.prepared = fresh;
       this.applyValues(job.id, fresh);
