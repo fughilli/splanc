@@ -24,43 +24,11 @@
     },
     {
       "kind": "incomplete",
-      "entity": "PR-10",
-      "message": "15/19 passed; 4 not run (//pi/hitl/harness:osc_deck_follow, //pi/hitl/harness:video_stream_netstack)",
-      "route": "human-gate",
-      "demanded_level": "simulation",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-12",
-      "message": "16/18 passed; 2 not run (//pi/hitl/harness:map_upload_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-13",
-      "message": "54/63 passed; 9 not run (//pi/hitl/harness:e2e_netstack, //pi/hitl/harness:improv_e2e_led-mapper-pi)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-14",
-      "message": "5/9 passed; 4 not run (//pi/hitl/harness:mdns_rename, //pi/hitl/harness:stable_identity)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
       "entity": "PR-17",
-      "message": "22/30 passed; 8 not run (//pi/hitl/harness:fx_debug_netstack, //pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
+      "message": "23/29 passed; 6 not run (//pi/hitl/harness:mesh_imu_share, //pi/hitl/harness:mesh_neighbour, //pi/hitl/harness:mesh_topic_pub)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -86,22 +54,6 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-21",
-      "message": "6/14 passed; 8 not run (//pi/hitl/harness:p4_big_lamp, //pi/hitl/harness:preconnect_netstack, //pi/hitl/harness:tls_badmac_netstack, //pi/hitl/harness:tls_churn_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hil",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-23",
-      "message": "48/49 passed; 1 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-24",
       "message": "demands hitl, best passing evidence is simulation",
@@ -112,18 +64,18 @@
     {
       "kind": "incomplete",
       "entity": "PR-26",
-      "message": "8/14 passed; 6 not run (//pi/hitl/harness:effect_store_netstack, //pi/hitl/harness:loaded_tls_netstack, //pi/hitl/harness:mesh_reform_heap)",
+      "message": "10/12 passed; 2 not run (//pi/hitl/harness:mesh_reform_heap)",
       "route": "human-gate",
       "demanded_level": "hitl",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
       "entity": "PR-27",
-      "message": "62/68 passed; 6 not run (//pi/hitl/harness:fx_bench_groups_netstack, //pi/hitl/harness:fx_bench_jit_netstack, //pi/hitl/harness:fx_bench_netstack)",
+      "message": "64/66 passed; 2 not run (//pi/hitl/harness:fx_bench_netstack)",
       "route": "human-gate",
       "demanded_level": "hil",
-      "provided_level": "simulation"
+      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -134,34 +86,10 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-29",
-      "message": "28/38 passed; 10 not run (//pi/hitl/harness:fast_rejoin, //pi/hitl/harness:improv_fresh_join, //pi/hitl/harness:improv_wrong_password, //pi/hitl/harness:rejoin_loop, //pi/hitl/harness:upgrade_keeps_wifi)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-30",
-      "message": "25/27 passed; 2 not run (//pi/hitl/harness:rig_isolation)",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-31",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-35",
-      "message": "29/31 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
-      "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
     },
@@ -198,14 +126,6 @@
       "entity": "PR-37",
       "message": "lock entry \"appearance::default render settings match MapView's original constants\" of //web:appearance_test matched no case (//web:appearance_test ran without it); nearest existing case: \"appearance::default render settings match MapView's original constants, with a small glow\"",
       "route": "autonomous"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-38",
-      "message": "1/3 passed; 2 not run (//pi/hitl/harness:ble_rename)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -254,26 +174,10 @@
       "route": "autonomous"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-41",
-      "message": "4/8 passed; 4 not run (//pi/hitl/harness:flash_render_netstack, //pi/hitl/harness:relock_force_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
-    },
-    {
       "kind": "no-implementation",
       "entity": "PR-41",
       "message": "no source annotation implements it",
       "route": "autonomous"
-    },
-    {
-      "kind": "incomplete",
-      "entity": "PR-42",
-      "message": "5/7 passed; 2 not run (//pi/hitl/harness:connect_render_netstack)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "simulation"
     },
     {
       "kind": "no-implementation",
@@ -402,11 +306,20 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "incomplete",
       "entity": "PR-54",
-      "message": "not run: //pi/hitl/harness:mesh_host_member, //pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke",
+      "message": "1/5 passed; 4 not run (//pi/hitl/harness:mesh_invite, //pi/hitl/harness:mesh_smoke)",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-54",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -415,11 +328,12 @@
       "route": "autonomous"
     },
     {
-      "kind": "unverified",
+      "kind": "pyramid",
       "entity": "PR-55",
-      "message": "not run: //pi/hitl/harness:p4_eth_runtime",
-      "route": "human-gate",
-      "demanded_level": "hitl"
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "no-implementation",
@@ -666,18 +580,6 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-3",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-4",
-      "message": "high risk; mitigation is PARTIAL",
-      "route": "human-gate"
-    },
-    {
-      "kind": "high-risk-open",
-      "entity": "RISK-5",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },
