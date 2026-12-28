@@ -769,7 +769,16 @@ static bool upload_active = false;    // a window sequence is in progress
 static lm_upload_ram::State g_up;
 static void *up_realloc(void *p, size_t n) { return realloc(p, n); }
 static void up_free(void *p) { free(p); }
-static uint8_t *up_stage(size_t n) { return lm_upload_stage(n, (uint32_t)millis()); }
+static bool fs_wq_drop_lent_save();
+// The upload's frame: a free FX aux half; else a heap block if there is one (upload_ram.h
+// takes it); else a half freed by dropping a save still queued (a newer effect replaces it).
+static uint8_t *up_stage(size_t n) {
+  uint8_t *p = lm_upload_stage(n, (uint32_t)millis());
+  if (p != nullptr) return p;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= n + 64) return nullptr;
+  if (!fs_wq_drop_lent_save()) return nullptr;
+  return lm_upload_stage(n, (uint32_t)millis());
+}
 static void up_unstage() { lm_upload_unstage(); }
 static const lm_upload_ram::Hooks kUpHooks{up_realloc, up_free, up_stage, up_unstage};
 static int64_t upload_ram_ms = 0;
@@ -1099,6 +1108,8 @@ static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op, bool next = false);
+static bool fs_wq_put_op(fs_wq::Op *op, const char *path, bool next = false);
+static bool fs_wq_drop_lent_save();
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -2332,9 +2343,8 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   } else if (reply_arm == kArmDriverState && req_arm == kArmSubmitDriver) {
     // A loaded driver (the reply is its state; a refused one replies an error): keep its
     // frame so it runs again after a reboot.
-    if (!fs_write_file(kDriverPath, req, req_len)) {
-      Log().printf("littlefs: could not store the driver (%u B)\n", (unsigned)req_len);
-    }
+    // Off the dispatch, through the write queue (#2142: 1.1 s in place at 560+560).
+    fs_write_async(kDriverPath, req, req_len);
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
     remove(kDriverPath);
     safe_start_file_written(kDriverPath);
@@ -8974,7 +8984,11 @@ static uint32_t g_fs_writer_lifts = 0;  // times aging lifted it
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
-static void fs_wq_free(fs_wq::Op *op) { free(op); }
+// An op's end (written, displaced, dropped): a lent op gives its FX aux half back first.
+static void fs_wq_free(fs_wq::Op *op) {
+  if (op != nullptr && op->lent) lm_aux_return(op->lent);
+  free(op);
+}
 
 // A read of a pending path: a FILE over a heap copy of its newest data.
 struct FsMem {
@@ -9206,8 +9220,7 @@ static void fs_remove(const char *path) {
 
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
-static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op, bool next) {
+static bool fs_wq_ready() {
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -9218,8 +9231,25 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
     if (g_fs_wq_mtx == nullptr) return false;
     esp_register_shutdown_handler(fs_wq_on_restart);
   }
+  return true;
+}
+
+static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
+                      bool remove_op, bool next) {
+  if (!fs_wq_ready()) return false;
   fs_wq::Op *op = fs_wq::make(fs_wq_alloc, path, a, a_len, b, b_len, remove_op);
   if (op == nullptr) return false;
+  if (!fs_wq_put_op(op, path, next)) {
+    free(op);
+    return false;
+  }
+  return true;
+}
+
+// Queue a built op (copied or lent) for `path`. false: the queue is full; the op is still
+// the caller's (write it in place, then fs_wq_free it).
+static bool fs_wq_put_op(fs_wq::Op *op, const char *path, bool next) {
+  if (!fs_wq_ready()) return false;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
   const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
@@ -9227,11 +9257,8 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   if (spawn) g_fs_writer_on = true;
   if (ok && g_fs_wq.queued() == 1) g_fs_wq_moved_ms = millis();  // (work arrived: its wait starts)
   fs_wq_unlock();
-  free(gone);
-  if (!ok) {
-    free(op);
-    return false;
-  }
+  fs_wq_free(gone);
+  if (!ok) return false;
   g_fs_async_n++;
   fs_changed(path);
   if (spawn && !fs_writer_spawn()) {
@@ -9293,6 +9320,28 @@ static void fs_wq_loop_pass() {
   }
 }
 
+// A new upload found no free FX aux half and no heap block for its frame: a save still
+// QUEUED from a half (not yet being written) is dropped, its half freed. The newer effect's
+// own save follows and replaces it; until then the flash keeps the older whole fx.pb. true:
+// a half was freed.
+static bool fs_wq_drop_lent_save() {
+  if (g_fs_wq_mtx == nullptr) return false;
+  const uint32_t lent = lm_aux_lent();
+  bool freed = false;
+  for (uint8_t tag = 1; tag <= 2; tag++) {
+    if (!(lent & (1u << (tag - 1)))) continue;
+    fs_wq_lock();
+    fs_wq::Op *op = g_fs_wq.drop_lent(tag);
+    fs_wq_unlock();
+    if (op != nullptr) {
+      Log().printf("[fs] a queued effect save dropped for a newer upload (half %u)\n", (unsigned)tag);
+      fs_wq_free(op);
+      freed = true;
+    }
+  }
+  return freed;
+}
+
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
 // the effect store), off loopTask. In place when the queue can't take them.
 static void fs_write_async(const char *path, const uint8_t *data, size_t len) {
@@ -9313,7 +9362,24 @@ static void fs_persist_effect(const uint8_t *frame, size_t len) {
   // before the answer, in the same pass. A power cut between them can't put the old selection
   // on the new effect: a selection names the effect it was made for (fx_sel_tag.h).
   // mesh_look.bin follows next (lm_mesh_look_store).
-  fs_write_async(kEffectPath, frame, len);
+  // A frame held in the FX aux region (an upload, a stored effect read back) is lent to the
+  // writer, not copied: no 4 KB heap block at the moment the heap is lowest, and the save
+  // leaves the dispatch (#2142). Same write: temp file, sync, rename.
+  const uint32_t tag = lm_aux_lend(frame, len);
+  if (tag != 0) {
+    fs_wq::Op *op = fs_ok ? fs_wq::make_lent(fs_wq_alloc, kEffectPath, frame, len, (uint8_t)tag) : nullptr;
+    if (op == nullptr || !fs_wq_put_op(op, kEffectPath)) {
+      g_fs_async_inplace++;
+      fs_write_file(kEffectPath, frame, len);
+      if (op == nullptr) {
+        lm_aux_return(tag);
+      } else {
+        fs_wq_free(op);
+      }
+    }
+  } else {
+    fs_write_async(kEffectPath, frame, len);
+  }
   fs_remove_async(kEffectSelPath);
   fs_wq_write_now(kEffectPath);
   fs_wq_write_now(kEffectSelPath);

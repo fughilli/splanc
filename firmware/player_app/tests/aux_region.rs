@@ -1,5 +1,5 @@
 //! The FX aux region's one-owner rule through the C ABI (ffi.rs aux_rule / aux_claim): an
-//! effect upload staged there, a frame read back from flash (boot replay, a schedule's
+//! effect upload staged in one of its two halves, a frame read back from flash (boot replay, a schedule's
 //! stored effect), deck B (a crossfade) and a video stream. Every pair, both ways: who may
 //! take it from whom, what the loser does (a crossfade cuts onto deck A, a video frame is
 //! dropped, a read-back takes a heap block), and that a stuck upload (3 s without a window)
@@ -7,9 +7,9 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_aux_owner, lm_aux_rule, lm_aux_stage, lm_aux_unstage, lm_fx_clear_deck_b, lm_fx_last_deck, lm_fx_load,
-    lm_fx_set_active, lm_fx_take_cut_note, lm_player_handle, lm_player_init, lm_upload_stage, lm_upload_touch,
-    lm_upload_unstage,
+    lm_aux_half, lm_aux_lend, lm_aux_lent, lm_aux_owner, lm_aux_return, lm_aux_rule, lm_aux_stage, lm_aux_unstage,
+    lm_fx_clear_deck_b, lm_fx_last_deck, lm_fx_load, lm_fx_set_active, lm_fx_take_cut_note, lm_player_handle,
+    lm_player_init, lm_upload_stage, lm_upload_stage_size, lm_upload_touch, lm_upload_unstage,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -18,8 +18,12 @@ use pb::ServerMessage_::Msg as SMsg;
 const FREE: u32 = 0;
 const VIDEO: u32 = 1;
 const DECK_B: u32 = 2;
-const UPLOAD: u32 = 3;
-const STAGE: u32 = 4;
+const HALVES: u32 = 3;
+// What a half holds (lm_aux_half).
+const H_FREE: u32 = 0;
+const H_UPLOAD: u32 = 1;
+const H_STAGE: u32 = 2;
+const H_SAVE: u32 = 3;
 const STALE_MS: u32 = 3000;
 
 fn encode(msg: CMsg) -> Vec<u8> {
@@ -123,66 +127,164 @@ fn setup() {
     }
 }
 
-/// The rule's whole table: (owner, requester) for every pair, stale and not, video idle and not.
+fn half(i: u32) -> u32 {
+    unsafe { lm_aux_half(i) }
+}
+
+fn reset() {
+    unsafe {
+        lm_fx_clear_deck_b();
+        lm_upload_unstage();
+        lm_aux_unstage();
+        lm_aux_return(1);
+        lm_aux_return(2);
+        lm_fx_take_cut_note();
+    }
+}
+
+/// The rule's whole table: (owner, requester) for every pair, every pair of halves, stale and
+/// not, video idle and not.
 #[test]
 fn the_rule_for_every_pair() {
-    let all = [FREE, VIDEO, DECK_B, UPLOAD, STAGE];
-    for &o in &all {
-        for &w in &all {
-            for stale in [0, 1] {
-                for idle in [0, 1] {
-                    let got = lm_aux_rule(o, w, stale, idle) != 0;
-                    let want = o == w
-                        || o == FREE
-                        || (o == VIDEO && w == DECK_B)
-                        || (o == VIDEO && (w == UPLOAD || w == STAGE) && idle == 1)
-                        || (o == UPLOAD && (w == DECK_B || w == STAGE || w == VIDEO) && stale == 1);
-                    assert_eq!(got, want, "owner {o} requester {w} stale {stale} idle {idle}");
+    let owners = [FREE, VIDEO, DECK_B, HALVES];
+    let hs = [H_FREE, H_UPLOAD, H_STAGE, H_SAVE];
+    for &o in &owners {
+        for &w in &[VIDEO, DECK_B, HALVES] {
+            for &h0 in &hs {
+                for &h1 in &hs {
+                    for stale in [0, 1] {
+                        for idle in [0, 1] {
+                            let got = lm_aux_rule(o, w, h0, h1, stale, idle) != 0;
+                            let gone = |h: u32| h == H_FREE || (h == H_UPLOAD && stale == 1);
+                            let want = match (o, w) {
+                                (FREE, _) => true,
+                                (VIDEO, VIDEO) | (DECK_B, DECK_B) | (VIDEO, DECK_B) => true,
+                                (VIDEO, HALVES) => idle == 1,
+                                (HALVES, HALVES) => gone(h0) || gone(h1),
+                                (HALVES, DECK_B) | (HALVES, VIDEO) => gone(h0) && gone(h1),
+                                _ => false,
+                            };
+                            assert_eq!(got, want, "owner {o} req {w} halves {h0}/{h1} stale {stale} idle {idle}");
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// Upload holds it: a second upload, a read-back, a crossfade and video lose while it is live;
-/// once it is stuck (3 s), the read-back and the crossfade take it, and the upload learns so.
+/// Each half holds the largest frame the transports take.
 #[test]
-fn a_live_upload_keeps_it_a_stuck_one_gives_way() {
+fn a_half_holds_the_largest_frame() {
+    assert!(lm_upload_stage_size() >= 4096 + 512);
+}
+
+/// Rapid pushes: an upload, its frame lent to the writer, the next upload in the other half,
+/// lent too; a third finds both lent (main.cpp then drops a save still queued: its half
+/// comes back through lm_aux_return); the writer gives halves back from its own task.
+#[test]
+fn two_halves_carry_an_upload_and_a_save() {
     setup();
+    reset();
+    let t = 200_000u32;
+    let a = unsafe { lm_upload_stage(4608, t) };
+    assert!(!a.is_null());
+    assert_eq!((owner(), half(0), half(1)), (HALVES, H_UPLOAD, H_FREE));
+    assert!(unsafe { lm_upload_stage(4608, t) }.is_null(), "one upload at a time");
+    // Its frame is lent to the writer: the half is the writer's, the upload's release is a no-op.
+    assert_eq!(unsafe { lm_aux_lend(a.add(16), 4011) }, 1);
+    unsafe { lm_upload_unstage() };
+    assert_eq!((half(0), half(1)), (H_SAVE, H_FREE));
+    assert_eq!(unsafe { lm_aux_lent() }, 0b01);
+    // Not in a half / out of it: not lent.
+    let x = [0u8; 8];
+    assert_eq!(unsafe { lm_aux_lend(x.as_ptr(), 8) }, 0);
+    // The next push arrives while the first is saved.
+    let b = unsafe { lm_upload_stage(4608, t + 1000) };
+    assert!(!b.is_null() && b != a);
+    assert_eq!((half(0), half(1)), (H_SAVE, H_UPLOAD));
+    assert_eq!(unsafe { lm_aux_lend(b, 4011) }, 2);
+    unsafe { lm_upload_unstage() };
+    assert_eq!(unsafe { lm_aux_lent() }, 0b11);
+    // A third: both lent, no half (main.cpp: a heap block, or drop a queued save).
+    assert!(unsafe { lm_upload_stage(4608, t + 2000) }.is_null());
+    assert!(unsafe { lm_aux_stage(4011, t + 2000) }.is_null());
+    // A crossfade cuts, a video frame is dropped, while the saves run.
+    submit(1, i64::from(t + 2000));
+    assert_eq!(unsafe { lm_fx_last_deck() }, 0);
+    assert_eq!(unsafe { lm_fx_take_cut_note() }, 1);
+    video(i64::from(t + 2000));
+    assert_eq!(owner(), HALVES);
+    // The writer gives half 1 back from its own task.
+    std::thread::spawn(|| lm_aux_return(1)).join().unwrap();
+    assert_eq!(half(0), H_FREE);
+    let c = unsafe { lm_upload_stage(4608, t + 2500) };
+    assert_eq!(c, a, "the freed half");
+    unsafe { lm_upload_unstage() };
+    lm_aux_return(2);
+    lm_aux_return(2); // a second return is a no-op
+    assert_eq!(owner(), FREE);
+    // A lent half isn't taken by deck B; once given back, deck B gets the region.
+    let d = unsafe { lm_upload_stage(4608, t + 3000) };
+    assert_eq!(unsafe { lm_aux_lend(d, 100) }, 1);
+    unsafe { lm_upload_unstage() };
+    submit(1, i64::from(t + 3000 + STALE_MS * 2));
+    assert_eq!(unsafe { lm_fx_take_cut_note() }, 1, "a save is never taken, however long");
+    lm_aux_return(1);
+    submit(1, i64::from(t + 3000 + STALE_MS * 2));
+    assert_eq!(owner(), DECK_B);
+    reset();
+}
+
+#[test]
+fn a_live_upload_keeps_its_half_a_stuck_one_gives_way() {
+    setup();
+    reset();
     let t0 = 10_000u32;
     assert!(!unsafe { lm_upload_stage(4608, t0) }.is_null());
-    assert_eq!(owner(), UPLOAD);
-    assert!(unsafe { lm_upload_stage(4608, t0) }.is_null(), "one upload at a time");
-    assert!(unsafe { lm_aux_stage(4011, t0 + 100) }.is_null(), "a read-back takes a heap block instead");
+    assert_eq!((owner(), half(0)), (HALVES, H_UPLOAD));
+    // A read-back takes the other half; with both busy a second read-back has none.
+    assert!(!unsafe { lm_aux_stage(4011, t0 + 100) }.is_null());
+    assert_eq!(half(1), H_STAGE);
+    unsafe { lm_aux_unstage() };
+    assert_eq!(half(1), H_FREE);
     video(i64::from(t0) + 200);
-    assert_eq!(owner(), UPLOAD, "a video frame is dropped");
+    assert_eq!(owner(), HALVES, "a video frame is dropped");
     // A crossfade: cut onto deck A, said once.
     submit(1, i64::from(t0) + 300);
-    assert_eq!(owner(), UPLOAD);
+    assert_eq!(owner(), HALVES);
     assert_eq!(unsafe { lm_fx_last_deck() }, 0, "loaded onto deck A");
     assert_eq!(unsafe { lm_fx_take_cut_note() }, 1);
     assert_eq!(unsafe { lm_fx_take_cut_note() }, 0);
     // Windows keep it live.
     assert_eq!(unsafe { lm_upload_touch(t0 + 2500) }, 1);
-    assert!(unsafe { lm_aux_stage(4011, t0 + 5000) }.is_null(), "2.5 s since its last window: live");
-    // Stuck: a scheduled effect's read-back takes it; the upload's next window learns it lost it.
-    assert!(!unsafe { lm_aux_stage(4011, t0 + 2500 + STALE_MS) }.is_null());
-    assert_eq!(owner(), STAGE);
-    assert_eq!(unsafe { lm_upload_touch(t0 + 2600 + STALE_MS) }, 0);
-    unsafe { lm_upload_unstage() };
-    assert_eq!(owner(), STAGE, "the loser's release gives nothing back");
-    unsafe { lm_aux_unstage() };
-    assert_eq!(owner(), FREE);
-    // Stuck again: a crossfade takes it (no cut).
-    assert!(!unsafe { lm_upload_stage(4608, t0 + 20_000) }.is_null());
-    submit(1, i64::from(t0 + 20_000 + STALE_MS));
+    submit(1, i64::from(t0 + 5000));
+    assert_eq!(unsafe { lm_fx_take_cut_note() }, 1, "2.5 s since its last window: live");
+    // Stuck: a crossfade takes the region (no cut); the upload's next window learns it lost it.
+    submit(1, i64::from(t0 + 2500 + STALE_MS));
     assert_eq!(owner(), DECK_B);
     assert_eq!(unsafe { lm_fx_last_deck() }, 1);
     assert_eq!(unsafe { lm_fx_take_cut_note() }, 0);
-    assert_eq!(unsafe { lm_upload_touch(t0 + 20_000 + STALE_MS + 10) }, 0);
+    assert_eq!(unsafe { lm_upload_touch(t0 + 2600 + STALE_MS) }, 0);
+    unsafe { lm_upload_unstage() };
+    assert_eq!(owner(), DECK_B, "the loser's release gives nothing back");
     unsafe { lm_fx_clear_deck_b() };
     assert_eq!(owner(), FREE);
-    // Stuck again: a video frame takes it.
+    // Stuck with the other half busy: a read-back takes the stuck upload's half.
+    assert!(!unsafe { lm_upload_stage(4608, t0 + 20_000) }.is_null());
+    let p = unsafe { lm_aux_stage(4011, t0 + 20_000) };
+    assert_eq!(unsafe { lm_aux_lend(p, 4011) }, 2); // the other half lent to the writer
+    unsafe { lm_aux_unstage() };
+    assert!(unsafe { lm_aux_stage(4011, t0 + 20_100) }.is_null(), "live upload + save: no half");
+    assert!(!unsafe { lm_aux_stage(4011, t0 + 20_000 + STALE_MS) }.is_null());
+    assert_eq!((half(0), half(1)), (H_STAGE, H_SAVE));
+    assert_eq!(unsafe { lm_upload_touch(t0 + 20_000 + STALE_MS + 10) }, 0);
+    unsafe { lm_upload_unstage() };
+    assert_eq!(half(0), H_STAGE);
+    unsafe { lm_aux_unstage() };
+    lm_aux_return(2);
+    assert_eq!(owner(), FREE);
+    // Stuck again, alone: a video frame takes the region.
     texture_effect();
     assert!(!unsafe { lm_upload_stage(4608, t0 + 40_000) }.is_null());
     video(i64::from(t0 + 40_000 + STALE_MS));
@@ -190,17 +292,21 @@ fn a_live_upload_keeps_it_a_stuck_one_gives_way() {
     assert_eq!(unsafe { lm_upload_touch(t0 + 40_000 + STALE_MS + 10) }, 0);
     unsafe { lm_upload_unstage() };
     assert_eq!(owner(), VIDEO);
+    reset();
 }
 
-/// A read-back in dispatch holds it: an upload, a crossfade and video lose; released, free.
+/// A read-back in dispatch holds its half: a crossfade cuts and video is dropped; an upload
+/// takes the other half; released, free.
 #[test]
-fn a_read_back_holds_it_for_its_dispatch() {
+fn a_read_back_holds_its_half_for_its_dispatch() {
     setup();
+    reset();
     let t = 50_000u32;
     assert!(!unsafe { lm_aux_stage(4011, t) }.is_null());
-    assert!(unsafe { lm_upload_stage(4608, t) }.is_null(), "the upload takes a heap block");
+    assert!(!unsafe { lm_upload_stage(4608, t) }.is_null(), "the other half");
+    unsafe { lm_upload_unstage() };
     video(i64::from(t));
-    assert_eq!(owner(), STAGE);
+    assert_eq!(owner(), HALVES);
     submit(1, i64::from(t));
     assert_eq!(unsafe { lm_fx_last_deck() }, 0);
     assert_eq!(unsafe { lm_fx_take_cut_note() }, 1);
@@ -213,6 +319,7 @@ fn a_read_back_holds_it_for_its_dispatch() {
 #[test]
 fn deck_b_holds_it_until_unloaded() {
     setup();
+    reset();
     let t = 80_000u32;
     submit(1, i64::from(t));
     assert_eq!(owner(), DECK_B);
@@ -229,11 +336,12 @@ fn deck_b_holds_it_until_unloaded() {
 #[test]
 fn an_idle_video_stream_gives_way() {
     setup();
+    reset();
     let t = 120_000u32;
     video(i64::from(t));
     assert_eq!(owner(), VIDEO);
     assert!(!unsafe { lm_upload_stage(4608, t) }.is_null());
-    assert_eq!(owner(), UPLOAD);
+    assert_eq!(owner(), HALVES);
     unsafe { lm_upload_unstage() };
     video(i64::from(t));
     assert_eq!(owner(), VIDEO);

@@ -175,16 +175,23 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
 bool lm_fx_a_is_black(void);
-// The FX aux region (deck B / the video delta buffer) as an effect upload's stage, while
-// neither uses it (ffi.rs lm_upload_stage): null when it is taken.
-// One owner at a time (ffi.rs aux_rule): an upload (refreshed by lm_upload_touch each window:
-// 0 = a deck-B load or a read-back took it from it while it was stuck, 3 s), or a frame
-// read back from flash for its dispatch (lm_aux_stage). `now_ms` = millis().
+// The FX aux region (deck B / the video delta buffer), split in two halves of one frame each
+// while neither uses it: an effect upload's stage, a frame read back from flash for its
+// dispatch, or a frame lent to the littlefs writer until saved (ffi.rs aux_rule: one owner
+// rule, in one place). lm_upload_touch each window (0 = it was stuck 3 s and someone took its
+// half). lm_aux_lend: a frame in a half becomes the writer's (tag 1/2, 0 = not in a half);
+// lm_aux_return(tag) gives it back (any task). lm_aux_lent: the lent halves (bit mask).
+// `now_ms` = millis().
 uint8_t *lm_upload_stage(size_t n, uint32_t now_ms);
 uint32_t lm_upload_touch(uint32_t now_ms);
 void lm_upload_unstage(void);
 uint8_t *lm_aux_stage(size_t n, uint32_t now_ms);
 void lm_aux_unstage(void);
+uint32_t lm_aux_lend(const uint8_t *p, size_t len);
+void lm_aux_return(uint32_t tag);
+uint32_t lm_aux_lent(void);
+uint32_t lm_aux_owner(void);
+uint32_t lm_aux_half(uint32_t i);
 size_t lm_upload_stage_size(void);
 // 1 once after a crossfade target was loaded onto deck A without the fade (region busy).
 uint32_t lm_fx_take_cut_note(void);

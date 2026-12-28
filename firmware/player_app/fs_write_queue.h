@@ -23,14 +23,19 @@
 
 namespace fs_wq {
 
-// One pending op, a single heap block: the header, the NUL-terminated path, the data.
+// One pending op, a single heap block: the header, the NUL-terminated path, the data. A
+// lent op (make_lent) holds no data: `ext` points at a buffer the caller lent it (the FX aux
+// region's half, tag `lent`), given back when the op is freed (the caller's free does that).
 struct Op {
   uint32_t len;     // data bytes (0 for a removal)
   uint8_t remove;   // 1: remove the file
+  uint8_t lent;     // 0: the data follows the path; else the lender's tag (ext)
+  const uint8_t *ext;
   uint8_t path_len;
   char path[1];     // path_len + 1 bytes, then the data
-  const uint8_t *data() const { return reinterpret_cast<const uint8_t *>(path) + path_len + 1; }
-  uint8_t *data() { return reinterpret_cast<uint8_t *>(path) + path_len + 1; }
+  const uint8_t *data() const { return ext != nullptr ? ext : reinterpret_cast<const uint8_t *>(path) + path_len + 1; }
+  // Only a copied op's own bytes are writable (make fills them); a lent op's are the lender's.
+  uint8_t *data() { return ext != nullptr ? nullptr : reinterpret_cast<uint8_t *>(path) + path_len + 1; }
 };
 
 inline size_t op_size(size_t path_len, size_t len) { return offsetof(Op, path) + path_len + 1 + len; }
@@ -47,12 +52,33 @@ Op *make(Alloc alloc, const char *path, const uint8_t *a, size_t a_len, const ui
   if (op == nullptr) return nullptr;
   op->len = (uint32_t)len;
   op->remove = remove ? 1 : 0;
+  op->lent = 0;
+  op->ext = nullptr;
   op->path_len = (uint8_t)pl;
   memcpy(op->path, path, pl + 1);
   if (!remove) {
     if (a_len) memcpy(op->data(), a, a_len);
     if (b_len) memcpy(op->data() + a_len, b, b_len);
   }
+  return op;
+}
+
+// A write of `len` bytes at `data` that the caller lends the op (no copy: a header and the
+// path on the heap), tagged `tag` (non-zero) so the free that ends the op gives it back. The
+// caller keeps `data` unchanged until then; the write itself is the same (temp file, sync,
+// rename).
+template <typename Alloc>
+Op *make_lent(Alloc alloc, const char *path, const uint8_t *data, size_t len, uint8_t tag) {
+  const size_t pl = strlen(path);
+  if (pl == 0 || pl > 255 || tag == 0 || data == nullptr) return nullptr;
+  Op *op = static_cast<Op *>(alloc(op_size(pl, 0)));
+  if (op == nullptr) return nullptr;
+  op->len = (uint32_t)len;
+  op->remove = 0;
+  op->lent = tag;
+  op->ext = data;
+  op->path_len = (uint8_t)pl;
+  memcpy(op->path, path, pl + 1);
   return op;
 }
 
@@ -117,6 +143,21 @@ class Queue {
     return nullptr;
   }
   bool in_flight(const char *path) const { return flight_ != nullptr && strcmp(flight_->path, path) == 0; }
+
+  // A queued (not in-flight) op lent under `tag`, taken out to be freed (its lender gets the
+  // buffer back), or nullptr. A newer write of the same path must follow (its file is then
+  // the newest one; the flash keeps the older whole file until then, never a torn one).
+  Op *drop_lent(uint8_t tag) {
+    for (int i = 0; i < n_; i++) {
+      if (q_[i]->lent == tag) {
+        Op *op = q_[i];
+        for (int j = i; j + 1 < n_; j++) q_[j] = q_[j + 1];
+        n_--;
+        return op;
+      }
+    }
+    return nullptr;
+  }
 
   // The next op to do (moved out of the queue, still found by find()), or nullptr when the
   // queue is empty or an op is already in flight.

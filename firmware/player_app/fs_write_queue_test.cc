@@ -19,8 +19,10 @@ void *count_alloc(size_t n) {
   g_live++;
   return malloc(n);
 }
+std::vector<int> g_returned;  // lent tags given back by release (the FX aux region's halves)
 void release(Op *op) {
   if (op == nullptr) return;
+  if (op->lent) g_returned.push_back(op->lent);
   g_live--;
   free(op);
 }
@@ -38,6 +40,7 @@ void put(Queue<N> &q, Op *op) {
 }
 
 std::string val(const Op *op) { return std::string(reinterpret_cast<const char *>(op->data()), op->len); }
+const uint8_t *cdata(const Op *op) { return op->data(); }
 
 // A fake flash: the file contents, and the order writes / removals reached it.
 struct Flash {
@@ -308,6 +311,57 @@ int main() {
     assert(f.files[FX] == "B" && f.files[LOOK] == "LB" && f.files.count(SEL) == 0);
     assert(f.log.back() == "wr /lfs/mesh_look.bin=LB");
     for (const auto &l : f.log) assert(l != "wr /lfs/mesh_look.bin=LA");
+  }
+  {  // Lent ops (the FX aux region's halves): no copy, the lender's bytes reach the flash, the
+     // tag comes back exactly once whether the op is written, displaced or dropped.
+    std::string half1 = "effect-A", half2 = "effect-B";
+    auto lent = [&](const std::string &b, uint8_t tag) {
+      return fs_wq::make_lent(count_alloc, "/lfs/fx.pb", reinterpret_cast<const uint8_t *>(b.data()), b.size(), tag);
+    };
+    Op *a1 = lent(half1, 1);
+    assert(a1 && a1->lent == 1 && cdata(a1) == reinterpret_cast<const uint8_t *>(half1.data()) && a1->data() == nullptr && val(a1) == "effect-A");
+    assert(fs_wq::make_lent(count_alloc, "/lfs/fx.pb", nullptr, 4, 1) == nullptr);
+    assert(fs_wq::make_lent(count_alloc, "/lfs/fx.pb", cdata(a1), 4, 0) == nullptr);
+    Queue<4> q;
+    put(q, a1);
+    // A newer effect's save displaces the queued one: tag 1 back, the flash only sees B.
+    g_returned.clear();
+    put(q, lent(half2, 2));
+    assert(g_returned.size() == 1 && g_returned[0] == 1);
+    // Read-through serves the lender's bytes.
+    assert(val(q.find("/lfs/fx.pb")) == "effect-B");
+    // In flight it can't be dropped (the writer reads the half); queued it can.
+    Op *fl = q.begin();
+    assert(q.drop_lent(2) == nullptr);
+    put(q, lent(half1, 1));
+    Op *d = q.drop_lent(1);
+    assert(d && d->lent == 1);
+    release(d);
+    Flash f;
+    f.apply(*fl);
+    q.end();
+    release(fl);
+    assert(f.files["/lfs/fx.pb"] == "effect-B");
+    assert(g_returned.size() == 3 && g_returned[1] == 1 && g_returned[2] == 2);
+    assert(q.idle());
+  }
+  {  // Power cut during a lent op's write: the writer's path is the same as for a copied op
+     // (main.cpp fs_write_parts_: a temp file, fsync, rename), so a cut before the rename
+     // leaves the previous whole file, after it the new one, never a mix. Modelled here on
+     // a flash that commits a file only at the rename.
+    std::map<std::string, std::string> disk = {{"/lfs/fx.pb", "old"}};
+    std::string half = "new-effect";
+    Op *op = fs_wq::make_lent(count_alloc, "/lfs/fx.pb", reinterpret_cast<const uint8_t *>(half.data()), half.size(), 2);
+    for (int cut = 0; cut <= 3; cut++) {  // 0: before the temp, 1: temp written, 2: synced, 3: renamed
+      std::map<std::string, std::string> d = disk;
+      if (cut >= 1) d["/lfs/fx.pb.tmp"] = val(op);
+      if (cut >= 3) {
+        d["/lfs/fx.pb"] = d["/lfs/fx.pb.tmp"];
+        d.erase("/lfs/fx.pb.tmp");
+      }
+      assert(d["/lfs/fx.pb"] == (cut >= 3 ? "new-effect" : "old"));
+    }
+    release(op);
   }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
