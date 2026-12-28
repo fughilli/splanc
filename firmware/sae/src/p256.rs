@@ -1,8 +1,8 @@
 //! The P-256 arithmetic SAE needs on top of a scalar multiplication: the base field, point
-//! addition, and the two ways to turn a password into a point (`sae.rs` drives them).
+//! addition, and the two ways to turn a password into a point (`lib.rs` drives them).
 //!
 //! Scalar multiplication itself is NOT here: on the device it is the chip's ECC accelerator
-//! (already in the image for TLS), reached through [`Prims`](crate::sae::Prims).
+//! (already in the image for TLS), reached through [`Prims`](crate::Prims).
 //!
 //! Everything that touches a password-derived value runs in constant time: no branch and no
 //! memory index depends on one. The only variable-time inputs are public (exponents).
@@ -32,13 +32,13 @@ const RR: Limbs = [3, 0, 0xffffffff, 0xfffffffb, 0xfffffffe, 0xffffffff, 0xfffff
 /// `a - b` and the borrow (0 or 1).
 fn sub_limbs(a: &Limbs, b: &Limbs) -> (Limbs, u32) {
     let mut r = [0u32; 8];
-    let mut borrow = 0u32;
+    let mut borrow = 0i64;
     for i in 0..8 {
-        let t = (a[i] as u64).wrapping_sub(b[i] as u64).wrapping_sub(borrow as u64);
+        let t = a[i] as i64 - b[i] as i64 - borrow;
         r[i] = t as u32;
-        borrow = (t >> 63) as u32;
+        borrow = (t >> 32) & 1;
     }
-    (r, borrow)
+    (r, borrow as u32)
 }
 
 /// `a + b` and the carry.

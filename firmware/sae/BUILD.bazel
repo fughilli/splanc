@@ -1,0 +1,30 @@
+"""SAE, WPA3-Personal's password authentication, station side (IEEE 802.11-2020 12.4).
+
+no_std, zero-dependency, no allocation. Host-tested against the standard's vectors in
+:sae_test. The caller provides SHA-256 and the P-256 scalar multiplication (`Prims`).
+"""
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "sae",
+    srcs = [
+        "src/lib.rs",
+        "src/p256.rs",
+    ],
+    crate_name = "ledmapper_sae",
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    # Runs only while joining a network: built for size (//firmware:rust_size.bzl).
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+)
+
+rust_test(
+    name = "sae_test",
+    srcs = glob(["src/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+)

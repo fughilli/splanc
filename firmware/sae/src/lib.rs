@@ -5,8 +5,14 @@
 //!
 //! Hashing and scalar multiplication come from the caller ([`Prims`]): the SHA-256 and the ECC
 //! accelerator TLS already uses on the device, plain Rust in host tests.
+//!
+//! Its own crate so that it can be built for size (#2032): it runs during a join only.
 
-use crate::p256::{self, Fe, Limbs, Point};
+#![cfg_attr(not(test), no_std)]
+
+pub mod p256;
+
+use p256::{Fe, Limbs, Point};
 
 /// What SAE takes from the platform.
 pub trait Prims {
@@ -494,5 +500,4 @@ pub mod soft {
 }
 
 #[cfg(test)]
-#[path = "sae_tests.rs"]
 mod tests;
