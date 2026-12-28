@@ -177,19 +177,16 @@ static void test_failed_write_retries_after_grace() {
 }
 
 // NVS as far as it matters here: each write happens whole or not at all, and the power
-// goes after `writes_left` of them.
-struct PowerCut {};
+// goes after `writes_left` of them. What the code does after that leaves no trace (it is
+// told all went well, so that it goes on to every write it would have made).
 struct Store {
   std::map<std::string, std::string> kv;
   int writes_left = 1 << 30;
   bool no_room_for_record = false;
-  void write() {
-    if (writes_left-- <= 0) throw PowerCut{};
-  }
+  bool powered() { return writes_left-- > 0; }
   size_t putString(const char *k, const char *v) {
     if (no_room_for_record && !strcmp(k, lm_wifi::kPairKey)) return 0;
-    write();
-    kv[k] = v;
+    if (powered()) kv[k] = v;
     return strlen(v);
   }
   size_t getString(const char *k, char *out, size_t cap) {
@@ -200,8 +197,7 @@ struct Store {
   }
   bool isKey(const char *k) { return kv.count(k) != 0; }
   bool remove(const char *k) {
-    write();
-    return kv.erase(k) != 0;
+    return !powered() || kv.erase(k) != 0;
   }
   bool holds(const char *ssid, const char *pass) { return kv["ssid"] == ssid && kv["pass"] == pass; }
 };
@@ -217,16 +213,10 @@ static void test_power_cut_never_mixes_two_networks() {
         Store s;
         s.kv = {{"ssid", "Home"}, {"pass", "home-password"}};
         s.writes_left = a;
-        try {
-          assert(lm_wifi::store_pair(s, n[0], n[1]));
-          assert(s.holds(n[0], n[1]));
-        } catch (PowerCut) {
-        }
+        assert(lm_wifi::store_pair(s, n[0], n[1]));
+        assert(s.writes_left < 0 || s.holds(n[0], n[1]));
         s.writes_left = b;
-        try {
-          lm_wifi::finish_pair(s);
-        } catch (PowerCut) {
-        }
+        lm_wifi::finish_pair(s);
         s.writes_left = 1 << 30;
         lm_wifi::finish_pair(s);
         const bool is_old = s.holds("Home", "home-password");
@@ -270,11 +260,7 @@ static void test_a_left_record_never_undoes_a_later_change() {
     Store left;
     left.kv = {{"ssid", "Home"}, {"pass", "home-password"}};
     left.writes_left = cut;
-    try {
-      lm_wifi::store_pair(left, "Cafe", "coffee-please");
-      assert(false);
-    } catch (PowerCut) {
-    }
+    lm_wifi::store_pair(left, "Cafe", "coffee-please");
     assert(left.isKey(lm_wifi::kPairKey));
     left.writes_left = 1 << 30;
     const char *later[][2] = {{"Third", "third-password"}, {"Third", ""}, {"Home", "home-password"},
