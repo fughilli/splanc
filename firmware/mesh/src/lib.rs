@@ -70,6 +70,7 @@ pub mod ranging;
 pub mod rekey;
 pub mod replay;
 pub mod security;
+pub mod sort;
 pub mod topic;
 pub mod stack;
 pub mod timesync;

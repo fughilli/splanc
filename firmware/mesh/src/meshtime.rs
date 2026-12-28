@@ -442,7 +442,7 @@ impl Fit {
             for k in 0..m {
                 a[k] = r[k].abs();
             }
-            a[..m].sort_unstable();
+            crate::sort::by_key(&mut a[..m], |x| *x);
             let lim = (5 * a[m / 2]).max(60);
             for k in 0..m {
                 if r[k].abs() > lim {
