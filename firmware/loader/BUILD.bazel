@@ -64,6 +64,7 @@ rust_static_library(
         "//firmware/player_app:device_cert",
         "//firmware/player_app:improv_codec",
         "//firmware/player_app:netstack_transport",
+        "//firmware/player_app:wifi_creds",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],

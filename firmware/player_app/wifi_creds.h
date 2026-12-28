@@ -39,7 +39,10 @@
 // provision overwrites them once it leases.
 //
 // Storage: NVS namespace "ledmapper", keys "ssid"/"pass" — the vendor build's keys, so
-// the two builds read each other's credentials. A full chip erase (hitl-flash --erase-fs,
+// the two builds read each other's credentials. Two keys are two flash writes, and a power
+// cut between them would leave the new network's name with the old one's password: neither
+// network joins. So the pair goes into one record first ("wifi_new", store_pair below), and
+// a boot that still finds the record finishes the write. A full chip erase (hitl-flash --erase-fs,
 // esptool erase_flash) clears them; a normal update (the four images written at their
 // offsets, no erase: the web flasher, hitl-flash) keeps them.
 #include <cstddef>
@@ -193,5 +196,51 @@ class Persist {
   uint32_t proven_ms_ = 0;
   uint32_t retry_ms_ = 0;
 };
+
+// The record a pair is stored through: 'A' + the SSID's length, the SSID, the passphrase.
+constexpr const char *kPairKey = "wifi_new";
+constexpr size_t kPairMax = 1 + kMaxSsid + kMaxPass + 1;
+
+// `P` is Arduino's Preferences (each call one atomic NVS write), or the test's.
+template <class P>
+bool write_pair(P &p, const char *ssid, const char *pass) {
+  const bool named = p.putString("ssid", ssid) == strlen(ssid);
+  return p.putString("pass", pass) == strlen(pass) && named;
+}
+
+// Store a proven pair. A power cut at any point leaves the old pair or the new one, once
+// finish_pair has run at the next boot.
+template <class P>
+bool store_pair(P &p, const char *ssid, const char *pass) {
+  if (!valid(ssid, pass)) return false;
+  char rec[kPairMax + 1];
+  const size_t sl = strlen(ssid);
+  rec[0] = (char)('A' + sl);
+  memcpy(rec + 1, ssid, sl);
+  strcpy(rec + 1 + sl, pass);
+  if (p.putString(kPairKey, rec) != strlen(rec)) {
+    // No room for the record: store the pair as it was before there was one.
+    p.remove(kPairKey);
+    return write_pair(p, ssid, pass);
+  }
+  if (!write_pair(p, ssid, pass)) return false;  // (the record stays: the next boot tries again)
+  p.remove(kPairKey);
+  return true;
+}
+
+// At boot, before "ssid"/"pass" are read: finish a write the power cut.
+template <class P>
+void finish_pair(P &p) {
+  if (!p.isKey(kPairKey)) return;
+  char rec[kPairMax + 1] = {};
+  p.getString(kPairKey, rec, sizeof rec);
+  const size_t sl = (size_t)(unsigned char)rec[0] - 'A';
+  char ssid[kMaxSsid + 1] = {};
+  if (sl >= 1 && sl <= kMaxSsid && strlen(rec) > sl) {
+    memcpy(ssid, rec + 1, sl);
+    if (valid(ssid, rec + 1 + sl) && !write_pair(p, ssid, rec + 1 + sl)) return;
+  }
+  p.remove(kPairKey);
+}
 
 }  // namespace lm_wifi
