@@ -172,15 +172,14 @@ Staged g_staged[kStagedMax] = {};
 int g_n_staged = 0;
 // The load runs at the frame's start on the render task, on a stack deep enough for a load
 // (the render task's 5 KB is not; the C6 players use the mesh's tick stack): allocated on
-// the first staged share, kept. Sized like the held load's (main.cpp kHeldLoadStack), which
+// a staged share, given back when none is left (load_stack_drop). Sized like the held load's (main.cpp kHeldLoadStack), which
 // runs the same lm_fx_staged_apply: stack_bound_p4.json "mesh_load" bounds it. Internal RAM:
 // a load can read flash (a due schedule frame's set_effect bakes a map source from littlefs,
 // gm_read), which a PSRAM stack must not.
 constexpr size_t kLoadStack = 7168;
 // Taken only while this much of the internal heap is free, so it never takes what has to
-// succeed after it: the file writer's task (~3.5 KB) and a connected tracker's USB transfers
-// (up to ~4.6 KB). Every setup in p4_internal_ram_budget.json has more; without it a share
-// loads when it arrives instead of at its time (logged once).
+// succeed beside it (p4_internal_ram_budget.json "running_needs"). Without it a share loads
+// when it arrives instead of at its time (logged once).
 constexpr size_t kLoadStackFree = 16 * 1024;
 bool g_load_stack_logged = false;
 uint8_t *g_load_stack = nullptr;
@@ -188,6 +187,21 @@ SemaphoreHandle_t g_load_lock = nullptr;
 uint32_t (*g_load_fn)(void) = nullptr;
 uint32_t g_load_ret = 0;
 void load_trampoline() { g_load_ret = g_load_fn(); }
+
+portMUX_TYPE g_load_mux = portMUX_INITIALIZER_UNLOCKED;  // g_load_stack against the render task
+bool g_load_busy = false;                                // it is on that stack
+
+// Nothing is staged any more: the stack goes back (loop task, every pass; the next one if the
+// render task hasn't left it yet). Kept, it was 7 KB the Vive tracker lacked to start beside
+// Ethernet on a large lamp.
+void load_stack_drop() {
+  if (!g_load_stack) return;
+  taskENTER_CRITICAL(&g_load_mux);
+  uint8_t *s = g_load_busy ? nullptr : g_load_stack;
+  if (s) g_load_stack = nullptr;
+  taskEXIT_CRITICAL(&g_load_mux);
+  heap_caps_free(s);
+}
 
 struct {
   uint32_t rx_frames, rx_noise, rx_bytes, tx_frames, tx_bytes, too_big, dispatched;
@@ -515,7 +529,7 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
           if (free_now >= kLoadStackFree) {
             g_load_stack = static_cast<uint8_t *>(heap_caps_malloc(kLoadStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
           }
-          g_load_lock = g_load_stack ? xSemaphoreCreateMutex() : nullptr;
+          if (g_load_stack && !g_load_lock) g_load_lock = xSemaphoreCreateMutex();
           if (g_load_stack && !g_load_lock) {
             free(g_load_stack);
             g_load_stack = nullptr;
@@ -590,7 +604,10 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
 // A staged load the render task did (or refused): this chip's copy goes, the front end
 // hears which. Loop task; lm_mesh_staged_take is a try-lock (asked again next pass).
 void poll_staged() {
-  if (g_n_staged == 0) return;
+  if (g_n_staged == 0) {
+    load_stack_drop();
+    return;
+  }
   const uint8_t *f = nullptr;
   const uint32_t r = lm_mesh_staged_take(&f);
   if (r == 0) return;
@@ -1239,10 +1256,18 @@ extern "C" bool link_push_src(uint8_t src, const uint8_t *data, size_t len) {
 // The render task loads a staged shared effect (main.cpp, SCHED_STAGED_DUE) through this, on
 // a stack deep enough for a load. Without one (nothing was ever staged) it runs in place.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
-  if (!g_load_stack) return fn();
+  taskENTER_CRITICAL(&g_load_mux);
+  uint8_t *s = g_load_stack;
+  g_load_busy = s != nullptr;
+  taskEXIT_CRITICAL(&g_load_mux);
+  if (!s) return fn();  // (dropped only with nothing staged: nothing to load)
   g_load_fn = fn;
-  esp_execute_shared_stack_function(g_load_lock, g_load_stack, kLoadStack, load_trampoline);
-  return g_load_ret;
+  esp_execute_shared_stack_function(g_load_lock, s, kLoadStack, load_trampoline);
+  const uint32_t ret = g_load_ret;
+  taskENTER_CRITICAL(&g_load_mux);
+  g_load_busy = false;
+  taskEXIT_CRITICAL(&g_load_mux);
+  return ret;
 }
 
 bool link_had_front_end(void) { return c6_is_ours() || c6_is_bodged(); }
