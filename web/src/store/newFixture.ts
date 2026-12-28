@@ -7,6 +7,9 @@
  * best-effort (sessionStorage for the pending name, localStorage for "seen").
  */
 
+import type { LedMapperClient } from "../net/client";
+import type { SafeStartFields } from "../net/safeStart";
+
 /** The firmware keeps a device name of at most this many UTF-8 bytes. */
 export const MAX_NAME_BYTES = 32;
 
@@ -143,4 +146,22 @@ export function setupSteps(usedPorts: readonly number[]): { step: SetupStep; por
   for (const p of ports) out.push({ step: "order", port: p });
   out.push({ step: "done", port: 0 });
   return out;
+}
+
+/** True when the fixture has no stored map; null when it can't tell. */
+export async function fixtureHasNoMap(
+  c: Pick<LedMapperClient, "welcome" | "peekStoredMap">,
+): Promise<boolean | null> {
+  // A lamp in a safe start doesn't load its saved map: whatever it answers, it is not a new
+  // fixture, and offering setup there could map over the saved map.
+  if ((c.welcome as SafeStartFields | null)?.safeStart) return null;
+  try {
+    const r = await c.peekStoredMap(16, 6000);
+    return r.totalLen <= 0;
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    const text = e instanceof Error ? e.message : String(e);
+    if (code === "no_map" || /no stored map|no_map/i.test(text)) return true;
+    return null; // old firmware, timeout: don't guess
+  }
 }

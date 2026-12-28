@@ -16,7 +16,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_host_stored_truncate, lm_led_store_bind, lm_led_store_bytes, lm_player_handle, lm_player_init,
+    lm_host_safe_start_boot, lm_host_stored_truncate, lm_led_store_bind, lm_led_store_bytes, lm_player_handle, lm_player_init,
     lm_stored_map_file, LM_STORED_RESIDENT,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -253,4 +253,47 @@ fn stored_map_comes_from_the_files_whole() {
     assert_eq!(window(0, true).err(), Some(LM_STORED_RESIDENT));
     let Ok(SMsg::StoredMapChunk(c)) = window(0, false) else { panic!("resident chunk expected") };
     assert!(c.r#total_len > 0);
+}
+
+#[test]
+fn a_safe_start_still_serves_the_stored_map() {
+    // A 1,024-LED map + topology stored, then a safe start: nothing is loaded.
+    let map = map_of("big", 0.0);
+    let topo = topo_of("big");
+    boot(2048);
+    submit_map(&map);
+    submit_topo(&topo);
+    let want = pull().expect("pull before");
+    unsafe { lm_host_safe_start_boot() };
+
+    // The files, whole, though no map is loaded: never "no_map" (the app would take the lamp
+    // for never mapped).
+    let got = pull().expect("pull in safe start");
+    assert_eq!(got, want, "the same bundle as before the safe start");
+    let b = bundle(&got);
+    assert_eq!(encode_msg(b.map().unwrap()), encode_msg(&map));
+    assert_eq!(encode_msg(b.topology().unwrap()), encode_msg(&topo));
+
+    // Saved back in the safe start (the app's save of what it pulled): the same map, so the
+    // topology stays (#1453), and the pull is still identical.
+    let pulled = b.map().unwrap().clone();
+    submit_map(&pulled);
+    assert_eq!(pull().expect("pull after save-back"), want, "save-back kept the topology");
+
+    // A damaged map file: map_unreadable (nothing resident to fall back on), not no_map.
+    unsafe { lm_host_stored_truncate(0, 100) };
+    assert_eq!(pull(), Err("map_unreadable".into()));
+
+    // A map stored without a topology: the map alone.
+    boot(2048);
+    submit_map(&map_of("other", 0.25));
+    unsafe { lm_host_safe_start_boot() };
+    let b = bundle(&pull().expect("safe start pull"));
+    assert_eq!(b.map().unwrap().r#map_id.as_str(), "other");
+    assert!(b.topology().is_none());
+
+    // No map stored at all: no_map, as before.
+    boot(2048);
+    unsafe { lm_host_safe_start_boot() };
+    assert_eq!(pull(), Err("no_map".into()));
 }

@@ -152,6 +152,14 @@ static mut STORE_GEN: u32 = 1;
 static mut PULL_GEN: u32 = 0;
 /// stored_layout()'s answer for STORE_GEN (it decodes the whole map file once per map).
 static mut LAYOUT: Option<(u32, Option<FileLayout>)> = None;
+/// Safe start (main.cpp fs_begin_and_restore): the stored map is NOT loaded (no MAP_META), but
+/// it is still the lamp's map. get_stored_map then serves the files as they are, checked
+/// against each other instead of against the live map.
+static mut FILES_ONLY: bool = false;
+/// Safe start: the stored map file's (map_id, led_count, position hash), read once at boot
+/// (lm_stored_files_only): what a map upload is compared with, as MAP_META otherwise, so saving
+/// the same map back keeps its topology and groups (#1453).
+static mut FILES_META: Option<(Str64, u32, u32)> = None;
 /// The stored LED groups (docs/design/led-groups.md §2.6). Never resident: the
 /// submit_groups frame is persisted verbatim (main.cpp kGroupsPath) and the
 /// `LedGroups` body is read back out of it on demand (lm_groups_read) for
@@ -1523,6 +1531,8 @@ pub extern "C" fn lm_player_init(default_led_count: u32) {
         *addr_of_mut!(MAP_META) = None;
         *addr_of_mut!(GEOM) = None;
         TOPO_DIGEST = None;
+        *addr_of_mut!(FILES_ONLY) = false;
+        *addr_of_mut!(FILES_META) = None;
         #[cfg(feature = "host_store")]
         {
             *addr_of_mut!(HOST_FILE_LEN) = [None, None];
@@ -3289,7 +3299,11 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
 ) -> pb::ServerMessage {
     // What the new map is compared with at commit: the same map again keeps what was
     // built on it (#1453).
-    let prev = (*addr_of!(MAP_META)).clone().map(|(id, n)| (id, n, MAP_POS_HASH));
+    let prev = match (*addr_of!(MAP_META)).clone() {
+        Some((id, n)) => Some((id, n, MAP_POS_HASH)),
+        None if FILES_ONLY => (*addr_of!(FILES_META)).clone(), // a safe start: the stored file
+        None => None,
+    };
     MAP_SAME = false;
     store_changed(); // the positions change in place from here on
     // The render keeps playing while this map decodes: a map uploaded in windows streams off
@@ -3865,6 +3879,21 @@ pub unsafe extern "C" fn lm_host_stored_truncate(which: u32, len: i32) {
     };
 }
 
+/// Host builds, for a test: a safe start. The player starts over and nothing is replayed (no
+/// map, topology or groups loaded: main.cpp fs_begin_and_restore), but the stored files stay.
+///
+/// # Safety
+/// Single-threaded host tests only.
+#[cfg(feature = "host_store")]
+#[no_mangle]
+pub unsafe extern "C" fn lm_host_safe_start_boot() {
+    let files = *addr_of!(HOST_FILE_LEN);
+    lm_player_init(64);
+    *addr_of_mut!(HOST_FILE_LEN) = files;
+    store_changed();
+    lm_stored_files_only(true);
+}
+
 /// Bump the stored generation (see STORE_GEN).
 unsafe fn store_changed() {
     STORE_GEN = STORE_GEN.wrapping_add(1).max(1);
@@ -3990,6 +4019,9 @@ unsafe fn stored_layout() -> Option<FileLayout> {
 }
 
 unsafe fn stored_layout_check() -> Option<FileLayout> {
+    if (*addr_of!(MAP_META)).is_none() && FILES_ONLY {
+        return stored_layout_files_only();
+    }
     let (live_id, live_n) = (*addr_of!(MAP_META)).as_ref().map(|(id, n)| (id.clone(), *n))?;
     let size = usize::try_from(lm_stored_size(FILE_MAP)).ok()?;
     let mut block = [0u8; 512];
@@ -4004,6 +4036,8 @@ unsafe fn stored_layout_check() -> Option<FileLayout> {
     }
     let map = file_body(FILE_MAP, size, [ARM_SUBMIT_MAP, 1])?;
     let topo = match (*addr_of!(TOPO_DIGEST)).as_ref() {
+        // A safe start loads no topology: topo.pb is served when it was made for this map.
+        None if FILES_ONLY => topo_for_map(&live_id, &mut block),
         None => None,
         Some(live) => {
             let size = usize::try_from(lm_stored_size(FILE_TOPO)).ok()?;
@@ -4015,6 +4049,53 @@ unsafe fn stored_layout_check() -> Option<FileLayout> {
         }
     };
     Some(FileLayout { map, topo })
+}
+
+/// Safe start: the stored files' layout when map.pb decodes whole, and topo.pb with it when its
+/// map_id is the map's (a topology made for another map is left out, as at boot).
+unsafe fn stored_layout_files_only() -> Option<FileLayout> {
+    let size = usize::try_from(lm_stored_size(FILE_MAP)).ok()?;
+    let mut block = [0u8; 512];
+    let (id, _n) =
+        decode_submit_map_streamed(BlockReader::new(&mut block, file_refill(FILE_MAP)), size, |_, _, _| Ok(())).ok()?;
+    let map = file_body(FILE_MAP, size, [ARM_SUBMIT_MAP, 1])?;
+    Some(FileLayout { map, topo: topo_for_map(&id, &mut block) })
+}
+
+/// topo.pb's body when it decodes and was made for map `id` (else None: left out).
+unsafe fn topo_for_map(id: &Str64, block: &mut [u8; 512]) -> Option<(u32, u32)> {
+    let tsize = usize::try_from(lm_stored_size(FILE_TOPO)).ok()?;
+    let d = submit_topology_digest(BlockReader::new(block, file_refill(FILE_TOPO)), tsize).ok()?;
+    if d.map_id != *id {
+        return None;
+    }
+    file_body(FILE_TOPO, tsize, [ARM_SUBMIT_TOPOLOGY, 1])
+}
+
+/// Safe start: get_stored_map serves the stored files though the map isn't loaded
+/// ([`FILES_ONLY`]). main.cpp, at boot, before the loop.
+///
+/// # Safety
+/// Loop task (or setup), like the other store hooks.
+#[no_mangle]
+pub unsafe extern "C" fn lm_stored_files_only(on: bool) {
+    *addr_of_mut!(FILES_ONLY) = on;
+    *addr_of_mut!(LAYOUT) = None;
+    *addr_of_mut!(FILES_META) = None;
+    if !on {
+        return;
+    }
+    let Ok(size) = usize::try_from(lm_stored_size(FILE_MAP)) else { return };
+    let mut block = [0u8; 512];
+    let mut hash = 0x811c_9dc5u32;
+    if let Ok((id, n)) =
+        decode_submit_map_streamed(BlockReader::new(&mut block, file_refill(FILE_MAP)), size, |_, _, led| {
+            hash = pos_hash_led(hash, led);
+            Ok(())
+        })
+    {
+        *addr_of_mut!(FILES_META) = Some((id, n, hash));
+    }
 }
 
 /// Length of a length-delimited field's header (tag + length varint) for `len` bytes.
@@ -4038,8 +4119,12 @@ pub unsafe extern "C" fn lm_stored_map_file(frame: *const u8, len: usize, out: *
     };
     let offset = req.offset().max(0) as usize;
     let max_len = (req.max_len().max(1) as usize).min(1024);
-    let Some(led_count) = (*addr_of!(MAP_META)).as_ref().map(|(_, n)| *n) else {
-        return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap);
+    // Safe start: the map isn't loaded, but map.pb is the lamp's map all the same.
+    let files_only = (*addr_of!(MAP_META)).is_none() && FILES_ONLY && lm_stored_size(FILE_MAP) > 0;
+    let led_count = match (*addr_of!(MAP_META)).as_ref() {
+        Some((_, n)) => *n,
+        None if files_only => u32::MAX, // (never resident: nothing is in RAM)
+        None => return encode_reply(&dump_error("no_map", "no stored map to dump"), out, out_cap),
     };
     if let Err(e) = pull_check(offset, req.generation()) {
         return encode_reply(&e, out, out_cap);

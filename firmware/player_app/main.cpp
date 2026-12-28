@@ -2336,6 +2336,7 @@ static bool kiosk_boot_attract() {
 // Mount the LittleFS store and restore a previously-mapped fixture: the map
 // first (sets the stored id), then its topology (validated against that id).
 // Runs in setup() before the render task starts, so no player_mutex is needed.
+static void stored_files_close();
 static void fs_begin_and_restore() {
   esp_vfs_littlefs_conf_t conf = {};
   conf.base_path = kFsBase;
@@ -2350,6 +2351,10 @@ static void fs_begin_and_restore() {
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
   if (safe_start_active()) {
+    // The map isn't loaded in a safe start, but it is still the lamp's: get_stored_map serves
+    // the stored files (the app must not see "no map" and offer to map it over).
+    lm_stored_files_only(true);  // (reads map.pb's id + LED count once)
+    stored_files_close();
     kiosk_boot_attract();  // a locked kiosk stays locked
     fs_replay(kPosePath);
     safe_start_left_off("effect");

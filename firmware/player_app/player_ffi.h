@@ -217,6 +217,9 @@ int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap);
 // hooks (main.cpp): which 0 = map.pb, 1 = topo.pb.
 #define LM_STORED_RESIDENT (-10)
 int32_t lm_stored_map_file(const uint8_t *frame, size_t len, uint8_t *out, size_t out_cap);
+// Safe start (the stored map is not loaded): get_stored_map serves map.pb / topo.pb as they are,
+// checked against each other. fs_begin_and_restore, before the loop.
+void lm_stored_files_only(bool on);
 int32_t lm_stored_size(uint32_t which);
 int32_t lm_stored_read(uint32_t which, uint32_t off, uint8_t *out, size_t cap);
 // Group modules (feature "fx_link", ffi.rs gm.rs). After a submit_module that answered
