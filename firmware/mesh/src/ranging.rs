@@ -712,11 +712,15 @@ pub struct Ranging {
     pub hop_heard: Option<crate::hop::Plan>,
     pub ch: u8,
     pub quiet: bool,
+    /// On a visit: who just sent a probe. They get the next one, so that the two directions are
+    /// measured close together (the oscillators turn against each other in between). It comes out of
+    /// the same allowance, at most one probe ahead: no more frames than without it.
+    pub echo: Option<NodeId>,
 }
 
 impl Ranging {
     pub fn new(seed: u32) -> Ranging {
-        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0, hop: None, hop_heard: None, ch: 0, quiet: false }
+        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0, hop: None, hop_heard: None, ch: 0, quiet: false, echo: None }
     }
 
     /// Ranging is on: enabled, with a table.
@@ -895,6 +899,7 @@ impl Ranging {
                 let p = self.peer_mut(now_us, from);
                 p.phase_peer = phase;
                 p.want_report |= want_report;
+                self.echo = Some(from);
                 if let Some(h) = body.get(4..).and_then(crate::hop::Plan::from_bytes) {
                     self.hop_heard = Some(h);
                 }
@@ -1189,13 +1194,18 @@ impl Ranging {
         // On a visit without a pause; at home between visits a few, which carry the plan.
         let (period, burst) = if visiting { (1, REPORT_MIN) } else if walking { (300_000, 2) } else { (self.cfg.period_us.max(1), self.cfg.burst.max(1)) };
         let hop = self.hop;
+        let echo = self.echo.take().filter(|_| visiting);
+        let first = self.peers().iter().position(|p| p.as_ref().is_some_and(|p| Some(p.id) == echo)).unwrap_or(0);
         for i in 0..self.peers().len() {
+            let i = (first + i) % self.peers().len();
             let jitter = (self.rand() as i64).rem_euclid(period / 4 + 1);
             let Some(p) = self.peers_mut()[i].as_mut() else { continue };
             if !live(p.id) {
                 continue;
             }
-            if p.burst_left == 0 && now_us >= p.next_burst_us {
+            let ahead = echo == Some(p.id) && p.next_probe_us - now_us <= PROBE_GAP_US;
+            // A visit doesn't wait for the burst planned at home: that can lie behind its end.
+            if p.burst_left == 0 && (visiting || now_us >= p.next_burst_us) {
                 p.next_burst_us = now_us + period - jitter;
                 // Data unicasts already gave this period's exchanges: only ask for them.
                 if p.tx_since_burst >= burst {
@@ -1206,11 +1216,11 @@ impl Ranging {
                 }
                 p.tx_since_burst = 0;
             }
-            if p.burst_left == 0 || now_us < p.next_probe_us {
+            if p.burst_left == 0 || (now_us < p.next_probe_us && !ahead) {
                 continue;
             }
             p.burst_left -= 1;
-            p.next_probe_us = now_us + PROBE_GAP_US;
+            p.next_probe_us = p.next_probe_us.max(now_us) + PROBE_GAP_US;
             let id = p.id;
             let mut len = RangeMsg::Probe { phase, want_report: p.burst_left == 0 }.encode(out)?;
             if let (Some(h), Some(o)) = (hop, out.get_mut(len..len + 8)) {
@@ -1786,6 +1796,44 @@ mod tests {
         assert!(p.deliver_b_to_a());
         assert_eq!(p.a.stats.exchanges, kept + REPORT_MIN as u32);
         assert_eq!(p.a.link(p.t_us, B).unwrap().range_mm, before);
+    }
+
+    /// On a visit whoever just sent a probe gets the next one, but three lamps answering each
+    /// other never send more than their allowance: one probe per PROBE_GAP_US and direction, plus one.
+    #[test]
+    fn a_visit_answers_a_probe_at_once_without_more_frames() {
+        let plan = crate::hop::Plan { start_ms: 7, len_ms: 60_000, csi: true };
+        let (mut out, live) = ([0u8; MSG_MAX], |_: NodeId| true);
+        let ids = [1u16, 2, 3];
+        let mut lamps: Vec<Ranging> = ids.iter().map(|&i| Ranging::new(i as u32 * 77)).collect();
+        for (i, l) in lamps.iter_mut().enumerate() {
+            l.attach(Box::leak(Box::new(PeerTable::new())));
+            l.cfg.enabled = true;
+            (l.ch, l.hop) = (6, Some(plan));
+            for &p in ids.iter().filter(|&&p| p != ids[i]) {
+                l.track(0, p);
+            }
+        }
+        // One visit of 84 ms: a loop pass every 100 us, one frame on the air at a time (300 us).
+        let (mut sent, mut busy, mut close, mut last) = ([[0i64; 3]; 3], 0i64, 0, [[i64::MIN / 2; 3]; 3]);
+        for t in (0..84_000i64).step_by(100) {
+            let i = (t / 100 % 3) as usize;
+            if t < busy {
+                continue;
+            }
+            if let Some((to, n)) = lamps[i].poll(t, true, &live, &mut out) {
+                let j = to as usize - 1;
+                busy = t + 300;
+                sent[i][j] += 1;
+                close += (t - last[j][i] < 1_000) as i32;
+                last[i][j] = t;
+                lamps[j].on_msg(t + 300, ids[i], &out[..n]);
+            }
+        }
+        let all: i64 = sent.iter().flatten().sum();
+        assert!(sent.iter().flatten().all(|&n| n <= 84_000 / PROBE_GAP_US + 1), "{sent:?}");
+        assert!((0..3).all(|i| (0..3).all(|j| i == j || sent[i][j] >= 14)), "{sent:?}");
+        assert!(close as i64 * 10 >= all * 4, "{close} of {all} right behind the other direction");
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! Outside the 100 ms, after the end, and without a plan the answer is always "home". A plan
 //! rides on the ranging probes, so a lamp that missed the start joins from the next one it hears.
 
-/// Channels allowed everywhere.
+/// Channels allowed everywhere. A walk with channel responses takes all of 1 to 11 instead:
+/// neighbours share carriers, which joins them to one wide band.
 pub const CHANNELS: [u8; 3] = [1, 6, 11];
 pub const HOME_MS: u32 = 300;
 pub const AWAY_MS: u32 = 100;
@@ -56,6 +57,15 @@ impl Plan {
         self.start_ms.wrapping_sub(other.start_ms) as i32 > 0
     }
 
+    /// The channel of visit `n`.
+    pub fn channel(&self, n: u32) -> u8 {
+        if self.csi {
+            1 + (n % 11) as u8
+        } else {
+            CHANNELS[n as usize % CHANNELS.len()]
+        }
+    }
+
     /// Where to be: None is home.
     pub fn at(&self, now_ms: u32) -> Option<Visit> {
         let t = self.since(now_ms);
@@ -63,7 +73,7 @@ impl Plan {
             return None;
         }
         let (n, into) = (t as u32 / (HOME_MS + AWAY_MS), t as u32 % (HOME_MS + AWAY_MS));
-        (into >= HOME_MS).then(|| Visit { n, ch: CHANNELS[n as usize % CHANNELS.len()], into_ms: into - HOME_MS })
+        (into >= HOME_MS).then(|| Visit { n, ch: self.channel(n), into_ms: into - HOME_MS })
     }
 
     pub fn visits(&self) -> u32 {
@@ -105,6 +115,14 @@ mod tests {
         assert_eq!(away, 15_000);
         assert_eq!(seen.len() as u32, p.visits());
         assert_eq!(&seen[..6], &[1, 6, 11, 1, 6, 11]);
+    }
+
+    #[test]
+    fn with_responses_it_takes_every_channel_up_to_11() {
+        let p = Plan { start_ms: 0, len_ms: 600_000, csi: true };
+        let seen: Vec<u8> = (0..p.visits()).map(|n| p.at(n * 400 + 300).unwrap().ch).collect();
+        assert_eq!(&seen[..12], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1]);
+        assert!(seen.iter().all(|c| (1..=11).contains(c)));
     }
 
     #[test]

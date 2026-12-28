@@ -1,4 +1,4 @@
-"""Range on channels 1, 6 and 11 in turn, over Wi-Fi: start on one lamp, read from all.
+"""Range on channels 1, 6 and 11 in turn (with --csi: 1 to 11), over Wi-Fi: start on one lamp, read from all.
 
     bazel run //tools/minilab:hop -- --seconds 60 --out ch-B270 192.0.2.7 192.0.2.8 192.0.2.9
 
@@ -16,6 +16,7 @@ import sys
 import time
 
 CH = (1, 6, 11)
+CH_CSI = tuple(range(1, 12))
 PORT = 9001
 REF_X4 = 22784 // 4
 FIELDS = (
@@ -78,7 +79,7 @@ class Lamp:
         return [int(h[i : i + 4], 16) for i in range(0, len(h), 4)]
 
 
-def decode(words: list, peers: list) -> list:
+def decode(words: list, peers: list, ch: tuple = CH) -> list:
     """(visit, channel, peer, rtt x 4) per kept exchange."""
     out, visit = [], None
     for w in words:
@@ -87,7 +88,12 @@ def decode(words: list, peers: list) -> list:
         elif visit is not None:
             d = w & 0x3FFF
             out.append(
-                (visit, CH[visit % 3], peers[w >> 14], REF_X4 + (d - 0x4000 if d & 0x2000 else d))
+                (
+                    visit,
+                    ch[visit % len(ch)],
+                    peers[w >> 14],
+                    REF_X4 + (d - 0x4000 if d & 0x2000 else d),
+                )
             )
     return out
 
@@ -95,7 +101,7 @@ def decode(words: list, peers: list) -> list:
 def summary(me: str, rows: list) -> list:
     out = []
     for peer in sorted({r[2] for r in rows}):
-        for ch in CH:
+        for ch in CH_CSI:
             x = sorted(metres(r[3]) for r in rows if r[2] == peer and r[1] == ch)
             if x:
                 q = lambda p: x[min(len(x) - 1, int(p * len(x)))]  # noqa: E731
@@ -114,8 +120,9 @@ def summary(me: str, rows: list) -> list:
 
 
 def listen(lamps: list, out: str, seconds: float) -> list:
-    """Keep every lamp's datagrams with channel responses (`LC`...) for `seconds`: one file per lamp, each
-    datagram behind its length (2 bytes, little endian). Returns how many came."""
+    """Keep every lamp's datagrams with channel responses (`LC`) and raw stamps (`LX`) for `seconds`:
+    one file per lamp, each datagram behind its length (2 bytes, little endian). Returns how many came.
+    """
     sel, n = selectors.DefaultSelector(), [0] * len(lamps)
     files = [open(os.path.join(out, "csi-lamp%d.bin" % (i + 1)), "wb") for i in range(len(lamps))]
     for i, x in enumerate(lamps):
@@ -134,7 +141,7 @@ def listen(lamps: list, out: str, seconds: float) -> list:
                 d = key.fileobj.recv(2048)
             except OSError:
                 continue
-            if d[:2] == b"LC":
+            if d[:2] in (b"LC", b"LX"):
                 files[key.data].write(len(d).to_bytes(2, "little") + d)
                 n[key.data] += 1
     for f in files:
@@ -152,7 +159,11 @@ def main() -> int:
         "--seconds", type=int, default=60, help="at most 600; up to 60 nothing is thinned out"
     )
     ap.add_argument("--out", default="hop", help="directory for the raw values")
-    ap.add_argument("--csi", action="store_true", help="also every channel response (big files)")
+    ap.add_argument(
+        "--csi",
+        action="store_true",
+        help="channels 1 to 11, with every channel response and raw stamp (also needed to --read such a walk)",
+    )
     ap.add_argument("--read", action="store_true")
     ap.add_argument("--stop", action="store_true")
     a = ap.parse_args()
@@ -183,7 +194,9 @@ def main() -> int:
     for x in lamps:
         try:
             s = x.state(tries=40)
-            rows = decode(x.words(s["used"]), [s["peer0"], s["peer1"], s["peer2"]])
+            rows = decode(
+                x.words(s["used"]), [s["peer0"], s["peer1"], s["peer2"]], CH_CSI if a.csi else CH
+            )
         except TimeoutError as e:
             print(e)
             continue

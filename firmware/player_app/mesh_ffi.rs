@@ -194,7 +194,7 @@ fn lab_exchange(e: &splanc_mesh::ranging::LabExchange) {
 #[cfg(not(test))]
 mod hop_walk {
     use super::*;
-    use splanc_mesh::hop::{Plan, CHANNELS, SPREAD_MS};
+    use splanc_mesh::hop::{Plan, SPREAD_MS};
     use splanc_mesh::ranging::{LabExchange, Phase, DEFAULT_K_RAW_X16};
 
     /// 16-bit words: `0xC000 | visit` starts a visit's samples; else `peer << 14 | (rtt x 4 - REF)`
@@ -202,6 +202,10 @@ mod hop_walk {
     const WORDS: usize = 4096;
     const REF_X4: i32 = DEFAULT_K_RAW_X16 / 4;
     const NO_VISIT: u32 = u32::MAX;
+    /// peer, seq, channel, flags (1: left out, 2: not 41/41), t1 (us, 1/640 us), t2 (the same), span,
+    /// turn; the clock rate is ppb / 4; little endian.
+    const EX_LEN: usize = 32;
+    const EX_MAX: usize = 48;
     /// Away only while neighbours answer.
     const ALONE_US: i64 = 6_000_000;
 
@@ -225,10 +229,15 @@ mod hop_walk {
         away: u32,
         early: u32,
         max_away_us: u32,
+        /// With responses: the last exchanges' raw stamps, until [`lm_lab_hop_ex`] takes them.
+        ex: *mut [u8; EX_LEN],
+        ex_n: usize,
+        ex_lost: u32,
     }
     static mut W: Walk = Walk {
         want: None, plan: None, visit: NO_VISIT, written: NO_VISIT, buf: core::ptr::null_mut(), used: 0, cap: 0, limit: 0,
         got: [0; 3], peers: [0; 3], last_us: 0, kept: 0, thinned: 0, full: 0, bad: 0, late: 0, away: 0, early: 0, max_away_us: 0,
+        ex: core::ptr::null_mut(), ex_n: 0, ex_lost: 0,
     };
     fn w() -> &'static mut Walk {
         // SAFETY: the loop task's (see above).
@@ -248,6 +257,11 @@ mod hop_walk {
         if p.len_ms == 0 {
             return; // a stop keeps what was recorded
         }
+        if p.csi && w.ex.is_null() {
+            // SAFETY: plain allocation, never freed.
+            w.ex = unsafe { heap_caps_malloc(EX_MAX * EX_LEN, CAP_8BIT) } as *mut [u8; EX_LEN];
+        }
+        w.ex_n = 0;
         if w.buf.is_null() {
             // SAFETY: plain allocation, never freed.
             unsafe {
@@ -270,7 +284,25 @@ mod hop_walk {
         if e.ch == 0 {
             return false;
         }
-        if w.visit == NO_VISIT || CHANNELS[w.visit as usize % CHANNELS.len()] != e.ch {
+        if !w.ex.is_null() && w.plan.is_some_and(|p| p.csi) {
+            if w.ex_n < EX_MAX {
+                let mut b = [0u8; EX_LEN];
+                let st41 = e.phase_self == Phase::High && e.phase_peer == Phase::High;
+                b[0..2].copy_from_slice(&e.peer.to_le_bytes());
+                b[2..4].copy_from_slice(&e.seq.to_le_bytes());
+                (b[4], b[5]) = (e.ch, e.rejected as u8 | (!st41 as u8) << 1);
+                for (i, v) in [e.t1.us, e.t1.sub as u32, e.t2.us, e.t2.sub as u32, e.span as u32, e.turn as u32].iter().enumerate() {
+                    b[8 + 4 * i..12 + 4 * i].copy_from_slice(&v.to_le_bytes());
+                }
+                b[6..8].copy_from_slice(&((e.ppb / 4).clamp(-32_768, 32_767) as i16).to_le_bytes());
+                // SAFETY: ex_n < EX_MAX.
+                unsafe { w.ex.add(w.ex_n).write(b) };
+                w.ex_n += 1;
+            } else {
+                w.ex_lost += 1;
+            }
+        }
+        if w.visit == NO_VISIT || w.plan.is_none_or(|p| p.channel(w.visit) != e.ch) {
             w.late += 1;
             return true;
         }
@@ -366,6 +398,19 @@ mod hop_walk {
     #[no_mangle]
     pub extern "C" fn lm_lab_hop(ms: u32, csi: bool) {
         w().want = Some((ms.min(splanc_mesh::hop::MAX_MS), csi && ms > 0));
+    }
+
+    /// The waiting raw exchanges into `out` (32 bytes each); returns how many.
+    #[no_mangle]
+    pub unsafe extern "C" fn lm_lab_hop_ex(out: *mut u8, cap: u32) -> u32 {
+        let w = w();
+        let n = w.ex_n.min(cap as usize / EX_LEN);
+        if n > 0 {
+            core::ptr::copy_nonoverlapping(w.ex as *const u8, out, n * EX_LEN);
+            core::ptr::copy(w.ex.add(n), w.ex, w.ex_n - n);
+            w.ex_n -= n;
+        }
+        n as u32
     }
 
     /// Read-out: line `i` into `out`; 0 past the end. Line 0 is `@W`, the rest `@V i words`.

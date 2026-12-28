@@ -11,6 +11,7 @@
 //   LAB HOP on [s] [csi]|off    all lamps range on channels 1, 6 and 11 in turn, for 60 s (at most 600), at
 //                         home between; LAB HOP: the state (@W); LAB HOP dump <i> <n>: lines @V
 // The same commands work over Wi-Fi: a datagram to udp/9001 (the answer comes from there).
+//   LAB MARK <text>       one line `@M t text` back: where a turntable stands, for example
 //   LAB CSI on|off        four channel responses a second, of frames from other lamps:
 //                         @I t sender rssi format flags rx-time length offset hex
 #pragma once
@@ -29,6 +30,7 @@ void lm_lab_set(uint32_t what, uint32_t v);
 uint32_t lm_lab_synth(void);
 void ns_mac_csi(bool on);
 void lm_lab_hop(uint32_t ms, bool csi);
+uint32_t lm_lab_hop_ex(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_csi_log(uint8_t *buf, uint32_t cap, uint32_t *lost);
 uint32_t lm_lab_hop_line(uint32_t i, uint8_t *out, uint32_t cap);
 uint32_t ns_mac_csi_take(uint8_t *head, uint8_t *out, uint32_t *seen);
@@ -72,6 +74,17 @@ static void lab_walk_csi() {
   static uint32_t at = 0;
   if (!g_walk_csi || (g_walk_csi_v & 0x100)) return;
   if (g_walk_csi_at >= g_walk_csi_n) {
+    // Then the raw stamps of the exchanges known by now: `LX`, count, 0, then 32 bytes each. The block
+    // is free: its responses are out.
+    if ((int32_t)(millis() - at) >= 0) {
+      at = millis() + 20;
+      const uint32_t k = lm_lab_hop_ex(g_walk_csi + 4, 32 * 32);
+      if (k > 0) {
+        g_walk_csi[0] = 'L', g_walk_csi[1] = 'X', g_walk_csi[2] = (uint8_t)k, g_walk_csi[3] = 0;
+        netstack_log_send(g_walk_csi, 4 + 32 * k);
+        g_walk_csi_used_ms = millis();
+      }
+    }
     if (millis() - g_walk_csi_used_ms > 10000) {  // the walk is over
       free(g_walk_csi);
       g_walk_csi = nullptr;
@@ -216,6 +229,12 @@ static bool lab_console(const char *line, size_t len) {
   } else if (!strncasecmp(a, "SYNTH", 5)) {
     const float bpm = atof(v);
     lm_lab_set(2, bpm >= 40 && bpm <= 240 ? (uint32_t)(bpm * 100 + 0.5f) : 0);
+  } else if (!strncasecmp(a, "MARK", 4)) {
+    char m[80];
+    const int k = snprintf(m, sizeof m, "@M %lld %.40s\n", (long long)esp_timer_get_time(), v);
+    if (g_lab_to_net) netstack_log_send((const uint8_t *)m, (size_t)k);
+    lm_lab_text((const uint8_t *)m, (uint32_t)k);
+    return true;
   } else if (!strncasecmp(a, "PASS", 4)) {
     g_lab_pass = atoi(v);
   } else if (!strncasecmp(a, "PCM", 3)) {
