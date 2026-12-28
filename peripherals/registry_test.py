@@ -29,7 +29,9 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(entries, "no registry entries")
         extra = [Path(runfile(p)) for p in gen_registry.FLASHERS.values()]
         sources = [(e["manifest"]["id"], e["driverSource"]) for e in entries]
-        sources += [(p.name, p.read_text()) for p in extra]
+        examples = sorted((ROOT / "peripherals").glob("*/examples/*.fx"))
+        self.assertTrue(examples, "no registry examples")
+        sources += [(p.name, p.read_text()) for p in extra + examples]
         for name, src in sources:
             with tempfile.NamedTemporaryFile("w", suffix=".fx", delete=False) as f:
                 f.write(src)

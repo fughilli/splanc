@@ -257,6 +257,8 @@ impl BleLink {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BleStats {
+    /// Time beacons confirmed within half a connection interval, after about one, and later.
+    pub confirmed: [u32; 3],
     pub rx: u32,
     pub rx_taken: u32,
     pub rx_no_link: u32,
@@ -304,7 +306,15 @@ pub trait BleTx {
     fn departs_us(&self) -> Option<(i64, i64)> {
         None
     }
+    /// The link's connection interval (µs), if the transport says when a time beacon arrived
+    /// ([`BleLeg::delivered`]): its stamp then waits for that. `None`: the stamp counts at once.
+    fn confirms(&self) -> Option<i64> {
+        None
+    }
 }
+
+/// A packet's time on the link and its confirmation's way back, at most (µs).
+pub const LINK_US: i64 = 10_000;
 
 /// What [`WithBle`] needs from the backhaul it wraps.
 pub trait LegHost {
@@ -382,6 +392,10 @@ pub struct BleLeg {
     mem: Option<&'static mut LinkMem>,
     /// The last time beacon's departure over the link (taken by the stack).
     stamp: Option<TxStamp>,
+    /// That beacon's arrival is not confirmed yet.
+    stamp_waits: bool,
+    /// The link's connection interval (µs; the last link's, 0: none yet).
+    pub slot_us: u32,
     tokens: u32,
     refill_us: i64,
     rx_tokens_m: u32,
@@ -400,7 +414,7 @@ impl BleLeg {
     pub const fn new() -> BleLeg {
         BleLeg {
             enabled: true,
-            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, closed_silent: 0, prove_ms: 0, prove_ms_max: 0, proof_other_src: 0 },
+            stats: BleStats { confirmed: [0; 3], rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_other_mesh: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0, closed_foreign: 0, closed_silent: 0, prove_ms: 0, prove_ms_max: 0, proof_other_src: 0 },
             link: None,
             connecting: None,
             order: None,
@@ -412,6 +426,8 @@ impl BleLeg {
             next_order: 0,
             mem: None,
             stamp: None,
+            stamp_waits: false,
+            slot_us: 0,
             tokens: BURST_B,
             refill_us: 0,
             rx_tokens_m: RX_BURST * 1000,
@@ -572,6 +588,7 @@ impl BleLeg {
 
     /// The firmware: the link went down (or the connection attempt failed).
     pub fn link_down(&mut self, _now_us: i64) {
+        (self.stamp, self.stamp_waits) = (None, false);
         if self.link.take().is_some() {
             self.stats.links_down += 1;
         }
@@ -683,9 +700,32 @@ impl BleLeg {
         }
     }
 
-    /// The last link time beacon's departure (taken once).
+    /// The last link time beacon's departure (taken once, and only when it is known to hold).
     pub fn take_stamp(&mut self) -> Option<TxStamp> {
+        if self.stamp_waits {
+            return None;
+        }
         self.stamp.take()
+    }
+
+    /// The firmware: the last time beacon had arrived by `at_us`. Its stamp names the connection
+    /// event it should have left in, but a packet that is not received goes again in the next
+    /// one, and so on: such a stamp is of no use. A central hears of the arrival in the same
+    /// event. A peripheral hears of it with the central's next packet: mostly one event on, but
+    /// in the same one if the central has more to send. So there one missed event can pass for
+    /// none, and a time not confirmed yet allows for it (`MeshTime::unconfirmed_err_us`).
+    pub fn delivered(&mut self, at_us: i64) {
+        if !core::mem::take(&mut self.stamp_waits) {
+            return;
+        }
+        let Some(st) = self.stamp.as_mut() else { return };
+        let (late, slot) = (at_us - st.done_us, i64::from(self.slot_us));
+        let k = (late > slot / 2) as usize + (late > slot + LINK_US) as usize;
+        self.stats.confirmed[k] += 1;
+        let central = self.link.is_some_and(|l| l.role == LinkRole::Central);
+        if k == 2 || k == 1 && central {
+            st.err_us = late;
+        }
     }
 
     /// Frames waiting for [`WithBle::flush`].
@@ -694,6 +734,9 @@ impl BleLeg {
     }
 
     fn queue(&mut self, mac: &[u8; 6], da: &[u8; 6], frame: &[u8], prio: Prio, time: bool) -> bool {
+        if time {
+            (self.stamp, self.stamp_waits) = (None, false); // a stamp still to come is the last beacon's
+        }
         let bulk_room = self.bulk_room();
         let Some(m) = self.mem.as_deref_mut() else {
             // A link with no memory lent (the firmware could not allocate it): nothing goes.
@@ -931,6 +974,11 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
             if time {
                 let (done_us, err_us) = tx.departs_us().unwrap_or((now_us, i64::MAX / 4));
                 b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us });
+                b.stamp_waits = false;
+                if let Some(iv) = tx.confirms() {
+                    b.slot_us = iv as u32;
+                    b.stamp_waits = true;
+                }
             }
             b.stats.tx += 1;
             if let Some(l) = b.link.as_mut() {
@@ -1370,6 +1418,33 @@ mod tests {
         }
         assert_eq!(taken, RX_BURST);
         assert_eq!(b.ble.stats.rx_limited, 4);
+    }
+
+    /// A time beacon's stamp counts once its arrival is confirmed, and not if it missed more
+    /// connection events than its error allows for, whatever the link's interval is.
+    #[test]
+    fn a_late_time_beacon_gives_no_stamp() {
+        for (role, slot) in [(LinkRole::Central, 50_000i64), (LinkRole::Peripheral, 50_000), (LinkRole::Central, 100_000), (LinkRole::Peripheral, 100_000)] {
+            for (late, k) in [(3_000, 0), (slot + 3_000, 1), (2 * slot + 3_000, 2), (9 * slot, 2)] {
+                let mut a = lamp(A).ble;
+                a.link_up(0, role, [7; 6], -60);
+                a.slot_us = slot as u32;
+                a.stamp = Some(TxStamp { armed_us: 0, done_us: 1_000_000, err_us: 100 });
+                a.stamp_waits = true;
+                assert_eq!(a.take_stamp(), None, "not confirmed yet");
+                a.delivered(1_000_000 + late);
+                assert_eq!(a.stats.confirmed[k], 1, "{late} us late at {slot}");
+                let err = a.take_stamp().unwrap().err_us;
+                let used = k == 0 || k == 1 && role == LinkRole::Peripheral;
+                assert_eq!(err <= crate::meshtime::MAX_STAMP_ERR_US, used, "{role:?}, {late} us late at {slot}: {err}");
+            }
+        }
+        let mut a = lamp(A).ble;
+        a.link_up(0, LinkRole::Central, [7; 6], -60);
+        (a.stamp, a.stamp_waits) = (Some(TxStamp::default()), true);
+        a.link_down(1);
+        a.delivered(2);
+        assert_eq!(a.take_stamp(), None, "the link went first");
     }
 
     #[test]

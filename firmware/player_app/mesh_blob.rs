@@ -46,6 +46,9 @@ extern "C" {
     // main.cpp: the persisted deck-A effect frame (/lfs/fx.pb): its size with `buf` null,
     // else read into `buf` (`cap` bytes); 0 if there is none.
     fn lm_mesh_effect_file(buf: *mut u8, cap: u32) -> u32;
+    // main.cpp: 1 when the last lm_mesh_effect_file's 0 meant "fx.pb is there but couldn't be
+    // read now" (no heap), not "no effect".
+    fn lm_mesh_effect_unread() -> u32;
     // main.cpp: stage an effect frame for the render task (under the player mutex):
     // 1 staged (*replaced: an earlier one handed back), 0 its time has passed, -1 refused.
     fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, replaced: *mut *const u8) -> i32;
@@ -113,10 +116,21 @@ impl LocalLook {
     /// mesh time isn't synced): unchanged while the effect is the one it describes (a
     /// reboot, or a rewrite of the same frame), else new: from the mesh when `hash` is the
     /// effect the mesh last applied here (`mesh_fx`), loaded here otherwise.
-    pub fn observe(prev: Option<LocalLook>, hash: Hash, mesh_fx: Option<Hash>, now_s: u32) -> LocalLook {
+    ///
+    /// With no synced time the new record's time is the latest known moment the effect came
+    /// AFTER: the previous record's time (a record that doesn't match fx.pb at boot: the
+    /// effect changed after it, and a power cut took the new record with it) or `floor_s`,
+    /// the last synced mesh second this run saw (the effect changed while the mesh was
+    /// paused). A catch-up of an older change then leaves it showing; one of a change after
+    /// that moment applies, so a lamp that was off for a week with an old record never keeps
+    /// its old effect against the group's newer look. 0 (nothing known) keeps the old rule.
+    pub fn observe(prev: Option<LocalLook>, hash: Hash, mesh_fx: Option<Hash>, now_s: u32, floor_s: u32) -> LocalLook {
         match prev {
             Some(p) if p.hash == hash => p,
-            _ => LocalLook { hash, local: mesh_fx != Some(hash), at_s: now_s },
+            _ => {
+                let at_s = if now_s != 0 { now_s } else { floor_s.max(prev.map_or(0, |p| p.at_s)) };
+                LocalLook { hash, local: mesh_fx != Some(hash), at_s }
+            }
         }
     }
 
@@ -555,6 +569,11 @@ pub struct BlobState {
     pub look_read: bool,
     pub look_gen: Option<u32>,
     pub look_tried_us: i64,
+    /// The last synced mesh second + 1 this run saw (a record made without synced time
+    /// came after it: [`LocalLook::observe`]).
+    pub look_floor_s: u32,
+    /// fx.pb couldn't be read on the last try (no heap): the next try waits LOOK_POLL_US.
+    pub look_unread: bool,
     pub mesh_fx: Option<Hash>,
     pub catchups_kept: u32,
     /// A catch-up waiting for fx.pb to be known (its op, since when), and how many timed out.
@@ -952,6 +971,10 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
 // Out of line: its frame (and the read of fx.pb) stays off the dispatch path's stack.
 #[inline(never)]
 fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
+    let s = look_now_s(m, now_us);
+    if s != 0 {
+        m.bs.look_floor_s = s;
+    }
     if !m.bs.look_read {
         m.bs.look_read = true;
         let mut b = [0u8; LocalLook::LEN];
@@ -963,22 +986,33 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     if known && m.bs.look_gen == Some(gen) {
         return;
     }
-    if !force && !known && now_us - m.bs.look_tried_us < LOOK_POLL_US {
+    if !force && (!known || m.bs.look_unread) && now_us - m.bs.look_tried_us < LOOK_POLL_US {
         return;
     }
     m.bs.look_tried_us = now_us;
     if !known {
         return;
     }
+    m.bs.look_unread = false;
     m.blobs.now_us = now_us;
     let n = unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize;
     let rec = if n == 0 {
+        if unsafe { lm_mesh_effect_unread() } != 0 {
+            // Not readable now (no heap): no effect is NOT what that says, and dropping the
+            // record would lose the ordering rule's time for the effect still showing. Again
+            // in LOOK_POLL_US, not every tick (short of memory, each try costs the loop).
+            m.bs.look_unread = true;
+            return;
+        }
         None
     } else {
         // Not readable as a blob now (no heap, too big): try again next time it moves.
-        let Some(i) = m.blobs.load_fxpb() else { return };
+        let Some(i) = m.blobs.load_fxpb() else {
+            m.bs.look_unread = true; // (as above: again in LOOK_POLL_US)
+            return;
+        };
         let now_s = look_now_s(m, now_us);
-        Some(LocalLook::observe(m.bs.look, m.blobs.s[i].hash, m.bs.mesh_fx, now_s))
+        Some(LocalLook::observe(m.bs.look, m.blobs.s[i].hash, m.bs.mesh_fx, now_s, m.bs.look_floor_s))
     };
     m.bs.look_gen = Some(gen);
     if rec == m.bs.look {
@@ -1504,9 +1538,9 @@ mod tests {
         let (mesh_look, mine) = ([7u8; 32], [9u8; 32]);
         // The mesh shared its look (mesh second 100); this member applied it, then the app
         // loaded another effect here directly at 160.
-        let applied = LocalLook::observe(None, mesh_look, Some(mesh_look), 101);
+        let applied = LocalLook::observe(None, mesh_look, Some(mesh_look), 101, 0);
         assert!(!applied.local);
-        let local = LocalLook::observe(Some(applied), mine, Some(mesh_look), 161);
+        let local = LocalLook::observe(Some(applied), mine, Some(mesh_look), 161, 0);
         assert_eq!(local, LocalLook { hash: mine, local: true, at_s: 161 });
         // A catch-up of the look changed at 100 (an app session to the gateway later, or this
         // member rebooting): the local load is newer, it stays.
@@ -1517,7 +1551,7 @@ mod tests {
         // re-reading it keeps the record (and its time), and the rule holds.
         let back = reboot(local).expect("decodes");
         assert_eq!(back, local);
-        let seen = LocalLook::observe(Some(back), mine, None, 900);
+        let seen = LocalLook::observe(Some(back), mine, None, 900, 0);
         assert_eq!(seen, local, "a reboot is not a new load");
         assert!(LocalLook::keeps(Some(seen), Some(mine), 101));
     }
@@ -1532,7 +1566,7 @@ mod tests {
         assert!(!LocalLook::keeps(reboot(local), Some(mine), 301));
         // Once applied, fx.pb is the mesh's: the record says so, and the next catch-up
         // (even of an older change) applies, as before.
-        let applied = LocalLook::observe(Some(local), newer, Some(newer), 302);
+        let applied = LocalLook::observe(Some(local), newer, Some(newer), 302, 0);
         assert!(!applied.local);
         assert!(!LocalLook::keeps(Some(applied), Some(newer), 101));
         assert!(!LocalLook::keeps(reboot(applied), Some(newer), 101));
@@ -1629,6 +1663,108 @@ mod tests {
         test_fx::GEN.with(|g| g.set(0));
         test_fx::LOOK.with(|l| l.borrow_mut().clear());
         test_fx::MESH_S.with(|c| c.set(None));
+        test_fx::UNREAD.with(|u| u.set(false));
+    }
+
+    fn stored_record() -> Option<LocalLook> {
+        test_fx::LOOK.with(|l| LocalLook::decode(&l.borrow()))
+    }
+
+    /// A lamp off for a week: its record (E1, set at 101) doesn't match fx.pb (E2: a power
+    /// cut took E2's record with it) and the mesh time isn't synced yet. E2 came after 101,
+    /// no more is known: the group's look changed later than that applies (the old effect is
+    /// never pushed onto the group), one changed before it leaves E2 showing.
+    #[test]
+    fn a_record_without_time_after_an_unmatched_one_takes_its_time_as_the_floor() {
+        for (change_s, want) in [(500u32, (1u8, 0u32)), (50, (0, 1))] {
+            reset_fx();
+            let (e1, e2, e3) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80), fx_pb(b'3', 0x40));
+            let old = LocalLook { hash: sha256(&e1), local: true, at_s: 101 };
+            test_fx::LOOK.with(|l| *l.borrow_mut() = old.encode().to_vec());
+            test_fx::write(&e2, true);
+            let mut b = Member::boot();
+            b.tick(1_000_000);
+            let rec = b.m().bs.look.expect("a record");
+            assert!(rec.hash == sha256(&e2) && rec.local && rec.at_s == 101, "{rec:?}");
+            assert_eq!(stored_record(), Some(rec));
+            b.catch_up(if change_s > 101 { &e3 } else { &e1 }, change_s, 0x60);
+            b.tick(2_000_000);
+            assert_eq!(b.outcome(), want, "a catch-up of a change at {change_s}");
+        }
+    }
+
+    /// The effect changes here while the mesh time is lost (the mesh paused): the record's
+    /// time is the last synced second this run saw, so the change wins against looks older
+    /// than that (it was always set to 0 before: any catch-up replaced it).
+    #[test]
+    fn a_change_while_the_mesh_time_is_lost_keeps_the_last_synced_second() {
+        for (change_s, want) in [(150u32, (0u8, 1u32)), (260, (1, 0))] {
+            reset_fx();
+            let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+            let mut b = Member::boot();
+            test_fx::MESH_S.with(|c| c.set(Some(200)));
+            test_fx::write(&e1, true);
+            b.tick(1_000_000);
+            assert_eq!(b.m().bs.look.map(|r| r.at_s), Some(200));
+            test_fx::MESH_S.with(|c| c.set(Some(230)));
+            b.tick(1_500_000);
+            test_fx::MESH_S.with(|c| c.set(None));
+            test_fx::write(&e2, true);
+            b.tick(2_000_000);
+            let rec = b.m().bs.look.expect("a record");
+            assert!(rec.hash == sha256(&e2) && rec.at_s == 230, "{rec:?}");
+            b.catch_up(&e1, change_s, 0x61);
+            b.tick(3_000_000);
+            assert_eq!(b.outcome(), want, "a catch-up of a change at {change_s}");
+        }
+    }
+
+    /// No time known at all (no record, never synced): as before, the record has no time and
+    /// a catch-up applies.
+    #[test]
+    fn a_first_record_without_any_time_has_none() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        test_fx::write(&e2, true);
+        let mut b = Member::boot();
+        b.tick(1_000_000);
+        assert_eq!(b.m().bs.look.map(|r| r.at_s), Some(0));
+        b.catch_up(&e1, 50, 0x62);
+        b.tick(2_000_000);
+        assert_eq!(b.outcome(), (1, 0));
+    }
+
+    /// fx.pb is there but can't be read now (no heap): the record stays (it was dropped, as
+    /// if there were no effect, losing the ordering rule's time), and is made once it reads.
+    #[test]
+    fn an_unreadable_fx_pb_keeps_the_record() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        let old = LocalLook { hash: sha256(&e1), local: true, at_s: 101 };
+        test_fx::LOOK.with(|l| *l.borrow_mut() = old.encode().to_vec());
+        test_fx::write(&e1, true);
+        let mut b = Member::boot();
+        b.tick(1_000_000);
+        assert_eq!(b.m().bs.look, Some(old));
+        test_fx::MESH_S.with(|c| c.set(Some(300)));
+        test_fx::write(&e2, true);
+        test_fx::UNREAD.with(|u| u.set(true));
+        b.tick(2_000_000);
+        // Not again every tick while it can't be read (short of memory each try costs the
+        // loop): once per LOOK_POLL_US.
+        let reads = test_fx::READS.with(|r| r.get());
+        for t in 1..10 {
+            b.tick(2_000_000 + t * 100_000);
+        }
+        assert_eq!(test_fx::READS.with(|r| r.get()), reads, "no tries within LOOK_POLL_US");
+        b.tick(3_000_000);
+        assert!(test_fx::READS.with(|r| r.get()) > reads, "tried again after LOOK_POLL_US");
+        assert_eq!(b.m().bs.look, Some(old));
+        assert_eq!(stored_record(), Some(old), "not removed");
+        test_fx::UNREAD.with(|u| u.set(false));
+        b.tick(4_000_000);
+        let rec = b.m().bs.look.expect("a record");
+        assert!(rec.hash == sha256(&e2) && rec.at_s == 300, "{rec:?}");
     }
 
     #[test]

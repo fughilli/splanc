@@ -264,7 +264,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     g.append(
       row(
         "Splash screen",
-        "Play the animated Splanc intro when the app opens in a browser.",
+        "Show the Splanc splash when the app opens in a browser.",
         segmented<"on" | "off">(
           [
             ["off", "Off"],

@@ -487,9 +487,7 @@ body.is-locked {
 }
 
 /* --- startup splash (src/ui/app/splash.ts) --- */
-/* The bridge's boot animation on the app's backdrop: the mark in
-   --splash-mark (set by splash.ts from the theme), the wordmark in the text
-   colour. */
+/* The mark in the accent colour on the app's backdrop. */
 .splash {
   position: fixed;
   inset: 0;
@@ -500,28 +498,12 @@ body.is-locked {
   background: var(--bg);
 }
 .splash-stage {
-  width: min(80vw, 640px, 150vh);
-  aspect-ratio: 2 / 1;
+  width: min(56vw, 360px, 80vh);
+  aspect-ratio: 1;
   overflow: visible;
 }
-.splash-mark [fill] {
-  fill: var(--splash-mark);
-}
-.splash-word,
-.splash-bar {
-  fill: var(--text);
-}
-.splash-stage mask [fill] {
-  fill: #fff;
-}
-.splash-stage [data-led] {
-  fill: var(--led);
-}
-.splash-stage .splash-led--head {
-  fill: var(--text);
-}
-.splash-glint {
-  fill: #fff;
+.splash-stage [fill] {
+  fill: var(--accent);
 }
 /* After the intro (or when the artwork can't play): the backdrop fades. */
 .splash--out {

@@ -114,6 +114,7 @@ py_test(
         "test_mesh_join_admin_core.py",
         "test_mesh_lone_gateway_core.py",
         "test_mesh_loop_sync_core.py",
+        "test_mesh_meet_core.py",
         "test_mesh_range_core.py",
         "test_mesh_reform_core.py",
         "test_mesh_scene_core.py",
@@ -237,4 +238,14 @@ py_test(
         requirement("pyserial"),  # test_serial_capture runs the shipped logger on a pty
         requirement("pytest"),
     ],
+)
+
+# Every file the rig's nix modules read by relative path is in //pi/hitl:flake_srcs (the
+# staged tree is all nix sees: a missing one fails the rig deploy, not CI).
+py_test(
+    name = "test_flake_srcs",
+    size = "small",
+    srcs = ["test_flake_srcs.py"],
+    data = ["//pi/hitl:flake_srcs"],
+    deps = ["@rules_python//python/runfiles"],
 )

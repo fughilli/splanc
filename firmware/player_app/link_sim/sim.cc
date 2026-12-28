@@ -489,6 +489,7 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *, uint32_t, uint32_t, const uint
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **) { return 0; }
 extern "C" void lm_mesh_staged_cancel() {}
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *, uint32_t) { return 0; }
+extern "C" uint32_t lm_mesh_effect_unread() { return 0; }
 extern "C" int32_t lm_mesh_tb(int32_t, int64_t *, int64_t) { return 0; }
 int32_t lm_parse_upload_chunk(const uint8_t *, size_t, LmUploadChunk *) { return 0; }
 bool lm_kiosk_enabled(void) { return false; }

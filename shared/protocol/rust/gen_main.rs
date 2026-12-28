@@ -393,6 +393,36 @@ fn main() -> std::io::Result<()> {
         // zero-copy): no generated encoder for them in the by-value ServerMessage.
         g.configure(".ledmapper.v1.ServerMessage.loop_state", Config::new().skip(true));
         g.configure(".ledmapper.v1.ServerMessage.kiosk_status", Config::new().skip(true));
+        // Likewise: the player writes these replies in place (or never sends them), and an arm
+        // left in the envelope links its whole encoder into the image. Building one by value
+        // again is a compile error: take its line out then.
+        for arm in [
+            ".ledmapper.v1.ServerMessage.status",
+            ".ledmapper.v1.ServerMessage.live_map",
+            ".ledmapper.v1.ServerMessage.solve_status",
+            ".ledmapper.v1.ServerMessage.stored_map_chunk",
+            ".ledmapper.v1.ServerMessage.effect_uniforms",
+            ".ledmapper.v1.ServerMessage.keypoint_list",
+            ".ledmapper.v1.ServerMessage.keypoint",
+            ".ledmapper.v1.ServerMessage.sensor_state",
+            ".ledmapper.v1.ServerMessage.i2c_scan_result",
+            ".ledmapper.v1.ServerMessage.driver_state",
+            ".ledmapper.v1.ServerMessage.capture_profile",
+            ".ledmapper.v1.ServerMessage.ota_status",
+            ".ledmapper.v1.ServerMessage.control_ack",
+            ".ledmapper.v1.ServerMessage.fx_debug",
+            ".ledmapper.v1.ServerMessage.wifi_policy_state",
+            ".ledmapper.v1.ServerMessage.ethernet_state",
+            ".ledmapper.v1.ServerMessage.controller_list",
+            ".ledmapper.v1.ServerMessage.mesh",
+            ".ledmapper.v1.ServerMessage.stored_effect_list",
+            ".ledmapper.v1.ServerMessage.power_state",
+            ".ledmapper.v1.ServerMessage.clock_state",
+            ".ledmapper.v1.ServerMessage.schedule_state",
+            ".ledmapper.v1.ServerMessage.scene_state",
+        ] {
+            g.configure(arm, Config::new().skip(true));
+        }
         for field in [
             ".ledmapper.v1.SetLoop.loop",
             ".ledmapper.v1.LoopState.loop",
