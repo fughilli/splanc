@@ -229,6 +229,7 @@ uint8_t OUR_MAC[6];
 // association watches, the MAC ladder (factory -> alternate -> random) and the goodbye.
 lm_join::AuthWatch g_authw;
 lm_join::ApWatch g_apw;      // an AP that vanishes without a deauth
+lm_join::ReturnWatch g_apback;  // ... and is heard again while we look for it
 bool g_ap_frame = false;     // the RX path saw a frame of our AP since g_apw's last poll
 lm_join::TsfWatch g_tsfw;    // an AP that restarted ...
 lm_join::LinkProof g_proof;  // ... or forgot us without saying so
@@ -4618,8 +4619,8 @@ void netstack_loop() {
       if (g_scan_blind) g_scan_blind--;
       if (!g_sweep_forced) {
         g_scan_sched.on_scan_done(
-            now_ms, lm_wifi_scan::policy_delay_ms(g_policy, g_scan_sched.attempt() + 1, unseen_s(),
-                                                  &g_scan_decayed));
+            now_ms, g_apback.scan_gap(lm_wifi_scan::policy_delay_ms(
+                        g_policy, g_scan_sched.attempt() + 1, unseen_s(), &g_scan_decayed)));
       }
       if (g_hop.found()) {
         const uint8_t *b = g_hop.found_bssid();
@@ -4813,6 +4814,12 @@ void netstack_loop() {
       t = 0;
       g_scan_matched = false;
       drop_link_for_new_network();
+      g_apback.on_lost(now_ms);
+    }
+    if (g_apback.poll(now_ms, st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active(),
+                      st == DONE, heard)) {
+      Console().printf("[t=%lu] [wifi] the lost AP is heard again: scanning now\n", (unsigned long)now_ms);
+      g_scan_sched.hurry(now_ms);
     }
     // An AP that is there but may have forgotten us (LinkProof): ask the router through it,
     // then join again, at the address it still beacons with.

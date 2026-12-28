@@ -229,6 +229,32 @@ static void test_not_listening_is_not_silence() {
   assert(run(w, now, lm_join::kApQuietMs - 20) == ApWatch::Action::kWait);
 }
 
+static void test_a_lost_ap_heard_again_is_scanned_for_at_once() {
+  lm_join::ReturnWatch w;
+  uint32_t now = 0xffff0000u;  // across the wrap
+  assert(!w.poll(now, true, false, true));  // nothing was lost
+  assert(w.scan_gap(60000) == 60000);
+  w.on_lost(now);
+  assert(w.scan_gap(60000) == lm_join::kLostGapMs);
+  assert(w.scan_gap(20000) == 20000 && w.scan_gap(300000) == 300000);
+  now += 600000;
+  assert(!w.poll(now, true, false, false));  // silence
+  assert(!w.poll(now, false, false, true));  // a scan is running
+  assert(w.poll(now, true, false, true));
+  // beaconing on, but the scans don't find our network: few extra ones
+  int scans = 0;
+  for (uint32_t end = now + 600000; now != end;) {
+    now += 100;
+    scans += w.poll(now, true, false, true);
+  }
+  assert(scans >= 10 && scans <= 13);
+  now += 60000;
+  assert(!w.poll(now, true, true, true));  // joined: done
+  assert(!w.poll(now, true, false, true));
+  w.on_lost(now);  // the next loss starts over
+  assert(w.poll(now, true, false, true));
+}
+
 using lm_join::LinkProof;
 using lm_join::TsfWatch;
 
@@ -426,6 +452,8 @@ int main(int argc, char **argv) {
                            test_a_vanished_ap_is_lost_after_unanswered_questions},
                           {"an_ap_that_answers_keeps_its_link", test_an_ap_that_answers_keeps_its_link},
                           {"not_listening_is_not_silence", test_not_listening_is_not_silence},
+                          {"a_lost_ap_heard_again_is_scanned_for_at_once",
+                           test_a_lost_ap_heard_again_is_scanned_for_at_once},
                           {"an_ap_restart_shows_in_its_clock", test_an_ap_restart_shows_in_its_clock},
                           {"another_ap_has_another_clock", test_another_ap_has_another_clock},
                           {"a_router_that_stops_answering_costs_few_rejoins",
