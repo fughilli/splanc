@@ -135,6 +135,9 @@ def run(args) -> int:
     res = Reservation(server=args.server, owner=args.owner, device=args.device, sku="esp32c6")
     res.acquire()
     try:
+        if args.foreign and not res._toolbox_dir:
+            # The rig image's hitl-flash may predate the storage rule: don't test that one.
+            raise SystemExit("RIG: this tree's hitl-flash was not installed in the reservation")
         creds = res.wifi()
         if not creds:
             raise SystemExit("rig serves no AP")
@@ -184,6 +187,23 @@ def run(args) -> int:
         )
         check(code(new["replies"][2]) == "result_ready", "after the reset: it takes a map")
         check(new["sha"] != first["sha"], "after the reset: a new certificate")
+
+        if args.foreign:
+            # A board that ran other firmware: the install itself clears the area.
+            d.damage()
+            remote = f"{res.tmp}/{os.path.basename(args.bundle)}"
+            p = res.ssh_serialized(
+                f"HITL_FLASH_MONITOR=full hitl-flash {remote} --monitor --monitor-seconds 25",
+                capture=True,
+                timeout=300,
+            )
+            log = (p.stdout or "") + (p.stderr or "")
+            _log("[foreign install]\n" + log)
+            check(p.returncode == 0, "foreign: the install succeeds")
+            check("holds no lamp data: erasing" in log, "foreign: the install cleared the area")
+            got = d.ask(_ip(log, ip), storage, submit)
+            check(not got["replies"][1].get("unavailable"), "foreign: a working storage")
+            check(code(got["replies"][2]) == "result_ready", "foreign: it takes a map")
     finally:
         res.release()
     _log("RESULT " + json.dumps({"unit": res._unit, "problems": problems}))
@@ -195,6 +215,11 @@ def main() -> None:
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
     ap.add_argument("--device", help="pin a unit")
+    ap.add_argument(
+        "--foreign",
+        action="store_true",
+        help="also install over another firmware's storage (needs the rule in hitl_flash.py)",
+    )
     ap.add_argument("--bundle", default=default_flashbundle())
     args = ap.parse_args()
     if not args.bundle:
