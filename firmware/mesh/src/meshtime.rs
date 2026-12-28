@@ -458,7 +458,8 @@ pub struct Peer {
     pub id: NodeId,
     /// (seq, RX time on our clock) of its last two beacons: the next beacon's stamp pairs
     /// with one of them.
-    last_rx: [(u16, i64); 2],
+    last_seq: [u16; 2],
+    last_rx: [i64; 2],
     have_rx: [bool; 2],
     pub fit: Fit,
     /// Its mesh offset and state, from its newest beacon.
@@ -467,7 +468,7 @@ pub struct Peer {
     pub state: SyncState,
     pub heard_us: i64,
     /// `L` for this link (µs), from both directions; None until it reports us back.
-    pub lat_us: Option<i64>,
+    pub lat_us: Option<i32>,
     /// The newest `L` from both directions was implausible: one of them is late.
     lat_odd: bool,
     /// It hears others of the mesh besides us.
@@ -498,7 +499,7 @@ impl Peer {
         }
         let p = self.fit.predict(now_us)?;
         let (lat, lat_err) = match self.lat_us {
-            Some(l) => (l, 0),
+            Some(l) => (i64::from(l), 0),
             None => (DEFAULT_LATENCY_US, ONE_WAY_ERR_US),
         };
         Some((p.y + lat, MIN_ERR_US + 2 * p.rms + lat_err))
@@ -745,7 +746,7 @@ impl MeshTime {
         p.heard_us = now_us;
         // 1. Two-step: the stamp of an earlier beacon, paired with its RX time.
         if let Some(st) = b.prev {
-            let rx = (0..2).find(|&k| p.have_rx[k] && p.last_rx[k].0 == st.seq).map(|k| p.last_rx[k].1);
+            let rx = (0..2).find(|&k| p.have_rx[k] && p.last_seq[k] == st.seq).map(|k| p.last_rx[k]);
             match rx {
                 None => p.unpaired += 1,
                 Some(_) if st.err_us as i64 > MAX_STAMP_ERR_US => p.coarse += 1,
@@ -775,8 +776,8 @@ impl MeshTime {
             }
         }
         // 2. Keep this beacon's RX time for its stamp (in the next beacon).
-        let k = if !p.have_rx[0] || (p.have_rx[1] && p.last_rx[0].1 <= p.last_rx[1].1) { 0 } else { 1 };
-        p.last_rx[k] = (b.seq, rx_us);
+        let k = if !p.have_rx[0] || (p.have_rx[1] && p.last_rx[0] <= p.last_rx[1]) { 0 } else { 1 };
+        (p.last_seq[k], p.last_rx[k]) = (b.seq, rx_us);
         p.have_rx[k] = true;
         p.off_us = b.offset_us;
         p.err_us = b.err_us;
@@ -790,6 +791,7 @@ impl MeshTime {
                     let l = -(q.y + back) / 2;
                     p.lat_odd = l.abs() >= LAT_MAX_US;
                     if !p.lat_odd {
+                        let l = l as i32; // under LAT_MAX_US
                         p.lat_us = Some(match p.lat_us {
                             None => l,
                             Some(old) => old + (l - old) / 8,
@@ -1148,6 +1150,13 @@ impl MeshTime {
                             if self.followed {
                                 self.err_us += dt.max(0) * HOLDOVER_PPM / 1_000_000;
                             }
+                            // The last thing measured against them stays true (`quality` is
+                            // the last update's): it was that far off when it lost them. A
+                            // confirmed time further off than a step is another mesh time's.
+                            let q = self.quality;
+                            if q.sources > 0 && shared && (self.unconfirmed() || i64::from(q.offset_us).abs() <= STEP_US) {
+                                self.err_us = self.err_us.max(i64::from(q.err_us));
+                            }
                             Adjust::Hold
                         } else {
                             self.err_us = e.err_us.max(MIN_ERR_US);
@@ -1309,7 +1318,7 @@ mod tests {
         let (theta, _) = pa.theta(la(g)).unwrap();
         let truth = lb(g) - la(g);
         assert!((theta - truth).abs() < 20, "θ {theta} vs {truth} (lat {:?})", pa.lat_us);
-        assert!((pa.lat_us.unwrap() - lat).abs() < 20, "{:?}", pa.lat_us);
+        assert!((i64::from(pa.lat_us.unwrap()) - lat).abs() < 20, "{:?}", pa.lat_us);
     }
 
     /// Three nodes founding at once agree within a few beacons and stay in step; a node that
@@ -1518,8 +1527,16 @@ mod tests {
         b.run(g, g + 5_000_000, &|_, _, _| true);
         assert_eq!(b.t[2].stats.steps, steps, "no jump in a running effect");
         assert!(b.skew(2, 0, g + 5_000_000) > 28_000);
-        // Alone again, its error grows at the crystals' worst rate.
-        let g = g + 5_000_000;
+        // Alone again while it is still off, it goes on saying how far.
+        let mut g = g + 5_000_000;
+        b.run(g, g + 10_000_000, &|_, _, j| j != 2);
+        g += 10_000_000;
+        let (off, says) = (b.skew(2, 0, g).abs(), b.t[2].report_err_us());
+        assert!(off > 25_000 && (off..40_000).contains(&says), "{off} us off, says {says} us");
+        // Slewed back to the others and alone, its error grows at the crystals' worst rate.
+        b.run(g, g + 90_000_000, &|_, _, _| true);
+        g += 90_000_000;
+        assert!(b.skew(2, 0, g).abs() < 200 && b.t[2].report_err_us() < 1_000);
         b.run(g, g + 60_000_000, &|_, _, j| j != 2);
         assert!((5_000..9_000).contains(&b.t[2].report_err_us()), "{}", b.t[2].report_err_us());
         assert_eq!(b.t[2].state, SyncState::Synced);

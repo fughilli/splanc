@@ -3023,7 +3023,7 @@ fn ble_world_of(n: usize, seed: u64) -> World {
 fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
     use splanc_mesh::meshtime::SyncState;
     let mut coarse = 0;
-    for seed in 61..69 {
+    for seed in 61..125 {
         let mut w = ble_world(seed);
         let t = w.local(GW);
         w.nodes[GW].stack.watch_nearby(t, true);
@@ -3060,7 +3060,30 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
         w.run_until(20_000, |w| w.nodes[3].stack.time.state == SyncState::Synced).expect("synced, confirmed");
         assert!(skew_us(&w, 3).abs() < 5_000);
     }
-    assert!(coarse >= 2, "the scenario must leave some first estimates coarse: {coarse} of 8");
+    assert!(coarse >= 8, "the scenario must leave some first estimates coarse: {coarse} of 64");
+}
+
+/// A synced lamp that is off and slewing back loses all its neighbours: it still says how far off
+/// it is, instead of the small error it had among them.
+#[test]
+fn a_lamp_that_is_off_says_so_when_it_loses_the_others() {
+    const UTC0: i64 = 1_795_600_000_000_000;
+    for off_us in [45_000i64, -45_000, 20_000] {
+        let mut w = clock_room(97, UTC0);
+        let t = w.local(3);
+        assert!(w.nodes[3].stack.time.inject_step(t, off_us));
+        w.run_ms(3_000);
+        for i in 0..3 {
+            w.air.link(i, 3, None);
+        }
+        for s in 0..60 {
+            w.run_ms(1_000);
+            let off = skew_us(&w, 3).abs();
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(off > 10_000, "still off: {off} us");
+            assert!(off <= says && says < 100_000, "{s} s alone: {off} us off, says {says} us");
+        }
+    }
 }
 
 /// Two halves of one mesh ran apart for so long that their times differ by seconds, and meet:
