@@ -1557,6 +1557,22 @@ test("expectRestart drops a socket that looks open so the reconnect starts now",
   assert.equal(scheduled.length, before + 1, "a backoff reconnect is scheduled");
 });
 
+test("after a storage reset the app drops the link itself: the lamp's restart closes nothing", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  const p = client.connect();
+  sockets[0]!.open();
+  sockets[0]!.receive({ type: "welcome", sessionId: "s", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const reset = client.resetStorage();
+  sockets[0]!.receive({ type: "storage_info", unavailable: true });
+  await reset;
+  assert.equal(client.isConnected, true, "the reply arrived; the lamp is clearing its storage");
+  scheduled[scheduled.length - 1]!();
+  assert.equal(client.isConnected, false);
+  scheduled[scheduled.length - 1]!(); // the backoff
+  assert.equal(sockets.length, 2, "it dials again");
+});
+
 test("an explicit connect() cancels a pending backoff reconnect (no duplicate socket)", async () => {
   const { client, sockets, scheduled } = makeClient();
   const p = client.connect();
