@@ -109,6 +109,7 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/driver_again.h"  // a driver refused for want of memory: once more
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
@@ -877,6 +878,9 @@ static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // the phone in between) instead of all of it at once: one save held a C6's loopTask for up
 // to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
 static void fs_wq_loop_pass();
+// lm_fs_hold: while the phone net switches the mesh off (mesh_glue.h phone_net), nothing is
+// written: no writer task starts, a running one takes no new op, the loop writes nothing.
+static bool g_fs_hold = false;
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -1172,6 +1176,21 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
 
+#if !defined(LM_LINK)
+// The phone net is about to turn the mesh off (mesh_glue.h phone_net): an effect loaded now is
+// handed to it, and saved once the mesh's memory is free.
+static bool g_mesh_going = false;
+static uint8_t *g_mesh_unsaved = nullptr;
+extern "C" uint8_t *lm_mesh_unsaved(bool on) {
+  g_mesh_going = on;
+  if (!on) g_mesh_unsaved = nullptr;
+  return g_mesh_unsaved;
+}
+extern "C" void lm_mesh_save_effect(const uint8_t *frame, uint32_t len) {
+  if (fs_ok && !lm_kiosk_msg_locked()) fs_persist_effect(frame, len);
+}
+#endif
+
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   *frame = nullptr;
@@ -1181,6 +1200,12 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   uint32_t r = lm_fx_staged_take(frame, &len, &deck);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_tm.set_load(lm_tm::kLoadMeshShare, lm_fx_render_gen(), esp_timer_get_time(), g_stage_apply_at);
+#if !defined(LM_LINK)
+  if (r == 1 && deck == 0 && g_mesh_going) {
+    g_mesh_unsaved = const_cast<uint8_t *>(*frame);
+    return r;
+  }
+#endif
   if (r == 1 && deck == 0 && fs_ok && !lm_kiosk_msg_locked()) {
     // As a deck-A upload (persist_if_upload): it resumes at boot; the old selection goes.
     // (Queued for the writer task, C13: us= is loopTask's share; the write logs its own [fs].)
@@ -2733,17 +2758,26 @@ static void poll_held_load() {
 }
 #endif
 
-static int dispatch_plain_(const uint8_t *msg, size_t len);
+__attribute__((noinline)) static int dispatch_plain_(const uint8_t *msg, size_t len);
+#if LM_DRIVER_AGAIN_ON
+static bool g_drv_again = false;  // dispatch_plain_ answered a driver with no_memory (driver_again.h)
+#endif
 static void stored_files_close();
 // Every message the player core handles goes through here: a change to what renders is
 // noted for the telemetry with whoever dispatched it (g_load_ctx).
 static int dispatch_plain(const uint8_t *msg, size_t len) {
   const uint32_t g0 = lm_fx_render_gen();
-  const int n = dispatch_plain_(msg, len);
+  int n = dispatch_plain_(msg, len);
+#if LM_DRIVER_AGAIN_ON
+  if (g_drv_again) {  // here, not in dispatch_plain_: its frame is off the stack (driver_again.h)
+    g_drv_again = false;
+    if ((n = driver_again(msg, len, n)) > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  }
+#endif
   g_tm.note_load(g_load_ctx, g0, lm_fx_render_gen(), esp_timer_get_time(), g_load_apply_at);
   return n;
 }
-static int dispatch_plain_(const uint8_t *msg, size_t len) {
+__attribute__((noinline)) static int dispatch_plain_(const uint8_t *msg, size_t len) {
   int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
   if (lm_fx_is_hold(msg, len)) return dispatch_hold(msg, len);
@@ -2796,7 +2830,13 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
     if (lm_last_was_live_control()) g_tr_cur->flags |= 1;
   }
 #endif
-  if (n > 0) persist_if_upload(msg, len, tx, (size_t)n);
+#if LM_DRIVER_AGAIN_ON
+  if (driver_again_wanted(msg, len, n))
+    g_drv_again = true;  // dispatch_plain tries again and persists
+  else
+#endif
+      if (n > 0)
+    persist_if_upload(msg, len, tx, (size_t)n);
   const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
   {
@@ -8673,6 +8713,14 @@ static void fs_wq_apply(const fs_wq::Op &op) {
 
 static void fs_writer_task(void *) {
   for (;;) {
+    fs_wq_lock();
+    const bool held = g_fs_hold;
+    if (held) {
+      g_fs_writer_on = false;  // (the release starts the writing again)
+      g_fs_writer = nullptr;
+    }
+    fs_wq_unlock();
+    if (held) break;
     const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
     if (r > 0) {
       fs_wq_lock();
@@ -8768,7 +8816,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
   const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
-  const bool spawn = ok && !g_fs_writer_on;
+  const bool spawn = ok && !g_fs_writer_on && !g_fs_hold;
   if (spawn) g_fs_writer_on = true;
   if (ok && g_fs_wq.queued() == 1) g_fs_wq_moved_ms = millis();  // (work arrived: its wait starts)
   fs_wq_unlock();
@@ -8788,11 +8836,26 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   return true;
 }
 
+// The phone net's hold (mesh_glue.h phone_net, each loop pass with its state): on from telling
+// the mesh until the phone's link has ended. Off starts the writing at once. A planned restart
+// or an update writes everything anyway (fs_wq_on_restart ignores the hold).
+extern "C" void lm_fs_hold(bool on) {
+  if (g_fs_wq_mtx == nullptr) {
+    g_fs_hold = on;
+    return;
+  }
+  fs_wq_lock();
+  const bool was = g_fs_hold;
+  g_fs_hold = on;
+  fs_wq_unlock();
+  if (was && !on) fs_wq_loop_pass();
+}
+
 // No writer task: the queued op of `path` onto the flash now, on loopTask (an effect save's
 // answer waits for its fx.pb, as when the whole queue was written here).
 static void fs_wq_write_now(const char *path) {
   fs_wq_lock();
-  const bool task = g_fs_writer_on;
+  const bool task = g_fs_writer_on || g_fs_hold;  // (held: it stays queued)
   fs_wq_unlock();
   if (task) return;
   const uint32_t prio = lm_prio_below_render();
@@ -8814,7 +8877,7 @@ static void fs_wq_loop_pass() {
       g_fs_writer_lifts++;
     }
   }
-  const bool work = !g_fs_wq.idle() && !g_fs_writer_on;
+  const bool work = !g_fs_wq.idle() && !g_fs_writer_on && !g_fs_hold;
   if (work) g_fs_writer_on = true;
   fs_wq_unlock();
   if (!work) return;
@@ -8852,6 +8915,9 @@ static void fs_remove_async(const char *path) {
 // A new deck-A effect (an upload, a store load, a mesh share): its frame resumes at boot, and
 // the old effect's selection / uniforms go, in that order.
 static void fs_persist_effect(const uint8_t *frame, size_t len) {
+#if !defined(LM_LINK)
+  g_mesh_unsaved = nullptr;  // this one is newer
+#endif
   g_fx_crc = esp_rom_crc32_le(0, frame, len);  // (a later selection is tagged with it)
   // The frame, then the old selection's removal. With no writer task both are on the flash
   // before the answer, in the same pass. A power cut between them can't put the old selection
@@ -9323,3 +9389,96 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
   if (fs_defer(path, a, a_len, b, b_len, false)) return 0;
   return fs_write_parts(path, a, a_len, b, b_len) ? 0 : -1;
 }
+
+#if defined(LM_NETSTACK) && CONFIG_IDF_TARGET_ESP32C6
+#include "firmware/player_app/mesh_led_limit.h"
+#include "firmware/player_app/mesh_phone_net.h"
+// May this LED setup turn the mesh on (mesh_glue.h on())? The stored counts, as led_store_begin
+// reads them at the next boot, so a join is never granted that a restart would take back. (At
+// the end of the file: the P4's program, which has no use for it, keeps its line numbers.)
+extern "C" uint32_t lm_mesh_leds_ok() {
+  Preferences p;
+  p.begin("ledmapper", true);
+  const int n0 = p.getInt("hw_len0", 0), n1 = p.getInt("hw_len1", 0);
+  p.end();
+  const uint32_t most = LM_MAX_LEDS_PER_CHANNEL;
+  const uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < most ? (uint32_t)n0 : most) : 0;
+  const uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < most ? (uint32_t)n1 : most) : 0;
+  const uint32_t cap = c0 + c1 > kDefaultLedCapacity ? c0 + c1 : kDefaultLedCapacity;
+  return lm_mesh_led_limit::fits(cap, led_dma_leds(cap, c0, c1)) ? 1 : 0;
+}
+
+// Refusals of the memory Bluetooth asks for since the first call (mesh_glue.h phone_net). Any
+// task or an interrupt may be refused.
+static uint32_t g_bt_refused = 0;
+static void on_heap_refused(size_t size, uint32_t caps, const char *fn) {
+  if (lm_mesh_phone_net::counts(size, caps & MALLOC_CAP_DMA, caps & MALLOC_CAP_INTERNAL, improv_ble_central_connected()))
+    __atomic_fetch_add(&g_bt_refused, 1, __ATOMIC_RELAXED);
+  on_heap_alloc_failed(size, caps, fn);
+}
+extern "C" uint32_t lm_heap_refused() {
+  static bool watching = false;
+  if (!watching) {
+    watching = true;
+    heap_caps_register_failed_alloc_callback(on_heap_refused);
+  }
+  return __atomic_load_n(&g_bt_refused, __ATOMIC_RELAXED);
+}
+
+// dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
+// frame once more after the pending writes. Without the player mutex while it waits, so the
+// lights run on.
+static bool driver_again_wanted(const uint8_t *msg, size_t len, int32_t n) {
+  return n > 0 && lm_envelope_arm(msg, len) == kArmSubmitDriver && memmem(tx, (size_t)n, "no_memory", 9) != nullptr;
+}
+__attribute__((noinline)) static int32_t driver_again(const uint8_t *msg, size_t len, int32_t n) {
+  const uint32_t ms = lm_driver_again::settle(
+      [] {
+        if (g_fs_wq_mtx == nullptr) return true;
+        if (g_fs_hold) return true;  // held writes: not now
+        fs_wq_loop_pass();  // no writer task: this wait is on the loop that writes them
+        fs_wq_lock();
+        const bool done = !g_fs_writer_on && g_fs_wq.idle();
+        fs_wq_unlock();
+        return done;
+      },
+      [] { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= lm_driver_again::kRoom; },
+      [](uint32_t t) { vTaskDelay(pdMS_TO_TICKS(t)); });
+  const lm_driver_again::Out out = lm_driver_again::second_try(
+      [&] {
+        const int64_t now = (int64_t)millis();
+        xSemaphoreTake(player_mutex, portMAX_DELAY);
+        g_fs_defer = true;
+        n = lm_player_handle(msg, len, now, now, tx, sizeof tx);
+        g_fs_defer = false;
+        xSemaphoreGive(player_mutex);
+        return n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmDriverState;
+      },
+      [&] {
+        // Its answer goes behind the refusal in tx, which is what the client gets.
+        FILE *f = n > 0 && (size_t)n < sizeof tx / 2 ? fs_open(kDriverPath, "rb") : nullptr;
+        if (f == nullptr) return false;
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *buf = size > 0 && (size_t)size <= kRxCap ? rx_stage_get((size_t)size) : nullptr;
+        const bool got = buf != nullptr && fread(buf, 1, (size_t)size, f) == (size_t)size;
+        fclose(f);
+        int32_t r = 0;
+        uint8_t *re = tx + sizeof tx / 2;
+        if (got) {
+          xSemaphoreTake(player_mutex, portMAX_DELAY);
+          r = lm_player_replay(buf, (size_t)size, (int64_t)millis(), re, sizeof tx / 2);
+          xSemaphoreGive(player_mutex);
+        }
+        rx_stage_put(buf);
+        return r > 0 && lm_envelope_arm(re, (size_t)r) == kArmDriverState;
+      });
+  Log().printf("[drv] no memory for the driver: waited %lu ms for the pending writes, second try %s\n",
+               (unsigned long)ms,
+               out == lm_driver_again::Out::kLoaded    ? "ok"
+               : out == lm_driver_again::Out::kOldBack ? "refused, the stored driver is back"
+                                                       : "refused, no driver runs");
+  return n;
+}
+#endif

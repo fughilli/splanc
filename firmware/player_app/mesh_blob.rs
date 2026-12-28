@@ -55,6 +55,7 @@ extern "C" {
     // main.cpp: the staged frame the render task applied, if any (persisted when it
     // loaded): 1 loaded, 2 refused, 0 none yet (or the player is busy: try again).
     fn lm_mesh_staged_take(frame: *mut *const u8) -> u32;
+    fn lm_mesh_staged_cancel();
     // main.cpp: this fixture's look as a state blob (lm_fx_scene_frames, under the mutex).
     fn lm_mesh_scene_frames(out: *mut u8, cap: u32) -> i32;
     // main.cpp: the scene cued last (scene_ffi.rs lm_scene_catch_up, under the mutex) as a
@@ -1455,6 +1456,110 @@ fn load_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
     Some(4 + n)
 }
 
+/// Before [`after_tick`] on a C6 player: the same look at fx.pb, without keeping its copy.
+/// Kept for [`IDLE_US`] it took 2 KB from a phone that connects after a start or that just
+/// changed the effect. Only a copy read here goes: a share's slot stays, and a catch-up reads
+/// its own, kept while members fetch it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_look(m: *mut Mesh, now_us: i64) {
+    let m = &mut *m;
+    let free = m.blobs.s.each_ref().map(|s| s.state == SlotState::Free);
+    observe_look(m, now_us, false);
+    for (s, _) in m.blobs.s.iter_mut().zip(free).filter(|(s, free)| *free && s.fxpb) {
+        s.release();
+    }
+    m.blobs.note();
+}
+
+/// What the phone net (mesh_phone_net.h) takes out of a C6's mesh before it switches it off.
+/// mesh_glue.h `LastLook`.
+#[repr(C)]
+pub struct LastLook {
+    /// An effect the phone was told about that isn't saved yet (its bytes are the caller's
+    /// now), or null. In: the one the render task loaded, if any.
+    pub frame: *mut u8,
+    pub len: u32,
+    /// Mesh seconds + 1, as [`LocalLook::at_s`].
+    pub at_s: u32,
+    /// The latest of them known, for an `at_s` of 0 ([`LocalLook::observe`]).
+    pub floor_s: u32,
+    /// The effect the mesh last applied here, if `has_mesh_fx`.
+    pub mesh_fx: Hash,
+    pub has_mesh_fx: bool,
+    /// `frame` shows already.
+    pub loaded: bool,
+    /// The record is there and up to date with fx.pb.
+    pub seen: bool,
+}
+
+/// Before the mesh goes off for a phone: is an effect still on its way (fetched, waiting for
+/// its frame, or a member hasn't confirmed its switch)? `end_fetch`: the members that have it
+/// switch now, the others miss it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_going(m: *mut Mesh, end_fetch: u32) -> u32 {
+    let m = &mut *m;
+    if end_fetch != 0 {
+        if let Some(d) = m.stack.dist.as_mut().filter(|d| !d.fetched) {
+            d.fetched = true;
+            // Its answers are over, and are no result for the app.
+            m.stack.fanout.poll(i64::MAX);
+            let _ = m.stack.fanout.take_done_op(d.fetch_op);
+            m.bs.work.fetched = Some((d.op_id, 0, 0));
+        }
+    }
+    let staged = m.blobs.s.iter().any(|s| s.state == SlotState::Staged);
+    let switching = m.stack.fanout.has_op(m.bs.share_ops[1]);
+    (staged || switching || m.bs.share.is_some() || m.bs.work.scene.is_some() || m.stack.blobs.fetching().is_some()) as u32
+}
+
+/// Right before the mesh goes off: what [`ns_mesh_last_look`] needs after it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_take_last(m: *mut Mesh, now_us: i64, l: *mut LastLook) {
+    let (m, l) = (&mut *m, &mut *l);
+    let shows = m.blobs.s.iter().position(|s| !l.frame.is_null() && s.ptr == l.frame);
+    let staged = m.blobs.s.iter().position(|s| s.state == SlotState::Staged);
+    lm_mesh_staged_cancel(); // the render task has no frame of ours any more
+    let own = m.bs.share.filter(|s| s.local).and_then(|s| m.blobs.held(&s.hash));
+    let late = staged.or(own); // loaded after the mesh, as this fixture's own
+    l.at_s = look_now_s(m, now_us);
+    l.floor_s = m.bs.look_floor_s;
+    let mut gen = 0u32;
+    // (No record: fx.pb may only have been unreadable, for want of memory.)
+    l.seen = shows.or(late).is_none() && m.bs.look.is_some() && lm_mesh_fx_gen(&mut gen) != 0 && m.bs.look_gen == Some(gen);
+    l.has_mesh_fx = late.is_none() && m.bs.mesh_fx.is_some();
+    l.mesh_fx = m.bs.mesh_fx.unwrap_or_default();
+    l.loaded = late.is_none();
+    l.frame = core::ptr::null_mut();
+    if let Some(i) = late.or(shows) {
+        (l.frame, l.len) = (m.blobs.s[i].ptr, m.blobs.s[i].len as u32);
+        m.blobs.s[i] = Slot::FREE;
+    }
+}
+
+/// The mesh is off and its memory free: the [`LocalLook`] record of an fx.pb it hadn't seen,
+/// with the mesh time it had. 1: a new record is stored; 0: none was needed; 2: failed, or this
+/// fixture has no fx.pb.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_last_look(l: *const LastLook) -> u32 {
+    let l = &*l;
+    if l.seen {
+        return 0;
+    }
+    let mut blobs = Slots::new();
+    let hash = blobs.load_fxpb().map(|i| blobs.s[i].hash);
+    blobs.free_all();
+    let Some(hash) = hash else { return 2 };
+    let mut b = [0u8; LocalLook::LEN];
+    let n = lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) as usize;
+    let prev = LocalLook::decode(&b[..n.min(b.len())]);
+    let rec = LocalLook::observe(prev, hash, l.has_mesh_fx.then_some(l.mesh_fx), l.at_s, l.floor_s);
+    if prev == Some(rec) {
+        return 0;
+    }
+    let b = rec.encode();
+    2 - (lm_mesh_look_store(b.as_ptr(), b.len() as u32) != 0) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1765,6 +1870,199 @@ mod tests {
         b.tick(4_000_000);
         let rec = b.m().bs.look.expect("a record");
         assert!(rec.hash == sha256(&e2) && rec.at_s == 300, "{rec:?}");
+    }
+
+    /// The phone net switches the mesh off: what it takes out, and the record afterwards.
+    fn switch_off(b: &mut Member, loaded: *mut u8) -> LastLook {
+        let mut l = LastLook { frame: loaded, len: 0, at_s: 0, floor_s: 0, mesh_fx: [0; 32], has_mesh_fx: false, loaded: false, seen: false };
+        unsafe { ns_mesh_take_last(b.m, 5_000_000, &mut l) };
+        b.m().blobs.free_all();
+        l
+    }
+    fn stored_look() -> Option<LocalLook> {
+        test_fx::LOOK.with(|l| LocalLook::decode(&l.borrow()))
+    }
+
+    #[test]
+    fn the_phone_net_keeps_what_the_phone_heard() {
+        let (old, new) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        // Shared and loaded, not saved; staged, never loaded; loaded here, no record yet (3: after
+        // a share that wasn't saved: main.cpp fs_persist_effect forgets that one; 4: it couldn't
+        // be read then, and its record went).
+        for case in 0..5 {
+            reset_fx();
+            test_fx::MESH_S.with(|c| c.set(Some(100)));
+            let mut b = Member::boot();
+            test_fx::write(&old, true);
+            unsafe { ns_mesh_look(b.m, 1_000_000) };
+            test_fx::MESH_S.with(|c| c.set(Some(200)));
+            let mut frame = core::ptr::null_mut();
+            if case < 2 {
+                let m = b.m();
+                let i = m.blobs.put(&new, false).unwrap();
+                m.bs.mesh_fx = Some(m.blobs.s[i].hash);
+                if case == 0 {
+                    frame = m.blobs.s[i].ptr;
+                } else {
+                    m.blobs.s[i].state = SlotState::Staged;
+                }
+                assert_eq!(unsafe { ns_mesh_going(b.m, 0) }, case);
+            } else {
+                if case == 3 {
+                    b.m().bs.mesh_fx = Some(sha256(&fx_pb(b'3', 0x40)));
+                }
+                test_fx::write(&new, true);
+                if case == 4 {
+                    let m = b.m();
+                    (m.bs.look, m.bs.look_gen) = (None, Some(test_fx::GEN.with(|g| g.get())));
+                    test_fx::LOOK.with(|l| l.borrow_mut().clear());
+                }
+            }
+            let l = switch_off(&mut b, frame);
+            assert!(!l.seen && l.at_s == 200 && l.loaded == (case != 1));
+            if case < 2 {
+                // The bytes outlive the mesh; mesh_glue.h saves them, then frees them.
+                let kept = unsafe { core::slice::from_raw_parts(l.frame, l.len as usize) };
+                assert_eq!(kept, &new[..]);
+                test_fx::write(kept, true);
+                unsafe { free(l.frame) };
+            } else {
+                assert!(l.frame.is_null());
+            }
+            assert_eq!(unsafe { ns_mesh_last_look(&l) }, 1);
+            // From the mesh only if it was loaded from it, and never without its time.
+            let want = LocalLook { hash: sha256(&new), local: case != 0, at_s: 200 };
+            assert_eq!(stored_look(), Some(want));
+        }
+    }
+
+    /// Mesh time is lost when the mesh goes off: an effect it hadn't recorded gets the latest
+    /// second known, as with the mesh on.
+    #[test]
+    fn the_phone_net_keeps_the_latest_time_known() {
+        reset_fx();
+        test_fx::MESH_S.with(|c| c.set(Some(100)));
+        let mut b = Member::boot();
+        test_fx::write(&fx_pb(b'1', 0x10), true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        test_fx::MESH_S.with(|c| c.set(Some(180)));
+        unsafe { ns_mesh_look(b.m, 2_000_000) };
+        test_fx::MESH_S.with(|c| c.set(Some(0)));
+        let new = fx_pb(b'2', 0x80);
+        test_fx::write(&new, true);
+        let l = switch_off(&mut b, core::ptr::null_mut());
+        assert!(!l.seen && l.at_s == 0);
+        assert_eq!(unsafe { ns_mesh_last_look(&l) }, 1);
+        assert_eq!(stored_look(), Some(LocalLook { hash: sha256(&new), local: true, at_s: 180 }));
+    }
+
+    #[test]
+    fn the_phone_net_waits_for_the_other_lamps_switch() {
+        reset_fx();
+        let mut b = Member::boot();
+        let m = b.m();
+        m.bs.share_ops[1] = 77;
+        let t = Targets::nodes(&[7]).unwrap();
+        m.stack.fanout.begin(0, 0, 77, arm::SUBMIT_EFFECT as u8, &t, 3_000_000, 1);
+        assert_eq!(unsafe { ns_mesh_going(b.m, 1) }, 1);
+        b.m().stack.fanout.poll(4_000_000); // no answer: its time is over
+        assert_eq!(unsafe { ns_mesh_going(b.m, 1) }, 0);
+    }
+
+    #[test]
+    fn the_phone_net_ends_a_fetch_without_a_result() {
+        reset_fx();
+        let mut b = Member::boot();
+        let m = b.m();
+        let t = Targets::nodes(&[7]).unwrap();
+        let (op_id, fetch_op) = (77, 77 ^ 0x8000_0000);
+        m.stack.fanout.begin(0, 0, fetch_op, arm::SUBMIT_EFFECT as u8, &t, 60_000_000, 1);
+        m.stack.dist = Some(splanc_mesh::stack::Distribution { conn: 0, op_id, fetch_op, targets: t, blob: ([0; 32], 1), fetched: false });
+        unsafe { ns_mesh_going(b.m, 0) };
+        assert!(b.m().stack.fanout.has_op(fetch_op)); // not before its time
+        unsafe { ns_mesh_going(b.m, 1) };
+        let m = b.m();
+        assert!(!m.stack.fanout.has_op(fetch_op) && m.stack.fanout.take_done().is_none());
+        assert_eq!(m.bs.work.fetched, Some((op_id, 0, 0))); // the switch goes out next
+    }
+
+    #[test]
+    fn the_phone_net_never_takes_a_half_received_effect() {
+        reset_fx();
+        let (old, new) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        let mut b = Member::boot();
+        test_fx::write(&old, true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        let rec = stored_look();
+        let m = b.m();
+        let i = m.blobs.put(&new, false).unwrap();
+        m.blobs.s[i].state = SlotState::Rx;
+        let l = switch_off(&mut b, core::ptr::null_mut());
+        assert!(l.frame.is_null() && l.seen);
+        assert_eq!(unsafe { ns_mesh_last_look(&l) }, 0);
+        assert_eq!(stored_look(), rec);
+    }
+
+    #[test]
+    fn the_phone_net_writes_no_look_it_has() {
+        reset_fx();
+        let mut b = Member::boot();
+        test_fx::write(&fx_pb(b'1', 0x10), true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        assert_eq!(unsafe { ns_mesh_going(b.m, 1) }, 0);
+        let l = switch_off(&mut b, core::ptr::null_mut());
+        assert!(l.seen && l.frame.is_null());
+        assert_eq!(unsafe { ns_mesh_last_look(&l) }, 0);
+    }
+
+    #[test]
+    fn the_look_keeps_no_copy_when_nobody_fetches() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let mut b = Member::boot();
+        test_fx::write(&e1, true);
+        for (now, fx) in [(1_000_000, e1.clone()), (9_000_000, fx_pb(b'2', 0x80))] {
+            if fx != e1 {
+                test_fx::write(&fx, true); // the app changes the effect
+            }
+            unsafe { ns_mesh_look(b.m, now) };
+            b.tick(now);
+            assert_eq!(b.m().bs.look.map(|r| r.hash), Some(sha256(&fx)));
+            assert_eq!(b.m().blobs.total(), 0, "no copy left");
+        }
+        let reads = b.m().blobs.stats.allocs;
+        unsafe { ns_mesh_look(b.m, 10_000_000) };
+        b.tick(10_000_000);
+        assert_eq!(b.m().blobs.stats.allocs, reads, "not read again");
+    }
+
+    #[test]
+    fn a_copy_members_fetch_stays_until_they_are_done() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let id = id_of(&sha256(&e1));
+        // The slot of a share: the look finds it, and leaves it.
+        let mut b = Member::boot();
+        b.m().blobs.put(&e1, false).expect("room");
+        test_fx::write(&e1, true);
+        unsafe { ns_mesh_look(b.m, 1_000_000) };
+        b.tick(1_000_000);
+        assert!(b.m().blobs.find(&id).is_some());
+        // A catch-up reads its own copy, once; every piece comes from it, looks in between.
+        let mut c = Member::boot();
+        unsafe { ns_mesh_look(c.m, 1_000_000) };
+        c.tick(1_000_000);
+        assert_eq!(c.m().blobs.total(), 0);
+        c.m().blobs.load_fxpb().expect("room");
+        let reads = c.m().blobs.stats.allocs;
+        for t in 2..30 {
+            unsafe { ns_mesh_look(c.m, t * 1_000_000) };
+            c.tick(t * 1_000_000);
+            assert_eq!(c.m().blobs.find(&id), Some(&e1[..]), "piece at {t} s");
+        }
+        assert_eq!(c.m().blobs.stats.allocs, reads);
+        c.tick(29_000_000 + IDLE_US);
+        assert_eq!(c.m().blobs.total(), 0, "gone after the last");
     }
 
     #[test]

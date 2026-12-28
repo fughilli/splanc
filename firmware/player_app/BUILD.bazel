@@ -1197,6 +1197,45 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# Which LED setups may turn the mesh on (mesh_led_limit.h; main.cpp lm_mesh_leds_ok).
+cc_test(
+    name = "mesh_led_limit_test",
+    srcs = [
+        "mesh_led_limit.h",
+        "mesh_led_limit_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
+# When a member's mesh goes off for a phone that gets no answer (mesh_glue.h phone_net).
+cc_test(
+    name = "mesh_phone_net_test",
+    srcs = [
+        "mesh_phone_net.h",
+        "mesh_phone_net_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    data = ["//firmware/blehost:ble_ffi.rs"],
+    deps = ["@rules_requirements//cc:case"],
+)
+
+# Where a phone's Bluetooth buffers come from on the C6 (phone_buffer.h).
+cc_test(
+    name = "phone_buffer_test",
+    srcs = [
+        "mesh_phone_net.h",
+        "phone_buffer.h",
+        "phone_buffer_test.cc",
+        "testing/phone_buffer/esp_heap_caps.h",
+    ],
+    copts = [
+        "-UNDEBUG",  # its asserts are the test, -c opt too
+        "-Ifirmware/player_app/testing/phone_buffer",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
 cc_test(
     name = "mesh_disc_pause_test",
@@ -1293,6 +1332,17 @@ cc_test(
 
 # The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
 # drain before a planned reboot. Header-only; main.cpp includes it.
+# A refused driver's second try: against the real queue with a pending write.
+cc_test(
+    name = "driver_again_test",
+    srcs = [
+        "driver_again.h",
+        "driver_again_test.cc",
+        "fs_write_queue.h",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "fs_write_queue_test",
     srcs = [
@@ -1940,6 +1990,8 @@ cc_library(
         "systimer_guard.h",
         "cache_lock.h",
         "main.cpp",
+        "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "safe_start.cpp",
         "safe_start.h",
         "safe_start_core.h",
@@ -1948,6 +2000,7 @@ cc_library(
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
+        "driver_again.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "planned_restart.h",
@@ -2156,7 +2209,7 @@ cc_binary(
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":identify_blink",
         ":mesh_grid",
-        ":improv_ble_netstack",
+        ":improv_ble_netstack_frontend",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
@@ -2257,6 +2310,7 @@ cc_library(
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
+        "mesh_phone_net.h",
         "mesh_spike_impl.h",
         "netstack_transport.cpp",
         "psk_reject.h",
@@ -2333,8 +2387,8 @@ cc_library(
 # The BLE side of the transport's improv_ble.h seam: Improv provisioning + the BLE player
 # transport on the heapless host (native HCI, no Bluedroid). The player links it; the OTA
 # loader links a no-BLE stub instead (docs/design/ota.md: ~250 KB it can't spare).
-cc_library(
-    name = "improv_ble_netstack",
+[cc_library(
+    name = "improv_ble_netstack" + sfx,
     srcs = [
         "ble_address.h",
         "ble_retire.h",
@@ -2343,6 +2397,7 @@ cc_library(
         "devlog_keep.h",
         "devlog_wire.h",
         "improv_ble_netstack.cpp",
+        "phone_buffer.h",
         "serial_log.h",
     ],
     hdrs = ["improv_ble.h"],
@@ -2350,7 +2405,7 @@ cc_library(
     includes = ["."],
     local_defines = select({
         "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
-        "//conditions:default": [],
+        "//conditions:default": lp,
     }),
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
@@ -2359,12 +2414,21 @@ cc_library(
     }),
     deps = [
         ":improv_codec",
-        "//firmware/blehost:ble_ffi",  # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:ble",
-    ],
+    ] + select({
+        # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
+        "@embedded//platforms:is_esp32c3": ["//firmware/blehost:ble_ffi"],
+        "//conditions:default": ["//firmware/blehost:ble_ffi" + ("_phone_lp" if lp else "")],
+    }),
     alwayslink = True,
-)
+) for sfx, lp in [
+    (
+        "",
+        ["LM_PHONE_BUFFERS_LP"],
+    ),
+    ("_frontend", []),  # the P4's radio chip: no LEDs, plenty of memory
+]]
 
 firmware_binary(
     name = "esp32c6_netstack",
@@ -2636,6 +2700,7 @@ P4_PLAYER_MODULES = select({
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "driver_again.h",
         "eth_p4.cpp",
         "eth_p4.h",
         "fs_write_queue.h",
@@ -2889,12 +2954,15 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "driver_again.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -2989,12 +3057,15 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "driver_again.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -3767,6 +3838,7 @@ py_test(
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
+        "mesh_phone_net.h",
         "relay_main.cpp",
         "serial_log.h",
         "stack_bound.json",
@@ -3859,11 +3931,14 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "driver_again.h",
         "eth_p4.cpp",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "link_transport.cpp",
         "main.cpp",
+        "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "net_output.cpp",
         "pdm.h",
         "planned_restart.h",
@@ -3905,9 +3980,12 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "driver_again.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "main.cpp",
+        "mesh_led_limit.h",
+        "mesh_phone_net.h",
         "pdm.h",
         "planned_restart.h",
         "player_module.h",
