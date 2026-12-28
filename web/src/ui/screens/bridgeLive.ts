@@ -33,12 +33,11 @@ import {
   type LiveClientOptions,
   type LiveState,
 } from "../../net/bridgeLive";
+import { DEFAULT_RELAY, defaultName, loadCreds, newClientId, saveCreds } from "../../net/bridgeHub";
 import type { LivePlayer, PerPlayer } from "../../net/liveProtocol";
 import type { Router, Screen } from "../app/router";
 import { installBridgeLiveStyles } from "./bridgeLive.css";
 import { ColorSwatch } from "../kit/hsvPicker";
-
-const STORE_KEY = "splanc.bridge.v1";
 
 /** Demo/capture seam (demo/bridgeLiveDemo.ts): options for the screen's client, e.g.
  * a scripted socket. Unset in every normal load. */
@@ -46,7 +45,6 @@ let clientOptions: LiveClientOptions | undefined;
 export function setBridgeLiveClientOptions(o: LiveClientOptions | undefined): void {
   clientOptions = o;
 }
-export const DEFAULT_RELAY = "https://splanc.pages.dev";
 
 interface UniformDesc {
   name: string;
@@ -62,37 +60,6 @@ interface EffectInfo {
   effect_id: string | null;
   uniforms: UniformDesc[];
   keypoints: { name: string }[] | null;
-}
-
-export function loadCreds(): BridgeCreds | null {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    const c = raw ? (JSON.parse(raw) as BridgeCreds) : null;
-    return c && c.token && c.relay ? c : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveCreds(c: BridgeCreds | null): void {
-  try {
-    if (c) localStorage.setItem(STORE_KEY, JSON.stringify(c));
-    else localStorage.removeItem(STORE_KEY);
-  } catch {
-    /* private mode: this session only */
-  }
-}
-
-export function newClientId(): string {
-  const b = new Uint8Array(12);
-  crypto.getRandomValues(b);
-  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-
-export function defaultName(): string {
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  const dev = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : "browser";
-  return `Splanc app (${dev})`;
 }
 
 export function BridgeLiveScreen(router: Router): Screen {
