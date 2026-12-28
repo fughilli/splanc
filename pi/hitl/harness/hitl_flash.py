@@ -409,6 +409,69 @@ def flash_cmd(m, d, port, baud, dut, before=None, erase_fs=False, spelling=None)
     return cmd
 
 
+# -- the storage rule (#2041), the same as the web installer's (web/src/flash) ----------
+# The firmware never formats a storage area that holds something it can't mount. A board
+# that ran other firmware has such an area, so the install clears it first. littlefs keeps
+# its name at byte 8 of block 0 or 1, at every moment: named there = a lamp's data, kept.
+STORAGE_HEAD = 2 * 4096
+
+
+def named_superblock(head):
+    return any(head[b + 8 : b + 16] == b"littlefs" for b in (0, 4096))
+
+
+def storage_before_install(first, second):
+    """ "erase", or "keep": a named copy in either read, a short read, or two that differ."""
+    if len(first) != STORAGE_HEAD or first != second or named_superblock(first):
+        return "keep"
+    return "keep" if first.count(0xFF) == len(first) else "erase"
+
+
+def storage_area(table):
+    """(offset, size) of the "spiffs" partition in a partition table image, or None."""
+    for i in range(0, len(table) - 31, 32):
+        e = table[i : i + 32]
+        if e[:2] != b"\xaa\x50":
+            break
+        if e[12:28].rstrip(b"\0") == b"spiffs":
+            return int.from_bytes(e[4:8], "little"), int.from_bytes(e[8:12], "little")
+    return None
+
+
+def clear_foreign_storage(base, dashed, area):
+    """Read the area's start twice and erase the area when it holds something that is not
+    ours. `base`: the esptool command up to its subcommand. False: the erase failed."""
+    off, size = area
+    read, erase = ("read-flash", "erase-region") if dashed else ("read_flash", "erase_region")
+    # No reset in between: the firmware on the board must not run and write its area again.
+    base = list(base)
+    if "--after" in base:
+        at = base.index("--after")
+        del base[at : at + 2]
+    base += ["--after", "no-reset" if dashed else "no_reset"]
+    heads = []
+    with tempfile.TemporaryDirectory(prefix="storage-") as d:
+        for n in range(2):
+            path = os.path.join(d, str(n))
+            if subprocess.call(base + [read, hex(off), hex(STORAGE_HEAD), path]):
+                sys.stderr.write("flash: could not read the storage area; leaving it as it is\n")
+                return True
+            with open(path, "rb") as f:
+                heads.append(f.read())
+    if storage_before_install(*heads) == "keep":
+        return True
+    sys.stderr.write("flash: the storage area holds no lamp data: erasing %#x+%#x\n" % (off, size))
+    return subprocess.call(base + [erase, hex(off), hex(size)]) == 0
+
+
+def bundle_storage_area(m, d):
+    for img in m["images"]:
+        if int(str(img["offset"]), 16) == 0x8000:
+            with open(os.path.join(d, img["file"]), "rb") as f:
+                return storage_area(f.read())
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bundle")
@@ -448,6 +511,11 @@ def main():
         t.extractall(d)
     m = json.load(open(os.path.join(d, "flash.json")))
     cmd = flash_cmd(m, d, a.port, a.baud, a.dut, a.before, a.erase_fs)
+    area = None if a.erase_fs else bundle_storage_area(m, d)
+    if area:
+        sub = next(i for i, c in enumerate(cmd) if c in ("write-flash", "write_flash"))
+        if not clear_foreign_storage(cmd[:sub], cmd[sub] == "write-flash", area):
+            sys.exit(2)
     sys.stderr.write("+ " + " ".join(cmd) + "\n")
     rc = subprocess.call(cmd)
     if rc:
