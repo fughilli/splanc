@@ -1,5 +1,7 @@
 # Mesh ranging spike: FTM-style RTT on our own netstack
 
+> Background for developers. To use this feature, start with [Localization](https://fughilli.github.io/splanc/docs/network/localization.html).
+
 A spike for [mesh.md](mesh.md) §13.2: does the ESP32-C6's 802.11mc FTM timestamp hardware
 work under our netstack (which replaces the vendor Wi-Fi stack), and how well does it range
 between two lamps? The target is metre to sub-metre link ranges, fed to the mesh first as

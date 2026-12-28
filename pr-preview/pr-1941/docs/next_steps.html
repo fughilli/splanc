@@ -3,7 +3,7 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="The splanc effects engine" href="EFFECTS.html"><link rel="prev" title="Feature-preview clips" href="docs/release-clips.html">
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Design notes" href="design/index.html"><link rel="prev" title="Feature-preview clips" href="docs/release-clips.html">
         <link rel="prefetch" href="static/splanc-icon.svg" as="image">
 
     <link rel="shortcut icon" href="static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
@@ -206,10 +206,49 @@
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="docs/quickstart.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/manifesto.html">The manifesto</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/CONSTITUTION.html">The constitution</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/manifesto.html">The manifesto</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Pieces that work together</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="network/mesh.html">Mesh networking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="network/time.html">Time sync</a></li>
+<li class="toctree-l1"><a class="reference internal" href="network/localization.html">Localization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="network/example.html">One wave across the room</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="drivers/engine.html">How the driver engine works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="peripherals/README.html">The peripheral registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/user-guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Work on Splanc</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="README.html#learn-more">Learn more</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
@@ -222,37 +261,16 @@
 <li class="toctree-l2"><a class="reference internal" href="subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
-<ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="README.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="README.html#ask-an-ai-agent">Ask an AI agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="README.html#hardware">Hardware</a></li>
-<li class="toctree-l1"><a class="reference internal" href="README.html#how-it-works">How it works</a></li>
-<li class="toctree-l1"><a class="reference internal" href="README.html#learn-more">Learn more</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/pi-bridge.html">Raspberry Pi bridge</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="#effects-compiler">EFFECTS COMPILER</a></li>
 <li class="toctree-l1"><a class="reference internal" href="#performance-monitoring">PERFORMANCE MONITORING</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="EFFECTS.html">The splanc effects engine</a></li>
-<li class="toctree-l1"><a class="reference internal" href="docs/fx-vm-performance.html">FX-VM performance</a></li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/effects-compiler.html">The effects compiler</a></li>
@@ -270,6 +288,21 @@
 <li class="toctree-l2"><a class="reference internal" href="docs/design/kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh.html">Mesh networking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-discovery-invite.html">Finding and inviting pieces</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-messaging.html">Topics, neighbors and scenes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-m4.html">Mesh time, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-m5.html">The gateway, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-m6.html">Effect sharing, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-m7.html">Membership and admin sessions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-led-heap.html">LEDs and mesh memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/synced-show.html">A synced show without a mesh</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/schedule.html">Schedules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/wall-clock.html">Wall clock</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/multi-fixture-localization.html">Locating several pieces in one capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mapping-solve-paths.html">How a map is solved</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/mesh-ftm.html">Distance by radio</a></li>
+<li class="toctree-l2"><a class="reference internal" href="docs/design/sensor-core.html">Sensors and drivers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/agent-multi-fixture.html">Multi-fixture agent hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="docs/design/app-ux-overhaul.html">App UX overhaul</a></li>
@@ -280,6 +313,7 @@
 <li class="toctree-l2"><a class="reference internal" href="docs/design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/requirements-driven-development.html">Requirements-driven development</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/infra-risk-analysis.html">Infrastructure risk analysis</a></li>
@@ -422,12 +456,12 @@ performance predictions even when a device is not connected.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="EFFECTS.html">
+          <a class="next-page" href="design/index.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">The splanc effects engine</div>
+                <div class="title">Design notes</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>

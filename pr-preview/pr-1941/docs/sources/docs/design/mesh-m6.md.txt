@@ -1,5 +1,7 @@
 # Mesh M6: effect sharing, scenes and catch-up
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 M6 of [mesh.md](mesh.md) §15: the blob kind on the page protocol (§5.5), effect
 distribution, scenes and catch-up for late joiners (§5.6), and the `mesh_effect` HITL.
 Stacked on [M7](mesh-m7.md) (#594). Before M6 only a message that fits one mesh packet
