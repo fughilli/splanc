@@ -1394,6 +1394,17 @@ mod tests {
         assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, 40), "gone again");
     }
 
+    /// The link's own delay is part of the stated error: its two directions may differ by it.
+    #[test]
+    fn the_links_delay_is_part_of_the_stated_error() {
+        let mut t = MeshTime::new(1);
+        (t.state, t.err_us, t.met) = (SyncState::Synced, 40, true);
+        t.peer_mut(0, 2).lat_us = Some(700);
+        assert_eq!(t.report_err_us(), 740, "the others are gone");
+        t.quality = TimeQuality { sources: 1, err_us: 90, ..Default::default() };
+        assert_eq!(t.report_err_us(), 790);
+    }
+
     #[test]
     fn late_packets_do_not_tilt_the_line() {
         for late in 1u32..8 {
