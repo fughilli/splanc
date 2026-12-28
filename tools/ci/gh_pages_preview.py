@@ -15,12 +15,10 @@ push must not lose anyone else's work:
 - a rejected push means someone else pushed first: fetch the new tip, re-apply
   our directory on top of it (a re-apply, not a rebase: the change is "this
   directory is exactly these files", so it never conflicts) and push again,
-  backing off exponentially with jitter;
-- after a successful push, check (after 20 s, then 40 s more) that our directory
-  is still what we pushed. The main-site, release and traceability deploys
-  (JamesIves/github-pages-deploy-action, force-push by default) still share their
-  own concurrency groups and no longer queue with previews; if one raced us
-  and dropped our commit, the directory is re-applied.
+  backing off exponentially with jitter.
+
+What is published later differs from what is pushed here: gh_pages_slim.py moves what the
+previews have in common out of the directory. The next deploy replaces it as a whole.
 
 Auth comes from the repository at --repo (actions/checkout's credentials), shared
 by the temporary worktree. Stdlib only. Tested by gh_pages_preview_test.py
@@ -55,8 +53,6 @@ class Options:
     attempts: int = 8
     base_delay: float = 2.0
     max_delay: float = 30.0
-    verify_delay: float = 20.0
-    verify_rounds: int = 2
     message: str = ""
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = field(default=lambda s: print(s, flush=True))
@@ -150,7 +146,6 @@ def publish(repo: str, pr: int, site: str | None, opts: Options | None = None) -
     message = opts.message or f"{what} preview for PR #{pr}"
     t = _Tree(repo, path, opts)
     try:
-        verified = 0
         attempt = 0
         while True:
             exists = t.fetch()
@@ -188,19 +183,7 @@ def publish(repo: str, pr: int, site: str | None, opts: Options | None = None) -
                     opts.sleep(delay)
                     continue
                 opts.log(f"{path}: pushed {opts.branch} (attempt {attempt + 1})")
-            if verified >= opts.verify_rounds:
-                return want
-            # A force-pushing deploy (main site, release) may have raced us: check
-            # our directory survived, and re-apply it if not.
-            verified += 1
-            opts.sleep(opts.verify_delay * verified)  # 20 s, then 40 s more
-            now = t.tree_at(t.ref) if t.fetch() else MISSING
-            if now == want:
-                return want
-            opts.log(
-                f"{path}: changed on {opts.branch} after our push (a force-push raced it); re-applying"
-            )
-            attempt = 0
+            return want
     finally:
         t.close()
 

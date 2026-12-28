@@ -46,6 +46,21 @@ py_test(
     deps = [":gh_pages_upkeep"],
 )
 
+# Stores what the PR previews have in common once (gh-pages-publish.yaml).
+py_library(
+    name = "gh_pages_slim",
+    srcs = ["gh_pages_slim.py"],
+    imports = ["."],
+    deps = [":gh_pages_upkeep"],
+)
+
+py_test(
+    name = "gh_pages_slim_test",
+    size = "small",
+    srcs = ["gh_pages_slim_test.py"],
+    deps = [":gh_pages_slim"],
+)
+
 # Publishes what collected on gh-pages-next, one Pages build at a time (gh-pages-publish.yaml).
 py_library(
     name = "gh_pages_publish",
