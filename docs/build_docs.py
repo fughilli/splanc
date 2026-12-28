@@ -41,12 +41,16 @@ ROOT_MD = [
     "next_steps.md",
 ]
 
-# Subsystem READMEs `{include}`d by the subsystem pages — mirrored at their real
-# repo paths so the include directives line up.
+# Files outside docs/ that pages include or link: subsystem READMEs, the peripheral
+# registry and its reference driver. Mirrored at their real repo paths.
 NESTED_READMES = [
     "web/README.md",
     "solver/README.md",
     "tools/sim_studio/README.md",
+    "peripherals/README.md",
+    "peripherals/CONTRIBUTING.md",
+    "peripherals/splanc.touch/REGISTERS.md",
+    "peripherals/splanc.touch/driver.fx",
 ]
 
 # App icons that the raw-HTML banners in README/design docs reference. Mirrored

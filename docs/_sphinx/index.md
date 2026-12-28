@@ -76,6 +76,13 @@ From a bare ESP32-C6 and an LED strip to a mapped, animated piece.
 The effects language, live controls and how fast effects run on the controller.
 :::
 
+:::{grid-item-card} 🔌 Connect hardware
+:link: drivers/engine
+:link-type: doc
+
+Write a small driver for a sensor, and use its values in any effect.
+:::
+
 :::{grid-item-card} 🎯 Track a moving piece
 :link: docs/guides/vive-tracker-lamp
 :link-type: doc
@@ -88,13 +95,6 @@ Plug a Vive tracker into an ESP32-P4, and light follows its position.
 :link-type: doc
 
 Let an agent write effects and control every piece in the room.
-:::
-
-:::{grid-item-card} 🌉 Raspberry Pi bridge
-:link: docs/pi-bridge
-:link-type: doc
-
-An always-on box that connects your pieces to agents and to the cloud.
 :::
 
 :::{grid-item-card} 🏠 Smart home
@@ -173,6 +173,17 @@ network/mesh
 network/time
 network/localization
 network/example
+```
+
+```{toctree}
+:hidden:
+:caption: Connect hardware
+
+drivers/engine
+drivers/line-by-line
+The peripheral registry <peripherals/README>
+Add a module to the registry <peripherals/CONTRIBUTING>
+splanc.touch registers <peripherals/splanc.touch/REGISTERS>
 ```
 
 ```{toctree}
