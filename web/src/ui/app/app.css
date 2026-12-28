@@ -1672,7 +1672,7 @@ body.is-locked {
   .show-adjust .upanel-grid {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-auto-flow: dense;
-    gap: 0 var(--sp-2);
+    gap: var(--sp-2);
     padding: 0;
   }
   .show-adjust :is(.upanel-ctrl, .upanel-mat) {
