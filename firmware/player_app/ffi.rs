@@ -3636,6 +3636,25 @@ fn upload_error(e: StoreError) -> pb::ServerMessage {
 /// profile therefore shrinks `StoredMapChunk.data` to a stub (gen_main.rs) —
 /// this is the only place the message is produced, and only the phone decodes
 /// it. Returns the encoded length (or an encoded error / `-2` if `out` is small).
+// A map / topology upload's flash commit still queued on the writer task (main.cpp; the
+// pull has already waited for it, bounded, in fs_prefetch). The host builds set it by hand.
+#[cfg(not(feature = "host_store"))]
+extern "C" {
+    fn lm_map_commit_pending() -> bool;
+}
+#[cfg(feature = "host_store")]
+static mut HOST_COMMIT_PENDING: bool = false;
+#[cfg(feature = "host_store")]
+unsafe fn lm_map_commit_pending() -> bool {
+    HOST_COMMIT_PENDING
+}
+/// Host builds: pretend a map commit is (or is no longer) queued past the pull's wait.
+#[cfg(feature = "host_store")]
+#[no_mangle]
+pub unsafe extern "C" fn lm_host_map_commit_pending(on: bool) {
+    HOST_COMMIT_PENDING = on;
+}
+
 unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
     // The request, read in place: GetStoredMap = { offset:1, max_len:2 }.
     let Some(CArm::GetStoredMap(req)) = client_arm(frame) else {
@@ -3656,6 +3675,15 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     // partial map saved back would replace the whole one).
     if led_count as usize > fx_cap() {
         return encode_reply(&map_unreadable(), out, out_cap);
+    }
+    // The live map is not on the flash yet and the pull's wait ran out: a clear "ask again",
+    // never a pull that could mix the new map with the old files, and never no_map.
+    if lm_map_commit_pending() {
+        return encode_reply(
+            &dump_error("map_saving", "the lamp is still saving this map to its flash: ask again"),
+            out,
+            out_cap,
+        );
     }
     // Resolve the per-LED cache so FX_LED_TOPO.seg is the segment INDEX (not the
     // raw upload id); cheap after the first frame.

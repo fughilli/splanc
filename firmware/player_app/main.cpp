@@ -9651,6 +9651,22 @@ extern "C" int32_t lm_gm_fetch(uint32_t hash, uint8_t *out, size_t cap) {
   return gm_read(hash, out, cap, nullptr);
 }
 
+// get_stored_map (ffi.rs, under the player mutex): a map or topology commit still queued
+// after the pull's bounded wait. Never blocks.
+extern "C" bool lm_map_commit_pending() {
+  if (g_fs_wq_mtx == nullptr) return false;
+  bool pending = false;
+  fs_wq_lock();
+  for (const char *path : {kMapPath, kTopoPath}) {
+    const fs_wq::Op *op = g_fs_wq.find(path);
+    const uint8_t *d = nullptr;
+    size_t n = 0;
+    if (op != nullptr && !op->remove && !fs_wq_body(op, &d, &n)) pending = true;
+  }
+  fs_wq_unlock();
+  return pending;
+}
+
 static void fs_prefetch(const uint8_t *msg, size_t len) {
   if (!fs_ok) return;
   const int32_t arm = lm_envelope_arm(msg, len);

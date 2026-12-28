@@ -170,3 +170,21 @@ fn sparse_map_positions_are_keyed_by_led_id() {
     assert_eq!(m.r#leds.len(), 8);
     assert!(m.r#unmapped.is_empty());
 }
+
+/// A pull while the map's flash commit is still queued past the pull's wait: a clear
+/// map_saving refusal (ask again), never no_map and never a mixed bundle; once the commit
+/// lands the same pull returns the map.
+#[test]
+fn a_pull_past_the_commit_wait_is_refused_never_no_map() {
+    lm_player_init(64);
+    upload("m-saving", 8, &[], 1000.0);
+    unsafe { ledmapper_player_ffi::lm_host_map_commit_pending(true) };
+    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64, ..Default::default() };
+    let reply = handle(&encode(CMsg::GetStoredMap(g)), 9000.0);
+    unsafe { ledmapper_player_ffi::lm_host_map_commit_pending(false) };
+    match reply {
+        Some(SMsg::Error(e)) => assert_eq!(e.r#code.as_str(), "map_saving"),
+        _ => panic!("map_saving expected"),
+    }
+    assert_eq!(dump().r#led_count, 8, "after the commit the pull returns the map");
+}

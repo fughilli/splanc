@@ -887,8 +887,12 @@ rr_rust_test(
     srcs = ["tests/sparse_map.rs"],
     edition = "2021",
     # On the wrapper; the test binary it runs inherits it. Host-profile
-    # envelopes carry big inline heapless storage.
-    env = {"RUST_MIN_STACK": "100663296"},
+    # envelopes carry big inline heapless storage. One thread: the tests share the
+    # process-global player.
+    env = {
+        "RUST_MIN_STACK": "100663296",
+        "RUST_TEST_THREADS": "1",
+    },
     rule = rust_test,
     deps = [
         ":player_ffi_host",

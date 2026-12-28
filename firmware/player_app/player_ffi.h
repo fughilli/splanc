@@ -665,6 +665,8 @@ int32_t lm_map_stored_build(uint32_t kind, const uint8_t *map_id, size_t id_len,
                             size_t err_len, uint8_t *out, size_t cap);
 // The error{storage_full} reply (a map / topology window littlefs had no room for).
 int32_t lm_encode_storage_full(uint8_t *out, size_t out_cap);
+// main.cpp: a map / topology flash commit still queued (get_stored_map answers map_saving).
+bool lm_map_commit_pending(void);
 // -- Wi-Fi rejoin policy (wifi_ffi.rs, docs/design/wifi-rejoin-policy.md) ------
 // The config + protocol side (set_wifi_policy / get_wifi_policy / console "WIFI ...");
 // main.cpp applies it to the transport and persists it. Loop task only.
