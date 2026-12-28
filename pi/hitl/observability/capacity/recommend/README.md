@@ -115,14 +115,14 @@ starts, so a result is always written. What was cut off is named in `skipped`, i
 of the `sentences`, as a "NOT COMPUTED" row in the dashboard table it is missing from
 (`bundle.steps`, `growth`) and as a warning on the run.
 
-The weekly workflow reads `/status` over the tailnet and, when Tailscale SSH lets the CI tag
-in, the journals too. Otherwise it reuses `caprec-bank.json.gz` from the release, scaled by
+The weekly workflow reads `/status` and the reservation history (`GET /journal`,
+hitl-reserve #56) from the rigs' daemons over the tailnet; it never logs into a rig. Until
+every rig serves the history it reuses `caprec-bank.json.gz` from the release, scaled by
 the change in daily demand board-hours that the capacity model measures live
 (`--live-scale`, once the bank is 2 days old). **Refresh the bank by hand** (the `bank`
-command, then upload it with `publish --upload-bank`) whenever the test mix changes a lot.
-The dashboard shows when the journals were last read. A daemon endpoint that serves
-reservation history (or the shaped-reservation registry work in hitl-reserve) would make
-this automatic.
+command from a machine with admin access to the rigs, then upload it with `publish
+--upload-bank`) whenever the test mix changes a lot. The dashboard shows when the journals
+were last read.
 
 ## Assumptions and limits
 
