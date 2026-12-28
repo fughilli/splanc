@@ -1084,6 +1084,9 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     const telemetry = document.createElement("div");
     telemetry.className = "sheet-stack sheet-section";
     telemetry.append(Button({ label: "Board telemetry", icon: "chip", variant: "quiet", onClick: () => navigate("#/device/telemetry") }));
+    // Field capture: record what fixtures hear and how their beat nodes follow it (a
+    // fixture without a microphone shows "no audio" there).
+    telemetry.append(Button({ label: "Field capture", icon: "mic", variant: "quiet", onClick: () => navigate("#/device/fieldcapture") }));
     extras.append(telemetry);
   }
 

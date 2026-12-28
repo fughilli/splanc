@@ -98,6 +98,7 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   get_keypoint: read("Read a saved look"),
   delete_keypoint: write("Delete a saved look", true, true),
   read_sensors: read("Read the motion sensor"),
+  record_audio: read("Record the microphone to a WAV file"),
   // Overwrites the stored sensor calibration (no undo but recalibrating).
   calibrate_sensors: write("Calibrate the motion sensor", true, true),
   // sensor drivers (FUG-107)

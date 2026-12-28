@@ -54,6 +54,7 @@ import {
 } from "../../web/src/power/touchDriver";
 import { bootWire, durationMs, MAX_TRANSITION_UNIFORMS, powerView, wireTransition, type PowerBoot, type TransitionSpec } from "./power";
 import { TextureStreamer, type TextureFormat } from "../../web/src/net/textureCodec";
+import { PcmAssembler, encodeWav } from "./wav";
 import { chunkUniformValues, reassembleUniformValues } from "../../web/src/net/uniformWire";
 import {
   formatWifiStatus,
@@ -1638,6 +1639,90 @@ export class DeviceSession {
   async readSensors(): Promise<Record<string, unknown>> {
     this.requireSensors();
     return DeviceSession.sensorView(await this.rpc<SensorStateReply>({ type: "get_sensors" }, "sensor_state"));
+  }
+
+  /** Record `seconds` of the microphone's raw samples (as the analyser hears them: mono,
+   * 16 kHz after the front end) to a WAV file at `path`. Gaps (samples the link lost)
+   * are zero-filled and reported. Ends this session's other telemetry pushes. */
+  async recordAudio(seconds: number, path: string): Promise<Record<string, unknown>> {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const { dirname } = await import("node:path");
+    let rate = 16000;
+    let asm: PcmAssembler | null = null;
+    // The device's actual sample rate: samples per wall second between the first and last push.
+    let firstAt = 0;
+    let firstIdx = 0;
+    let lastAt = 0;
+    let lastEnd = 0;
+    let finish: () => void = () => {};
+    const done = new Promise<void>((r) => (finish = r));
+    // The beat node's views alongside (path.jsonl), and where the audio sits in mesh time.
+    const beats: string[] = [];
+    let firstMesh: number | null = null;
+    const t0rx = performance.now();
+    const off = this.client.onTelemetry({
+      beat: (m) => {
+        const { type: _t, ...body } = m;
+        beats.push(JSON.stringify({ rx: Math.round(performance.now() - t0rx), ...body }));
+      },
+      pcm: (p) => {
+        if (firstMesh === null && p.tMeshUs !== null) firstMesh = p.tMeshUs;
+        if (!asm) {
+          rate = p.rateHz;
+          asm = new PcmAssembler(Math.round(seconds * rate));
+        }
+        const now = performance.now();
+        if (firstAt === 0) {
+          firstAt = now;
+          firstIdx = p.first + p.samples.length;
+        }
+        lastAt = now;
+        lastEnd = p.first + p.samples.length;
+        asm.push(p.first, p.samples);
+        if (asm.done) finish();
+      },
+    });
+    const t0 = Date.now();
+    try {
+      const g = await this.client.subscribeTelemetry({ pcm: true, beatHz: 5 });
+      if (!g.pcm) throw new Error("this player can't stream raw audio (no microphone, too little free memory, or older firmware)");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<void>((r) => (timer = setTimeout(r, seconds * 1000 + 10_000)));
+      await Promise.race([done, timeout]);
+      clearTimeout(timer);
+    } finally {
+      off();
+      await this.client.subscribeTelemetry({}).catch(() => undefined);
+    }
+    const a = asm as PcmAssembler | null;
+    if (!a || a.next === 0) throw new Error("no audio arrived");
+    const got = a.buf.subarray(0, a.next);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, encodeWav(got, rate));
+    const beatsPath = path.replace(/\.wav$/i, "") + ".jsonl";
+    if (beats.length > 0) writeFileSync(beatsPath, beats.join("\n") + "\n");
+    let peak = 0;
+    let sq = 0;
+    for (const v of got) {
+      peak = Math.max(peak, Math.abs(v));
+      sq += v * v;
+    }
+    const db = (x: number): number => Math.round(20 * Math.log10(Math.max(x, 1e-9) / 32768) * 10) / 10;
+    return {
+      path,
+      ...(beats.length > 0 ? { beat_views: beats.length, beat_path: beatsPath } : { beat_views: 0 }),
+      first_sample_mesh_us: firstMesh,
+      rate_hz: rate,
+      seconds: Math.round((a.next / rate) * 100) / 100,
+      complete: a.done,
+      gaps: a.gaps,
+      lost_samples: a.lost,
+      rms_dbfs: db(Math.sqrt(sq / got.length)),
+      peak_dbfs: db(peak),
+      wall_s: Math.round((Date.now() - t0) / 100) / 10,
+      // Samples the device produced per wall-clock second (vs rate_hz): a wrong I2S clock.
+      measured_rate_hz: lastAt > firstAt + 500 ? Math.round(((lastEnd - firstIdx) / (lastAt - firstAt)) * 1000) : null,
+    };
   }
 
   /** `samples` readings `intervalMs` apart (a short time series: what an agent

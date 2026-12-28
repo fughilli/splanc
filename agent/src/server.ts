@@ -1422,6 +1422,24 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       ),
   );
   server.registerTool(
+    "record_audio",
+    {
+      description:
+        "Record the player's microphone to a WAV file on this computer: raw samples as the beat/audio " +
+        "analyser hears them (mono, 16 kHz, after DC blocking/decimation). For measuring the mic (impulse " +
+        "response, noise floor) and capturing real sounds for tests. Streams ~16 KB/s over Wi-Fi; any samples " +
+        "the link loses are zero-filled and counted (gaps, lost_samples). Boards without a mic refuse. " +
+        "The beat node's debug views (5/s: own/pooled/consensus tempo, oscillator, output phase, peers) " +
+        "go to the same path with .jsonl, and first_sample_mesh_us places the audio in mesh time.",
+      inputSchema: {
+        seconds: z.number().min(0.5).max(120).describe("length to record"),
+        path: z.string().min(1).describe("WAV file to write (absolute path; one player)"),
+        players,
+      },
+    },
+    ({ seconds, path, players: sel }) => guard(async () => ok(await fan(sel, (s) => s.recordAudio(seconds, path)))),
+  );
+  server.registerTool(
     "calibrate_sensors",
     {
       description:
