@@ -20,7 +20,7 @@ flowchart LR
 | Every LED of one piece               | Walk around it with a phone           | Released                                                                        |
 | Several pieces in one room, by hand  | Move them into place in the app       | Released                                                                        |
 | Several pieces in one room, by phone | Film them together                    | Released, but not yet working on real pieces ([see below](#film-them-together)) |
-| One moving piece                     | Vive tracker plugged into an ESP32-P4 | Works; needs your own firmware build                                            |
+| One moving piece                     | Vive tracker plugged into an ESP32-P4 | Released: ESP32-P4 firmware 1.19.5                                              |
 | Distance between pieces by radio     | The controllers' own Wi-Fi radio      | Experimental, off by default, not checked against real distances                |
 | Moving pieces by radio alone         |                                       | Not built                                                                       |
 
@@ -79,7 +79,8 @@ A pose is fixed. If you move a piece, place it again.
 Live position works today with a Vive Tracker 3.0 and SteamVR base stations. The
 tracker plugs into the USB port of an ESP32-P4 board, and effects read its position on every
 frame. The {doc}`Vive guide <../docs/guides/vive-tracker-lamp>` has the parts, the
-build and example effects. The tracker code is not part of the standard firmware.
+setup and example effects. The released ESP32-P4 firmware includes the tracker code. If you
+build the firmware yourself, you have to turn it on.
 
 If you only need to know how a piece is turned, tilted or shaken, a small motion
 sensor is enough. Effects read it through the `imu_*` uniforms

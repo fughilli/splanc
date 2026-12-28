@@ -396,15 +396,17 @@ from the checkout.</p></li>
 wood or plastic is enough.</p></li>
 </ul>
 </section>
-<section id="flash-the-lamp-with-the-tracker-built-in">
-<h2>1. Flash the lamp with the tracker built in<a class="headerlink" href="#flash-the-lamp-with-the-tracker-built-in" title="Link to this heading">¶</a></h2>
-<p>The tracker module is off by default. Build the P4 player with <code class="docutils literal notranslate"><span class="pre">--//firmware/p4:tracker</span></code> and
-flash it over USB:</p>
+<section id="flash-the-lamp">
+<h2>1. Flash the lamp<a class="headerlink" href="#flash-the-lamp" title="Link to this heading">¶</a></h2>
+<p>The released ESP32-P4 firmware has the tracker built in (since 1.15.0), so flash the lamp from the
+Splanc app like any other board.</p>
+<p>If you build the firmware yourself, the tracker is <strong>off by default</strong>. Turn it on with
+<code class="docutils literal notranslate"><span class="pre">--//firmware/p4:tracker</span></code>:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span>run<span class="w"> </span>-c<span class="w"> </span>opt<span class="w"> </span>--//firmware/p4:tracker<span class="w"> </span>//firmware/player_app:flash_esp32p4_player_c6<span class="w"> </span>--<span class="w"> </span>--port<span class="w"> </span>&lt;serial<span class="w"> </span>port&gt;
 </pre></div>
 </div>
-<p>If you leave the flag out, you get a working lamp with no tracker, and nothing warns you. Then
-set the lamp up like any other player: provision Wi-Fi from the Splanc app and map its LEDs.
+<p>If you leave the flag out, you get a working lamp with no tracker, and nothing warns you.</p>
+<p>Then set the lamp up like any other player: provision Wi-Fi from the Splanc app and map its LEDs.
 Afterwards the player’s uniform pool carries <code class="docutils literal notranslate"><span class="pre">tracker_pos</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_quat</span></code> and <code class="docutils literal notranslate"><span class="pre">tracker_ok</span></code>.</p>
 <p>Opening the P4’s USB serial port resets the board on some boards. Keep one serial logger open
 instead of reopening the port.</p>
@@ -502,7 +504,7 @@ goes back to the blue breathing. It comes back by itself when poses resume.</p><
 <td><p>Python needs Local Network access (System Settings → Privacy &amp; Security → Local Network). Homebrew’s Python may never be prompted; Apple’s <code class="docutils literal notranslate"><span class="pre">/usr/bin/python3</span></code> is covered by your terminal’s permission.</p></td>
 </tr>
 <tr class="row-odd"><td><p>The lamp has no <code class="docutils literal notranslate"><span class="pre">tracker_*</span></code> uniforms</p></td>
-<td><p>It was flashed without <code class="docutils literal notranslate"><span class="pre">--//firmware/p4:tracker</span></code> (step 1).</p></td>
+<td><p>Its firmware was built without <code class="docutils literal notranslate"><span class="pre">--//firmware/p4:tracker</span></code> (step 1).</p></td>
 </tr>
 <tr class="row-even"><td><p>You can’t find the lamp after moving networks</p></td>
 <td><p>Its address changed. Look it up again (<code class="docutils literal notranslate"><span class="pre">list_players</span></code>, or mDNS <code class="docutils literal notranslate"><span class="pre">_splanc._tcp</span></code>).</p></td>
@@ -570,7 +572,7 @@ goes back to the blue breathing. It comes back by itself when poses resume.</p><
             <ul>
 <li><a class="reference internal" href="#">Build a Vive-tracked lamp (the flashlight demo)</a><ul>
 <li><a class="reference internal" href="#what-you-need">What you need</a></li>
-<li><a class="reference internal" href="#flash-the-lamp-with-the-tracker-built-in">1. Flash the lamp with the tracker built in</a></li>
+<li><a class="reference internal" href="#flash-the-lamp">1. Flash the lamp</a></li>
 <li><a class="reference internal" href="#run-the-tracking-daemon">2. Run the tracking daemon</a></li>
 <li><a class="reference internal" href="#calibrate-once-the-stylus-tip-and-the-lamp-s-mount">3. Calibrate once: the stylus tip and the lamp’s mount</a></li>
 <li><a class="reference internal" href="#run-the-flashlight">4. Run the flashlight</a></li>

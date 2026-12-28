@@ -392,7 +392,7 @@ both, and what Splanc can and can’t do for pieces that move.</p>
 </tr>
 <tr class="row-odd"><td><p>One moving piece</p></td>
 <td><p>Vive tracker plugged into an ESP32-P4</p></td>
-<td><p>Works; needs your own firmware build</p></td>
+<td><p>Released: ESP32-P4 firmware 1.19.5</p></td>
 </tr>
 <tr class="row-even"><td><p>Distance between pieces by radio</p></td>
 <td><p>The controllers’ own Wi-Fi radio</p></td>
@@ -456,7 +456,8 @@ record of a successful run on real pieces. Place pieces by hand until this is fi
 <p>Live position works today with a Vive Tracker 3.0 and SteamVR base stations. The
 tracker plugs into the USB port of an ESP32-P4 board, and effects read its position on every
 frame. The <a class="reference internal" href="../docs/guides/vive-tracker-lamp.html"><span class="doc">Vive guide</span></a> has the parts, the
-build and example effects. The tracker code is not part of the standard firmware.</p>
+setup and example effects. The released ESP32-P4 firmware includes the tracker code. If you
+build the firmware yourself, you have to turn it on.</p>
 <p>If you only need to know how a piece is turned, tilted or shaken, a small motion
 sensor is enough. Effects read it through the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> uniforms
 (<a class="reference internal" href="../docs/design/sensor-core.html"><span class="doc">sensor design</span></a>).</p>
