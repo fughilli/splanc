@@ -1,0 +1,129 @@
+.ELEC: @STD::Import { .org &= "atopile"; .project &= "electronics" }
+
+.PARTS := .ELEC::PARTS
+
+.Texas_Instruments_TPS2552DBVR_1: @type {
+    /// -40℃~+150℃ 1 1.5A 2.5V~6.5V 85mΩ Active Low High Side Switch 软启动、欠压锁定、反向电压保护、集成电荷泵、Overcurrent Protection、Over temperature protection、锁存保护、Short-Circuit  Protection SOT-23-6 Power Distribution Switches ROHS
+
+    # This trait marks this file as auto-generated
+    # If you want to manually change it, remove the trait
+    @trait(_): PARTS::is_auto_generated {
+        .system &= "ato_part"
+        .source &= "easyeda:C140331"
+        .date &= "2026-09-10T03:07:39.11871422Z"
+        .checksum &= "ffacd843d772bc3d0925dc919d91debe1ffd75b44b2e10eb58c063c46f03c0ea"
+    }
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/Texas_Instruments_TPS2552DBVR_1.pcb.hl" }
+    ._model_0: ELEC::Model3D {
+        @getTrait(., PARTS::is_3d_model).step &= "part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.step"
+        @getTrait(., PARTS::is_3d_model).glb &= "part/Texas_Instruments_TPS2552DBVR_1.pcb.hl/assets/3d_models/Texas_Instruments_TPS2552DBVR_1/Texas_Instruments_TPS2552DBVR_1.3dmodel.glb"
+    }
+    @trait(_, ._footprint): PARTS::has_3d_model {
+        .models :=: [@getTrait(_model_0, PARTS::is_3d_model)]
+    }
+    ._symbol: ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/Texas_Instruments_TPS2552DBVR_1.sch.hl" }
+    ._datasheet: ELEC::Datasheet { @getTrait(., PARTS::is_datasheet).file &= "Texas_Instruments_TPS2552DBVR_1.datasheet.pdf" }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "Texas Instruments"
+        .partnumber &= "TPS2552DBVR-1"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref :=: @getTrait(_symbol, PARTS::is_symbol)
+        .datasheet_ref :=: @getTrait(_datasheet, PARTS::is_datasheet)
+    }
+    @trait(_): PARTS::has_part_picked {
+        .catalog_provider &= "lcsc"
+        .catalog_part_number &= "C140331"
+        .manufacturer &= "Texas Instruments"
+        .partno &= "TPS2552DBVR-1"
+    }
+    @trait(_): PARTS::has_designator_prefix {
+        .prefix &= "U"
+    }
+    @trait(_): PARTS::has_package {
+        .name &= "SOT-23-6"
+    }
+    @trait(_): PARTS::has_tags {
+        .tags &= "Power Management (PMIC),Power Distribution Switches"
+    }
+
+    .EN: ELEC::Interfaces::Electrical
+    .'3': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:3)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ EN
+    }
+    .FAULT: ELEC::Interfaces::Electrical
+    .'4': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:4)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ FAULT
+    }
+    .GND: ELEC::Interfaces::Electrical
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ GND
+    }
+    .ILIM: ELEC::Interfaces::Electrical
+    .'5': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:5)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ ILIM
+    }
+    .IN: ELEC::Interfaces::Electrical
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ IN
+    }
+    .OUT: ELEC::Interfaces::Electrical
+    .'6': ELEC::Interfaces::Electrical {
+        @trait(_): ELEC::PARTS::is_lead {
+            @trait(_): ELEC::PARTS::can_attach_to_pad_by_name {
+                .regex &= "\A(?:6)\Z"
+                .case_sensitive &= true
+                .by_number &= true
+            }
+        }
+        . ~ OUT
+    }
+
+    # ---- hand-added for the board power simulation (local copy of jlc C140331) ----
+    # Input as a power sink. TPS2552 datasheet section 7.3 (p.6), recommended
+    # operating conditions: VIN 2.5 V..6.5 V; section 7.1 absolute maximum 7 V.
+    # The user states the current drawn.
+    .supply: ELEC::V2::ElectricPowerPeripheral {
+        .active                     &= true
+        .role                       &= ELEC::V2::ElectricPowerRole.SINK
+        .rated_voltage.operating    &= 2.5V..6.5V
+        .rated_voltage.absolute_max &= -0.3V..7V
+    }
+    .supply.interface.vcc ~ .IN
+    .supply.interface.gnd ~ .GND
+}
