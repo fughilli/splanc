@@ -9,22 +9,22 @@
     "user_needs": 10,
     "user_needs_validated": 1,
     "requirements": 54,
-    "requirements_verified": 34,
-    "requirements_under_verified": 8,
+    "requirements_verified": 38,
+    "requirements_under_verified": 6,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 4,
-    "requirements_incomplete": 8,
+    "requirements_incomplete": 6,
     "requirements_invalid": 0,
     "risks": 16,
-    "risks_mitigated": 8,
+    "risks_mitigated": 9,
     "mitigations": 16,
-    "mitigations_verified": 8,
-    "test_cases": 6040,
-    "test_cases_owned": 1100,
-    "test_cases_unowned": 4940,
+    "mitigations_verified": 9,
+    "test_cases": 6135,
+    "test_cases_owned": 1102,
+    "test_cases_unowned": 5033,
     "test_cases_quarantined": 0,
-    "gaps": 68
+    "gaps": 151
   },
   "attribution": {
     "mode": "model",
@@ -2496,6 +2496,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/ci:hitl_verdict": {
+        "cases": 87,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//pi/hitl/harness:ap_drop": {
         "cases": 1,
         "owned": 0,
@@ -2571,6 +2579,14 @@
         "ran": true
       },
       "//pi/hitl/harness:board_apply_gate_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:bridge_mesh_join": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -3233,12 +3249,14 @@
         "ran": true
       },
       "//pi/hitl/harness:mesh_effect": {
-        "cases": 0,
-        "owned": 0,
+        "cases": 1,
+        "owned": 1,
         "quarantined": 0,
-        "owners": [],
-        "synthetic": false,
-        "ran": false
+        "owners": [
+          "PR-52"
+        ],
+        "synthetic": true,
+        "ran": true
       },
       "//pi/hitl/harness:mesh_effect_imports": {
         "cases": 1,
@@ -3357,12 +3375,14 @@
         "ran": true
       },
       "//pi/hitl/harness:mesh_lone_gateway": {
-        "cases": 0,
-        "owned": 0,
+        "cases": 1,
+        "owned": 1,
         "quarantined": 0,
-        "owners": [],
-        "synthetic": false,
-        "ran": false
+        "owners": [
+          "PR-53"
+        ],
+        "synthetic": true,
+        "ran": true
       },
       "//pi/hitl/harness:mesh_lone_gateway_imports": {
         "cases": 1,
@@ -3850,6 +3870,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:stored_map_whole_netstack": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:stored_map_whole_netstack_imports": {
         "cases": 1,
         "owned": 0,
@@ -3994,6 +4022,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//pi/hitl/phone:android_ble_perf": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/phone:android_ble_perf_test": {
         "cases": 1,
         "owned": 0,
@@ -4010,7 +4046,23 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/phone:android_journeys": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/phone:android_journeys_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/phone:android_kiosk_journey": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4067,6 +4119,14 @@
         "ran": true
       },
       "//pi/hitl/phone:fixture_restore_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/phone:ios_journeys": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -7331,6 +7391,1050 @@
       {
         "code": "unclaimed-tag",
         "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:board_apply_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:board_apply_gate",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:c3_boot declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:c3_boot",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_latch_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_latch_gate",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_rx_sniff declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_rx_sniff",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_sta declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_sta",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_txrx declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_txrx",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_ddp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_ddp",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_tracker_start declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_tracker_start",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stored_map_whole_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stored_map_whole_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+        "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+        "entities": [
+          "PR-36"
+        ],
+        "declared": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout",
         "entities": [
@@ -7527,7 +8631,7 @@
     "granularity": {
       "owned_by_literal": 264,
       "owned_by_pattern": 783,
-      "owned_by_whole": 53,
+      "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
     }
@@ -18566,6 +19670,1137 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ap_drop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ble_rename",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:board_apply_gate",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:board_apply_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:c3_boot",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:c3_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:e2e_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fast_rejoin",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:identify_blink",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_latch_gate",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:led_latch_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mdns_rename",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_effect",
+      "owner": null,
+      "via": null,
+      "status": "skipped",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_host_member",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_invite",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_range",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_scene",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_smoke",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_spike",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:mesh_txpower",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_rx_sniff",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_c5_rx_sniff",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_sta",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_c5_sta",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_txrx",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_c5_txrx",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:netstack_examples",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:ota_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_ddp",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_eth_ddp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_tracker_start",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:p4_tracker_start",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:rejoin_loop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:rig_isolation",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:safe_start_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:stable_identity",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stored_map_whole_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:stored_map_whole_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+      "target": "//pi/hitl/ci:hitl_verdict",
+      "path": "hitl_lane_verdict:://pi/hitl/harness:wifi_cadence",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "level": "hitl",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/ci/hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/harness:ap_drop#[target]",
       "target": "//pi/hitl/harness:ap_drop",
       "path": "[target]",
@@ -18659,6 +20894,16 @@
     {
       "case": "//pi/hitl/harness:board_apply_gate_imports#[target]",
       "target": "//pi/hitl/harness:board_apply_gate_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:bridge_mesh_join#[target]",
+      "target": "//pi/hitl/harness:bridge_mesh_join",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -19463,7 +21708,8 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_app_e2e_imports#[target]",
@@ -19558,6 +21804,17 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:mesh_effect#[target]",
+      "target": "//pi/hitl/harness:mesh_effect",
+      "path": "[target]",
+      "owner": "PR-52",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:mesh_effect_imports#[target]",
       "target": "//pi/hitl/harness:mesh_effect_imports",
       "path": "[target]",
@@ -19587,7 +21844,8 @@
       "status": "passed",
       "level": "hitl",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_gateway_absent_imports#[target]",
@@ -19690,6 +21948,17 @@
       "owner": null,
       "via": null,
       "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:mesh_lone_gateway#[target]",
+      "target": "//pi/hitl/harness:mesh_lone_gateway",
+      "path": "[target]",
+      "owner": "PR-53",
+      "via": "model",
+      "status": "passed",
+      "level": "hitl",
       "declared": [],
       "synthetic": true
     },
@@ -19814,7 +22083,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:mesh_spike_imports#[target]",
@@ -20305,6 +22575,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:stored_map_whole_netstack#[target]",
+      "target": "//pi/hitl/harness:stored_map_whole_netstack",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:stored_map_whole_netstack_imports#[target]",
       "target": "//pi/hitl/harness:stored_map_whole_netstack_imports",
       "path": "[target]",
@@ -20385,7 +22665,8 @@
       "via": null,
       "status": "passed",
       "declared": [],
-      "synthetic": true
+      "synthetic": true,
+      "flaky": true
     },
     {
       "case": "//pi/hitl/harness:video_latency_netstack_imports#[target]",
@@ -21261,6 +23542,16 @@
       "declared": []
     },
     {
+      "case": "//pi/hitl/phone:android_ble_perf#[target]",
+      "target": "//pi/hitl/phone:android_ble_perf",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/phone:android_ble_perf_test#[target]",
       "target": "//pi/hitl/phone:android_ble_perf_test",
       "path": "[target]",
@@ -21281,8 +23572,28 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/phone:android_journeys#[target]",
+      "target": "//pi/hitl/phone:android_journeys",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/phone:android_journeys_test#[target]",
       "target": "//pi/hitl/phone:android_journeys_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/phone:android_kiosk_journey#[target]",
+      "target": "//pi/hitl/phone:android_kiosk_journey",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -21353,6 +23664,16 @@
     {
       "case": "//pi/hitl/phone:fixture_restore_test#[target]",
       "target": "//pi/hitl/phone:fixture_restore_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/phone:ios_journeys#[target]",
+      "target": "//pi/hitl/phone:ios_journeys",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -74902,7 +77223,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "basis": "own",
       "set": {
@@ -75015,8 +77336,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.improv_provision::provisioned",
@@ -75025,8 +77345,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::agent_manifest",
@@ -75035,8 +77354,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::cert_page",
@@ -75045,8 +77363,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::rename",
@@ -75055,8 +77372,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::time_sync",
@@ -75065,8 +77381,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::ws_connect",
@@ -75075,8 +77390,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:improv_e2e_led-mapper-pi#[target]",
@@ -75498,7 +77812,6 @@
         "pi/hitl",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -77632,7 +79945,7 @@
     {
       "id": "PR-23",
       "title": "HITL + CI infrastructure validates representative operational flows",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "basis": "own",
       "set": {
@@ -77655,8 +79968,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
@@ -78103,7 +80415,6 @@
         "pi/hitl",
         "requirements"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -81954,7 +84265,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "UNDER-VERIFIED",
+      "status": "VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "basis": "own",
@@ -81978,8 +84289,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:e2e_netstack#hitl_e2e.websocket_checks::build_info",
@@ -81988,8 +84298,7 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl",
-          "stale": true
+          "level": "hitl"
         },
         {
           "case": "//web:deviceIdentity_test#deviceIdentity::a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry",
@@ -82249,7 +84558,6 @@
         "firmware",
         "web"
       ],
-      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -84734,18 +87042,18 @@
     {
       "id": "PR-52",
       "title": "A mesh changes together",
-      "status": "INCOMPLETE",
+      "status": "VERIFIED",
       "description": "When a change is sent to a whole mesh (an effect, a slider, brightness or a scheduled rule), every member present shall start it within 10 ms of the others, on the same frame of the show clock. This shall hold while a member serves a Bluetooth client, after a member rejoins Wi-Fi and after one restarts. A member that joins or restarts later shall catch up with the current effect and its settings within 60 s. Verified on HITL against the access point's beacons, never against a member's own error estimate.",
       "basis": "own",
       "set": {
-        "complete": false,
-        "members": 4,
-        "passed": 2,
+        "complete": true,
+        "members": 3,
+        "passed": 3,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 0,
         "moved": 0,
         "quarantined": 0
       },
@@ -84769,24 +87077,13 @@
           "level": "hitl"
         },
         {
-          "case": null,
+          "case": "//pi/hitl/harness:mesh_effect#[target]",
           "target": "//pi/hitl/harness:mesh_effect",
           "selector": "*whole*",
           "via": "model",
-          "state": "not-run",
-          "owned": false,
-          "level": "hitl",
-          "reason": "//pi/hitl/harness:mesh_effect has no evidence in this report"
-        },
-        {
-          "case": "//pi/hitl/harness:mesh_effect#[target]",
-          "target": "//pi/hitl/harness:mesh_effect",
-          "selector": "lock",
-          "via": "lock",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:mesh_effect has no evidence in this report"
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         }
       ],
       "demanded_level": "hitl",
@@ -84808,18 +87105,18 @@
     {
       "id": "PR-53",
       "title": "One connection controls the whole mesh",
-      "status": "INCOMPLETE",
+      "status": "UNDER-VERIFIED",
       "description": "Through a Wi-Fi or Bluetooth connection to one member, the user shall control every member of the mesh. With all members present, at least 90% of the changes shall be applied and confirmed by every one of them, a slider drag included. When a member is away (off, or updating), the connection shall stay open, no change shall be refused as busy, each result shall say truthfully which members applied the change, and the away member shall be controlled again once it is back. A lamp alone in its mesh shall still obey. Members shall refuse relayed commands that are the owner's alone, such as rename, firmware update and Wi-Fi settings.",
       "basis": "own",
       "set": {
-        "complete": false,
-        "members": 7,
-        "passed": 5,
+        "complete": true,
+        "members": 6,
+        "passed": 6,
         "failed": 0,
         "error": 0,
         "skipped": 0,
         "missing": 0,
-        "not_run": 2,
+        "not_run": 0,
         "moved": 0,
         "quarantined": 0
       },
@@ -84840,7 +87137,8 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
+          "level": "hitl",
+          "flaky": true
         },
         {
           "case": "//pi/hitl/harness:mesh_gateway#[target]",
@@ -84858,27 +87156,17 @@
           "via": "model",
           "state": "passed",
           "owned": true,
-          "level": "hitl"
-        },
-        {
-          "case": null,
-          "target": "//pi/hitl/harness:mesh_lone_gateway",
-          "selector": "*whole*",
-          "via": "model",
-          "state": "not-run",
-          "owned": false,
           "level": "hitl",
-          "reason": "//pi/hitl/harness:mesh_lone_gateway has no evidence in this report"
+          "flaky": true
         },
         {
           "case": "//pi/hitl/harness:mesh_lone_gateway#[target]",
           "target": "//pi/hitl/harness:mesh_lone_gateway",
-          "selector": "lock",
-          "via": "lock",
-          "state": "not-run",
-          "owned": false,
-          "level": "simulation",
-          "reason": "//pi/hitl/harness:mesh_lone_gateway has no evidence in this report"
+          "selector": "*whole*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "hitl"
         },
         {
           "case": "//pi/hitl/harness:mesh_txpower#[target]",
@@ -85442,7 +87730,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "PARTIAL",
+      "status": "VERIFIED",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "basis": "derived",
       "derived_from": [
@@ -85832,7 +88120,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "PARTIAL",
+      "status": "MITIGATED",
       "description": "Cause connection confusion, harming UN-5.",
       "basis": "derived",
       "derived_from": [
@@ -85999,14 +88287,6 @@
       "provided_level": "simulation"
     },
     {
-      "kind": "stale",
-      "entity": "PR-13",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.flash_boot::ble_advertising, hitl_e2e.improv_provision::provisioned, hitl_e2e.websocket_checks::agent_manifest, hitl_e2e.websocket_checks::cert_page, hitl_e2e.websocket_checks::rename, hitl_e2e.websocket_checks::time_sync, hitl_e2e.websocket_checks::ws_connect",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "under-verified",
       "entity": "PR-18",
       "message": "demands hil, best passing evidence is simulation",
@@ -86020,14 +88300,6 @@
       "message": "demands hil but has no analysis/simulation evidence backing the physical result",
       "route": "autonomous",
       "demanded_level": "hil",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-23",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.run::completed",
-      "route": "human-gate",
-      "demanded_level": "hitl",
       "provided_level": "hitl"
     },
     {
@@ -86045,14 +88317,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "stale",
-      "entity": "PR-35",
-      "message": "passing evidence recorded against another build than the current one: hitl_e2e.websocket_checks::board_caps, hitl_e2e.websocket_checks::build_info",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
     },
     {
       "kind": "incomplete",
@@ -86221,14 +88485,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "incomplete",
-      "entity": "PR-52",
-      "message": "2/4 passed; 2 not run (//pi/hitl/harness:mesh_effect)",
-      "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
       "kind": "pyramid",
       "entity": "PR-52",
       "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
@@ -86243,9 +88499,9 @@
       "route": "autonomous"
     },
     {
-      "kind": "incomplete",
+      "kind": "flaky",
       "entity": "PR-53",
-      "message": "5/7 passed; 2 not run (//pi/hitl/harness:mesh_lone_gateway)",
+      "message": "passed only on a retry: [target], [target]",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -86304,6 +88560,528 @@
       "kind": "no-implementation",
       "entity": "PR-56",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ap_drop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_capture_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_player_e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ble_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:board_apply_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:bridge_mesh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:c3_boot declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_app_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_rtc_absent_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:clock_sntp_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:connect_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:e2e_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:effect_store_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fast_rejoin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:flash_render_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fpga_ws281x_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_bench_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:fx_debug_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:heavy_effect_reachability declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:identify_blink declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_e2e_led-mapper-pi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_fresh_join declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:improv_wrong_password declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:kiosk_visitor_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:lamp_power_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_jit_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_capture_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_groups_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:led_latch_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:live_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loaded_tls_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:loop_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:map_upload_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mdns_rename declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_agent_tools declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_app_e2e declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_apply_at_skew declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_proof declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_ble_relay declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_clock_schedule declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_effect declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_gateway_absent declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_host_member declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_imu_share declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_invite declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_join_admin declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_lone_gateway declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_neighbour declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_range declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_reform_heap declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_scene declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_smoke declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_spike declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_topic_pub declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:mesh_txpower declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_5ghz declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_rx_sniff declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_sta declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_c5_txrx declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:netstack_examples declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:no_reboot_no_park declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:osc_deck_follow declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:ota_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_big_lamp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_ddp declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_eth_runtime declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_reserve_faults declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:p4_tracker_start declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:preconnect_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rejoin_loop declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:relock_force_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:rig_isolation declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:safe_start_gate declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:schedule_fire_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stable_identity declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:stored_map_whole_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_badmac_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:tls_churn_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:upgrade_keeps_wifi declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_latency_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:video_stream_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wide_uniforms_netstack declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-36",
+      "message": "//pi/hitl/ci:hitl_verdict#hitl_lane_verdict:://pi/hitl/harness:wifi_cadence declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
       "route": "autonomous"
     },
     {
