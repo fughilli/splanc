@@ -257,8 +257,15 @@ def wait(text, until, want):
             return text, True
     return text, False
 end = time.monotonic() + budget
-print(json.dumps({"ready": 1}), flush=True)
+more()
+s.write(b"\r\nCLOCK STATUS\r\n")
+s.flush()
+text, ok = wait("", time.monotonic() + 5, ["[clock] "])
+print(json.dumps({"probe": ok, "tty": s.port, "tail": text[-1500:]}), flush=True)
+if not ok:
+    sys.exit(0)
 i = 0
+no_ack = 0
 while i < n and time.monotonic() < end - 70:
     more()
     t0 = time.monotonic()
@@ -287,6 +294,9 @@ while i < n and time.monotonic() < end - 70:
     rec["reason"] = after("[boot] reset_reason=", 30)
     print(json.dumps(rec), flush=True)
     i += 1
+    no_ack = 0 if rec["ack"] else no_ack + 1
+    if no_ack >= 2:
+        break
     time.sleep(random.uniform(1.0, 4.0))
 print(json.dumps({"done": i}), flush=True)
 """
@@ -310,6 +320,8 @@ def restart_run(res: Reservation, n: int, budget_s: float, tag: str) -> dict:
                 r = json.loads(line)
             except ValueError:
                 continue
+            if "probe" in r:
+                log(f"[{tag}] console probe {json.dumps(r)[:1800]}")
             if "i" in r:
                 recs.append(r)
                 if not r["booted"] or len(r["rst"]) != 1 or r["prev"] or r["roms"] != 1:
