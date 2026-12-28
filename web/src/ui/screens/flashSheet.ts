@@ -73,7 +73,7 @@ import {
 let openHandle: SheetHandle | null = null;
 
 /** Where firmware comes from: published GitHub releases (default — pick any
- * version × variant) or the same-commit bundle this build staged under /firmware/
+ * version) or the same-commit bundle this build staged under /firmware/
  * (the "dev" fallback, e.g. a PR preview flashing its exact-commit firmware). */
 type FwSource = "release" | "bundled";
 let currentSource: FwSource = "release";
@@ -317,8 +317,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   const card = document.createElement("div");
   card.className = "k-card flash-summary";
   card.append(
-    kv("Firmware", selected.label),
-    kv("Chip", selected.chip),
+    kv("Chip", chipLabel(selected.chip)),
     kv("Version", selected.version || "dev (unversioned build)"),
     // The exact source: link the full commit when known, else the bundled short SHA.
     selected.commit
@@ -436,7 +435,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
 }
 
 /**
- * "Manage cached versions" drawer — lists every release × variant with its cached
+ * "Manage cached versions" drawer — lists every release × board with its cached
  * state and per-version Download / Remove actions, so any version can be warmed for
  * OFFLINE flashing (or removed to reclaim space). The latest release is prefetched
  * automatically; this is where the user grabs any other one. Back returns to the picker.
@@ -843,7 +842,7 @@ async function c6Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array; keyEp
   if (!req.otaPackage) {
     throw new OtaError(
       "no_package",
-      "This firmware has no over-the-air package — pick a “Netstack + OTA loader” release.",
+      "This firmware can't be installed over Wi-Fi. Pick a released version, or install it over USB.",
     );
   }
   return { pkg: req.otaPackage, ...(req.keyEpoch ? { keyEpoch: req.keyEpoch } : {}) };
