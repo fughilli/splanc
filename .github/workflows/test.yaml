@@ -305,6 +305,30 @@ jobs:
               --platforms=@embedded//platforms:$p //firmware/mesh/...
           done
 
+      # THROWAWAY (#2012 board proof, never merged): the OTA-layout bundles of the guard and
+      # its two forced-fallback test images, for the rigs.
+      - name: "TEST ONLY: #2012 guard images"
+        run: |
+          mkdir -p "$RUNNER_TEMP/fsg"
+          b() { bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" "$@" \
+                  //firmware/player_app:esp32c6_ota_flashbundle //firmware/player_app:esp32c6_netstack.elf; }
+          cp_out() { cp -L bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar "$RUNNER_TEMP/fsg/$1.tar"
+                     cp -L bazel-bin/firmware/player_app/esp32c6_netstack.elf "$RUNNER_TEMP/fsg/$1.elf"; }
+          b && cp_out ${FSG_NAME:-guard}
+          if [ -z "${FSG_NAME:-}" ]; then
+            for k in 1 2; do
+              b --per_file_copt=firmware/player_app/flash_suspend/.*@-DLM_FLASH_SETTLE_FORCE=$k && cp_out force$k
+            done
+          fi
+          ls -la "$RUNNER_TEMP/fsg"
+      - name: "TEST ONLY: upload #2012 guard images"
+        uses: actions/upload-artifact@v4
+        with:
+          name: fsguard-images
+          path: ${{ runner.temp }}/fsg
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload flash bundle artifacts
         uses: actions/upload-artifact@v4
         with:
