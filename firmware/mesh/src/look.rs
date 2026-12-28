@@ -41,6 +41,19 @@ impl LookMsg {
         self.id == o.id && (self.id[7] & Self::SCENE == 0 || self.at_s.abs_diff(o.at_s) <= SAME_S)
     }
 
+    /// `t`, a change time, after mesh time jumped by `jump_s` seconds (0 stays unknown).
+    pub fn moved(t: u32, jump_s: i32) -> u32 {
+        if t == 0 {
+            return 0;
+        }
+        t.saturating_add_signed(jump_s).max(1)
+    }
+
+    /// Its times, after mesh time jumped by `jump_s` seconds.
+    pub fn rebase(&mut self, jump_s: i32) {
+        (self.at_s, self.own_s) = (Self::moved(self.at_s, jump_s), Self::moved(self.own_s, jump_s));
+    }
+
     pub fn known(&self) -> bool {
         self.id != [0; 8]
     }

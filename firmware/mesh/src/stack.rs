@@ -527,6 +527,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// capabilities, and what other lamps announce is held against it.
     pub look: LookMsg,
     look_sent: LookMsg,
+    /// Mesh time jumped by this many seconds since the firmware last took it: its stored change
+    /// times move along.
+    pub look_jump_s: i32,
     /// The change time a share's first phase carried: (its blob hash's first bytes, that).
     pub share_at: (u32, u32),
     /// Members sent a catch-up for having missed a change: the next one waits longer.
@@ -716,6 +719,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(share_at, (0, 0));
         w!(heals, [Heal::default(); HEALS]);
         w!(behind, None);
+        w!(look_jump_s, 0);
         w!(healed, 0);
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
@@ -1474,9 +1478,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if jump != 0 {
                 // The rest that is kept in mesh time was made in the old one.
                 self.wall.rebase(jump);
-                if self.scene_s != 0 {
-                    self.scene_s = (i64::from(self.scene_s) + jump / 1_000_000).clamp(1, i64::from(u32::MAX)) as u32;
+                let s = (jump / 1_000_000).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                self.scene_s = LookMsg::moved(self.scene_s, s);
+                self.share_at.1 = LookMsg::moved(self.share_at.1, s);
+                self.look.rebase(s);
+                if let Some((_, l)) = self.behind.as_mut() {
+                    l.rebase(s);
                 }
+                self.look_jump_s = self.look_jump_s.saturating_add(s);
             }
             let mut body = [0u8; BEACON_MAX];
             let sent = match b.encode(&mut body) {

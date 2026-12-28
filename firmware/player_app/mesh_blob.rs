@@ -1194,6 +1194,10 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         let n = unsafe { lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) } as usize;
         (m.bs.look, m.bs.group) = decode_record(&b[..n.min(RECORD_LEN)]);
     }
+    let jump_s = core::mem::take(&mut m.stack.look_jump_s);
+    if jump_s != 0 {
+        clock_moved(m, jump_s, s);
+    }
     if s == 0 {
         m.bs.look_synced = false;
     } else if !m.bs.look_synced {
@@ -1293,6 +1297,26 @@ fn first_sync(m: &mut Mesh, s: u32, now_us: i64) {
     if m.stack.scene_s == 0 {
         m.stack.scene_s = m.bs.group.at_s;
     }
+}
+
+/// This group of lamps took over another's running time, `jump_s` seconds from its own: the change
+/// times kept here were made in the old one. Moved along, they still say how long ago a change
+/// was; as they are, an old change could count as newer than every one of the other group's.
+#[inline(never)]
+fn clock_moved(m: &mut Mesh, jump_s: i32, s: u32) {
+    use splanc_mesh::look::LookMsg;
+    if let Some(l) = m.bs.look.as_mut() {
+        l.at_s = LookMsg::moved(l.at_s, jump_s);
+    }
+    m.bs.group.at_s = LookMsg::moved(m.bs.group.at_s, jump_s);
+    if s == 0 {
+        m.bs.look_floor_s = LookMsg::moved(m.bs.look_floor_s, jump_s);
+    }
+    if let Some(t) = m.bs.mesh_fx.as_mut().and_then(|f| f.change_s.as_mut()) {
+        *t = LookMsg::moved(*t, jump_s);
+    }
+    store_record(m);
+    m.log(format_args!("[mesh] look times moved by {jump_s} s"));
 }
 
 fn store_record(m: &Mesh) -> u32 {
@@ -2374,6 +2398,34 @@ mod tests {
         }
         fn shows(&self) -> &[u8] {
             &self.file
+        }
+    }
+
+    /// Two groups of lamps meet and this one takes the other's time, an hour ahead or behind: how
+    /// long ago the changes were stays right, over a restart too, so the newer change still wins.
+    #[test]
+    fn change_times_move_with_the_clock_when_two_groups_meet() {
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x10));
+        for jump in [3_600i32, -3_600] {
+            let at = |s: u32| s.checked_add_signed(jump).unwrap();
+            let mut a = Lamp::new();
+            a.share(5_000, &e1, Targets::All, 5_000);
+            a.own(5_050, &e2);
+            let was = a.announces();
+            assert!(was.known() && was.at_s != 0 && was.own_s > was.at_s, "{was:?}");
+            a.at(at(5_100), |m, _| m.m().stack.look_jump_s = jump);
+            let moved = LookMsg { at_s: at(was.at_s), own_s: at(was.own_s), ..was };
+            assert_eq!(a.announces(), moved);
+            a.idle(at(5_110));
+            assert_eq!(a.announces(), moved, "once");
+            a.off();
+            a.idle(at(5_200));
+            assert_eq!(a.announces(), moved, "after a restart");
+            // The other group changed 50 s before, or after, this one did.
+            for (d, behind) in [(-50i32, false), (50, true)] {
+                let other = LookMsg { id: [9; 8], at_s: at(was.at_s).checked_add_signed(d).unwrap(), own_s: 0 };
+                assert_eq!(moved.against(&other) == splanc_mesh::look::Verdict::Behind, behind, "{jump} {d}");
+            }
         }
     }
 
