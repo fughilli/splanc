@@ -27,6 +27,12 @@ const RESTART_FIRST =
   "Restart it first: take away its power for a few seconds, then connect again. " +
   "If this message comes back, reset the storage.";
 
+/** Whether the lamp's next start brings a new certificate: without the storage that keeps it, it
+ * makes one at every start, and a reset clears it. */
+export function certLost(m: Partial<StorageInfoMessage> | null | undefined, p4: boolean): boolean {
+  return !!m?.unavailable && (!!m.linkOnly || !p4);
+}
+
 /** What to tell the owner, or null while the storage works. `p4`: an ESP32-P4 lamp, which keeps
  * its certificate and mesh membership in the other storage. */
 export function storageLost(m: Partial<StorageInfoMessage> | null | undefined, p4 = false): StorageLost | null {

@@ -26,6 +26,7 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { LAN_PROMPT_TEXT, lanDeniedText, localNetwork } from "../../net/localNetwork";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
@@ -48,7 +49,6 @@ import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
-import type { StorageInfoMessage } from "../../net/proto";
 import { deviceHasStorage, storageSummary, type StorageSummary } from "../../net/storage";
 import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
@@ -61,6 +61,7 @@ import { uptimeRows } from "../../net/lastReset";
 import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
 import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
 import { deviceHasStorageReset, storageLost, storageResetFailed } from "../../net/storageLost";
+import { storageAtStart } from "../app/storageAsked";
 import { trackerOffNote } from "../../net/trackerOff";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
@@ -331,10 +332,6 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
-/** One answer per start of the lamp: its storage can't come back without a restart, and the
- * panel redraws on every state change. */
-const storageAsked = new WeakMap<object, Promise<StorageInfoMessage | null>>();
-
 /** The connected lamp couldn't read its storage at the start (net/storageLost.ts): what that
  * means and the reset, after a question. Empty (and quiet) on every other lamp. */
 function storageLostSlot(name: string): HTMLElement {
@@ -342,15 +339,7 @@ function storageLostSlot(name: string): HTMLElement {
   const client = appState.client?.isConnected ? appState.client : null;
   const w = client?.welcome;
   if (!client || !w || !deviceHasStorageReset(w)) return slot;
-  let asked = storageAsked.get(w);
-  if (!asked) {
-    asked = client.getStorage().catch(() => {
-      storageAsked.delete(w); // busy or just gone: the next drawing asks again
-      return null;
-    });
-    storageAsked.set(w, asked);
-  }
-  void asked.then((m) => {
+  void storageAtStart(client).then((m) => {
     const lost = storageLost(m, frontEndOf(w) !== null);
     if (!lost) return;
     const el = document.createElement("div");
@@ -390,8 +379,40 @@ function storageLostSlot(name: string): HTMLElement {
   return slot;
 }
 
+/** A card's buttons: side by side, or below each other with room between them on a phone. */
+function buttonRow(...buttons: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.flexWrap = "wrap";
+  row.style.gap = "var(--sp-2)";
+  row.append(...buttons);
+  return row;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
+  // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
+  // another client is in the way then, so this replaces both of their texts.
+  const failing = status.certUrl !== null || (status.error !== null && status.state !== "connected");
+  const lanUrl = appState.client?.url ?? deviceStore.active()?.wssUrl;
+  const lan = failing ? localNetwork.for(lanUrl) : "unknown";
+  if (lan === "denied") {
+    const card = document.createElement("div");
+    card.className = "k-card";
+    card.style.borderColor = "var(--warn)";
+    card.style.marginBottom = "var(--sp-3)";
+    const p = document.createElement("div");
+    p.className = "device-lan-text";
+    p.textContent = lanDeniedText(deviceStore.active()?.label);
+    p.style.marginBottom = "var(--sp-2)";
+    const retry = Button({
+      label: "Try again",
+      onClick: () => appState.connect(lanUrl!, undefined, { coldRetryLimit: 6 }),
+    });
+    card.append(p, buttonRow(retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() })));
+    wrap.append(card);
+    return;
+  }
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
   if (status.certUrl) {
@@ -401,16 +422,24 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     card.style.marginBottom = "var(--sp-3)";
     const p = document.createElement("div");
     p.className = "device-trust-text";
-    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
+    p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label);
+    // The browser's own question, which may be on screen already: before the rest.
+    if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
-    const again = status.trustKind === "again";
+    const again = status.trustKind === "again" || status.trustKind === "renewed";
+    if (status.trustKind === "again" || status.trustKind === "moved") {
+      const second = document.createElement("div");
+      second.textContent = status.trustKind === "again" ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
+      second.style.marginTop = "var(--sp-2)";
+      p.append(second);
+    }
     const btn = Button({
       label: again ? "Trust again & connect" : "Trust & connect",
       onClick: () => trustCert(status.certUrl!),
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
     const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, btn, ble);
+    card.append(p, buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
@@ -457,7 +486,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     e.style.borderColor = "var(--err)";
     e.style.color = "var(--err)";
     e.style.marginBottom = "var(--sp-3)";
-    e.textContent = status.error;
+    e.textContent = lan === "prompt" ? `${LAN_PROMPT_TEXT} ${status.error}` : status.error;
     wrap.append(e);
   }
 }
@@ -1211,27 +1240,38 @@ function deviceFact(label: string, value: string, fw?: FirmwareCardFields): HTML
   return row;
 }
 
+/** Under the "not reachable" text of the trust card, for a device that worked here before. */
+export const TRUST_AGAIN_TEXT =
+  "If it is on and still can't be reached, its certificate may need confirming again: after the " +
+  "lamp was reset, or if this browser forgot it.";
+
+/** The same for a lamp its own name may still find ("moved"). */
+export function movedText(certUrl: string): string {
+  return (
+    "If it is on, it may have a new address (after a power cut or a router restart) or a new " +
+    "certificate (after its storage was reset or couldn't be read). Trust it once " +
+    `under its own name, ${new URL(certUrl).host}, and it stays reachable when its address changes.`
+  );
+}
+
 /** The trust card's explanation (#444). A browser WebSocket can't tell an untrusted
  * certificate from a device refusing a second client — the netstack player serves
  * ONE Wi-Fi session and refuses others while it is live — so the card names both
- * causes and what to do about each, leading with the likelier one. */
-export function trustText(kind: "first" | "again" | "moved", name?: string, certUrl?: string): string {
+ * causes and what to do about each, leading with the likelier one. A device that worked
+ * here before is most often just off: its certificate comes second ({@link TRUST_AGAIN_TEXT}, {@link movedText}). */
+export function trustText(kind: "first" | "again" | "moved" | "renewed", name?: string): string {
   const who = name || "This device";
-  if (kind === "moved") {
-    const host = certUrl ? new URL(certUrl).host : "its own name";
+  if (kind === "renewed") {
     return (
-      `${who} isn't answering at its saved address: it may have a new one (after a power cut ` +
-      `or a router restart). Trust it once under its own name, ${host}, and it stays reachable ` +
-      "when its address changes. If another client (the Splanc agent, another phone or browser " +
-      "tab) is using it, close that and this reconnects by itself."
+      `${who} has a new certificate, because its storage couldn't be read or was reset. Confirm it ` +
+      "once more to connect. If its page doesn't open, the lamp is off or still starting."
     );
   }
-  if (kind === "again") {
+  if (kind !== "first") {
     return (
-      `Couldn't connect to ${who} over Wi-Fi. It serves one Wi-Fi connection at a time: if the ` +
-      "Splanc agent, another phone or another browser tab is connected to it, close that and " +
-      "this reconnects by itself. If this browser forgot its certificate (or the device was " +
-      "reset), trust it again."
+      `${who} isn't reachable over Wi-Fi. It may be switched off, restarting or on another ` +
+      "network. It serves one Wi-Fi connection at a time, so close the Splanc agent, another " +
+      "phone or browser tab that may be using it. Once it answers, this reconnects by itself."
     );
   }
   return (

@@ -244,6 +244,7 @@ test("in a browser with nothing to tell it the new address, the trust prompt poi
 
   assert.equal(appState.status.certUrl, `https://${name}/`);
   assert.equal(appState.status.trustKind, "moved");
+  assert.match(appState.status.text, /^not reachable/, "it may just be off");
   assert.notEqual(deviceStore.active()?.wssUrl, `wss://${name}/ws`, "not adopted before its welcome is read");
 
   // The user trusts it under its name (the cert page), then the app looks for it there.

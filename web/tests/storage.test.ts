@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { decodeClient, decodeServer, encodeClient, encodeServer } from "../src/net/proto";
 import { deviceHasStorage, storageSummary, STORAGE_WARN_ROOM } from "../src/net/storage";
-import { deviceHasStorageReset, storageLost, storageResetFailed } from "../src/net/storageLost";
+import { certLost, deviceHasStorageReset, storageLost, storageResetFailed } from "../src/net/storageLost";
 
 type CMsg = Parameters<typeof encodeClient>[0];
 type SMsg = Parameters<typeof encodeServer>[0];
@@ -95,4 +95,12 @@ test("a refused reset is explained", () => {
   assert.match(storageResetFailed({ code: "storage_ok" }), /Nothing was deleted/);
   assert.match(storageResetFailed({ code: "kiosk_locked" }), /Unlock the kiosk/);
   assert.match(storageResetFailed(new Error("timeout")), /didn't answer/);
+});
+
+test("a new certificate comes with the storage that keeps it", () => {
+  assert.equal(certLost({ unavailable: true }, false), true);
+  assert.equal(certLost({ unavailable: true }, true), false, "an ESP32-P4 lamp's is in the Wi-Fi chip");
+  assert.equal(certLost({ unavailable: true, linkOnly: true }, true), true);
+  assert.equal(certLost({ usedBytes: 1, totalBytes: 2 }, false), false);
+  assert.equal(certLost(null, false), false);
 });
