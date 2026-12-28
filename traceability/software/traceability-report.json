@@ -8,23 +8,23 @@
   "summary": {
     "user_needs": 10,
     "user_needs_validated": 0,
-    "requirements": 53,
+    "requirements": 54,
     "requirements_verified": 16,
     "requirements_under_verified": 5,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 9,
-    "requirements_incomplete": 23,
+    "requirements_incomplete": 24,
     "requirements_invalid": 0,
     "risks": 16,
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5926,
-    "test_cases_owned": 1034,
+    "test_cases": 5934,
+    "test_cases_owned": 1042,
     "test_cases_unowned": 4892,
     "test_cases_quarantined": 0,
-    "gaps": 76
+    "gaps": 86
   },
   "attribution": {
     "mode": "model",
@@ -3256,6 +3256,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//pi/hitl/harness:map_stream_netstack": {
+        "cases": 0,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": false,
+        "in_lane": false
+      },
       "//pi/hitl/harness:map_upload_netstack": {
         "cases": 0,
         "owned": 0,
@@ -4195,8 +4204,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1706,
-        "owned": 192,
+        "cases": 1714,
+        "owned": 200,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -4207,7 +4216,8 @@
           "PR-36",
           "PR-40",
           "PR-41",
-          "PR-42"
+          "PR-42",
+          "PR-56"
         ],
         "synthetic": false,
         "ran": true,
@@ -7829,6 +7839,78 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows",
+        "entities": [
+          "PR-56"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
         "entities": [
@@ -7883,7 +7965,7 @@
     ],
     "granularity": {
       "owned_by_literal": 252,
-      "owned_by_pattern": 775,
+      "owned_by_pattern": 783,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -30080,6 +30162,110 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_loop_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows",
+      "owner": "PR-56",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-56"
+      ],
+      "file": "pi/hitl/tests/test_map_stream_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_upload::test_bulk_verdict_flags_a_silent_device",
@@ -69251,7 +69437,8 @@
         "PR-49",
         "PR-53",
         "PR-54",
-        "PR-55"
+        "PR-55",
+        "PR-56"
       ],
       "set": {
         "complete": false,
@@ -69280,7 +69467,8 @@
         "PR-49",
         "PR-53",
         "PR-54",
-        "PR-55"
+        "PR-55",
+        "PR-56"
       ]
     },
     {
@@ -69334,7 +69522,8 @@
         "PR-41",
         "PR-42",
         "PR-49",
-        "PR-54"
+        "PR-54",
+        "PR-56"
       ],
       "set": {
         "complete": false,
@@ -69354,7 +69543,8 @@
         "PR-41",
         "PR-42",
         "PR-49",
-        "PR-54"
+        "PR-54",
+        "PR-56"
       ]
     },
     {
@@ -84734,6 +84924,135 @@
       ],
       "implemented_in": [],
       "verified_in": []
+    },
+    {
+      "id": "PR-56",
+      "title": "A large map upload keeps the fixture answering, and survives a reset",
+      "status": "INCOMPLETE",
+      "description": "While a large map (up to 1,024 LEDs, sent as the app sends it) is uploaded and applied, the fixture shall keep answering: no network-loop pass longer than 200 ms, and every control message sent meanwhile answered within 400 ms. The map shall be kept over a restart, and a reset during the upload shall leave exactly the previous map or exactly the new one.",
+      "basis": "own",
+      "set": {
+        "complete": false,
+        "members": 9,
+        "passed": 8,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "missing": 0,
+        "not_run": 1,
+        "moved": 0,
+        "quarantined": 0
+      },
+      "members": [
+        {
+          "case": null,
+          "target": "//pi/hitl/harness:map_stream_netstack",
+          "selector": "*whole*",
+          "via": "model",
+          "state": "not-run",
+          "owned": false,
+          "level": "hitl",
+          "reason": "//pi/hitl/harness:map_stream_netstack has no evidence in this report",
+          "lane_hint": "out of lane"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_map_stream_core.MapStreamTest::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": "simulation",
+      "satisfies": [
+        "UN-7",
+        "UN-9"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "pi/hitl"
+      ],
+      "implemented_in": [],
+      "verified_in": [
+        {
+          "ids": [
+            "PR-56"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_map_stream_core.py",
+          "line": 42,
+          "symbol": "class MapStreamTest"
+        }
+      ]
     }
   ],
   "mitigations": [
@@ -86000,6 +86319,21 @@
       "route": "autonomous"
     },
     {
+      "kind": "incomplete",
+      "entity": "PR-56",
+      "message": "8/9 passed; 1 not run (//pi/hitl/harness:map_stream_netstack)",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation",
+      "lane_hint": "out of lane"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-56",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
@@ -86039,6 +86373,54 @@
       "kind": "unlocked-member",
       "entity": "PR-23",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

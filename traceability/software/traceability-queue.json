@@ -223,6 +223,12 @@
       "route": "autonomous"
     },
     {
+      "kind": "no-implementation",
+      "entity": "PR-56",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "unclaimed-tag",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_pool_timeouts::test_every_pool_test_has_the_eternal_timeout declares PR-36, but no claim selects it (attribution: model); add a selector for it to PR-36, or drop the tag",
@@ -262,6 +268,54 @@
       "kind": "unlocked-member",
       "entity": "PR-23",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_e2e_phases::test_undeclared_descriptor_is_setup_trouble is a member of PR-23's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_gaps_only_in_upload_spans is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_large_map_must_go_as_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_late_in_span is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_map_matches is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_maps_differ_by_phase is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_fails_each_clause is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_verdict_pass is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-56",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_map_stream_core.MapStreamTest::test_windows is a member of PR-56's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
