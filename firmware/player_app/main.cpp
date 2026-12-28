@@ -894,6 +894,14 @@ static void fs_map_stored_push();
 // stdio buffer (malloc'd on first I/O, freed at fclose) was pure heap churn: the heap
 // census (#271) caught a 4 KB allocation on every open. A read of a path with a write
 // still queued (C13) sees that write.
+// Opens for writing only: never looks at the write queue, so the writer's own ops (and a
+// read's in-place wait for one) can use it without a call cycle through fs_open.
+static FILE *fs_open_w(const char *path, const char *mode) {
+  FILE *f = fopen(path, mode);
+  if (f != nullptr) setvbuf(f, nullptr, _IONBF, 0);
+  return f;
+}
+
 static FILE *fs_open(const char *path, const char *mode) {
   if (mode[0] == 'r') {
     FILE *q = nullptr;
@@ -982,7 +990,7 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
     Log().printf("littlefs: path too long for %s\n", path);
     return false;
   }
-  FILE *f = fs_open(tmp, "wb");
+  FILE *f = fs_open_w(tmp, "wb");
   if (f == nullptr) {
     Log().printf("littlefs: open %s for write failed\n", tmp);
     return false;
@@ -8882,16 +8890,24 @@ static bool fs_wq_body(const fs_wq::Op *op, const uint8_t **d, size_t *n) {
   *n = op->len - sizeof c;
   return c.f == nullptr;
 }
-// A windowed map / topology commit of `path` is pending: wait for it (bounded) so a read
-// gets the new file off the flash rather than the old one.
+// A windowed map / topology commit of `path` is pending: wait for the writer task to land
+// it (bounded) so a read gets the new file off the flash rather than the old one. Waits
+// only: it never runs the commit on the reader's stack (any task's fs_open lands here). With
+// no writer task the read gets the old file, whole (the rename has not happened);
+// get_stored_map's prefetch runs a pending commit in place itself (fs_wq_wait_path).
 static void fs_wq_wait_file_commit(const char *path) {
-  fs_wq_lock();
-  const fs_wq::Op *op = g_fs_wq.find(path);
-  const uint8_t *d = nullptr;
-  size_t n = 0;
-  const bool wait = op != nullptr && !op->remove && !fs_wq_body(op, &d, &n);
-  fs_wq_unlock();
-  if (wait) fs_wq_wait_path(path, 1500);
+  const uint32_t t0 = millis();
+  for (;;) {
+    fs_wq_lock();
+    const fs_wq::Op *op = g_fs_wq.find(path);
+    const uint8_t *d = nullptr;
+    size_t n = 0;
+    const bool pending = op != nullptr && !op->remove && !fs_wq_body(op, &d, &n);
+    const bool task = g_fs_writer_on;
+    fs_wq_unlock();
+    if (!pending || !task || millis() - t0 >= 1500) return;
+    vTaskDelay(1);
+  }
 }
 
 static int32_t fs_wq_len(const char *path) {
@@ -8998,7 +9014,9 @@ static void fs_commit_apply(const fs_wq::Op &op) {
   if (c.f != nullptr) {
     if (ok) {
       Log().printf("[fs] wrote %s (commit) us=%lu\n", op.path, (unsigned long)(esp_timer_get_time() - t0));
-      FILE *e = fs_open(tmp, "wb");  // the next upload's first window opens it without a create
+      // The next upload's first window opens it without a create. (fs_open_w: a read's wait
+      // for this commit, fs_open "r", can run this very op in place with no writer task.)
+      FILE *e = fs_open_w(tmp, "wb");
       if (e != nullptr) fclose(e);
     } else {
       remove(tmp);  // (flash full: give its blocks back)
