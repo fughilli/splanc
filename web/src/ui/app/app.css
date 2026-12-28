@@ -1976,6 +1976,7 @@ body.is-locked {
 }
 .show-list-tools {
   display: flex;
+  gap: var(--sp-2);
   flex: none;
   margin-inline-start: auto;
 }
@@ -2117,6 +2118,7 @@ body.is-locked {
   position: absolute;
   inset: auto 0 0;
   display: none;
+  gap: var(--sp-2);
 }
 .show-row--focus > .show-tile-cues {
   display: flex;
