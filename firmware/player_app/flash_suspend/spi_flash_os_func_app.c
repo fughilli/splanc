@@ -489,6 +489,10 @@ static inline IRAM_ATTR void on_spi_yielded(app_func_arg_t* ctx)
 #include "hal/efuse_hal.h"
 #include "lm_flash_suspend.h"
 
+// DIAG ONLY (#2012, never merged): sub-step marks in the boot mark (main.cpp).
+extern void lm_boot_substep(unsigned s);
+
+
 // What ESP-IDF's esp_flash_suspend_cmd_init() checks, at run time and only for the flash this
 // was measured on: an ESP32-C6 from v0.2 (IDF refuses earlier ones) and an XMC flash whose
 // JEDEC manufacturer byte is 0x46 (the ESP32-C6FH4's in-package flash; IDF's generic driver
@@ -632,9 +636,6 @@ static int settle_flash(esp_flash_t *chip)
     s_settle.id = id;
     return LM_FLASH_SUSPEND_ON;
 }
-
-// DIAG ONLY (#2012, never merged): sub-step marks in the boot mark (main.cpp).
-extern void lm_boot_substep(unsigned s);
 
 int lm_flash_auto_suspend_enable(uint32_t *chip_id)
 {
