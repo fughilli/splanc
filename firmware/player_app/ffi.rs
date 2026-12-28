@@ -4331,6 +4331,7 @@ pub struct LmUploadChunk {
     pub payload_len: u32,
     pub kind: u32, // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
     pub last: u8,
+    pub total: u32, // the whole frame's length (first window; 0 = not sent)
 }
 
 /// Parse a `ClientMessage{upload_chunk}` frame into `out` without decoding the
@@ -4361,6 +4362,7 @@ pub unsafe extern "C" fn lm_parse_upload_chunk(
                 payload_len: v.payload.len() as u32,
                 kind: v.kind,
                 last: v.last as u8,
+                total: v.total,
             };
             1
         }
@@ -4422,7 +4424,7 @@ pub unsafe extern "C" fn lm_encode_upload_busy(out: *mut u8, out_cap: usize) -> 
         return -1;
     }
     encode_reply(
-        &fx_error("upload_busy", "the lamp has no room for this upload right now: try again in a moment"),
+        &fx_error("upload_busy", "the lamp could not take this effect now; it keeps the one it plays"),
         out,
         out_cap,
     )

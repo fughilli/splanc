@@ -1281,6 +1281,9 @@ export interface UploadChunkMessage {
   last: boolean;
   kind: UploadKind; // proto enum rides the JSON boundary as its name
   payload: Uint8Array;
+  /** The whole frame's length, on the first window: the player takes one block of
+   * exactly that size (or refuses at once) instead of its largest-frame buffer. */
+  total?: number;
 }
 
 /** Reply to a non-final UploadChunk (proto ChunkAck): the player has the

@@ -336,6 +336,7 @@ typedef struct {
   uint32_t payload_len;
   uint32_t kind;  // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
   uint8_t last;
+  uint32_t total;  // the whole frame's length (first window; 0 = an older app didn't send it)
 } LmUploadChunk;
 
 // Parse a ClientMessage{upload_chunk} frame into *out. Returns: 1 = parsed an

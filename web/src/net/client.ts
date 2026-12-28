@@ -3571,6 +3571,7 @@ export class LedMapperClient {
           // A copy: encodeClient's bytes-field path base64s the payload, and a subarray
           // view would keep the whole frame's backing buffer alive.
           payload: frame.slice(off, end),
+          ...(seq === 0 ? { total: frame.length } : {}),
         } as unknown as ClientMessage;
         if (depth > 1) {
           if (last) {
