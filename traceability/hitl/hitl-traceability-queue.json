@@ -181,17 +181,16 @@
       "demanded_level": "analysis"
     },
     {
-      "kind": "pyramid",
+      "kind": "failed",
       "entity": "PR-52",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "message": "failing evidence: [target]",
+      "route": "human-gate",
+      "demanded_level": "hitl"
     },
     {
       "kind": "flaky",
       "entity": "PR-53",
-      "message": "passed only on a retry: [target], [target]",
+      "message": "passed only on a retry: [target]",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "hitl"
