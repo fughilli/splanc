@@ -33,7 +33,7 @@ CI publishes the site from `main` at
 
 - **Hand-written for the site** (`docs/_sphinx/`): the landing page, the
   {doc}`architecture` overview and its diagrams, the pages on pieces that work
-  together (`network/`), and the {doc}`subsystem <subsystems/index>` tour.
+  together (`network/`) and on drivers (`drivers/`), and the {doc}`subsystem <subsystems/index>` tour.
 - **Effect and driver examples** (`docs/examples/*.fx`): shown on the pages with
   `literalinclude`. `bazel test //docs:examples_test` compiles them, and also every
   complete program written directly in a page.
