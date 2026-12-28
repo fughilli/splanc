@@ -10,6 +10,7 @@ program on this page is compiled by an automated test.
 | {ref}`Two pads, two jobs <recipe-pads>`        | Two splanc.touch                              | Firmware 1.19.5           |
 | {ref}`Magic rocks <recipe-rocks>`              | Two ESP32-C6 pieces, one with a motion sensor | `main` only, not released |
 | {ref}`Touch one, light all <recipe-touch-all>` | Several ESP32-C6 pieces and a splanc.touch    | `main` only, not released |
+| {ref}`Light on the beat <recipe-beat>`         | A splanc.mini                                 | Not released yet          |
 
 (recipe-tilt)=
 
@@ -133,6 +134,32 @@ The wave starts at the origin of the room, so the pieces need
 
 **Tested:** both programs were only compiled. Sending a driver's value to other pieces was
 measured on two ESP32-C6 boards.
+
+(recipe-beat)=
+
+## Light on the beat
+
+```{note}
+Needs a {doc}`splanc.mini <mini>`, whose firmware is not in a release yet.
+```
+
+The light pulses with the music. When there is no clear beat, it follows the loudness.
+
+1. Place a splanc.mini where it can hear the music.
+2. Start this effect:
+
+```{literalinclude} ../docs/examples/beat_pulse.fx
+:language: cpp
+```
+
+**Several pieces:** put them into one {doc}`mesh <../network/mesh>`. Pieces with a microphone
+share what they hear, and all pieces agree on one beat. No piece is in charge, so any of them
+can leave. Pieces without a microphone follow the beat too.
+
+**Tested:** in a simulation of a room with six pieces. In a loud room, the shared beat was
+right more often than the best single microphone (score 1.00 instead of 0.67, where 1 is
+perfect), and the pieces agreed within 3 ms. We have not measured it with several real boards
+yet.
 
 ## Ideas to combine
 
