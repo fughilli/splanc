@@ -77,6 +77,7 @@ import {
   type MeshPick, type ShowFixture, type ShowMember,
 } from "./showFixtures";
 import { DeckControls } from "./showDeckControls";
+import { BLACK_ID, BLACK_SOURCE, EmptyDecks } from "./showEmptyDeck";
 import { MAX_PREVIEWED, ShowPreviews } from "./showPreviews";
 import { LAMP_CLOCK_FEATURE, LampShowClock } from "./lampShowClock";
 import type { FxUniform } from "../../fx/preview";
@@ -154,6 +155,48 @@ export function ShowModeScreen(_router: Router): Screen {
   function pushCrossfade(): void {
     previews.setFader(crossfade, mode);
     if (connected()) appState.client?.sendCrossfade(crossfade, mode);
+  }
+
+  /** Black on the decks nothing plays on, so the other fades from and to the dark. */
+  const empties = new EmptyDecks({
+    load: async (deck) => {
+      const c = appState.client;
+      const r = await compiler.compile(BLACK_SOURCE);
+      if (!r.ok || !c?.isConnected) throw new Error("no lamp to black out");
+      // Something may play there that this screen hasn't read yet.
+      const id = await lampEffect(c, deck);
+      if (id === BLACK_ID) return;
+      if (id !== null) throw new Error("the deck isn't empty");
+      // The position on screen may not have been sent yet (see restFader).
+      c.sendCrossfade(crossfade, mode);
+      await c.submitEffect(BLACK_ID, r.bytecode, true, deck);
+    },
+    onChange: () => showBlack(),
+  });
+  /** What plays on a deck of the lamp now. */
+  async function lampEffect(c: LedMapperClient, deck: 0 | 1): Promise<string | null> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return (await c.getEffectUniforms(undefined, deck, 1500)).effectId || null;
+      } catch (err) {
+        if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
+        if (tries >= 20 || !c.isConnected) throw err;
+        await new Promise((r) => setTimeout(r, 50)); // the poll is asking the same thing
+      }
+    }
+  }
+  function showBlack(): void {
+    for (const deck of [0, 1] as const) previews.setBlack(deck, !connected() || empties.isBlack(deck));
+  }
+  const isEmpty = (deck: 0 | 1): boolean => decks[deck].effectId === null;
+
+  /** A lamp shows a lone deck at full wherever its fader is: put ours on that deck, or
+   * the first touch would jump. Not sent, since nothing changes on the lamp. */
+  function restFader(): void {
+    const lone = ([0, 1] as const).find((d) => decks[d].playing && isEmpty(d === 0 ? 1 : 0) && !empties.isBlack(d === 0 ? 1 : 0));
+    if (lone === undefined || crossfade === lone) return;
+    showFader(lone);
+    previews.setFader(crossfade, mode);
   }
 
   // -- fixtures and previews --------------------------------------------------
@@ -333,8 +376,9 @@ export function ShowModeScreen(_router: Router): Screen {
     if (!c?.isConnected) return;
     try {
       for (const deck of [0, 1] as const) {
-        const { effectId, source, playing } = decks[deck];
-        if (!effectId || source === null || !playing) continue;
+        const on = decks[deck];
+        const { effectId, source } = empties.isBlack(deck) ? { effectId: BLACK_ID, source: BLACK_SOURCE } : on;
+        if (!effectId || source === null || (!on.playing && effectId !== BLACK_ID)) continue;
         const r = await compiler.compile(source);
         if (!r.ok) continue;
         await c.meshShareEffect(effectId, r.bytecode, { deck, nodes: [node], skipGateway: true });
@@ -438,6 +482,7 @@ export function ShowModeScreen(_router: Router): Screen {
       syncFixtures();
       // A member's map may be saved or learned meanwhile (not the connected one: that asks it).
       previews.retryLayouts(fixtures.filter((f) => f.on && !f.connected).map((f) => f.key));
+      const first = unread[0];
       for (const deck of [0, 1] as const) {
         const asked = performance.now();
         const r = await c.getEffectUniforms(undefined, deck, 1500).catch((err: unknown) => {
@@ -445,9 +490,12 @@ export function ShowModeScreen(_router: Router): Screen {
           throw err;
         });
         if (gone()) return;
-        followDeck(deck, r?.effectId || null, r?.current ?? [], asked, unread[deck]);
+        const id = r?.effectId || null;
+        empties.read(deck, id, asked);
+        followDeck(deck, id === BLACK_ID ? null : id, id === BLACK_ID ? [] : r?.current ?? [], asked, unread[deck]);
         unread[deck] = false;
       }
+      if (first) restFader();
       await followClock(c);
     } catch {
       // A missed read keeps what is shown; the next one catches up.
@@ -509,6 +557,8 @@ export function ShowModeScreen(_router: Router): Screen {
       showBlend();
       previews.setFader(crossfade, mode);
     }
+    empties.reset();
+    showBlack();
     unread.fill(true);
     void poll();
   }
@@ -565,7 +615,9 @@ export function ShowModeScreen(_router: Router): Screen {
     };
     try {
       groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
-      await c.submitEffect(e.id, r.bytecode, true, deck);
+      const other = deck === 0 ? 1 : 0;
+      if (isEmpty(other)) await empties.fill(other); // or this deck shows at full until then
+      await empties.cue(deck, () => c.submitEffect(e.id, r.bytecode, true, deck));
       cued();
       return true;
     } catch (err) {
@@ -627,10 +679,18 @@ export function ShowModeScreen(_router: Router): Screen {
 
   function setCrossfade(v: number, fromUser = false): void {
     if (fromUser) cancelAnimationFrame(fadeRaf);
+    showFader(v);
+    pushCrossfade();
+    if (!connected()) return;
+    for (const deck of [0, 1] as const) {
+      if (isEmpty(deck) && !unread[deck] && decks[deck === 0 ? 1 : 0].playing) void empties.fill(deck);
+    }
+  }
+
+  function showFader(v: number): void {
     crossfade = Math.min(1, Math.max(0, v));
     fader.value = String(crossfade);
     xfReadout.textContent = crossfadeLabel();
-    pushCrossfade();
   }
 
   function toggleMode(): void {
@@ -1557,6 +1617,7 @@ export function ShowModeScreen(_router: Router): Screen {
           others = [];
           syncFixtures();
           if (wasConnected) onConnected();
+          else showBlack();
           void loadScenes();
           void strips[0].refresh();
           void strips[1].refresh();
@@ -1575,6 +1636,13 @@ export function ShowModeScreen(_router: Router): Screen {
       appearanceUnsub = null;
       tiles.dispose();
       clearInterval(pollTimer);
+      // Off the lamp again where that shows no change, so that what plays next elsewhere in
+      // the app isn't hidden behind it.
+      for (const deck of [0, 1] as const) {
+        if (connected() && empties.isBlack(deck) && !deckIsLive(deck, crossfade)) {
+          void appState.client?.setEffect("", deck).catch(() => undefined);
+        }
+      }
       releaseTargets();
       previews.dispose();
       for (const a of adjust) a.dispose();

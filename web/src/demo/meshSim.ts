@@ -18,6 +18,7 @@ import { appState } from "../ui/app/state";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 import { meshStore } from "../store/meshStore";
 import { unlockMeshOnConnect } from "../store/meshSession";
+import { ServerErrorReply } from "../net/client";
 import { keyHash } from "../net/meshKeys";
 import { provisionFixture } from "../net/meshAdmin";
 import type { MeshAdminOp, MeshAdminResultInfo, MeshResultInfo, MeshStateInfo } from "../net/mesh";
@@ -300,7 +301,19 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   // Whole-mesh effect changes (mesh M6): every member answers after its fetch + switch.
   const submit = c["submitEffect"] as ((...a: unknown[]) => Promise<unknown>) | undefined;
+  // What each deck holds, for a screen that reads it back (Show Mode).
+  const decks = ["", ""];
+  c["getEffectUniforms"] = async (_id?: string, deck = 0) => {
+    await sleep(30);
+    if (!decks[deck]) throw new ServerErrorReply("no_effect", "no active effect to describe");
+    return { type: "effect_uniforms", effectId: decks[deck], manifest: new Uint8Array(), current: [] };
+  };
+  c["setEffect"] = async (effectId: string, deck = 0) => {
+    if (!effectId) decks[deck] = "";
+    return { type: "playback_state" };
+  };
   c["submitEffect"] = async (effectId: string, ...rest: unknown[]) => {
+    decks[rest[2] === 1 ? 1 : 0] = effectId;
     if (!client.meshAll) return submit ? submit.call(client, effectId, ...rest) : { type: "result_ready", id: effectId };
     await sleep(250);
     const peers = sims.filter((o) => o !== gw && o.on && o.phase === 3 && o.meshId === gw.meshId);
