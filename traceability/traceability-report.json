@@ -20,11 +20,11 @@
     "risks_mitigated": 5,
     "mitigations": 16,
     "mitigations_verified": 5,
-    "test_cases": 6116,
-    "test_cases_owned": 1088,
-    "test_cases_unowned": 5028,
+    "test_cases": 6125,
+    "test_cases_owned": 1090,
+    "test_cases_unowned": 5035,
     "test_cases_quarantined": 0,
-    "gaps": 94
+    "gaps": 96
   },
   "attribution": {
     "mode": "model",
@@ -5039,7 +5039,7 @@
         "ran": true
       },
       "//web:client_test": {
-        "cases": 62,
+        "cases": 63,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5125,7 +5125,7 @@
         "ran": true
       },
       "//web:connectionHardening_test": {
-        "cases": 27,
+        "cases": 29,
         "owned": 17,
         "quarantined": 0,
         "owners": [
@@ -5337,8 +5337,8 @@
         "ran": true
       },
       "//web:deviceRedial_test": {
-        "cases": 12,
-        "owned": 12,
+        "cases": 14,
+        "owned": 14,
         "quarantined": 0,
         "owners": [
           "PR-35"
@@ -5823,6 +5823,14 @@
       },
       "//web:iap_test": {
         "cases": 10,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:idleCheck_test": {
+        "cases": 4,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7596,6 +7604,24 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
         "entities": [
@@ -7677,7 +7703,7 @@
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 792,
+      "owned_by_pattern": 794,
       "owned_by_whole": 33,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -47895,6 +47921,16 @@
       "file": "web/dist-test/tests/client.test.js"
     },
     {
+      "case": "//web:client_test#client::a lamp too busy for hello is asked again on the same connection",
+      "target": "//web:client_test",
+      "path": "client::a lamp too busy for hello is asked again on the same connection",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/client.test.js"
+    },
+    {
       "case": "//web:client_test#client::a lost sensor_state reply times out instead of wedging every later sensor request",
       "target": "//web:client_test",
       "path": "client::a lost sensor_state reply times out instead of wedging every later sensor request",
@@ -49425,6 +49461,26 @@
       "declared": [
         "PR-29"
       ],
+      "file": "web/dist-test/tests/connectionHardening.test.js"
+    },
+    {
+      "case": "//web:connectionHardening_test#connectionHardening::a lamp known to come back with a new certificate asks for trust, not whether it is off",
+      "target": "//web:connectionHardening_test",
+      "path": "connectionHardening::a lamp known to come back with a new certificate asks for trust, not whether it is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/connectionHardening.test.js"
+    },
+    {
+      "case": "//web:connectionHardening_test#connectionHardening::a lamp that loses power while connected is not reachable, with how long; trust is never asked for",
+      "target": "//web:connectionHardening_test",
+      "path": "connectionHardening::a lamp that loses power while connected is not reachable, with how long; trust is never asked for",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
       "file": "web/dist-test/tests/connectionHardening.test.js"
     },
     {
@@ -52154,6 +52210,28 @@
       "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -57453,6 +57531,46 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/iap.test.js"
+    },
+    {
+      "case": "//web:idleCheck_test#idleCheck::a lamp that answers late keeps its link",
+      "target": "//web:idleCheck_test",
+      "path": "idleCheck::a lamp that answers late keeps its link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/idleCheck.test.js"
+    },
+    {
+      "case": "//web:idleCheck_test#idleCheck::a request in flight has its own deadline",
+      "target": "//web:idleCheck_test",
+      "path": "idleCheck::a request in flight has its own deadline",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/idleCheck.test.js"
+    },
+    {
+      "case": "//web:idleCheck_test#idleCheck::an idle app notices a lamp that went away within 10 s, and reconnects",
+      "target": "//web:idleCheck_test",
+      "path": "idleCheck::an idle app notices a lamp that went away within 10 s, and reconnects",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/idleCheck.test.js"
+    },
+    {
+      "case": "//web:idleCheck_test#idleCheck::no pings while the lamp talks, while the page is hidden, or on Bluetooth",
+      "target": "//web:idleCheck_test",
+      "path": "idleCheck::no pings while the lamp talks, while the page is hidden, or on Bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/idleCheck.test.js"
     },
     {
       "case": "//web:improvProvisionHardening_test#improvProvisionHardening::a flake on the credential write is retried until the board has the credentials",
@@ -82962,8 +83080,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 31,
-        "passed": 31,
+        "members": 33,
+        "passed": 33,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -83130,6 +83248,24 @@
         },
         {
           "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -87745,6 +87881,18 @@
       "kind": "unlocked-member",
       "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

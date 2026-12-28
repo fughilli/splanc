@@ -413,6 +413,18 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp that refuses at its saved address is offered there first, its own name second is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
