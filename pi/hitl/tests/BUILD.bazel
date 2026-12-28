@@ -95,6 +95,7 @@ py_test(
         "test_loaded_tls.py",
         "test_local_tunnel_port.py",
         "test_loop_core.py",
+        "test_map_stream_core.py",
         "test_map_upload.py",
         "test_map_upload_scale.py",
         "test_mapping_trigger.py",
