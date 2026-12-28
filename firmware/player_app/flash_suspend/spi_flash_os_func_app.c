@@ -48,6 +48,12 @@ static const char TAG[] = "spi_flash";
 static _lock_t s_spi1_flash_mutex;
 static DRAM_ATTR bool s_auto_suspend = false;
 static DRAM_ATTR bool s_op_cache_off = false;
+// Splanc (#1925): with auto-suspend on, lm_flash_auto_suspend_hold(1) makes operations take
+// the cache-disabling path again (an erase that runs on without giving way: one late frame
+// instead of a starved erase). Operations still take the mutex first, so a held operation
+// never overlaps one running with the cache on.
+static DRAM_ATTR bool s_hold = false;
+static DRAM_ATTR bool s_op_locked = false;
 
 /*
  * OS functions providing delay service and arbitration among chips, and with the cache.
@@ -144,11 +150,16 @@ static IRAM_ATTR esp_err_t spi1_start(void *arg, uint32_t flags)
     // Splanc: run-time choice (was CONFIG_SPI_FLASH_AUTO_SUSPEND at compile time).
     if (s_auto_suspend) {
         _lock_acquire(&s_spi1_flash_mutex);
-        s_op_cache_off = false;
+        s_op_locked = true;
+        s_op_cache_off = s_hold;
+        if (s_hold) {
+            cache_disable(NULL);
+        }
     } else {
         //directly disable the cache and interrupts when lock is not used
         cache_disable(NULL);
         s_op_cache_off = true;
+        s_op_locked = false;
     }
 #endif
 
@@ -195,9 +206,12 @@ static IRAM_ATTR esp_err_t spi1_end(void *arg)
     ret = release_spi_bus_lock(arg);
 #else
     // Splanc: the mode this operation started in.
+    const bool locked = s_op_locked;
+    s_op_locked = false;
     if (s_op_cache_off) {
         cache_enable(NULL);
-    } else {
+    }
+    if (locked) {
         _lock_release(&s_spi1_flash_mutex);
     }
 #endif
@@ -482,31 +496,39 @@ static inline IRAM_ATTR void on_spi_yielded(app_func_arg_t* ctx)
     ctx->acquired_since_us = time;
 }
 
-/* ---- Splanc: run-time flash auto-suspend (desk D-459) ---------------------------------- */
+/* ---- Splanc: run-time flash auto-suspend (desk D-459; the P4: #1925) ------------------- */
 
 #include "spi_flash_chip_driver.h"
 #include "hal/spi_flash_hal.h"
 #include "hal/efuse_hal.h"
 #include "lm_flash_suspend.h"
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "esp_intr_alloc.h"
+#include "hal/spimem_flash_ll.h"
+#include "lm_sfdp.h"
+#endif
 
-// What ESP-IDF's esp_flash_suspend_cmd_init() checks, at run time and only for the flash this
-// was measured on: an ESP32-C6 from v0.2 (IDF refuses earlier ones) and an XMC flash whose
-// JEDEC manufacturer byte is 0x46 (the ESP32-C6FH4's in-package flash; IDF's generic driver
-// reports SPI_FLASH_CHIP_CAP_SUSPEND for it). Anything else keeps the stock behaviour.
 // Inside a stock (cache-disabled) operation, so in IRAM, like everything it calls (the chip
 // driver's sus_setup and the HAL are IRAM in the stock build): nothing else touches the
 // flash, and the next operation's device_config applies the mode (spi_flash_hal_common.inc).
+// tsus_us: CS# high to the next command after a suspend; trs_us: resume to the next suspend
+// (programmed only where the controller has the separate register: the P4 from v3.0).
 static IRAM_ATTR __attribute__((noinline)) esp_err_t suspend_setup(esp_flash_t *chip, spi_flash_hal_context_t *ctx,
-                                                                   esp_err_t (*sus_setup)(esp_flash_t *))
+                                                                   esp_err_t (*sus_setup)(esp_flash_t *),
+                                                                   uint8_t tsus_us, uint8_t trs_us)
 {
     spi1_start(&main_flash_arg, 0);
     const uint32_t old_flags = ctx->flags;
-    ctx->tsus_val = CONFIG_SPI_FLASH_SUSPEND_TSUS_VAL_US;
+    const uint8_t old_tsus = ctx->tsus_val, old_trs = ctx->trs_val;
+    ctx->tsus_val = tsus_us;
+    ctx->trs_val = trs_us;
     ctx->auto_waiti_pes = false;
     ctx->flags |= SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_SUSPEND | SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_RESUME;
     esp_err_t err = sus_setup(chip);
     if (err != ESP_OK) {
         ctx->flags = old_flags;
+        ctx->tsus_val = old_tsus;
+        ctx->trs_val = old_trs;
     } else {
         s_auto_suspend = true;  // takes effect from the next operation
     }
@@ -514,6 +536,90 @@ static IRAM_ATTR __attribute__((noinline)) esp_err_t suspend_setup(esp_flash_t *
     return err;
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// RDSFDP (5Ah): 24-bit address, 8 dummy cycles, single I/O; at most 16 bytes per call.
+static IRAM_ATTR __attribute__((noinline)) esp_err_t sfdp_read(esp_flash_t *chip, uint32_t addr, uint8_t *out,
+                                                               uint8_t len)
+{
+    spi1_start(&main_flash_arg, 0);
+    spi_flash_trans_t t = {
+        .command = 0x5A,
+        .address_bitlen = 24,
+        .address = addr,
+        .mosi_len = 0,
+        .mosi_data = 0,
+        .miso_len = len,
+        .miso_data = out,
+        .dummy_bitlen = 8,
+    };
+    esp_err_t err = chip->host->driver->common_command(chip->host, &t);
+    spi1_end(&main_flash_arg);
+    return err;
+}
+
+// Suspends since boot: the controller's suspend-done interrupt (as IDF's own suspend tests
+// count them, test_flash_utils.c).
+static DRAM_ATTR volatile uint32_t s_suspends = 0;
+static intr_handle_t s_sus_intr;
+
+static IRAM_ATTR void suspend_isr(void *arg)
+{
+    (void)arg;
+    spi_mem_dev_t *dev = spimem_flash_ll_get_hw(SPI1_HOST);
+    uint32_t val = 0;
+    spimem_flash_ll_get_intr_mask(dev, &val);
+    spimem_flash_ll_clear_intr_mask(dev, val & SPIMEM_FLASH_LL_SUSPEND_END_INTR);
+    if (val & SPIMEM_FLASH_LL_SUSPEND_END_INTR) {
+        s_suspends++;
+    }
+}
+
+static DRAM_ATTR uint8_t s_sfdp_why = 0xFF;  // the last SFDP verdict (LM_SFDP_*), 0xFF: not read
+static DRAM_ATTR uint8_t s_trs_us = 0;
+
+static int enable_p4(esp_flash_t *chip)
+{
+    if (efuse_hal_chip_revision() < 300) {
+        return LM_FLASH_SUSPEND_OLD_CHIP;  // the separate tRS register and the MSPI fixes
+    }
+    const lm_sus_part *part = lm_sus_find(chip->chip_id);
+    if (part == NULL || chip->chip_drv->sus_setup == NULL) {
+        return LM_FLASH_SUSPEND_UNSUPPORTED_FLASH;
+    }
+    uint8_t hdr[16], dw[8];
+    uint32_t ptp = 0, rs_us = 0;
+    uint8_t dwords = 0;
+    if (sfdp_read(chip, 0, hdr, sizeof hdr) != ESP_OK) {
+        return LM_FLASH_SUSPEND_NO_SFDP;
+    }
+    int why = lm_sfdp_header(hdr, &ptp, &dwords);
+    if (why == LM_SFDP_OK) {
+        why = sfdp_read(chip, ptp + 44, dw, sizeof dw) != ESP_OK ? LM_SFDP_NO_SIGNATURE : lm_sfdp_suspend(dw, &rs_us);
+    }
+    s_sfdp_why = (uint8_t)why;
+    if (why != LM_SFDP_OK) {
+        return LM_FLASH_SUSPEND_NO_SFDP;
+    }
+    s_trs_us = lm_sus_trs(part, rs_us);
+    // Count suspends before any can happen.
+    spi_mem_dev_t *dev = spimem_flash_ll_get_hw(SPI1_HOST);
+    spimem_flash_ll_clear_intr_mask(dev, SPIMEM_FLASH_LL_SUSPEND_END_INTR);
+    if (esp_intr_alloc_intrstatus(SPIMEM_FLASH_LL_INTERRUPT_SOURCE, ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LOWMED,
+                                  (uint32_t)spimem_flash_ll_get_interrupt_status_reg(dev),
+                                  SPIMEM_FLASH_LL_SUSPEND_END_INTR, suspend_isr, NULL, &s_sus_intr) == ESP_OK) {
+        spimem_flash_ll_enable_intr_mask(dev, SPIMEM_FLASH_LL_SUSPEND_END_INTR);
+    }
+    return suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup, part->tsus_us,
+                         s_trs_us) == ESP_OK
+               ? LM_FLASH_SUSPEND_ON
+               : LM_FLASH_SUSPEND_SETUP_FAILED;
+}
+#endif
+
+// The C6: an ESP32-C6 from v0.2 (IDF refuses earlier ones) and an XMC flash whose JEDEC
+// manufacturer byte is 0x46 (the ESP32-C6FH4's in-package flash; IDF's generic driver
+// reports SPI_FLASH_CHIP_CAP_SUSPEND for it), with IDF's default tSUS (the C6 has one delay
+// register for both directions). Anything else keeps the stock behaviour.
 int lm_flash_auto_suspend_enable(uint32_t *chip_id)
 {
     esp_flash_t *chip = esp_flash_default_chip;
@@ -526,6 +632,9 @@ int lm_flash_auto_suspend_enable(uint32_t *chip_id)
     if (s_auto_suspend) {
         return LM_FLASH_SUSPEND_ON;
     }
+#if CONFIG_IDF_TARGET_ESP32P4
+    return enable_p4(chip);
+#else
     if (efuse_hal_chip_revision() < 2) {
         return LM_FLASH_SUSPEND_OLD_CHIP;
     }
@@ -534,10 +643,49 @@ int lm_flash_auto_suspend_enable(uint32_t *chip_id)
         return LM_FLASH_SUSPEND_UNSUPPORTED_FLASH;
     }
     // Pointers read here, with the cache on.
-    return suspend_setup(chip, (spi_flash_hal_context_t *)chip->host, chip->chip_drv->sus_setup) == ESP_OK ? LM_FLASH_SUSPEND_ON : LM_FLASH_SUSPEND_SETUP_FAILED;
+    // trs_val as it was: the C6's controller has no separate resume-to-suspend register.
+    spi_flash_hal_context_t *ctx = (spi_flash_hal_context_t *)chip->host;
+    return suspend_setup(chip, ctx, chip->chip_drv->sus_setup, CONFIG_SPI_FLASH_SUSPEND_TSUS_VAL_US, ctx->trs_val) == ESP_OK
+               ? LM_FLASH_SUSPEND_ON
+               : LM_FLASH_SUSPEND_SETUP_FAILED;
+#endif
 }
 
 int lm_flash_auto_suspend_on(void)
 {
     return s_auto_suspend;
+}
+
+void lm_flash_auto_suspend_hold(int hold)
+{
+    s_hold = hold != 0;
+}
+
+int lm_flash_auto_suspend_held(void)
+{
+    return s_hold;
+}
+
+uint32_t lm_flash_suspends(void)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    return s_suspends;
+#else
+    return 0;
+#endif
+}
+
+int lm_flash_sfdp_verdict(uint8_t *trs_us)
+{
+#if CONFIG_IDF_TARGET_ESP32P4
+    if (trs_us) {
+        *trs_us = s_trs_us;
+    }
+    return s_sfdp_why;
+#else
+    if (trs_us) {
+        *trs_us = 0;
+    }
+    return 0xFF;
+#endif
 }

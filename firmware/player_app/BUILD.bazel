@@ -1369,6 +1369,16 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# The P4's auto-suspend policy (#1925): exact-id allow-list + SFDP suspend fields.
+cc_test(
+    name = "lm_sfdp_test",
+    srcs = [
+        "flash_suspend/lm_sfdp.h",
+        "flash_suspend/lm_sfdp_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "cache_lock_test",
     srcs = [
@@ -1937,15 +1947,21 @@ rust_test(
 # ESP-IDF v5.5.4's spi_flash_os_func_app.c with the SPI1 lock mode chosen at run time,
 # linked ahead of the prebuilt libspi_flash.a member (--allow-multiple-definition takes the
 # first). The prebuilt SDK is built without CONFIG_SPI_FLASH_AUTO_SUSPEND, so a littlefs
-# erase disabled the cache and stalled every task for tens of ms.
+# erase disabled the cache and stalled every task for tens of ms. The P4 too (#1925): an
+# update's 64 KB erases stalled the render 110-160 ms each; there only for an allow-listed
+# flash whose SFDP table shows suspend support (flash_suspend/lm_sfdp.h).
 cc_library(
     name = "flash_suspend",
     srcs = ["flash_suspend/spi_flash_os_func_app.c"],
-    hdrs = ["flash_suspend/lm_flash_suspend.h"],
+    hdrs = [
+        "flash_suspend/lm_flash_suspend.h",
+        "flash_suspend/lm_sfdp.h",
+    ],
     defines = ["LM_FLASH_SUSPEND"],
     includes = ["flash_suspend"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = ["@embedded//libs/board:arduino_core"],
@@ -2788,6 +2804,7 @@ P4_PLAYER_MODULES = select({
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":flash_suspend",  # the SPI1 lock: an update's erases don't stall the render (#1925)
         ":fs_mount",
         ":identify_blink",
         ":improv_codec",

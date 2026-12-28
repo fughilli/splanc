@@ -7669,13 +7669,16 @@ void setup() {
     const int fs = lm_flash_auto_suspend_enable(&jedec);
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
-    Log().printf("[flash] auto-suspend %s jedec=%06lx\n",
+    uint8_t trs_us = 0;
+    const int sfdp = lm_flash_sfdp_verdict(&trs_us);  // the P4's SFDP check (#1925); 0xFF elsewhere
+    Log().printf("[flash] auto-suspend %s jedec=%06lx sfdp=%d trs_us=%u\n",
                  fs == LM_FLASH_SUSPEND_ON                  ? "on"
                  : fs == LM_FLASH_SUSPEND_UNSUPPORTED_FLASH ? "off (flash not supported)"
-                 : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip < v0.2)"
+                 : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip too old)"
+                 : fs == LM_FLASH_SUSPEND_NO_SFDP           ? "off (SFDP shows no suspend)"
                  : fs == LM_FLASH_SUSPEND_SETUP_FAILED      ? "off (setup failed)"
                                                             : "off (no flash driver)",
-                 (unsigned long)jedec);
+                 (unsigned long)jedec, sfdp == 0xFF ? -1 : sfdp, (unsigned)trs_us);
   }
 #endif
   // Self-report WHY we last reset, first thing each boot. A clean power-on/USB reset is
