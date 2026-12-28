@@ -1943,6 +1943,9 @@ class Reservation:
         """Copy one local file into the reservation's scratch dir (`tmp`), as `name`
         (default: its basename), and return its remote path."""
         dest = f"{self.tmp}/{name or os.path.basename(local)}"
+        extra = serial_capture.console_companions([dest])
+        if extra:  # a console reader: its deferred-log decoder goes beside it
+            self.scp_to(extra)
         self._scp([local], dest, [dest])
         return dest
 
@@ -1954,7 +1957,14 @@ class Reservation:
             remote_dir = self.tmp
         remote_dir = remote_dir.rstrip("/") + "/"
         targets = [remote_dir + os.path.basename(p) for p in locals_]
-        self._scp(locals_, remote_dir, targets)
+        # A console reader (serial_capture.CONSOLE_READERS) imports the deferred-log
+        # decoder from its own dir: ship it alongside.
+        extra = serial_capture.console_companions(locals_)
+        self._scp(
+            list(locals_) + extra,
+            remote_dir,
+            targets + [remote_dir + os.path.basename(p) for p in extra],
+        )
         return targets
 
     def _scp(self, locals_: list[str], dest: str, targets: list[str]) -> None:

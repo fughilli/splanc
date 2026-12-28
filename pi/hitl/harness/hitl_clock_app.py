@@ -222,7 +222,8 @@ def run(args) -> int:
 
         def restart() -> str:
             # The USB console: a soft reset (esp_restart) with a fresh carry record.
-            cmd = dut_console.window_cmd(8, "CLOCK RESTART", lead=2)
+            # Decoded (dut_console): the player's log lines are deferred records.
+            cmd = dut_console.exchange_cmd("CLOCK RESTART", 8, lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[clk] console:\n" + out[-1200:])

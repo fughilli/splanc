@@ -9,7 +9,14 @@ does), so a DUT keeps its link and its running effect. Exits on stdin EOF or aft
 with --eof-rc N a stdin EOF exits N, so a rig-side restart loop can tell "our end closed"
 from "the port went away" and stop (hitl_safe_start.Console).
 
-    python3 mesh_serial_bridge.py [--port /dev/ttyACM0] [--seconds 900] [--eof-rc 3]
+Deferred-log records (the firmware's `Log().printf` lines, binary on the wire) come out
+as their text: deflog_live (shipped beside this file by Reservation.scp_to, with
+tools/logstrings.py) renders them, asking the board for strings (LOG ID / LOGSTR, written
+between the stdin lines). A line is stamped with its bytes' arrival, even when it waited
+for a string. --raw (or no decoder) forwards the console's bytes as they are.
+
+    python3 mesh_serial_bridge.py [--port /dev/ttyACM0] [--seconds 900] [--raw]
+                                  [--eof-rc 3]
 """
 
 from __future__ import annotations
@@ -21,6 +28,11 @@ import time
 
 import serial  # pyserial (present in every reservation container: hitl-monitor uses it)
 
+try:
+    from deflog_live import Reader
+except ImportError:
+    Reader = None
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -28,6 +40,7 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=900.0)
     ap.add_argument("--abs", action="store_true", help="host-monotonic µs stamps")
     ap.add_argument("--eof-rc", type=int, default=0, help="exit status after stdin EOF")
+    ap.add_argument("--raw", action="store_true", help="don't decode deferred-log records")
     a = ap.parse_args()
     # Linux cdc-acm raises DTR+RTS together on open, which leaves the C6 running; then drop
     # RTS FIRST, then DTR (serial_capture.py): the other order passes through EN low = reset.
@@ -47,10 +60,29 @@ def main() -> int:
     t0 = time.monotonic()
     stop = threading.Event()
 
-    def stamp() -> int:
+    def stamp(t: float) -> int:
         if a.abs:
-            return time.monotonic_ns() // 1000
-        return int((time.monotonic() - t0) * 1000)
+            return int(t * 1_000_000)
+        return int((t - t0) * 1000)
+
+    wlock = threading.Lock()
+    first = b"\n"  # finishes characters already waiting there (dut_console.py)
+
+    def send(data: bytes) -> None:
+        nonlocal first
+        with wlock:
+            s.write(first + data)
+            first = b""
+            s.flush()
+
+    dec = None if Reader is None else Reader(send, decode=not a.raw, clock=time.monotonic)
+    if dec is None or not dec.decoding:
+        why = "no deflog_live" if dec is None else dec.error
+        print(f"0 #bridge records not decoded ({why})", flush=True)
+
+    def emit(lines) -> None:
+        for t, line in lines:
+            print(f"{stamp(t)} {line.rstrip()}", flush=True)
 
     def reader() -> None:
         buf = b""
@@ -58,28 +90,31 @@ def main() -> int:
             try:
                 chunk = s.read(max(1, s.in_waiting)) if a.abs else s.read(4096)
             except Exception as e:  # noqa: BLE001 — a re-enumerating port ends the bridge
+                if dec is not None:
+                    emit(dec.close())
                 print(f"{int((time.monotonic() - t0) * 1000)} #bridge read error {e!r}", flush=True)
                 stop.set()
                 return
+            now = time.monotonic()
+            if dec is not None:
+                emit(dec.feed(chunk, now))
+                continue
             if not chunk:
                 continue
             buf += chunk
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
-                print(f"{stamp()} {line.decode('utf-8', 'replace').rstrip()}", flush=True)
+                print(f"{stamp(now)} {line.decode('utf-8', 'replace').rstrip()}", flush=True)
 
     th = threading.Thread(target=reader, daemon=True)
-    th.start()
     print("0 #bridge up", flush=True)
+    th.start()
 
     eof = threading.Event()
 
     def writer() -> None:
-        first = b"\n"  # finishes characters already waiting there (dut_console.py)
         for line in sys.stdin:
-            s.write(first + line.rstrip("\n").encode() + b"\n")
-            first = b""
-            s.flush()
+            send(line.rstrip("\n").encode() + b"\n")
         eof.set()
         stop.set()
 
@@ -87,8 +122,11 @@ def main() -> int:
     while not stop.is_set() and time.monotonic() - t0 < a.seconds:
         time.sleep(0.2)
     stop.set()
+    th.join(timeout=1.0)
     s.close()
     try:
+        if dec is not None:
+            emit(dec.close())
         print(f"{int((time.monotonic() - t0) * 1000)} #bridge down", flush=True)
     except BrokenPipeError:  # our end is gone: nobody to tell
         pass

@@ -8,6 +8,10 @@ buffer + device FIFO -> backpressure), then flush and read the LIVE frame. If t
 advanced ~GAP and the ring dropped lines (proving the serial WAS backpressured),
 render never stalled. Exits 0 on PASS, 1 on FAIL. Shipped + run by
 //pi/hitl/harness:led_freeze.
+
+`[fx] t=` lines are deferred-log records: deflog_live (shipped beside this file by
+Reservation.scp_to, with tools/logstrings.py) decodes them, asking the board for the
+strings. Without it the console is read raw and no [fx] line ever matches.
 """
 import re
 import sys
@@ -15,8 +19,48 @@ import time
 
 import serial
 
+try:
+    from deflog_live import Reader
+except ImportError:  # the probe still runs; [fx] records just won't decode
+    Reader = None
+
 GAP = 40
-fx = re.compile(rb"\[fx\] t=([\d.]+) frame=(\d+)")
+fx = re.compile(r"\[fx\] t=([\d.]+) frame=(\d+)")
+
+
+class Lines:
+    """The console's decoded lines (deferred-log records rendered)."""
+
+    def __init__(self, p):
+        self.p = p
+        self.pending = []
+        if Reader is not None:
+            self.r = Reader(lambda b: (p.write(b), p.flush()))
+        else:
+            self.r = None
+            self.buf = b""
+
+    def readline(self):
+        """One line (no newline), or "" after the port's read timeout with none."""
+        if self.pending:
+            return self.pending.pop(0)
+        chunk = self.p.read(4096)
+        if self.r is None:
+            self.buf += chunk
+            if b"\n" not in self.buf:
+                return ""
+            line, self.buf = self.buf.split(b"\n", 1)
+            return line.decode("utf-8", "replace")
+        self.pending = [t for _, t in self.r.feed(chunk)]
+        return self.pending.pop(0) if self.pending else ""
+
+    def flush_input(self):
+        self.p.reset_input_buffer()
+        self.pending = []
+        if self.r is None:
+            self.buf = b""
+        else:
+            self.r.drop()
 
 
 def read_window(p, secs):
@@ -44,14 +88,15 @@ def main():
     p.dtr = False
     p.rts = False
     p.open()
+    lines = Lines(p)
 
     # Wait for the render loop to be producing frames (tolerate a just-flashed
     # board still settling / a reset from a prior monitor), up to ~25s.
     t1 = f1 = 0
     deadline = time.time() + 25
     while time.time() < deadline:
-        p.reset_input_buffer()
-        t1, f1, _ = read_window(p, 4)
+        lines.flush_input()
+        t1, f1, _ = read_window(lines, 4)
         if f1 > 0:
             break
     print(f"BEFORE gap:  t={t1:.2f}s frame={f1}", flush=True)
@@ -62,8 +107,8 @@ def main():
     print(f"... NOT reading serial for {GAP}s (backpressure) ...", flush=True)
     time.sleep(GAP)
 
-    p.reset_input_buffer()
-    t2, f2, frames = read_window(p, 8)
+    lines.flush_input()
+    t2, f2, frames = read_window(lines, 8)
     print(f"AFTER {GAP}s gap: t={t2:.2f}s frame={f2}", flush=True)
 
     dt = t2 - t1

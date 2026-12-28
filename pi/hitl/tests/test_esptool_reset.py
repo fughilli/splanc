@@ -196,7 +196,9 @@ def _toolbox_resolvers():
     # hitl-flash's source is harness/hitl_flash.py (container.nix reads it in).
     flash = _repo_file("pi/hitl/harness/hitl_flash.py")
     assert flash, "hitl_flash.py missing from runfiles"
-    text = src.read_text() + "\n" + flash.read_text()
+    monitor = _repo_file("pi/hitl/harness/hitl_monitor.py")  # hitl-monitor's
+    assert monitor, "hitl_monitor.py missing from runfiles"
+    text = "\n".join(p.read_text() for p in (src, flash, monitor))
     pat = re.compile(r"^( *)def esptool_before\(dut\):\n(?:\1 +.*\n)+", re.M)
     return text, [textwrap.dedent(m.group(0)) for m in pat.finditer(text)]
 
@@ -247,5 +249,5 @@ def test_hitl_flash_passes_before_explicitly():
 def test_toolbox_passes_before_explicitly():
     text, _ = _toolbox_resolvers()
     # hitl-monitor --reset: no hard-coded default_reset left
-    assert '"--before", esptool_before(a.dut),' in text
+    assert '"--before", esptool_before(a.dut)' in text
     assert '"--before", "default_reset"' not in text

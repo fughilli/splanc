@@ -263,7 +263,8 @@ def run(args) -> int:
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
-            cmd = dut_console.window_cmd(8, "CLOCK RESTART", lead=2)
+            # Decoded (dut_console): the player's log lines are deferred records.
+            cmd = dut_console.exchange_cmd("CLOCK RESTART", 8, lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             return (p.stdout or "") + (p.stderr or "")
 

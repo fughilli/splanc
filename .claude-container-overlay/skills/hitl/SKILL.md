@@ -107,7 +107,8 @@ hitl flash --monitor bazel-bin/firmware/player_app/esp32c6_flashbundle.tar
 hitl monitor --reset --seconds 15
 
 # 4. Interactive shell in the container (esptool, python+pyserial, picocom,
-#    the passed-through /dev/ttyACM0); logout releases:
+#    the passed-through /dev/ttyACM0); logout releases. Read the console with
+#    hitl-monitor, not picocom: the player's log lines are binary records there.
 hitl reserve
 
 # 5. BLE — drive the rig's Bluetooth adapter from inside the container:
@@ -174,6 +175,8 @@ so it needs no nearby network. Prefer it for the full onboarding path.
 
 `esptool` (+`espefuse`/`espsecure`), `hitl-flash`, `hitl-monitor`, `python3` with
 `pyserial` (and `bleak`), `picocom`, `openssh`. The DUT is `/dev/ttyACM0`.
+`hitl-monitor` decodes the player's deferred-log records (`--raw` for the bytes);
+picocom shows them as binary.
 **No `tar`/`grep` in-container** — use Python if you need them. WiFi provisioning
 uses the rig's *own* AP (`hitl-<hostname>`), not an external network; `hitl wifi`
 prints its `ssid=`/`psk=`.

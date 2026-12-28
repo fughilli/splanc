@@ -193,80 +193,48 @@ let
     # One source with the harness's copy (which hitl_client ships into every
     # reservation, first on PATH): ../harness/hitl_flash.py.
     text = "#!${pyEnv}/bin/python3\n" + builtins.replaceStrings
-      [ "@hitlMonitor@" "@esptool5@" ]
-      [ "${hitlMonitor}/bin/hitl-monitor" "${esptool5}/bin/esptool5" ]
+      [ "@hitlMonitor@" "@esptool5@" "@deflogDir@" ]
+      [ "${hitlMonitor}/bin/hitl-monitor" "${esptool5}/bin/esptool5" deflogDir ]
       (builtins.readFile ../harness/hitl_flash.py);
   };
+
+  # The deferred-log decoder hitl-monitor imports: tools/logstrings.py (the one decoder;
+  # //pi/hitl:nix_logstrings copies it into the staged flake tree as nix/gen/, since the
+  # flake sees only pi/hitl) and harness/deflog_live.py (the live-port layer the harness's
+  # serial readers use too). Both come from the Bazel-staged flake (flake_srcs); a flake
+  # evaluated straight from the workspace has no nix/gen/, and hitl-monitor then prints
+  # the console undecoded (and says so on stderr).
+  deflogPy =
+    let
+      ls = ./gen/logstrings.py;
+      live = ../harness/deflog_live.py;
+    in
+    if builtins.pathExists ls && builtins.pathExists live then
+      p.runCommand "hitl-deflog-py" { } ''
+        mkdir -p $out
+        cp ${ls} $out/logstrings.py
+        cp ${live} $out/deflog_live.py
+      ''
+    else
+      null;
+  deflogDir = if deflogPy == null then "" else "${deflogPy}";
 
   # hitl-monitor: robust serial reader for the ESP32-C6's native USB-Serial-JTAG.
   # Reopens on disconnect (a chip reset re-enumerates the device), so it catches
   # the boot logs that follow a reset. --reset issues esptool's native-USB reset.
+  # The player's deferred-log records (binary frames) are decoded to text: the strings
+  # come from the board (LOG ID / LOGSTR on the port, deflog_live) and are cached per
+  # build in /tmp/hitl-deflog. --raw prints the bytes as they came.
   hitlMonitor = p.writeTextFile {
     name = "hitl-monitor";
     executable = true;
     destination = "/bin/hitl-monitor";
-    text = ''
-      #!${pyEnv}/bin/python3
-      import argparse, os, re, subprocess, sys, time
-      import serial
-      # --before from the DUT's catalog identity, never esptool's auto-detection:
-      # esptool looks the port up in sysfs BY NAME, and this container's renamed
-      # /dev/ttyACM0 is the host's ttyACM0 there (rig-5: a CH343 bridge), so it
-      # would pick the classic DTR/RTS reset and miss download mode on a native
-      # USB-JTAG C6. Mirrors pi/hitl/harness/esptool_reset.py (kept in step by
-      # pi/hitl/tests/test_esptool_reset.py).
-      def esptool_before(dut):
-          suf = "" if str(dut) == "0" else "_" + str(dut)
-          explicit = os.environ.get("HITL_ESPTOOL_BEFORE" + suf, "").strip()
-          if explicit:
-              return explicit.lower().replace("-", "_")
-          if os.environ.get("HITL_UNIT_TYPE", "").strip() in ("esp32c6", "esp32c3"):
-              return "usb_reset"
-          if re.match(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$",
-                      os.environ.get("HITL_ADAPTER_SERIAL" + suf, "").strip()):
-              return "usb_reset"
-          return "default_reset"
-      ap = argparse.ArgumentParser()
-      ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
-      ap.add_argument("--port", default=None, help="serial port (overrides --dut)")
-      ap.add_argument("--baud", type=int, default=115200)
-      ap.add_argument("--seconds", type=float, default=0.0, help="0 = until interrupted")
-      ap.add_argument("--reset", action="store_true", help="esptool hard-reset first (catch boot logs)")
-      a = ap.parse_args()
-      if a.port is None:
-          suf = "" if str(a.dut) == "0" else "_" + str(a.dut)
-          a.port = os.environ.get("HITL_TTY" + suf,
-                                  "/dev/ttyACM" + ("0" if suf == "" else str(a.dut)))
-      if a.reset:
-          # esptool knows the native USB-Serial-JTAG reset sequence; a bare RTS
-          # pulse does NOT reset a native-USB C6. Say which reset (see above).
-          subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
-                          "--after", "hard_reset", "run"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-      deadline = time.time() + a.seconds if a.seconds > 0 else None
-      ser = None
-      try:
-          while deadline is None or time.time() < deadline:
-              if ser is None:
-                  try:
-                      ser = serial.Serial(a.port, a.baud, timeout=0.2)
-                      ser.dtr = False; ser.rts = False
-                  except Exception:
-                      time.sleep(0.1); continue
-              try:
-                  chunk = ser.read(4096)
-                  if chunk:
-                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
-              except Exception:
-                  try: ser.close()
-                  except Exception: pass
-                  ser = None; time.sleep(0.1)
-      except KeyboardInterrupt:
-          pass
-      finally:
-          if ser is not None:
-              ser.close()
-    '';
+    # One source with the harness's copy (hitl_client ships it into every reservation,
+    # first on PATH, as it does hitl-flash): ../harness/hitl_monitor.py.
+    text = "#!${pyEnv}/bin/python3\n" + builtins.replaceStrings
+      [ "@deflogDir@" ]
+      [ deflogDir ]
+      (builtins.readFile ../harness/hitl_monitor.py);
   };
 
   # hitl-devices: list the ESP32-C6 DUTs in this reservation and how to address them.

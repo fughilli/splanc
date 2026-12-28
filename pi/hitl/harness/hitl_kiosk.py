@@ -626,7 +626,8 @@ def run(args) -> int:
             return ir
 
         def console(line: str) -> str:
-            cmd = dut_console.window_cmd(6, line, lead=2)
+            # Decoded: the player's log lines are deferred records (dut_console).
+            cmd = dut_console.exchange_cmd(line, 6, lead=2)
             p = r.ssh_serialized(cmd, capture=True, timeout=60)
             out = (p.stdout or "") + (p.stderr or "")
             _log("[kiosk] console:\n" + out[-800:])

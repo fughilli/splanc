@@ -16,14 +16,24 @@ import path.
 """
 
 load("@pypi//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
+
+# A fake player console speaking deferred-log records (frames, LOG ID / LOGSTR answers),
+# for the console readers' offline tests here and in //pi/hitl/phone.
+py_library(
+    name = "deflog_fake",
+    srcs = ["deflog_fake.py"],
+    imports = ["."],
+    deps = ["//tools:logstrings_lib"],
+)
 
 py_test(
     name = "hitl_test",
     srcs = [
         "conftest.py",
+        "deflog_fake.py",
         "pytest_main.py",
         "test_agent_manifest_check.py",
         "test_ap_drop_core.py",
@@ -49,10 +59,12 @@ py_test(
         "test_clock_rtc_absent_core.py",
         "test_clock_sntp_core.py",
         "test_connect_render_core.py",
+        "test_console_readers.py",
         "test_ctrl_budget.py",
         "test_daemon_restart.py",
         "test_darwin_session_env.py",
         "test_default_sku.py",
+        "test_deflog_live.py",
         "test_deploy_sync.py",
         "test_device_cert_core.py",
         "test_dut_console.py",
@@ -94,6 +106,7 @@ py_test(
         "test_live_latency.py",
         "test_loaded_tls.py",
         "test_local_tunnel_port.py",
+        "test_log_text_smoke_core.py",
         "test_loop_core.py",
         "test_map_stream_core.py",
         "test_map_upload.py",
@@ -178,6 +191,7 @@ py_test(
     # reservation catalogs and the HITL CI workflow are the multi-DUT isolation +
     # orchestration config the catalog/CI tests pin (PR-24, PR-30, PR-36).
     data = [
+        "testdata/deflog_capture.json",  # test_deflog_live: a real console capture
         "testdata/hitl_select_prs.json",
         "//:.github/workflows/hitl.yaml",
         "//:.github/workflows/hitl-sim.yaml",

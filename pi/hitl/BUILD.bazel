@@ -79,10 +79,23 @@ filegroup(
         "//pi/hitl/autochan:agent.py",
         "//pi/hitl/autochan:iwparse.py",
         "//pi/hitl/autochan:model.py",
-        # hitl-flash: nix/container.nix reads the harness's source in.
+        # hitl-monitor's deferred-log decoder (nix/container.nix deflogPy).
+        ":nix_logstrings",
+        "//pi/hitl/harness:deflog_live.py",
+        # hitl-flash and hitl-monitor: container.nix reads their sources in.
         "//pi/hitl/harness:hitl_flash.py",
+        "//pi/hitl/harness:hitl_monitor.py",
     ],
     visibility = ["//pi/hitl/tests:__pkg__"],  # test_flake_srcs
+)
+
+# tools/logstrings.py (the one deferred-log decoder) inside the staged flake tree, which
+# holds only files under pi/hitl: a copy made at build time, never a second source.
+genrule(
+    name = "nix_logstrings",
+    srcs = ["//tools:logstrings.py"],
+    outs = ["nix/gen/logstrings.py"],
+    cmd = "cp $< $@",
 )
 
 # Default to the tracked placeholder so a fresh checkout / CI builds; a local
