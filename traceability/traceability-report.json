@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 6258,
+    "test_cases": 6260,
     "test_cases_owned": 1112,
-    "test_cases_unowned": 5146,
+    "test_cases_unowned": 5148,
     "test_cases_quarantined": 0,
     "gaps": 176
   },
@@ -293,6 +293,14 @@
         "ran": true
       },
       "//agent:live_e2e_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//agent:live_frames_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -1651,6 +1659,14 @@
         "ran": true
       },
       "//firmware/player_app:mesh_spike_ffi_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:mini_power_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -9264,6 +9280,16 @@
       "synthetic": true
     },
     {
+      "case": "//agent:live_frames_test#[target]",
+      "target": "//agent:live_frames_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//agent:live_reach_test#[target]",
       "target": "//agent:live_reach_test",
       "path": "[target]",
@@ -12915,6 +12941,16 @@
     {
       "case": "//firmware/player_app:mesh_spike_ffi_test#[target]",
       "target": "//firmware/player_app:mesh_spike_ffi_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:mini_power_test#[target]",
+      "target": "//firmware/player_app:mini_power_test",
       "path": "[target]",
       "owner": null,
       "via": null,
