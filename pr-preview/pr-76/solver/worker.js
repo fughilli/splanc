@@ -24,7 +24,7 @@ self.onmessage = async (ev) => {
     if (data.cmd === "init") {
       const base = data.baseUrl ?? "/solver";
       const mod = await import(`${base}/solver_wasm_pkg.js`);
-      await mod.default(`${base}/solver_wasm_pkg_bg.wasm`);
+      await mod.default(`${base}/../../shared/files/7ea4944bedaae64b8925.wasm`);
       wasm = mod;
       self.postMessage({ kind: "ready", version: mod.version() });
       return;
