@@ -3580,6 +3580,9 @@ fn the_longest_zone_reaches_all_over_both_paths() {
 struct Clocks {
     own: [Option<(i64, i64, u8)>; 4],
     picked: [i64; 4],
+    /// The picked time each lamp's clock runs on, also once it is automatic again and until an
+    /// automatic one comes (offset, source).
+    on: std::cell::Cell<[Option<(i64, u8)>; 4]>,
 }
 
 const TRUE0: i64 = 1_795_600_000_000_000;
@@ -3587,7 +3590,7 @@ const HOUR: i64 = 3_600_000_000;
 
 impl Clocks {
     fn run(&self, w: &mut World, ms: i64) {
-        use splanc_mesh::wallclock::{By, LocalWall, SOURCE_MESH};
+        use splanc_mesh::wallclock::{By, LocalWall, LEFT_US, SOURCE_MESH};
         for _ in 0..ms / 20 {
             for i in 0..4 {
                 let (t, now) = (w.local(i), w.now());
@@ -3597,8 +3600,18 @@ impl Clocks {
                 let l = match (s.wall.time.by, s.wall.picked_here()) {
                     (By::Picked, true) => Some(at((self.picked[i], 20_000, 3))),
                     (By::Picked, false) => mesh,
-                    _ => self.own[i].map(at).or(mesh),
+                    _ => {
+                        let auto = self.own[i].map(at).or(mesh.filter(|m| m.err_us < LEFT_US.into()));
+                        auto.or(self.on.get()[i].map(|(off, src)| at((off, LEFT_US.into(), src)))).or(mesh)
+                    }
                 };
+                let mut on = self.on.get();
+                on[i] = match (s.wall.time.by, l) {
+                    (By::Picked, Some(l)) => Some((l.unix_us - TRUE0 - now, l.source)),
+                    (_, Some(l)) if l.err_us >= LEFT_US.into() => on[i],
+                    _ => None,
+                };
+                self.on.set(on);
                 let z = s.wall.rec.map_or(s.wall.zone, |r| r.zone);
                 s.set_local_wall(l, z);
                 s.wall_follow_pick(t);
@@ -3666,7 +3679,7 @@ const SESSION_B: u32 = SESSION + 1;
 fn two_phones(seed: u64) -> (World, Clocks) {
     let mut w = clock_room(seed, TRUE0);
     w.nodes.iter_mut().for_each(|n| n.stack.wall.clear());
-    let c = Clocks { own: [Some((0, 2_000, 1)), Some((0, 15_000, 3)), None, None], picked: [0; 4] };
+    let c = Clocks { own: [Some((0, 2_000, 1)), Some((0, 15_000, 3)), None, None], picked: [0; 4], on: Default::default() };
     c.run(&mut w, 5_000);
     w.unlock_and_sync(1, SESSION_B, &[0, 2, 3], 15_000).expect("a second session");
     c.run(&mut w, 5_000);
@@ -3691,6 +3704,89 @@ fn what_the_user_picks_wins_until_the_next_pick() {
     let me = w.nodes[1].stack.me();
     w.nodes[1].stack.wall.decide(me, Some(splanc_mesh::wallclock::By::Automatic), None);
     c.settle(&mut w, &ALL, 0, "EST5", "then automatic time through lamp 1");
+}
+
+/// Automatic again while no lamp has an automatic time (no internet): the picked one runs on, on
+/// every lamp, and none takes it for an automatic one. The app's next sync then counts on all of
+/// them, with its zone (HITL, 2026-12-28: the lamps had taken it from each other).
+#[test]
+fn automatic_again_without_any_automatic_time_waits_for_the_apps() {
+    const PAIRS: [(usize, usize); 6] = [(1, 1), (3, 3), (0, 3), (3, 0), (1, 0), (0, 1)];
+    // (184, 190, 214 and 256 ended on two times once: the lamp it was picked on had sent what it was
+    // still running on as an automatic one.) MESHSIM_SEEDS: more of them, by hand.
+    let more = std::env::var("MESHSIM_SEEDS").ok().map(|v| v.parse::<u64>().unwrap());
+    let seeds: Vec<u64> = more.map_or((180..202).chain([214, 256]).collect(), |n| (184..184 + n).collect());
+    let mut runs: Vec<_> = seeds.iter().map(|&s| (s, PAIRS[s as usize % 6], 0, None)).collect();
+    // The other way round: picked on lamp 0, automatic on lamp 1, the app's sync through that.
+    runs.extend((0..more.unwrap_or(6)).map(|s| (s, (0, 1), 1, None)));
+    // A lamp restarts, before or after it is automatic again: the one it was picked on, or any.
+    runs.extend((0..more.unwrap_or(12)).map(|s| {
+        let pair = PAIRS[s as usize / 4 % 6];
+        let lamp = if s / 24 % 2 == 0 { pair.0 } else { (pair.0 + 1 + s as usize / 48 % 3) % 4 };
+        (s, pair, usize::from(pair.1 == 1), Some(Restart { lamp, power: s % 2 == 1, after: s / 2 % 2 == 1 }))
+    }));
+    let n = runs.len();
+    let bad: Vec<_> = runs.into_iter().filter(|r| std::panic::catch_unwind(|| automatic_again(r.0, r.1, r.2, r.3)).is_err()).collect();
+    eprintln!("automatic again: {} of {n} runs failed", bad.len());
+    assert!(bad.is_empty(), "{} of {n} runs (seed, picked and automatic on, sync through, restart): {bad:?}", bad.len());
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Restart {
+    lamp: usize,
+    /// It lost power: what a soft reset carries over, its time among it, is gone.
+    power: bool,
+    /// After it is automatic again, not before.
+    after: bool,
+}
+
+fn automatic_again(seed: u64, (picked, back): (usize, usize), sync: usize, restart: Option<Restart>) {
+    use splanc_mesh::wallclock::{By, Decision, Zone, LEFT_US};
+    let (mut w, mut c) = two_phones(seed);
+    let what = format!("{seed}: picked on {picked}, automatic on {back}, {restart:?}");
+    let restarts = |w: &mut World, c: &mut Clocks, after: bool| {
+        let Some(r) = restart.filter(|r| r.after == after) else { return };
+        let i = r.lamp;
+        let (mut time, place, zone) = w.nodes[i].stack.wall.decided();
+        w.reboot(i);
+        if r.power {
+            c.on.set(core::array::from_fn(|k| c.on.get()[k].filter(|_| k != i)));
+            if time.by == By::Picked {
+                time.by = By::Unstated;
+            }
+        }
+        c.picked[i] = 2 * HOUR;
+        let l = &mut w.nodes[i].stack.wall;
+        l.zone = zone;
+        l.load(time, place, zone);
+        // (Its record comes with a gateway's next regular one.)
+        c.run(w, splanc_mesh::wallclock::REFRESH_US / 1_000 + 5_000);
+        if i < 2 {
+            let others: Vec<usize> = ALL.into_iter().filter(|&k| k != i).collect();
+            w.unlock_and_sync(i, SESSION + 2, &others, 15_000).expect("its app connects again");
+        }
+        c.settle(w, &ALL, 2 * HOUR, "JST-9", &format!("{what}: restarted"));
+    };
+    c.pick(&mut w, picked, Some(2 * HOUR), Some("JST-9"));
+    c.own = [None; 4];
+    c.settle(&mut w, &ALL, 2 * HOUR, "JST-9", &what);
+    restarts(&mut w, &mut c, false);
+    let s = &mut w.nodes[back].stack;
+    let d = Decision { by: By::Automatic, stamp: Decision::next(&s.wall.time, &s.wall.place, s.me()) };
+    s.wall.load(d, d, s.wall.rec.unwrap().zone);
+    c.settle(&mut w, &ALL, 2 * HOUR, "JST-9", &format!("{what}: none yet"));
+    restarts(&mut w, &mut c, true);
+    for i in ALL {
+        let l = &w.nodes[i].stack.wall;
+        assert_eq!((l.time, l.place), (d, d), "{what}: {i} knows");
+        let err = l.rec.unwrap().err_us;
+        assert!(err >= LEFT_US, "{what}: {i} takes it for an automatic one, {err} us off at most");
+    }
+    c.own[sync] = Some((0, 27_000, 3));
+    let wall = &mut w.nodes[sync].stack.wall;
+    wall.zone = Zone::new(b"UTC0", b"").unwrap();
+    wall.rec.as_mut().unwrap().zone = wall.zone;
+    c.settle(&mut w, &ALL, 0, "UTC0", &format!("{what}: then the app's sync"));
 }
 
 /// A lamp without a session was set by hand more than once and is automatic again: a choice made

@@ -134,6 +134,10 @@ static mut ON_PICKED: bool = false;
 /// app's own sync and an RTC chip don't move it. Closer, it is the same time, and they keep it
 /// right (the lamp's crystal alone would be off by over a second a day).
 const PICKED_APART_US: i64 = 60 * US_PER_SEC;
+/// The error the mesh is told (at least) while the clock still runs on a time that was picked, and
+/// the user is back to automatic (`splanc_mesh::wallclock::LEFT_US`): no lamp takes it for one.
+/// Added to the error in the carry record too: nor does this one after a restart.
+const LEFT_ERR_US: i64 = 1 << 31;
 
 /// The stamp of a decision made here now. A count goes on from 65535 to 1.
 unsafe fn user_stamp() -> u32 {
@@ -410,7 +414,8 @@ pub unsafe extern "C" fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, e
     let st = (*addr_of!(CLOCK)).status(now);
     *at_us = now;
     *source = st.source.map_or(0, |s| s.to_u8());
-    *err_us = st.uncertainty_us;
+    let left = ON_PICKED && USER_TIME.by != BY_PICKED;
+    *err_us = st.uncertainty_us.max(if left { LEFT_ERR_US } else { 0 });
     match st.unix_us {
         Some(u) => {
             *unix_us = u;
@@ -477,6 +482,10 @@ pub unsafe extern "C" fn lm_clock_mesh(
         return 0;
     }
     MESH_OFFERED = Some((gen, origin, now));
+    let left = l.err_us >= LEFT_ERR_US;
+    if left && clock().is_valid() {
+        return 0; // no automatic time there either: this lamp's own runs on
+    }
     if ON_PICKED && USER_TIME.by != BY_PICKED {
         // Back to automatic: a picked time makes way, however certain.
         clock().invalidate();
@@ -485,6 +494,7 @@ pub unsafe extern "C" fn lm_clock_mesh(
     let offer = Offer::new(Source::Mesh, now.saturating_add(wall_minus_local_us), now, l.err_us);
     match clock().offer(offer, now) {
         Ok(_) => {
+            ON_PICKED |= left; // better than none, until an automatic one comes
             PUSHED_BY = PUSHER_NONE;
             EVENT_GEN = EVENT_GEN.wrapping_add(1);
             1
@@ -1200,8 +1210,10 @@ pub unsafe extern "C" fn lm_clock_boot(
             }
         }
     }
-    let ok = soft && !carry.is_null() && restore_carry(carry);
-    if USER_TIME.by == BY_PICKED {
+    let (ok, left) = if soft && !carry.is_null() { restore_carry(carry) } else { (false, false) };
+    if left {
+        ON_PICKED = ok;
+    } else if USER_TIME.by == BY_PICKED {
         ON_PICKED = ok;
         if !ok {
             // The picked time went with the power: another lamp of the mesh may still have it.
@@ -1212,17 +1224,22 @@ pub unsafe extern "C" fn lm_clock_boot(
     ok
 }
 
-/// The time carried over a soft reset. `carry` readable for 28 bytes.
-unsafe fn restore_carry(carry: *const u8) -> bool {
+/// The time carried over a soft reset: whether there is one, and whether it was left of a picked one
+/// ([`LEFT_ERR_US`]). `carry` readable for 28 bytes.
+unsafe fn restore_carry(carry: *const u8) -> (bool, bool) {
     let now = mono_now();
     let mut b = [0u8; ledmapper_clock::carry::CARRY_BYTES];
     b.copy_from_slice(core::slice::from_raw_parts(
         carry,
         ledmapper_clock::carry::CARRY_BYTES,
     ));
-    let Some(rec) = CarryRecord::decode(&b) else {
-        return false;
+    let Some(mut rec) = CarryRecord::decode(&b) else {
+        return (false, false);
     };
+    let left = rec.err_us >= LEFT_ERR_US;
+    if left {
+        rec.err_us -= LEFT_ERR_US;
+    }
     // esp_timer restarts at the reset, so the carried instant sits at about mono 0;
     // the unknown part of the gap is in the error.
     let offer = rec.to_offer(0, CARRY_GAP_ERR_US);
@@ -1231,7 +1248,7 @@ unsafe fn restore_carry(carry: *const u8) -> bool {
         PUSHED_BY = PUSHER_NONE;
         EVENT_GEN = EVENT_GEN.wrapping_add(1);
     }
-    ok
+    (ok, left)
 }
 
 /// The loop task, every pass (cheap: a timer read and a compare between the
@@ -1265,12 +1282,18 @@ pub unsafe extern "C" fn lm_clock_tick(carry: *mut u8) -> u32 {
     if LAST_CARRY_US == i64::MIN
         || now.saturating_sub(LAST_CARRY_US) >= CARRY_EVERY_US
         || LAST_CARRY_US > now
+        || TZ_GEN != SEEN_TZ_GEN // a decision is stored now: this goes with it
     {
         LAST_CARRY_US = now;
         if !carry.is_null() {
             let out = core::slice::from_raw_parts_mut(carry, ledmapper_clock::carry::CARRY_BYTES);
             match (*addr_of!(CLOCK)).carry_record(now) {
-                Some(rec) => out.copy_from_slice(&rec.encode()),
+                Some(mut rec) => {
+                    if ON_PICKED && USER_TIME.by != BY_PICKED {
+                        rec.err_us = rec.err_us.saturating_add(LEFT_ERR_US);
+                    }
+                    out.copy_from_slice(&rec.encode());
+                }
                 None => out.fill(0),
             }
         }

@@ -52,6 +52,9 @@ pub const LATE_US: i64 = 3_000_000;
 pub const LOCAL_STALE_US: i64 = 1_000_000;
 /// How fast a held record's error grows, ppm (the sender's crystal against mesh time).
 pub const DRIFT_PPM: i64 = 40;
+/// A stated error from here up: the user went back to automatic, and this is still the time picked
+/// before. It moves no other lamp's clock, and any automatic time replaces it.
+pub const LEFT_US: u32 = 1 << 31;
 /// A node that sent a record this recently ignores another gateway's (its own source is
 /// at hand; members could otherwise see two gateways' records alternate).
 pub const OWN_HOLD_US: i64 = 2 * REFRESH_US;
@@ -155,10 +158,10 @@ impl Zone {
 }
 
 /// Which of two gateways' records counts: the smaller error, in classes (up to 100 ms, up to 1 s,
-/// more), then the lower node id. In classes, because the errors change with every record: two
+/// more, [`LEFT_US`]), then the lower node id. In classes, because the errors change with every record: two
 /// good clocks a little apart would take turns.
 fn rank(r: &WallRecord) -> (u8, NodeId) {
-    (u8::from(r.err_us > 100_000) + u8::from(r.err_us > 1_000_000), r.origin)
+    (u8::from(r.err_us > 100_000) + u8::from(r.err_us > 1_000_000) + u8::from(r.err_us >= LEFT_US), r.origin)
 }
 
 /// What the user last decided about the time, or about the zone.
@@ -398,19 +401,31 @@ impl WallMesh {
     /// originate (its own clock is valid, fresh, and not from the mesh).
     pub fn candidate(&self, now_us: i64, mesh_us: i64, mesh_err_us: i64) -> Option<WallRecord> {
         let own = |l: &LocalWall| l.source != SOURCE_MESH && l.source != 0;
-        if let (By::Picked, false, Some(r)) = (self.time.by, self.local.as_ref().is_some_and(own), self.rec) {
+        let left = self.left();
+        if let (true, false, Some(r)) = (left || self.time.by == By::Picked, self.local.as_ref().is_some_and(own), self.rec) {
             // Picked through another lamp: that time, until an automatic one close to it keeps this
-            // lamp's clock right.
-            let err = self.err_now(now_us, mesh_err_us)?;
+            // lamp's clock right. Automatic again, but none has come yet: the others hear so.
+            let err = self.err_now(now_us, mesh_err_us)?.max(if left { LEFT_US.into() } else { 0 });
             return Some(WallRecord { gen: 0, origin: 0, err_us: err.clamp(0, u32::MAX as i64) as u32, zone: self.zone_known(), time: self.time, place: self.place, ..r });
         }
-        let l = self.local?;
+        let l = self.local.filter(|_| left || !self.on_left())?;
         if l.source == SOURCE_MESH || l.source == 0 || now_us.saturating_sub(l.at_us).abs() > LOCAL_STALE_US {
             return None;
         }
         let unix_now = l.unix_us.saturating_add(now_us - l.at_us);
         let err = l.err_us.saturating_add(mesh_err_us.clamp(0, 1_000_000)).clamp(0, u32::MAX as i64) as u32;
         Some(WallRecord { gen: 0, origin: 0, wall_minus_mesh_us: unix_now - mesh_us, err_us: err, source: l.source, zone: self.zone_known(), time: self.time, place: self.place })
+    }
+
+    /// Automatic again, and this lamp's clock still runs on the time picked before.
+    fn on_left(&self) -> bool {
+        self.time.by == By::Automatic && self.local.is_some_and(|l| l.err_us >= LEFT_US.into())
+    }
+
+    /// ... and no automatic time has come. (The firmware's clock takes one from the record a pass
+    /// after it came: what is left on it until then, its zone too, is not to go out any more.)
+    fn left(&self) -> bool {
+        self.on_left() && (self.own || self.rec.is_none_or(|r| r.err_us >= LEFT_US))
     }
 
     /// The zone in force: the picked one, else the device's.
@@ -545,6 +560,7 @@ impl WallMesh {
     pub fn decide(&mut self, me: NodeId, time: Option<By>, zone: Option<Zone>) {
         let stamp = Decision::next(&self.time, &self.place, me);
         if let Some(by) = time {
+            self.leaves(by);
             self.time = Decision { by, stamp };
             self.picked_here = by == By::Picked;
         }
@@ -562,6 +578,7 @@ impl WallMesh {
     /// what it kept over a restart: in force here where it is later than what the mesh knows.
     pub fn load(&mut self, time: Decision, place: Decision, zone: Zone) {
         if time.after(&self.time).is_gt() {
+            self.leaves(time.by);
             self.time = time;
             self.picked_here = time.by == By::Picked;
         }
@@ -572,6 +589,18 @@ impl WallMesh {
             }
         }
         self.tell_gateway();
+    }
+
+    /// The time is `by`'s from now on. Automatic after a picked one: the record in force still
+    /// has that, and must not go out as an automatic one. Nor must the firmware's last report of
+    /// a clock that runs on it: it knows only from the next pass on that this one is over.
+    fn leaves(&mut self, by: By) {
+        if self.picked_here && by == By::Automatic {
+            self.local = None;
+        }
+        if let (By::Picked, By::Automatic, Some(r)) = (self.time.by, by, self.rec.as_mut()) {
+            r.err_us = r.err_us.max(LEFT_US);
+        }
     }
 
     /// Decided on this lamp: the gateway whose record is in force here hears it at once, not only in
@@ -622,9 +651,14 @@ impl WallMesh {
             return false;
         }
         let mut n = r;
-        // Back to automatic, decided on a lamp that told this gateway: its time is no better.
-        let keep = time && self.own && r.time.by == By::Automatic;
+        // Back to automatic, decided on a lamp that told this gateway: its time is no better,
+        // unless what this gateway has is left of a picked one.
+        let left = self.time.by == By::Picked || have.is_some_and(|h| h.err_us >= LEFT_US);
+        let keep = time && self.own && r.time.by == By::Automatic && (!left || r.err_us >= LEFT_US);
         if time {
+            if self.picked_here && r.time.by == By::Automatic {
+                self.local = None; // (see `leaves`)
+            }
             self.picked_here = false;
             if r.time.by != By::Unstated {
                 if r.time != self.time && !keep {
@@ -635,7 +669,7 @@ impl WallMesh {
         }
         if let Some(h) = have.filter(|_| keep || !time) {
             (n.wall_minus_mesh_us, n.source, n.time) = (h.wall_minus_mesh_us, h.source, self.time);
-            n.err_us = self.err_now(now_us, 0).unwrap_or(0).clamp(0, u32::MAX as i64) as u32;
+            n.err_us = self.err_now(now_us, 0).unwrap_or(0).clamp(if keep && left { LEFT_US.into() } else { 0 }, u32::MAX as i64) as u32;
         }
         if zone {
             if r.place.by != By::Unstated {
@@ -653,6 +687,10 @@ impl WallMesh {
 
     /// Between records without a decision: whether `r` replaces the one in force.
     fn ranks(&self, now_us: i64, r: &WallRecord) -> bool {
+        // An automatic time ends what was left of a picked one, this node's own word too.
+        if r.err_us < LEFT_US && self.rec.is_some_and(|h| h.err_us >= LEFT_US) {
+            return true;
+        }
         if self.own && self.sent.is_some_and(|s| now_us - s.at_us < OWN_HOLD_US) {
             return false;
         }
@@ -690,7 +728,8 @@ impl WallMesh {
         {
             self.told += 1;
         }
-        Some((to, WallRecord { origin: me, time: self.time, place: self.place, ..r }))
+        let err_us = r.err_us.max(if self.left() { LEFT_US } else { 0 });
+        Some((to, WallRecord { origin: me, err_us, time: self.time, place: self.place, ..r }))
     }
 
     /// A lamp's status: one that has no record at all (it restarted) can't show what it missed.
@@ -750,6 +789,40 @@ mod tests {
         let c = g.candidate(2_000_000, 2_000_000, 0).unwrap();
         assert_eq!((c.wall_minus_mesh_us, c.time), (mine.wall_minus_mesh_us, told.time));
         assert!(g.due(2_000_000, &c, 1), "the others hear of it at once");
+        // Left of a picked one: neither keeps an automatic one out, nor goes out as one.
+        let mut l = WallMesh::new();
+        assert!(l.take(1_000_000, 0x1003, WallRecord { time: Decision::from_parts(1, 3 << 16 | 0x1002), ..mine }));
+        l.set_local(at(1_000_000, 0), Zone::UTC); // (it has the internet's time)
+        l.load(Decision::from_parts(2, 4 << 16 | 0x1003), Decision::default(), Zone::UTC);
+        let (to, r) = l.tells(1_000_000, 0x1003).expect("the gateway hears of it");
+        assert!(to == 0x1001 && r.err_us >= LEFT_US);
+        let mut l = WallMesh::new();
+        l.sent(1_000_000, 0x1003, WallRecord { err_us: LEFT_US, time: told.time, ..mine }, 1);
+        let good = WallRecord { wall_minus_mesh_us: mine.wall_minus_mesh_us - 9_000_000, time: told.time, ..mine };
+        assert!(l.take(1_500_000, 0x1003, good));
+        assert_eq!((l.rec.unwrap().wall_minus_mesh_us, l.rec.unwrap().err_us), (good.wall_minus_mesh_us, good.err_us));
+        // The firmware's clock reports what is left for one more pass: not sent, nor its zone.
+        for source in [3, SOURCE_MESH] {
+            l.set_local(Some(LocalWall { source, err_us: LEFT_US.into(), ..at(1_550_000, 0).unwrap() }), Zone::new(b"JST-9", b"").unwrap());
+            assert_eq!(l.candidate(1_550_000, 1_550_000, 0), None);
+        }
+        // Picked on this gateway, automatic again on another lamp: what its clock reported before
+        // it knew does not go out as an automatic time.
+        let mut l = WallMesh::new();
+        l.set_local(at(1_000_000, 0), Zone::UTC);
+        l.decide(0x1001, Some(By::Picked), None);
+        let c = l.candidate(1_000_000, 1_000_000, 0).unwrap();
+        l.sent(1_000_000, 0x1001, c, 1);
+        let auto = WallRecord { origin: 0x1002, err_us: LEFT_US, time: Decision::from_parts(2, 9 << 16 | 0x1002), ..c };
+        assert!(l.take(2_000_000, 0x1001, auto));
+        assert_eq!(l.candidate(2_000_000, 2_000_000, 0), None);
+        l.set_local(at(2_050_000, 0).map(|x| LocalWall { err_us: LEFT_US.into(), ..x }), Zone::UTC);
+        assert!(l.candidate(2_050_000, 2_050_000, 0).unwrap().err_us >= LEFT_US);
+        // A new zone alone leaves the picked time what it is.
+        let mut l = WallMesh::new();
+        assert!(l.take(1_000_000, 0x1003, WallRecord { time: Decision::from_parts(1, 3 << 16 | 0x1002), ..mine }));
+        assert!(l.take(1_000_000, 0x1003, WallRecord { place: Decision::from_parts(1, 4 << 16 | 0x1002), ..mine }));
+        assert!(l.rec.unwrap().err_us < LEFT_US && l.time.by == By::Picked);
         // A time picked elsewhere, then kept right here by an automatic one: that goes out.
         let picked = WallRecord { time: Decision::from_parts(1, 4 << 16 | 0x1002), ..told };
         assert!(g.take(3_000_000, 0x1001, picked));

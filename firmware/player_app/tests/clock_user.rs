@@ -7,7 +7,8 @@
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::clock_ffi::{
     lm_clock_boot, lm_clock_mesh, lm_clock_save, lm_clock_test_reset, lm_clock_test_set_mono_us,
-    lm_clock_tick, lm_clock_tz_record, lm_clock_user_get, lm_clock_user_mesh, TZ_RECORD_MAX,
+    lm_clock_tick, lm_clock_tz_record, lm_clock_user_get, lm_clock_user_mesh, lm_clock_wall_get,
+    TZ_RECORD_MAX,
 };
 use ledmapper_player_ffi::lm_player_handle;
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -92,6 +93,14 @@ fn user() -> [u32; 4] {
     u
 }
 
+/// The error the mesh is told.
+fn told_err() -> i64 {
+    let (mut unix, mut at, mut err, mut source) = (0i64, 0i64, 0i64, 0u8);
+    assert_eq!(unsafe { lm_clock_wall_get(&mut unix, &mut at, &mut err, &mut source) }, 1);
+    err
+}
+const LEFT: i64 = 1 << 31;
+
 fn automatic() -> CMsg {
     let mut m = pb::SetClockConfig::default();
     m.set_ntp_enabled(true);
@@ -162,8 +171,12 @@ fn what_the_user_sets_wins() {
     let st = send(automatic(), now);
     assert!(st.r#valid);
     assert_eq!(user(), [2, here(2), 2, here(2)]);
+    // What it runs on until then is no automatic time for the mesh either.
+    assert!(told_err() >= LEFT);
     let st = send(set(T0_MS, Some(now), 900, P::App, Some(EST)), now);
     assert_eq!((st.r#last_set, st.r#unix_ms, st.r#tz.as_str()), (R::Accepted, T0_MS, EST));
+
+    assert!(told_err() < LEFT);
 
     // A zone picked again.
     let st = send(set(0, None, 0, P::Manual, Some(CET)), now);
@@ -204,10 +217,27 @@ fn what_the_user_sets_wins() {
     let was = get(now).r#unix_ms;
     unsafe { lm_clock_user_mesh([2, 12 << 16 | OTHER, 1, at].as_ptr(), true, wml, 1_000) };
     assert_eq!(get(now).r#unix_ms, was);
+    // The other lamp has none yet: its record is the time picked before, and moves nothing.
+    // (HITL, 2026-12-28: taken for the automatic one, it kept the app's sync out.)
+    now += 1_000;
+    unsafe { lm_clock_test_set_mono_us(now * 1000) };
+    unsafe { lm_clock_mesh(wml, 0, i64::MIN, LEFT + 40, 8, 0x1002, false) };
+    assert_eq!(get(now).r#unix_ms, was + 1_000);
+    assert!(told_err() >= LEFT);
+    // A restart now carries it over as what it is.
+    unsafe { lm_clock_tick(carry.as_mut_ptr()) };
+    let n = unsafe { lm_clock_tz_record(rec.as_mut_ptr()) };
+    unsafe { lm_clock_test_reset() };
+    unsafe { lm_clock_test_set_mono_us(now * 1000) };
+    assert!(unsafe { lm_clock_boot(carry.as_ptr(), true, rec.as_ptr(), n) });
+    assert_eq!(user(), [2, 12 << 16 | OTHER, 1, at]);
+    assert!(told_err() >= LEFT);
     now += 1_000;
     unsafe { lm_clock_test_set_mono_us(now * 1000) };
     unsafe { lm_clock_mesh((T0_MS - now) * 1000, 0, i64::MIN, 900_000, 9, 0x1002, false) };
     assert_eq!(get(now).r#unix_ms, T0_MS);
+
+    assert!(told_err() < LEFT);
 
     // One more, and power lost: the picked time is gone, and with it the decision; the zone stays.
     send(set(T0_MS - 49 * HOUR, Some(now), 40, P::Manual, None), now);
@@ -218,6 +248,14 @@ fn what_the_user_sets_wins() {
     assert_eq!(user(), [0, here(13), 1, at]);
     let st = send(set(T0_MS, Some(now), 21, P::App, Some(EST)), now);
     assert_eq!((st.r#last_set, st.r#unix_ms, st.r#tz.as_str()), (R::Accepted, T0_MS, CET));
+
+    // A lamp without any time takes even what was left on another, and gives it up for the app's.
+    unsafe { lm_clock_test_reset() };
+    unsafe { lm_clock_boot(carry.as_ptr(), false, rec.as_ptr(), n) };
+    unsafe { lm_clock_mesh((far - now) * 1000, 0, i64::MIN, LEFT, 10, 0x1002, false) };
+    assert_eq!(get(now).r#unix_ms, far);
+    let st = send(set(T0_MS, Some(now), 900, P::App, None), now);
+    assert_eq!((st.r#last_set, st.r#unix_ms), (R::Accepted, T0_MS));
 
     // The next choice counts on from the lost one: another lamp may still have that.
     let st = send(set(T0_MS - HOUR, Some(now), 40, P::Manual, None), now);
