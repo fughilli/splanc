@@ -77,10 +77,10 @@ The effects language, live controls and how fast effects run on the controller.
 :::
 
 :::{grid-item-card} 🔌 Connect hardware
-:link: drivers/engine
+:link: hardware/overview
 :link-type: doc
 
-Write a small driver for a sensor, and use its values in any effect.
+Sensors, buttons, USB devices: plug them in and use their values in any effect.
 :::
 
 :::{grid-item-card} 🎯 Track a moving piece
@@ -179,6 +179,10 @@ network/example
 :hidden:
 :caption: Connect hardware
 
+hardware/overview
+hardware/qwiic
+hardware/usb
+Build a Vive-tracked lamp <docs/guides/vive-tracker-lamp>
 drivers/engine
 drivers/line-by-line
 The peripheral registry <peripherals/README>
@@ -190,7 +194,6 @@ splanc.touch registers <peripherals/splanc.touch/REGISTERS>
 :hidden:
 :caption: Guides
 
-Build a Vive-tracked lamp <docs/guides/vive-tracker-lamp>
 User guide <docs/user-guide>
 Raspberry Pi bridge <docs/pi-bridge>
 Host player: WLED / DDP / Art-Net <docs/host-player>
