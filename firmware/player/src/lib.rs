@@ -865,7 +865,8 @@ impl Player {
             | CMsg::GetBoardPower(_)
             // The microphone (player_app audio_ffi.rs).
             | CMsg::GetAudio(_)
-            | CMsg::SubscribeTelemetry(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::SubscribeTelemetry(_)
+            | CMsg::GetLogStrings(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.

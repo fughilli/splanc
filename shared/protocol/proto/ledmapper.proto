@@ -1775,6 +1775,7 @@ message ClientMessage {
     GetAudio get_audio = 164;
     // Telemetry pushes (sensor_state / audio_state / board_power_state) at set rates.
     SubscribeTelemetry subscribe_telemetry = 175;
+    GetLogStrings get_log_strings = 176;
   }
 }
 
@@ -4020,6 +4021,10 @@ enum DeviceLogPart {
   DEVICE_LOG_TEXT = 0;       // the retained log text (Log() lines, noisy ones sampled)
   DEVICE_LOG_CLOSES = 1;     // session-close records + per-reason counters (binary)
   DEVICE_LOG_INCIDENTS = 2;  // incident ring records (binary)
+  // Deferred log records (firmware/player_app/deflog.h): whole records from `offset`; their
+  // strings are offsets into the image's read-only data (DeviceLog.build names the image).
+  // Decode them with that image's string table, or strings get_log_strings looks up.
+  DEVICE_LOG_RECORDS = 3;
 }
 
 // Read part of a device's retained diagnostics. Reply: device_log. Paged: the client asks
@@ -4061,6 +4066,27 @@ message DeviceLog {
   bytes counters = 13;
   // Non-empty: not served ("unsupported", "busy", "unknown_node", "unsupported_source").
   string error = 14;
+  // RECORDS: the image the records' string offsets are into: its read-only data's address,
+  // size and CRC-32 (12 bytes, little-endian u32s; deflog.h BuildId).
+  bytes build = 15;
+}
+
+// Strings of this image's read-only data by offset, for a client decoding log records
+// without the image's string table (DEVICE_LOG_RECORDS). Owner only, like get_device_log.
+message GetLogStrings {
+  repeated uint32 offsets = 1;  // at most 32 per request
+}
+
+message LogString {
+  uint32 offset = 1;
+  string text = 2;   // the NUL-terminated string there (at most 512 bytes)
+  bool unknown = 3;  // the offset is outside the read-only data
+}
+
+message LogStrings {
+  bytes build = 1;  // as DeviceLog.build
+  repeated LogString strings = 2;
+  string error = 3;
 }
 
 message ServerMessage {
@@ -4144,6 +4170,7 @@ message ServerMessage {
     TelemetrySubscription telemetry_subscription = 87;
     AudioPcm audio_pcm = 88;
     BeatDebug beat_debug = 89;
+    LogStrings log_strings = 90;
   }
 }
 

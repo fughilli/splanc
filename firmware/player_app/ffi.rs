@@ -3859,6 +3859,9 @@ macro_rules! features {
         // retained log text and the wss session-close records + counters, answered by the
         // firmware's C++ (devlog.h) ahead of this core.
         "device_log",
+        // ...and its log as deferred records (DEVICE_LOG_RECORDS, get_log_strings: the
+        // strings by offset; firmware/player_app/deflog.h).
+        "device_log_records",
         // The biggest `.fxb` this player holds (FX_MAX_BYTES, led_caps.bzl): the app
         // refuses a bigger effect before uploading it instead of learning it from the
         // device (web/src/fx/groupLink.ts maxEffectBytesFor).
