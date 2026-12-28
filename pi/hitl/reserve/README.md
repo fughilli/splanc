@@ -71,50 +71,30 @@ reads `/var/lib/hitl/seeded-units.json` within seconds):
 
 ```bash
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 \
-    --station-mac b0:a6:04:98:6b:e8 --cap ethernet
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-d --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.2:1.0 \
-    --station-mac b0:a6:04:98:68:84 --cap ethernet
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.2:1.0
 ```
 
 Units are keyed by USB port (`/dev/serial/by-path/`) by default: the unit is whatever board
 sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` path pins one
 board by its serial number instead, for the cases that must follow a specific board.
-(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.)
+(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.) A new P4 board also needs its Wi-Fi
+MAC in [`nix/hitl-dutnet.nix`](../nix/hitl-dutnet.nix).
 
 rig-1 and rig-5 have two P4 + C6 boards each (2026-12-23), on rig-1's bus-3 hub and rig-5's
 bus-3 hub:
 
 ```bash
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-e --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.1:1.0 \
-    --station-mac 10:bd:a3:a2:aa:ac
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.1:1.0
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-1 --name p4-f --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.4:1.0 \
-    --station-mac 10:bd:a3:91:ce:dc
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1-usb-0:2.4:1.0
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-g --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.1:1.0 \
-    --station-mac 98:a3:16:81:9e:d8
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.1:1.0
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-5 --name p4-h --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.4:1.0 \
-    --station-mac 98:a3:16:81:d0:a0
+    --usb-dev /dev/serial/by-path/platform-xhci-hcd.1.auto-usb-0:1.4:1.0
 ```
-
-`--station-mac` is the C6's Wi-Fi MAC. The CH343's serial says nothing about it, so without it
-the container-to-board filter ([`nix/hitl-dutnet.nix`](../nix/hitl-dutnet.nix)) can't tell whose
-address it is. The boot log prints it plus 2 (`[player] identity from the front end`). It belongs
-to the board while the unit belongs to the port: **after swapping or replacing a P4, seed its
-unit again with the new MAC.** Seeding replaces the whole unit, so repeat every option.
-
-| unit | CH343 serial | C6 Wi-Fi MAC        |
-| ---- | ------------ | ------------------- |
-| p4-c | 5B90121344   | `b0:a6:04:98:6b:e8` |
-| p4-d | 5B90177207   | `b0:a6:04:98:68:84` |
-| p4-e | 5CF7179782   | `10:bd:a3:a2:aa:ac` |
-| p4-f | 5CF7180564   | `10:bd:a3:91:ce:dc` |
-| p4-g | 5CF7153559   | `98:a3:16:81:9e:d8` |
-| p4-h | 5CF7155722   | `98:a3:16:81:d0:a0` |
 
 rig-1 already seeds three network DUTs, so its fifth seeded unit needs `seeded_max` 6 (and the
 matching `networkMaxDuts` firewall range). Flashing a P4 needs a rig image whose `hitl-flash`

@@ -9,7 +9,7 @@
 #       --addr splanc-max-1.local [--ble-mac AA:BB:CC:DD:EE:FF] [--ssh-user root] [--ssh-port 22]
 #   bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c \\
 #       --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 --sku esp32p4-c6 \\
-#       --station-mac b0:a6:04:98:6b:e8 --cap ethernet
+#       --cap ethernet
 #   bazel run //pi/hitl:seed_network_dut -- [host] --list
 #   bazel run //pi/hitl:seed_network_dut -- [host] --remove pi-ledmapper-1
 #
@@ -32,7 +32,7 @@
 set -euo pipefail
 
 HOST="hitl-rig.local"
-NAME=""; ADDR=""; USB_DEV=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; CAPS=""; STATION_MACS=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
+NAME=""; ADDR=""; USB_DEV=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; CAPS=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) NAME="$2"; shift 2;;
@@ -47,12 +47,6 @@ while [ "$#" -gt 0 ]; do
     # `--cap ethernet` for a P4 board whose IP101 PHY is fitted and cabled (only rig-4's
     # p4-c/p4-d, 2026-12-24); the daemon unions it with the type's capabilities.
     --cap) CAPS="${CAPS:+$CAPS,}$2"; shift 2;;
-    # The Wi-Fi MAC of a board whose USB serial isn't its radio's MAC (an ESP32-P4 + C6:
-    # the C6's base MAC). Repeatable. The container-to-board filter
-    # (nix/hitl-dutnet.nix) knows the board's address by it.
-    --station-mac)
-      [[ "$2" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || { echo "not a MAC: $2" >&2; exit 2; }
-      STATION_MACS="${STATION_MACS:+$STATION_MACS,}$2"; shift 2;;
     # Override the container's BLE central (HITL_BLE_ADAPTER, e.g. "hci1"). Only
     # needed when the rig doesn't set --ble-adapter itself AND its default adapter
     # can't reach this DUT — e.g. a Pi5 rig whose flaky onboard controller scans
@@ -99,7 +93,7 @@ if [ "$ACTION" = "add" ]; then
   [ -n "$SKU" ]  || { echo "--sku is required for add (e.g. led-mapper-pi)" >&2; exit 2; }
 fi
 
-MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" USB_DEV="$USB_DEV" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" CAPS="$CAPS" STATION_MACS="$STATION_MACS" \
+MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" USB_DEV="$USB_DEV" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" CAPS="$CAPS" \
           SSH_USER="$SSH_USER" SSH_PORT="$SSH_PORT" ACTION="$ACTION" python3 - <<'PY'
 import json, os, sys
 try:
@@ -123,8 +117,6 @@ if os.environ["ACTION"] == "add" and os.environ["USB_DEV"]:
         env["HITL_USB_SERIAL"] = dev.rsplit("_", 1)[-1].replace("-if00", "")
     unit = {"name": name, "type": os.environ["SKU"], "kind": "usb",
             "devices": [dev + ":/dev/ttyACM0"], "env": env}
-    if os.environ["STATION_MACS"]:
-        unit["station_macs"] = os.environ["STATION_MACS"].lower().split(",")
     if os.environ["CAPS"]:
         unit["capabilities"] = os.environ["CAPS"].split(",")
     cur.append(unit)

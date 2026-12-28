@@ -267,20 +267,3 @@ py_test(
         requirement("pytest"),
     ],
 )
-
-# The seeded unit seed-network-dut.sh writes to a rig.
-py_test(
-    name = "seed_network_dut_test",
-    size = "small",
-    srcs = [
-        "pytest_main.py",
-        "test_seed_network_dut.py",
-    ],
-    data = ["//pi/hitl:scripts/seed-network-dut.sh"],
-    legacy_create_init = False,
-    main = "pytest_main.py",
-    deps = [
-        "@rules_requirements//python",
-        requirement("pytest"),
-    ],
-)

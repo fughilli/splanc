@@ -1095,6 +1095,7 @@ in
           "--dut-net-filter ${config.hitl.dutNetFilter}"
           "--dut-net-unknown ${config.hitl.dutNetUnknown}"
           "--nft ${pkgs.nftables}/bin/nft"
+        ] ++ lib.mapAttrsToList (serial: mac: "--board-mac ${serial}=${mac}") config.hitl.boardMacs ++ [
           # Reservation containers reach the daemon's shared-resource brokers (e.g.
           # the logic analyzer at POST /shared/logic-analyzer) over the podman host
           # gateway; keep the port in sync with --addr above ($HITL_BROKER_URL).
