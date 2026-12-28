@@ -6569,7 +6569,13 @@ void netstack_console_hook(const char *line, size_t len) {
   // two faults, for real. BLE <pad>: the next ACL packet on ble_ll_task goes <pad> bytes deeper
   // and meets a failed allocation (blehost.cpp test_deep_fail). REC: take every block until not
   // even 16 B is left, then fail one more: the hook's own line can't get its buffer.
-  if (len >= 12 && strncasecmp(line, "TEST HOOKOVF", 12) == 0) {
+  // The C6's console hands this hook only "CLOCK ..." (and kiosk, unknown WIFI) lines:
+  // "CLOCK HOOKOVF ..." there, "TEST HOOKOVF ..." on the P4's.
+  if (len >= 13 && strncasecmp(line, "CLOCK HOOKOVF", 13) == 0) {
+    line += 1;  // "LOCK HOOKOVF..." -> skip to the same offsets as "TEST HOOKOVF" below
+    len -= 1;
+  }
+  if (len >= 12 && (strncasecmp(line, "TEST HOOKOVF", 12) == 0 || strncasecmp(line, "LOCK HOOKOVF", 12) == 0)) {
 #if !defined(LM_LINK)
     if (len >= 16 && strncasecmp(line + 13, "BLE", 3) == 0) {
       unsigned pad = 1536;
