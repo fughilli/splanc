@@ -3,10 +3,13 @@
 import rig_root_login as rl
 
 TS = "tailscale: tailnet policy does not permit you to SSH to this node\n"
+# What a CI runner got from the rigs (run 52305240357).
+TS_1_82 = "tailscale: failed to evaluate SSH policyConnection closed by 100.64.0.1 port 22\n"
 
 
 def test_verdicts():
     assert rl.verdict(True, 255, "", TS) == "refused"
+    assert rl.verdict(True, 255, "", TS_1_82) == "refused"
     assert rl.verdict(True, 255, "", "root@rig: Permission denied (publickey).") == "refused"
     assert rl.verdict(True, 0, rl.MARK + "\n", "") == "OPEN"
     # Logged in, then cut off: still a login.
