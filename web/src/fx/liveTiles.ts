@@ -4,7 +4,7 @@
  * for as long as the device keeps up (previewQuality.ts).
  */
 
-import { blendPixels } from "./deckMix";
+import { BLACK, blendPixels, type Pixels } from "./deckMix";
 import { isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { PREVIEW_FPS } from "./previewGrid";
 import { planPreviewLevels, PreviewCost } from "./previewQuality";
@@ -38,11 +38,11 @@ export function wallNow(now: number = performance.now()): number {
   return performance.timeOrigin + now;
 }
 
-/** Which tiles a mix blends; null = that deck shows nothing. */
+/** Which tiles a mix blends; null = that deck doesn't take part. */
 export interface MixSources {
   id: number;
-  a: number | null;
-  b: number | null;
+  a: number | "black" | null;
+  b: number | "black" | null;
 }
 
 /** A tile that shows two others through the crossfader. */
@@ -313,7 +313,8 @@ export class LiveTiles {
   private paintMixes(): void {
     this.mixDue = false;
     for (const { sources: { a, b }, ctx, image } of this.mixes.values()) {
-      const from = (id: number | null): ImageData | null => (id === null ? null : this.images.get(id) ?? null);
+      const from = (id: number | "black" | null): Pixels | null =>
+        id === "black" ? BLACK : id === null ? null : this.images.get(id) ?? null;
       blendPixels(from(a), from(b), this.fader.position, this.fader.mode, image);
       ctx.putImageData(image, 0, 0);
     }

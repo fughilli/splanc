@@ -60,7 +60,7 @@ test("nothing connected: the last used fixture, or an example, is ready to play 
 
 type Sent = { type: string } & Record<string, unknown>;
 
-async function connect(): Promise<{ client: LedMapperClient; last: () => Sent }> {
+async function connect(features: string[] = []): Promise<{ client: LedMapperClient; last: () => Sent; receive: (m: object) => void }> {
   const sent: Uint8Array[] = [];
   const s: SocketLike = {
     readyState: 0, onopen: null, onclose: null, onerror: null, onmessage: null,
@@ -72,11 +72,13 @@ async function connect(): Promise<{ client: LedMapperClient; last: () => Sent }>
   (s as { readyState: number }).readyState = 1;
   (s.onopen as () => void)();
   const codeParams = { ledCount: 64, bits: 6, encoding: "hue", symbols: 2, bitPeriodMs: 100, syncPattern: "on_off", cycleFrames: 8 };
+  const receive = (m: object): void =>
+    (s.onmessage as (ev: { data: unknown }) => void)({ data: encodeServer(m as unknown as ServerMessage) });
   (s.onmessage as (ev: { data: unknown }) => void)({
-    data: encodeServer({ type: "welcome", sessionId: "s", codeParams, solverBenchMs: null } as unknown as ServerMessage),
+    data: encodeServer({ type: "welcome", sessionId: "s", codeParams, solverBenchMs: null, features } as unknown as ServerMessage),
   });
   await p;
-  return { client, last: () => decodeClient(sent.at(-1)!) as unknown as Sent };
+  return { client, last: () => decodeClient(sent.at(-1)!) as unknown as Sent, receive };
 }
 
 test("a screen's targets override the whole-mesh switch, and give it back", async () => {
@@ -113,6 +115,26 @@ test("an effect cued to picked members names them in the share", async () => {
   await Promise.resolve();
   assert.equal(last().type, "mesh_send");
   assert.deepEqual((last()["targets"] as { nodes: number[] }).nodes, [7]);
+});
+
+test("playing an effect brings the crossfader to it; cueing a deck leaves it", async () => {
+  const cued = await connect(["crossfade"]);
+  const fxb = new Uint8Array([0x46, 0x58, 0x42, 1, 0, 0, 0, 0]);
+  let played = 0;
+  cued.client.onPlayed(() => played++);
+  const answer = (c: typeof cued, id: string): void => c.receive({ type: "result_ready", mapId: id });
+  const cue = cued.client.submitEffect("rain", fxb, true, 0);
+  await Promise.resolve();
+  answer(cued, "rain");
+  await cue;
+  assert.equal(cued.last().type, "submit_effect");
+  assert.equal(played, 0);
+  const play = cued.client.submitEffect("sun", fxb);
+  await Promise.resolve();
+  answer(cued, "sun");
+  await play;
+  assert.deepEqual([cued.last().type, cued.last()["position"] ?? 0], ["set_crossfade", 0]);
+  assert.equal(played, 1);
 });
 
 // -- the crossfade -------------------------------------------------------------------------
