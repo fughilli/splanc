@@ -180,6 +180,34 @@ class BootHeapBudgetTest(unittest.TestCase):
             )
 
 
+class MeshAt580Test(unittest.TestCase):
+    """The mesh still starts at 580+580 LEDs (manifest `mesh_580`).
+
+    At 580+580 the mesh asks for one block of 55,284 B at its start, and the C6's main heap
+    is at a size-class edge there: 208 B more .bss (1.19.6 v7, the heap-failure records) and
+    the largest free block fell to 54,260 in 3 of 11 boots, mesh off. The block comes out of
+    HP SRAM, so HP static RAM (_heap_start) may not pass the image last measured to start
+    the mesh in every boot. LP statics don't count here (a separate heap region).
+    """
+
+    def test_hp_statics_at_most_the_measured_image(self):
+        manifest = json.load(open(runfile(os.environ["MANIFEST"])))
+        heap_start, _rtc_end, sections, syms = layout(runfile(os.environ["ELF"]))
+        cal = manifest["mesh_580"]
+        limit = int(cal["heap_start"], 16)
+        print(
+            "_heap_start 0x%08x; mesh at 580+580 measured up to 0x%08x (%+d B)"
+            % (heap_start, limit, heap_start - limit)
+        )
+        if heap_start > limit:
+            self.fail(
+                "HP static RAM %d B past the last image that started the mesh at 580+580 in "
+                "every boot (%s)\n%s\nGive the bytes back, or run 580+580 on the board "
+                "(20 restarts, mesh on in all) and move mesh_580 with its result."
+                % (heap_start - limit, cal["source"], growth_report(manifest, sections, syms))
+            )
+
+
 class RuntimeReserveTest(unittest.TestCase):
     """kRuntimeHeapReserve tracks the measured worst-state draw (ram-refactor.md C2).
 

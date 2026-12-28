@@ -93,3 +93,6 @@ flash-first: .text.lm_fx_render_gen .text._ZL16fx_cache_lock_doN13lm_cache_lock6
 # does not fit and follows them; across a loader stay it is lost (its crc rejects it).
 # Gate: //firmware/player_app:rtc_keep_test.
 rtc-first: SORT_BY_NAME(.rtc_noinit.lm_kept.*)
+# ...and what needn't survive anything goes last, so it moves nothing an older version left in
+# RTC no-init: the heap-failure records (main.cpp g_heap_fail_slots, cleared at every boot).
+rtc-last: .rtc_noinit_last.*

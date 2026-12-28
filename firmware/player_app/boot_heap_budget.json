@@ -14,6 +14,10 @@
     "source": "C1 image, HITL rig-5 c6-86ff9c 2026-12-22: 167,804 B boot heap - 63,800 B LED buffers - 45,184 B min free. Other states on the same image: loaded with 3 TLS reconnects 56,928; loaded_tls before its big-record loans 56,700. Before C1 the same state drew 63,876 B."
   },
   "min_headroom": 12448,
+  "mesh_580": {
+    "heap_start": "0x40850e10",
+    "source": "1.19.6 v5 f08b90eb46 (and v6 4021839f4a, same _heap_start): the mesh started at 580+580 in 14 of 14 boots on HITL rig 1 (no Wi-Fi, everything set up; '[mesh] heap before_on' largest 55,284 B). v7 df5848981d, _heap_start 0x40850ee0 (+208 B of .bss, the heap-failure records), lost it in 3 of 11 ('fail on: no 55284-byte block', largest 54,260): the one block the mesh asks for sits on a heap size-class edge. HP static RAM may not grow past this without a 580+580 board run (then move this with its result)."
+  },
   "reference": {
     "source": "calibration image (C1 on main after #1347)",
     "sections": {

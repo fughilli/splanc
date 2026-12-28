@@ -308,7 +308,16 @@ static inline unsigned heap_largest() {
 // without end. loopTask prints the records (heap_fail_print), with the allocator's name, the
 // size, the caps, the free heap at the failure and the first code address on the refused
 // task's stack (run it through addr2line: the call site, or near it).
+#if defined(LM_HEAP_FAIL_RTC)
+// The C6 player: the slots in RTC no-init, only the shared counter in .bss (heap_fail_log.h
+// Slots: 200 B of .bss cost the mesh its start at 580+580). Last in RTC no-init (rtc-last:,
+// ld/esp32c6_iram_to_flash.txt), past everything an older version left there; cleared in
+// setup() before the hook is registered.
+static std::atomic<uint32_t> g_heap_fail_head{0};
+__attribute__((section(".rtc_noinit_last.heap_fails"))) static heap_fail::Slots g_heap_fail_slots;
+#else
 static heap_fail::Log g_heap_fails;
+#endif
 
 // The first word in a short window of the current stack that points into code: a candidate
 // return address. No calls and no locals beyond registers: safe on the smallest stack.
@@ -321,15 +330,25 @@ static inline uintptr_t heap_fail_first_pc() {
 }
 
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
+#if defined(LM_HEAP_FAIL_RTC)
+  heap_fail::record(g_heap_fail_head, g_heap_fail_slots, (uint32_t)size, caps, fn ? fn : "?",
+                    (uint32_t)esp_get_free_heap_size(), heap_fail_first_pc());
+#else
   heap_fail::record(g_heap_fails, (uint32_t)size, caps, fn ? fn : "?", (uint32_t)esp_get_free_heap_size(),
                     heap_fail_first_pc());
+#endif
 }
 
 // loopTask, every pass: the recorded failures, the ones it can't show counted. The same line
 // as before ("[heap] alloc FAILED: <n> B caps=..."), which the HITL harnesses read.
 static void heap_fail_print() {
+#if defined(LM_HEAP_FAIL_RTC)
+  if (heap_fail::pending(g_heap_fail_head, g_heap_fail_slots) == 0) return;
+  const uint32_t lost = heap_fail::drain(g_heap_fail_head, g_heap_fail_slots, 8, [](const heap_fail::Rec &r) {
+#else
   if (heap_fail::pending(g_heap_fails) == 0) return;
   const uint32_t lost = heap_fail::drain(g_heap_fails, 8, [](const heap_fail::Rec &r) {
+#endif
     Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) pc 0x%08x\n", (unsigned)r.size,
                  (unsigned)r.caps, r.fn, (unsigned)r.free_b, heap_largest(), (unsigned)r.pc);
   });
@@ -6807,6 +6826,9 @@ void setup() {
   // Capture the exact size of any failing allocation — above all the mbedtls TLS
   // session on a fragmented heap (-0x7F00) — with a rough backtrace to its call
   // site. Registered before anything allocates so no early failure is missed.
+#if defined(LM_HEAP_FAIL_RTC)
+  heap_fail::clear(g_heap_fail_slots);  // RTC no-init: garbage at power-on, the last boot's after a reset
+#endif
   heap_caps_register_failed_alloc_callback(on_heap_alloc_failed);
   // WS2812 driver on LED_DATA_PIN (replaces FastLED's blocking clockless driver).
   // Frames are staged into its own buffer (the transmit snapshot), so the async
