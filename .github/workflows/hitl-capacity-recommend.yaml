@@ -79,7 +79,7 @@ jobs:
           mkdir -p observe/status observe/journal
           for h in ${HOSTS//,/ }; do
             curl -sf -m 15 "http://$h:8087/status" -o "observe/status/$h.json" || rm -f "observe/status/$h.json"
-            curl -sSf -m 180 "http://$h:8087/journal?days=8" -o "observe/journal/$h.txt" || {
+            curl -sSf -m 660 "http://$h:8087/journal?days=8" -o "observe/journal/$h.txt" || {
               rm -f "observe/journal/$h.txt"
               echo "::notice::$h serves no reservation history; the demand bank on the release is used"
             }
