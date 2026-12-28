@@ -94,6 +94,7 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::BlendKeypoints(_)
         | CMsg::GetTlsInfo(_)
         | CMsg::GetStorage(_)
+        | CMsg::ResetStorage(_)
         | CMsg::SetFps(_)
         | CMsg::GetSensors(_)
         | CMsg::CalibrateSensors(_)
@@ -222,6 +223,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::BlendKeypoints(_) => "blend_keypoints",
         CMsg::GetTlsInfo(_) => "get_tls_info",
         CMsg::GetStorage(_) => "get_storage",
+        CMsg::ResetStorage(_) => "reset_storage",
         CMsg::SetFps(_) => "set_fps",
         CMsg::GetSensors(_) => "get_sensors",
         CMsg::CalibrateSensors(_) => "calibrate_sensors",

@@ -40,6 +40,7 @@
 #include "firmware/loader/build_info.h"
 #include "device_cert.h"
 #include "firmware/ota/ota_ffi.h"
+#include "firmware/player_app/fs_mount_idf.h"
 #include "firmware/ota/ota_key.h"
 #include "improv_ble.h"
 #include "improv_codec.h"
@@ -527,13 +528,7 @@ bool tls_store_write(const uint8_t *buf, size_t len) {
 
 const DeviceCertStore kTlsStore = {tls_store_read, tls_store_write};
 
-bool fs_mount(bool format) {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = format;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
-}
+lm_fs::IdfOps g_fs_ops = {kFsBase, kFsPartition};
 
 // -- littlefs migration (docs/design/ota.md "Migration") ------------------------------
 //
@@ -568,7 +563,13 @@ bool legacy_mount() {
   conf.partition = &g_legacy_part;
   conf.read_only = 1;
   conf.format_if_mount_failed = 0;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
+  // Retried too: one failed read here would pass for "nothing to move", and the app that is
+  // installed next overwrites this area.
+  for (int n = 0; n < lm_fs::kMountTries; n++) {
+    if (n > 0) g_fs_ops.wait_ms(lm_fs::retry_wait_ms(n));
+    if (esp_vfs_littlefs_register(&conf) == ESP_OK) return true;
+  }
+  return false;
 }
 
 // Copy every regular file in the legacy root across (the app keeps a flat namespace:
@@ -613,25 +614,28 @@ int copy_legacy(int *failed) {
 }
 
 bool fs_prepare() {
-  bool mounted = fs_mount(false);
+  // Retried, and formatted only when the area is blank (#2041): a failed read here must not
+  // cost the user their map.
+  bool mounted = lm_fs::mount_keep_data(g_fs_ops) != lm_fs::State::kFailed;
   struct stat st;
   if (mounted && stat(kMigratedMarker, &st) == 0) return true;
   bool legacy = legacy_mount();
-  if (!mounted || legacy) {
-    // Fresh partition, or a copy a reset interrupted: start from a clean format.
+  if (legacy) {
+    // The old file system is intact, so it is the source: start the copy (or one a reset
+    // interrupted) from a clean format.
     if (mounted) esp_vfs_littlefs_unregister(kFsPartition);
-    esp_littlefs_format(kFsPartition);
-    mounted = fs_mount(false);
+    mounted = g_fs_ops.format() && g_fs_ops.mount();
   }
   if (!mounted) {
     if (legacy) esp_vfs_littlefs_unregister_partition(&g_legacy_part);
-    log_line("migrate: littlefs unavailable");
+    log_line("storage: does not mount and is not blank: left untouched");
     return false;
   }
   int failed = 0, copied = legacy ? copy_legacy(&failed) : 0;
   if (legacy) esp_vfs_littlefs_unregister_partition(&g_legacy_part);
   FILE *m = fopen(kMigratedMarker, "wb");
   if (m) {
+    // The USB installer finds this text in the raw storage (web/src/flash): keep its format.
     fprintf(m, "legacy=%d copied=%d failed=%d\n", legacy, copied, failed);
     fflush(m);
     fsync(fileno(m));

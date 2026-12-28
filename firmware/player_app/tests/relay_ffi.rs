@@ -6,7 +6,7 @@ use std::ffi::CString;
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_relay_ffi::{
     lm_envelope_arm, lm_fx_check_effect, lm_mdns_announce, lm_relay_chunk_ack, lm_relay_device_name, lm_relay_frame_len,
-    lm_relay_local, lm_relay_set_identity, lm_relay_upload_chunk, LmRelayChunk, MODE_FIXED, UPLOAD_KIND_EFFECT,
+    lm_relay_local, lm_relay_set_identity, lm_relay_storage_lost_info, lm_relay_upload_chunk, LmRelayChunk, MODE_FIXED, UPLOAD_KIND_EFFECT,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -220,6 +220,18 @@ fn acks_a_window() {
         other => panic!("expected chunk_ack, got {other:?}"),
     }
     assert_eq!(unsafe { lm_relay_chunk_ack(1, 1, out.as_mut_ptr(), 3) }, -2);
+}
+
+#[test]
+fn reports_its_own_lost_storage() {
+    assert_eq!(arm(&frame(CMsg::GetStorage(Default::default()))), 174);
+    assert_eq!(arm(&frame(CMsg::ResetStorage(Default::default()))), 177);
+    let mut out = [0u8; 32];
+    let n = unsafe { lm_relay_storage_lost_info(out.as_mut_ptr(), out.len()) };
+    let mut m = pb::ServerMessage::default();
+    m.decode_from_bytes(&out[..n as usize]).unwrap();
+    assert!(matches!(m.r#msg, Some(SMsg::StorageInfo(s)) if s.r#unavailable && s.r#link_only && s.r#total_bytes == 0));
+    assert_eq!(unsafe { lm_relay_storage_lost_info(out.as_mut_ptr(), 1) }, -2);
 }
 
 #[test]

@@ -109,6 +109,7 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
@@ -2408,15 +2409,16 @@ static bool kiosk_boot_attract() {
 // Runs in setup() before the render task starts, so no player_mutex is needed.
 static void stored_files_close();
 static void fs_begin_and_restore() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  esp_err_t err = esp_vfs_littlefs_register(&conf);
-  if (err != ESP_OK) {
-    Log().printf("littlefs mount failed (%d); map persistence disabled\n", (int)err);
+  // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  const lm_fs::State st = lm_fs::mount_keep_data(ops);
+  if (st == lm_fs::State::kFailed) {
+    Log().printf("[fs] storage does not mount and is not blank: left untouched, nothing can be saved\n");
+    lm_set_storage_lost(true);
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage", 0, 0);
     return;
   }
+  if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
@@ -2622,7 +2624,18 @@ static void poll_kiosk_config() {
   Log().printf("[kiosk] config saved (%s)\n", lm_kiosk_enabled() ? "enabled" : "disabled");
 }
 
+// An accepted reset_storage (the user's choice, only for a storage that didn't mount): clear it
+// and restart once the reply is out. A restart, so every module starts on the new storage.
+static void poll_storage_reset() {
+  if (!lm_take_storage_reset()) return;
+  const esp_err_t err = esp_littlefs_format(kFsPartition);
+  Log().printf("[fs] storage reset by the user: format %s; restarting\n", err == ESP_OK ? "ok" : "FAILED");
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+
 static void poll_after_message() {
+  poll_storage_reset();
   // The usage walk reads all of littlefs's metadata back (tens of ms): the writer task does it
   // after its writes (C13), so loopTask does it only for its own (synchronous) writes.
   if (!g_fs_writer_on) LOOP_TIMED("fs_usage", fs_usage_refresh());
@@ -2967,7 +2980,8 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
   // EFFECT, GROUPS and MODULE frames are dispatched whole (<= kRxCap): RAM.
   if (ch->kind == 2 || ch->kind == 3 || ch->kind == 4) return process_effect_chunk_ram(ch, payload);
 #endif
-  if (!fs_ok) return -1;  // uploads need the fs (stream-decode + persistence)
+  // Uploads need the storage (stream-decode + persistence): say so, don't drop the phone.
+  if (!fs_ok) return lm_storage_unavailable_reply(tx, sizeof tx);
 
   if (ch->seq == 0) {
     Log().printf("[upload] kind %d id %u: first window %u B%s\n", (int)ch->kind, (unsigned)ch->upload_id,
@@ -8218,7 +8232,7 @@ void loop() {
 #endif
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
-    Log().printf("[led] restarting to resize the LED buffers\n");
+    Log().printf("[boot] planned restart (LED buffers resized or storage reset)\n");
     lm_planned_restart();
   }
 #if !defined(LM_NETSTACK)
