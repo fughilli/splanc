@@ -18,6 +18,7 @@ import {
   fromInAppUpdater,
   splitPackage,
   updateFirmware,
+  updateWifiProblem,
   versionNumber,
   type OtaDevice,
   type OtaProgress,
@@ -757,6 +758,16 @@ test("a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text
     assert.equal(dev.mode, "app");
     assert.equal(left, false, "nothing to bring back");
   }
+});
+
+test("a lamp whose network is gone gets advice that works over Bluetooth too", () => {
+  for (const bluetooth of [true, false]) {
+    const text = updateWifiProblem({ bluetooth, wifi: "searching", ssid: "HomeNet" }) ?? "";
+    assert.match(text, /isn't connected to its Wi-Fi network "HomeNet"/);
+    assert.match(text, /Switch that network on, or set the lamp up with another one/);
+  }
+  assert.match(updateWifiProblem({ bluetooth: true, wifi: "joined", ssid: "HomeNet" }) ?? "", /connect to the lamp over Wi-Fi/);
+  assert.match(updateWifiProblem({ bluetooth: false, wifi: "offline" }) ?? "", /its Wi-Fi network, and/);
 });
 
 test("the app hears which network the lamp needs before it is sent to its updater", async () => {

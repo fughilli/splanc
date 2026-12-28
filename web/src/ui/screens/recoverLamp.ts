@@ -35,7 +35,7 @@ export function recoverText(lamp: Pick<KnownDevice, "label" | "unfinishedUpdate"
       "if the update hadn't really started yet, the lamp returns by itself in that time.",
     network:
       "If that network is gone, set up one with exactly the same name and password, for example on another router. " +
-      "It has to be a 2.4 GHz network with WPA2.",
+      "It has to be a 2.4 GHz network with WPA2 (or WPA2/WPA3, but not WPA3 alone).",
     join: "Connect this phone or computer to that network too, and give the lamp at least a minute or two to join.",
     connect:
       "Connect to the lamp. If it doesn't show up, look for its address in the router's list of connected devices and " +

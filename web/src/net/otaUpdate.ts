@@ -219,16 +219,18 @@ export function updateWifiProblem(link: UpdateLink): string | null {
       "over Wi-Fi, then start the update."
     );
   }
+  // Before the Bluetooth text: a lamp whose network is gone can only be reached over Bluetooth,
+  // so "connect to it over Wi-Fi" alone wouldn't get anyone further.
+  if (link.wifi !== null && link.wifi !== "joined") {
+    return (
+      `The lamp isn't connected to its Wi-Fi network${link.ssid ? ` "${link.ssid}"` : ""}, and an update needs that. ` +
+      "Switch that network on, or set the lamp up with another one. Then connect to the lamp over Wi-Fi and start the update."
+    );
+  }
   if (link.bluetooth) {
     return (
       "You're connected over Bluetooth. An update needs Wi-Fi: connect to the lamp over Wi-Fi, " +
       "then start the update."
-    );
-  }
-  if (link.wifi !== null && link.wifi !== "joined") {
-    return (
-      "The lamp isn't connected to its Wi-Fi network, and an update needs that. Check the lamp's Wi-Fi " +
-      "settings, then start the update."
     );
   }
   return null;
