@@ -6,6 +6,25 @@ seeds each point, a sparse **Huber bundle adjustment** refines all positions
 jointly, outliers are rejected, and the result is quality-scored and emitted as
 an `OutputMap`. It is the Python reference the Rust {doc}`solver` is a port of.
 
+## What the capture provides
+
+During a capture the phone walks a slow arc around the lit fixture. Each frame
+contributes a camera pose and a set of 2D LED detections; parallax between views
+is what makes the depth solvable.
+
+```{figure} ../_generated/camera_walk.gif
+:alt: Animation of a camera walking an arc around a helix fixture
+:width: 90%
+
+A synthetic capture walk: the camera (viewpoints in orange) arcs around a helix
+fixture, each pose observing the LEDs from a slightly different angle.
+```
+
+**Coordinate frame.** Positions are in the WebXR session reference space:
+right-handed, +Y up, in meters, with the origin where the capture started. The frame is
+arbitrary but consistent within one capture. {doc}`../network/localization` explains how
+several pieces get into one room frame.
+
 ## Key files
 
 - `reconstruction/api.py` — `reconstruct(detections, ...) -> OutputMap`, the

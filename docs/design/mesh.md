@@ -1,5 +1,7 @@
 # Mesh networking: one app connection manages every fixture
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 Status: design (this document). Nothing is implemented yet. Phase 1 (the
 application backhaul) is the critical path for the radiolarians install.
 
