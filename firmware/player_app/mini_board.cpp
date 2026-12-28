@@ -6,6 +6,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include "esp_private/esp_clk.h"  // esp_clk_rtc_time: us since power-on
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <esp_timer.h>
@@ -37,6 +38,9 @@ constexpr uint16_t kSoftStartQ8 = 26;  // ~1/10  // INA soft alert per port, bel
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot g_snap;                       // published under g_mux
 volatile uint16_t g_limit_q8 = 256;    // read by the render task
+// TMP117 sits by Q3 and reads copper (bring-up notes §5.4): derate from 85 C, dark at 100 C.
+constexpr int32_t kTempDerateMdeg = 85000, kTempDarkMdeg = 100000;
+volatile uint32_t g_task_alive_ms = 0;  // the power task's last completed cycle (watchdog)
 volatile bool g_want_12v = false;
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
@@ -148,6 +152,9 @@ int xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
       const esp_err_t e = rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs)
                              : i2c_master_transmit(h, wr, wn, kXferMs);
       r = e == ESP_OK ? 0 : -1;
+      // A timeout leaves the driver's state machine stuck (every later transfer then fails
+      // with ESP_ERR_INVALID_STATE until a reset), which turns one glitch into a run.
+      if (e == ESP_ERR_TIMEOUT || e == ESP_ERR_INVALID_STATE) i2c_master_bus_reset(g_bus);
     }
   }
   xSemaphoreGive(g_bus_mtx);
@@ -177,6 +184,50 @@ int pd_read(uint8_t reg, uint8_t *data, size_t n) {
   if (xfer(kAddrPd, &reg, 1, buf, n + 1) != 0) return -1;
   memcpy(data, buf + 1, n);
   return buf[0];
+}
+
+// The TPS25730's default Discover Identity answer (TX Identity, 0x47) claims a USB host that
+// cannot be a USB device and is not a UFP (ID Header 0x81000451). A Mac asks right after the
+// contract and, told that, takes USB data off the port: the console drops about 2 s after a
+// direct USB-C plug-in, CC stays attached, and data never returns (a USB-A path has no PD, so
+// it never asks). Rewrite it as what the board is, a USB 2.0 device (PDUSB peripheral), and
+// add the UFP VDO that PD 3.0 requires for that product type. The register is volatile: this
+// runs every boot, ahead of the source's Discover Identity.
+constexpr uint8_t kPdRegTxIdentity = 0x47;
+constexpr uint32_t kIdHdrHost = 1u << 31, kIdHdrDevice = 1u << 30, kIdHdrUfpTypeMask = 7u << 27,
+                   kIdHdrUfpPeripheral = 2u << 27;
+constexpr uint32_t kUfpVdoUsb2Device = (3u << 29) | (1u << 24);  // UFP VDO v1.3, USB 2.0 device
+bool g_pd_id_done = false;
+uint32_t rd_le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+void wr_le32(uint8_t *p, uint32_t v) {
+  for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+bool pd_identity_fix() {
+  uint8_t d[25];
+  const int n = pd_read(kPdRegTxIdentity, d, sizeof d);
+  if (n < (int)sizeof d) return false;  // not answering yet (dead-battery boot): retry
+  const uint32_t hdr = rd_le32(d + 1);
+  const uint32_t want = (hdr & ~(kIdHdrHost | kIdHdrUfpTypeMask)) | kIdHdrDevice | kIdHdrUfpPeripheral;
+  if (hdr == want && (d[0] & 7) >= 4) return true;
+  uint8_t w[2 + sizeof d];
+  w[0] = kPdRegTxIdentity;
+  w[1] = sizeof d;
+  memcpy(w + 2, d, sizeof d);
+  uint8_t *v = w + 2;
+  wr_le32(v + 1, want);
+  if ((v[0] & 7) < 4) {
+    // VDO 4 (after ID Header, Cert Stat, Product) is the UFP VDO.
+    wr_le32(v + 13, kUfpVdoUsb2Device);
+    v[0] = (uint8_t)((v[0] & ~7) | 4);
+  }
+  if (xfer(kAddrPd, w, sizeof w, nullptr, 0) != 0) return false;
+  uint8_t r[25];
+  const bool ok = pd_read(kPdRegTxIdentity, r, sizeof r) == (int)sizeof r && memcmp(r, v, sizeof r) == 0;
+  Log().printf("[mini] pd identity: id header %08lx -> %08lx, ufp vdo %08lx: %s\n", (unsigned long)hdr,
+               (unsigned long)want, (unsigned long)rd_le32(r + 13), ok ? "ok" : "readback differs");
+  return true;  // written (a part that ignores the write is logged, not retried forever)
 }
 
 bool g_ina_up[4] = {};
@@ -282,6 +333,7 @@ void task(void *) {
     // (Re)bring-up of anything that is not answering, at most every 2 s.
     if (first || (int32_t)(now - t_retry) >= 2000) {
       t_retry = now;
+      if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
       for (int i = 0; i < 4; i++) {
         if (!g_ina_up[i]) g_ina_up[i] = ina_setup(i);
       }
@@ -442,8 +494,17 @@ void task(void *) {
       } else if (limit < 256) {
         limit = limit + 2 > 256 ? 256 : limit + 2;  // ~6 s from floor to full
       }
+      // Overtemp (TMP117): full output to 85 C, linear derate to dark at 100 C.
+      uint16_t therm = 256;
+      if (s.temp_ok && s.temp_mdeg > kTempDerateMdeg) {
+        therm = s.temp_mdeg >= kTempDarkMdeg
+                    ? 0
+                    : (uint16_t)(256 * (kTempDarkMdeg - s.temp_mdeg) / (kTempDarkMdeg - kTempDerateMdeg));
+      }
+      if (therm < limit) limit = therm;
       g_limit_q8 = limit;
     }
+    g_task_alive_ms = now;
     s.limit_q8 = limit;
     for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
     s.rail = rail.state();
@@ -474,13 +535,15 @@ void task(void *) {
 constexpr uint8_t kImuAddr = 0x68, kImuWho = 0x67;
 constexpr uint8_t kImuRegSignalPathReset = 0x02, kImuRegTemp1 = 0x09, kImuRegAccelX1 = 0x0B,
                   kImuRegPwrMgmt0 = 0x1F, kImuRegGyroConfig0 = 0x20, kImuRegAccelConfig0 = 0x21,
-                  kImuRegWhoAmI = 0x75;
+                  kImuRegWhoAmI = 0x75, kImuRegDriveConfig2 = 0x04, kImuRegIntfConfig1 = 0x36;
 constexpr uint8_t kImuOdr200 = 0x08;  // ODR code 8 = 200 Hz
 constexpr uint32_t kImuPeriodMs = 5;
-constexpr int kImuRing = 256;  // 1.3 s at 200 Hz: the loop task drains it between renders
+// 0.48 s at 200 Hz: the loop task drains it between renders (its passes take up to ~90 ms).
+// 16 bytes a sample: the time is the low 32 bits of esp_timer, which imu_feed widens again.
+constexpr int kImuRing = 96;
 struct ImuSample {
   int16_t a[3], g[3];
-  uint64_t t_us;
+  uint32_t t_us;
 };
 ImuSample g_imu_ring[kImuRing];
 volatile uint32_t g_imu_head = 0, g_imu_tail = 0;
@@ -497,6 +560,15 @@ bool imu_setup() {
   }
   wr8(kImuAddr, kImuRegSignalPathReset, 0x10);  // SOFT_RESET_DEVICE_CONFIG
   vTaskDelay(pdMS_TO_TICKS(2));
+  // Bus robustness under converter load (rev 1 fails ~15 % of reads at full LED power):
+  // I3C off (INTF_CONFIG1 I3C_SDR_EN/I3C_DDR_EN), slowest I2C and pin edges (DRIVE_CONFIG2
+  // code 0). Register map from memory of DS-000451: UNVERIFIED, so read back and log.
+  uint8_t intf = 0, drv = 0, intf2 = 0, drv2 = 0;
+  if (rd8(kImuAddr, kImuRegIntfConfig1, &intf)) wr8(kImuAddr, kImuRegIntfConfig1, intf & ~0x0Cu);
+  if (rd8(kImuAddr, kImuRegDriveConfig2, &drv)) wr8(kImuAddr, kImuRegDriveConfig2, drv & ~0x3Fu);
+  rd8(kImuAddr, kImuRegIntfConfig1, &intf2);
+  rd8(kImuAddr, kImuRegDriveConfig2, &drv2);
+  Log().printf("[mini] ICM-42670 intf_config1 %02x->%02x drive_config2 %02x->%02x\n", intf, intf2, drv, drv2);
   bool ok = wr8(kImuAddr, kImuRegGyroConfig0, (1u << 5) | kImuOdr200) &&  // ±1000 dps
             wr8(kImuAddr, kImuRegAccelConfig0, (1u << 5) | kImuOdr200) &&  // ±8 g
             wr8(kImuAddr, kImuRegPwrMgmt0, 0x0F);  // gyro + accel low-noise
@@ -506,10 +578,15 @@ bool imu_setup() {
 }
 
 void imu_task(void *) {
-  uint32_t retry_at = 0;
+  uint32_t retry_at = 0, imu_run = 0;
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
-    vTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs));
+    // Never catch up: an overrun (slow or failing transfers) would otherwise loop back to back
+    // at this priority and starve the power task of the bus.
+    if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs)) == pdFALSE) {
+      vTaskDelay(1);
+      wake = xTaskGetTickCount();
+    }
     if (!g_imu_up) {
       const uint32_t now = millis();
       if ((int32_t)(now - retry_at) < 0) continue;
@@ -519,9 +596,16 @@ void imu_task(void *) {
     }
     uint8_t reg = kImuRegTemp1, d[14];
     if (xfer(kImuAddr, &reg, 1, d, sizeof d) != 0) {
-      if (++g_imu_errors % 50 == 0) g_imu_up = false;  // re-set up after a run of errors
+      g_imu_errors++;
+      if (++imu_run >= 50) {  // re-set up only after 50 consecutive failures; else skip it
+        imu_run = 0;
+        g_imu_up = false;
+      }
+      vTaskDelay(pdMS_TO_TICKS(20));  // back off: leave the bus to the power task
+      wake = xTaskGetTickCount();
       continue;
     }
+    imu_run = 0;
     auto be = [&](int i) { return (int16_t)((d[i] << 8) | d[i + 1]); };
     ImuSample s;
     for (int i = 0; i < 3; i++) {
@@ -531,7 +615,7 @@ void imu_task(void *) {
       g_imu_last[3 + i] = s.g[i];
     }
     g_imu_last[6] = be(0);
-    s.t_us = (uint64_t)esp_timer_get_time();
+    s.t_us = (uint32_t)esp_timer_get_time();
     const uint32_t h = g_imu_head;
     if (h - g_imu_tail >= (uint32_t)kImuRing) {
       g_imu_drops++;  // the loop task fell behind: drop the newest
@@ -551,6 +635,67 @@ const char *contract_str(const Contract &c, char *b, size_t n) {
 }
 
 }  // namespace
+
+// TX Sink Capabilities (0x33): the factory PDO1 claims Dual-Role Data (b25), and on some
+// boots Dual-Role Power (b29) without USB Communications Capable (b26). A Mac reads these
+// once per attach, right after the contract, and takes USB data off the port ~2.5 s later
+// with no reset or swap on either side. Present a plain USB device: USB comm capable, not
+// dual-role. True when it reads right.
+bool pd_sinkcaps_fix() {
+  uint8_t b[2 + 53];
+  const int cnt = pd_read(0x33, b + 2, sizeof b - 2);
+  if (cnt < 5) return false;
+  const uint32_t v = rd_le32(b + 3);
+  const uint32_t want = (v | (1u << 26)) & ~((1u << 29) | (1u << 25));
+  if ((v >> 30) != 0 || v == want) return true;  // PDO1 not a fixed supply: leave it
+  b[0] = 0x33;
+  b[1] = (uint8_t)cnt;
+  wr_le32(b + 3, want);
+  xfer(kAddrPd, b, 2 + cnt, nullptr, 0);
+  return false;  // the next pass reads it back
+}
+// The controller boots from VBUS on its own and answers the source's questions with its
+// factory values unless they are rewritten first. It also rebuilds 0x33 from its ROM config
+// when it forms the contract (~43 ms), discarding an earlier write. So both are kept right
+// for the first 4 s of power-on, whenever the source asks.
+void pd_early_task(void *) {
+  while (esp_clk_rtc_time() < 4000000ull) {
+    if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
+    pd_sinkcaps_fix();
+    vTaskDelay(1);
+  }
+  vTaskDelete(nullptr);
+}
+// If the power task stops cycling for 1.5 s (starved or stuck), nothing enforces the port limits: hold the
+// expander in reset, which drops both eFuse enables to their pull-downs (ports off), until it
+// runs again; it then re-initializes the expander.
+void power_watchdog_task(void *) {
+  bool held = false;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(100));
+    const uint32_t alive = g_task_alive_ms;
+    if (!alive) continue;  // not started yet
+    const bool stale = (int32_t)(millis() - alive) > 1500;  // > the 12 V switch trace (600 ms) + ramp
+    if (stale && !held) {
+      gpio_set_level((gpio_num_t)kGpioExpReset, 0);
+      g_limit_q8 = 0;
+      held = true;
+      Log().printf("[mini] WATCHDOG: power task silent %lu ms: ports off (expander held in reset)\n",
+                   (unsigned long)(millis() - alive));
+    } else if (!stale && held) {
+      g_exp_up = false;  // the power task re-initializes it on its next cycle
+      gpio_set_level((gpio_num_t)kGpioExpReset, 1);
+      held = false;
+      Log().printf("[mini] WATCHDOG: power task back: expander released\n");
+    }
+  }
+}
+void early() {
+  if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
+  if (xTaskCreate(pd_early_task, "mini_pdid", 3072, nullptr, configMAX_PRIORITIES - 2, nullptr) != pdPASS) {
+    Log().printf("[mini] pd task create FAILED\n");
+  }
+}
 
 void begin() {
   // Safe states first: 5 V rail, expander out of reset (its outputs come up with both ENs
@@ -587,13 +732,16 @@ void begin() {
   // and scan_i2c bring the bus up on demand either way).
   gpio_set_level((gpio_num_t)kGpioQwiicEnN, g_qwiic_on ? 0 : 1);
   if (g_qwiic_on) delay(5);  // the switch's soft start + a module's power-on
-  g_bus_mtx = xSemaphoreCreateMutex();
+  if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
   if (xTaskCreate(imu_task, "mini_imu", 3072, nullptr, 5, nullptr) != pdPASS) {
     Log().printf("[mini] imu task create FAILED\n");
   }
-  if (xTaskCreate(task, "mini", 4096, nullptr, 4, &g_task) != pdPASS) {
+  if (xTaskCreate(task, "mini", 4096, nullptr, 6, &g_task) != pdPASS) {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
+  }
+  if (xTaskCreate(power_watchdog_task, "mini_wdog", 2560, nullptr, configMAX_PRIORITIES - 3, nullptr) != pdPASS) {
+    Log().printf("[mini] watchdog task create FAILED\n");
   }
 }
 
@@ -637,9 +785,11 @@ void imu_feed() {
     g_imu_started = true;
     Log().printf("[mini] on-board IMU feeding the sensor fusion\n");
   }
+  // Every sample waiting is at most the ring's length old, so far under 2^31 us.
+  const uint64_t now = (uint64_t)esp_timer_get_time();
   for (; t != h; t++) {
     const ImuSample &s = g_imu_ring[t % kImuRing];
-    lm_sensor_board_imu_ingest(s.a, s.g, s.t_us);
+    lm_sensor_board_imu_ingest(s.a, s.g, now - (uint32_t)((uint32_t)now - s.t_us));
   }
   g_imu_tail = t;
 }
@@ -757,7 +907,7 @@ bool console(const char *line, size_t len) {
     if (nc > 0) {
       const int k = d[0] & 7;
       for (int i = 0; i < k; i++) {
-        const Pdo p = decode_pdo(le32(d + 1 + 4 * i));
+        const Pdo p = decode_pdo(rd_le32(d + 1 + 4 * i));
         Log().printf("[mini] source pdo %d: kind %d %lu-%lu mV %lu mA %lu mW\n", i + 1, (int)p.kind,
                      (unsigned long)p.mv_min, (unsigned long)p.mv_max, (unsigned long)p.ma,
                      (unsigned long)pdo_max_mw(p));
@@ -848,6 +998,7 @@ extern "C" int32_t lm_board_power_set(int32_t rail_mv, int32_t port_mask, int32_
 #else  // !LM_BOARD_SPLANC_MINI
 
 namespace mini_board {
+void early() {}
 void begin() {}
 uint16_t limit_q8() { return 256; }
 void snapshot(Snapshot *out) { *out = Snapshot(); }

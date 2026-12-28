@@ -40,6 +40,8 @@ struct Snapshot {
   uint32_t i2c_errors = 0;
 };
 
+// First thing in setup(): the USB-C controller's identity must be right before a host asks.
+void early();
 // After sensor_begin (the bus pins are known). Starts the task.
 void begin();
 // The current limiter's scale for this frame, 256 = unlimited (render task; lock-free).

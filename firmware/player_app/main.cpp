@@ -7759,6 +7759,7 @@ static void drv_boot_poll() {
 
 void setup() {
   boot_step(lm_bootmark::kSetup);
+  mini_board::early();
   boot_step(lm_bootmark::kConsole);
   // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
   lm_devlog::boot();
