@@ -137,6 +137,8 @@ const CLIENT_ARMS: Record<string, string> = {
   get_board_power: "getBoardPower",
   // The microphone's features (docs/design/audio.md).
   get_audio: "getAudio",
+  // Telemetry pushes at set rates instead of polling (proto SubscribeTelemetry).
+  subscribe_telemetry: "subscribeTelemetry",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -185,6 +187,9 @@ const SERVER_ARMS: Record<string, string> = {
   device_log: "deviceLog",
   board_power_state: "boardPowerState",
   audio_state: "audioState",
+  telemetry_subscription: "telemetrySubscription",
+  audio_pcm: "audioPcm",
+  beat_debug: "beatDebug",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -1628,6 +1633,97 @@ export interface BoardPowerStateMessage {
 
 /** Read the microphone's features and the frames after `sinceSeq` (0 = the newest
  * the device holds, at most 64). Reply: audio_state. */
+/** Ask the device to push sensor_state / audio_state / board_power_state at these
+ * rates (per second, 0 = off) over this socket, instead of being polled. Reply:
+ * telemetry_subscription with the rates granted (clamped; audio 0 without a mic). */
+export interface SubscribeTelemetryMessage {
+  type: "subscribe_telemetry";
+  sensorHz?: number;
+  audioHz?: number;
+  powerHz?: number;
+  /** Also stream raw microphone samples (audio_pcm pushes, ~16 KB/s). */
+  pcm?: boolean;
+  /** beat_debug pushes per second (max 10). */
+  beatHz?: number;
+}
+
+export interface TelemetrySubscriptionMessage {
+  type: "telemetry_subscription";
+  sensorHz: number;
+  audioHz: number;
+  powerHz: number;
+  pcm?: boolean;
+  beatHz?: number;
+}
+
+/** One neighbour as a fixture's beat node sees it (BeatDebug.peers). */
+export interface BeatPeerMessage {
+  node?: number;
+  ageMs?: number;
+  oscBpm?: number;
+  oscConf?: number;
+  evidenceBpm?: number;
+  evidenceConf?: number;
+  /** Its beat phase minus ours, beats (-0.5..0.5); NaN (as received: "NaN") = unknown. */
+  phaseDiff?: number | string;
+  countDiff?: number;
+}
+
+/** A fixture's beat node for the beat-mesh debugger (proto BeatDebug; int64s arrive as
+ * strings). */
+export interface BeatDebugMessage {
+  type: "beat_debug";
+  tMeshUs?: string | number;
+  node?: number;
+  mesh?: boolean;
+  solo?: boolean;
+  mic?: boolean;
+  livePeers?: number;
+  consensusBpm?: number;
+  coherence?: number;
+  ownBpm?: number;
+  ownConf?: number;
+  ownTempoClarity?: number;
+  ownPhaseClarity?: number;
+  poolBpm?: number;
+  poolConf?: number;
+  poolStreams?: number;
+  evidenceBpm?: number;
+  evidenceConf?: number;
+  oscBpm?: number;
+  oscConf?: number;
+  outBpm?: number;
+  outPhase?: number;
+  outCount?: number;
+  outConf?: number;
+  meshOffsetUs?: string | number;
+  hopsDropped?: number;
+  txOnsets?: number;
+  txModels?: number;
+  rxModels?: number;
+  rxOnsets?: number;
+  txDropped?: number;
+  counterJumps?: number;
+  adoptions?: number;
+  octaveSwitches?: number;
+  clockSteps?: number;
+  peers?: BeatPeerMessage[];
+}
+
+/** Raw microphone samples (a subscribe_telemetry pcm push), as received: proto JSON
+ * carries the uint64 as a string and the bytes as base64 (see LedMapperClient's
+ * onTelemetry for the decoded form). */
+export interface AudioPcmMessage {
+  type: "audio_pcm";
+  firstSample?: string | number;
+  rateHz?: number;
+  samples?: string;
+  /** Mesh µs of firstSample (int64 as a string). */
+  tMeshUs?: string | number;
+  /** 0 = G.711 mu-law. */
+  encoding?: number;
+}
+
 export interface GetAudioMessage {
   type: "get_audio";
   sinceSeq?: number;

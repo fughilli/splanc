@@ -44,6 +44,22 @@ export interface WindowStats {
   n: number;
 }
 
+/** The sample nearest time `t` (binary search; samples are in time order), or null when
+ * none is within `maxGap` ms. */
+export function sampleAt(s: readonly Sample[], t: number, maxGap = Infinity): Sample | null {
+  if (s.length === 0) return null;
+  let lo = 0;
+  let hi = s.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (s[mid]!.t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = s[lo]!;
+  if (lo > 0 && Math.abs(s[lo - 1]!.t - t) < Math.abs(best.t - t)) best = s[lo - 1]!;
+  return Math.abs(best.t - t) <= maxGap ? best : null;
+}
+
 /** Min / time-weighted mean / max of a series' window (null when empty). The mean
  * weights each sample by the time until the next one, so a poll gap doesn't skew it;
  * a single sample is its own mean. */
@@ -171,8 +187,9 @@ export function tiltDeg(q: readonly number[]): number {
 export interface Seg2 {
   a: [number, number];
   b: [number, number];
-  /** "board" outline, "top" (the component side, so a flip is visible), or an axis. */
-  kind: "board" | "top" | "x" | "y" | "z";
+  /** "board" outline, "top" (the component side, so a flip is visible), an axis, or an
+   * acceleration arrow: "accel" (measured specific force) / "lin" (motion: minus gravity). */
+  kind: "board" | "top" | "x" | "y" | "z" | "accel" | "lin";
 }
 
 /** splanc.mini's outline, mm (68 x 55) and a nominal thickness, centred. */
@@ -181,17 +198,69 @@ const BOARD: [number, number, number] = [68, 55, 4];
 /** The board as line segments in a fixed isometric-ish view of the WORLD frame (z up,
  * world +x = north to the right, +y into the screen), scaled to fit `size` px around
  * the origin. Plus the board's own axes (x red, y green, z blue), 0.6 x the half-length. */
-export function poseSegments(q: readonly number[], size: number): Seg2[] {
-  const [hx, hy, hz] = [BOARD[0] / 2, BOARD[1] / 2, BOARD[2] / 2];
-  const k = (0.42 * size) / Math.hypot(hx, hy);
-  // Camera: yaw 30°, elevation 25° (world z up -> screen up).
+/** The pose view's camera: world (z up) -> screen px about the centre, for a canvas of
+ * `size` px. Yaw 30°, elevation 25°. */
+function poseView(size: number): (p: [number, number, number]) => [number, number] {
+  const k = (0.42 * size) / Math.hypot(BOARD[0] / 2, BOARD[1] / 2);
   const cy = Math.cos(Math.PI / 6), sy = Math.sin(Math.PI / 6);
   const ce = Math.cos((25 * Math.PI) / 180), se = Math.sin((25 * Math.PI) / 180);
-  const view = (p: [number, number, number]): [number, number] => {
+  return (p) => {
     const xr = cy * p[0] - sy * p[1];
     const yr = sy * p[0] + cy * p[1];
     return [k * xr, -k * (ce * p[2] + se * yr)];
   };
+}
+
+/** Standard gravity, m/s². */
+export const G = 9.80665;
+/** Arrow lengths, in board half-widths: the measured acceleration per g, and the motion
+ * acceleration per g (4x: a hand move is a fraction of a g). */
+const ACCEL_LEN_PER_G = 0.6 * 1.6;
+const LIN_LEN_PER_G = ACCEL_LEN_PER_G * 4;
+/** Motion acceleration below this (m/s²) is sensor noise: no arrow. */
+export const LIN_MIN_MS2 = 0.3;
+
+/** The acceleration in the world frame (z up): the measured specific force (`accel`, body
+ * frame, m/s²; +1 g up at rest) rotated by `q`, and the motion part (minus gravity). */
+export function worldAccel(q: readonly number[], accel: readonly number[]): { a: [number, number, number]; lin: [number, number, number] } {
+  const a = rotate(q, [accel[0] ?? 0, accel[1] ?? 0, accel[2] ?? 0]);
+  return { a, lin: [a[0], a[1], a[2] - G] };
+}
+
+/** Arrows from the board's centre for the acceleration (see {@link worldAccel}): "accel"
+ * always, "lin" when the motion part exceeds {@link LIN_MIN_MS2}. Each is a shaft and a
+ * two-stroke head, clamped to stay inside the canvas. */
+export function accelSegments(q: readonly number[], accel: readonly number[], size: number): Seg2[] {
+  if (accel.length !== 3) return [];
+  const view = poseView(size);
+  const hx = BOARD[0] / 2;
+  const { a, lin } = worldAccel(q, accel);
+  const segs: Seg2[] = [];
+  const arrow = (v: [number, number, number], perG: number, kind: "accel" | "lin"): void => {
+    const o = view([0, 0, 0]);
+    const scale = (hx * perG) / G;
+    let tip = view([v[0] * scale, v[1] * scale, v[2] * scale]);
+    const dx = tip[0] - o[0], dy = tip[1] - o[1];
+    const len = Math.hypot(dx, dy);
+    const max = 0.46 * size;
+    if (len > max) tip = [o[0] + (dx * max) / len, o[1] + (dy * max) / len];
+    segs.push({ a: o, b: tip, kind });
+    const l = Math.min(len, max);
+    if (l < 4) return;
+    const ux = (tip[0] - o[0]) / l, uy = (tip[1] - o[1]) / l;
+    const h = Math.min(8, l * 0.3);
+    for (const sgn of [1, -1]) {
+      segs.push({ a: tip, b: [tip[0] - h * (ux * 0.866 - sgn * uy * 0.5), tip[1] - h * (uy * 0.866 + sgn * ux * 0.5)], kind });
+    }
+  };
+  arrow(a, ACCEL_LEN_PER_G, "accel");
+  if (Math.hypot(...lin) >= LIN_MIN_MS2) arrow(lin, LIN_LEN_PER_G, "lin");
+  return segs;
+}
+
+export function poseSegments(q: readonly number[], size: number): Seg2[] {
+  const [hx, hy, hz] = [BOARD[0] / 2, BOARD[1] / 2, BOARD[2] / 2];
+  const view = poseView(size);
   const corner = (sx: number, sy2: number, sz: number) => view(rotate(q, [sx * hx, sy2 * hy, sz * hz]));
   const segs: Seg2[] = [];
   const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;

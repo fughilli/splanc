@@ -43,6 +43,9 @@ import type {
 import {
   type ChunkAckMessage,
   type AudioStateMessage,
+  type TelemetrySubscriptionMessage,
+  type AudioPcmMessage,
+  type BeatDebugMessage,
   type BoardPowerStateMessage,
   type DeviceLogMessage,
   type GetDeviceLogMessage,
@@ -183,6 +186,38 @@ export interface SocketLike {
    * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
    * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
   readonly uploadWindow?: { bytes: number; depth: number } | undefined;
+}
+
+/** G.711 mu-law byte -> 16-bit sample (audio_pcm's encoding 0; audio_ffi.rs `mulaw`). */
+export function mulawDecode(u: number): number {
+  const v = ~u & 0xff;
+  const exp = (v >> 4) & 7;
+  const x = ((((v & 0x0f) << 3) + 0x84) << exp) - 0x84;
+  return v & 0x80 ? -x : x;
+}
+const MULAW = Int16Array.from({ length: 256 }, (_, u) => mulawDecode(u));
+
+/** Handlers for telemetry frames ({@link LedMapperClient.onTelemetry}). */
+export interface TelemetryHandlers {
+  sensors?: (s: SensorStateMessage) => void;
+  audio?: (s: AudioStateMessage) => void;
+  power?: (s: BoardPowerStateMessage) => void;
+  /** Raw microphone samples (subscribeTelemetry with pcm): `first` counts samples since the
+   * stream started; a jump from the previous push's end is a gap. */
+  pcm?: (p: PcmPush) => void;
+  /** The beat node's debug view (subscribeTelemetry with beatHz). */
+  beat?: (m: BeatDebugMessage) => void;
+}
+
+/** A raw-audio push, decoded. `mulaw`: the bytes as sent (G.711), for recorders that keep
+ * them compressed. */
+export interface PcmPush {
+  first: number;
+  rateHz: number;
+  samples: Int16Array;
+  mulaw: Uint8Array;
+  /** Mesh µs of `first` (null from firmware that doesn't stamp it). */
+  tMeshUs: number | null;
 }
 
 export type SocketFactory = (url: string) => SocketLike;
@@ -664,6 +699,8 @@ export class LedMapperClient {
   private meshState_: MeshStateInfo | null = null;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
   private powerSubs = new Set<(s: PowerState) => void>();
+  // Telemetry pushes (subscribeTelemetry): sensor_state / audio_state / board_power_state.
+  private telemetrySubs = new Set<TelemetryHandlers>();
 
   /**
    * A stop_mapping(solveOnHost=false) the device has not acknowledged (it timed
@@ -1941,6 +1978,39 @@ export class LedMapperClient {
   /** The microphone's features and the frames after `sinceSeq` (0: the newest held).
    * Boards without a mic answer supported = false; firmware without the arm answers an
    * error. */
+  /** Ask the device to push telemetry at these rates (per second, 0 = off) instead of
+   * being polled; the pushes reach {@link onTelemetry} handlers. Lasts until the socket
+   * closes (re-subscribe on reconnect) or all rates are 0. Older firmware answers an
+   * error (unsupported): poll instead. */
+  async subscribeTelemetry(rates: {
+    sensorHz?: number;
+    audioHz?: number;
+    powerHz?: number;
+    pcm?: boolean;
+    beatHz?: number;
+  }): Promise<TelemetrySubscriptionMessage> {
+    const r = (await this.request(
+      { type: "subscribe_telemetry", ...rates } as unknown as ClientMessage,
+      "telemetry_subscription",
+      this.requestTimeoutMs,
+    )) as unknown as Partial<TelemetrySubscriptionMessage>;
+    return {
+      type: "telemetry_subscription",
+      sensorHz: r.sensorHz ?? 0,
+      audioHz: r.audioHz ?? 0,
+      powerHz: r.powerHz ?? 0,
+      pcm: r.pcm ?? false,
+      beatHz: r.beatHz ?? 0,
+    };
+  }
+
+  /** Receive every sensor_state / audio_state / board_power_state frame (pushes and
+   * replies alike). Returns an unsubscribe fn. */
+  onTelemetry(h: TelemetryHandlers): () => void {
+    this.telemetrySubs.add(h);
+    return () => this.telemetrySubs.delete(h);
+  }
+
   async getAudio(sinceSeq = 0): Promise<AudioStateMessage> {
     return (await this.request(
       { type: "get_audio", sinceSeq } as unknown as ClientMessage,
@@ -2879,6 +2949,42 @@ export class LedMapperClient {
     }
     if ((msg.type as string) === "ota_status" && this.otaFifo.length > 0) {
       this.otaFifo.shift()!.resolve(msg);
+      return;
+    }
+    if (this.telemetrySubs.size > 0) {
+      // Telemetry pushes share their reply's type: subscribers see every one, then a
+      // pending get_* waiter takes it too (a push answers a poll as well as its reply).
+      const t = msg.type as string;
+      if (t === "sensor_state") {
+        const st = normalizeSensorState(msg as unknown as Partial<SensorStateMessage>);
+        for (const h of this.telemetrySubs) h.sensors?.(st);
+      } else if (t === "audio_state") {
+        for (const h of this.telemetrySubs) h.audio?.(msg as unknown as AudioStateMessage);
+      } else if (t === "board_power_state") {
+        for (const h of this.telemetrySubs) h.power?.(msg as unknown as BoardPowerStateMessage);
+      }
+    }
+    if ((msg.type as string) === "audio_pcm") {
+      // Only ever a push: no waiter takes it.
+      if (this.telemetrySubs.size > 0) {
+        const m = msg as unknown as AudioPcmMessage;
+        const raw = b64ToBytes(m.samples ?? "");
+        // encoding 0: G.711 mu-law, one byte per sample.
+        const samples = new Int16Array(raw.length);
+        for (let i = 0; i < raw.length; i++) samples[i] = MULAW[raw[i]!]!;
+        const p: PcmPush = {
+          first: Number(m.firstSample ?? 0),
+          rateHz: m.rateHz ?? 16000,
+          samples,
+          mulaw: raw,
+          tMeshUs: m.tMeshUs !== undefined ? Number(m.tMeshUs) : null,
+        };
+        for (const h of this.telemetrySubs) h.pcm?.(p);
+      }
+      return;
+    }
+    if ((msg.type as string) === "beat_debug") {
+      for (const h of this.telemetrySubs) h.beat?.(msg as unknown as BeatDebugMessage);
       return;
     }
     if ((msg.type as string) === "power_state" && this.powerSubs.size > 0) {

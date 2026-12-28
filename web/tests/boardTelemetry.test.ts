@@ -10,6 +10,10 @@ import {
   fmtA,
   headingDeg,
   poseSegments,
+  sampleAt,
+  accelSegments,
+  worldAccel,
+  G,
   rotate,
   tiltDeg,
   fmtV,
@@ -155,4 +159,34 @@ test("compass label follows the magnetometer state", () => {
   assert.equal(cal.text, "calibrating: turn the board about two axes (50%)");
   assert.equal(compassLabel({ quat: q, magState: 2 }).text, "45° from magnetic north");
   assert.match(compassLabel({ quat: q, magState: 3 }).text, /rejected/);
+});
+
+test("acceleration arrows: up at rest, a motion arrow only when moving, inside the canvas", () => {
+  const q = [1, 0, 0, 0];
+  // At rest, level: the accelerometer reads +1 g up; no motion part.
+  const rest = accelSegments(q, [0, 0, G], 200);
+  assert.ok(rest.every((s) => s.kind === "accel"));
+  const shaft = rest[0]!;
+  assert.ok(shaft.b[1] < shaft.a[1], "points up on screen");
+  assert.ok(Math.abs(worldAccel(q, [0, 0, G]).lin[2]) < 1e-9);
+  // Pushed along +x at 2 m/s²: a motion arrow appears.
+  const moving = accelSegments(q, [2, 0, G], 200);
+  assert.ok(moving.some((s) => s.kind === "lin"));
+  // A violent shake is clamped inside the canvas.
+  for (const s of accelSegments(q, [80, 60, 50], 200)) for (const p of [s.a, s.b]) assert.ok(Math.hypot(p[0], p[1]) <= 0.47 * 200, String(p));
+  // Rotated 90° about x (board on its edge): body +y reads gravity, the world arrow still points up.
+  const h = Math.PI / 4;
+  const w = worldAccel([Math.cos(h), Math.sin(h), 0, 0], [0, G, 0]).a;
+  assert.ok(Math.abs(w[2] - G) < 1e-6 && Math.abs(w[1]) < 1e-6, String(w));
+  assert.deepEqual(accelSegments(q, [], 200), []);
+});
+
+test("sampleAt: the nearest sample in time, none beyond the gap", () => {
+  const s = [10, 20, 30, 40].map((t) => ({ t, v: t / 10 }));
+  assert.equal(sampleAt(s, 24)?.v, 2);
+  assert.equal(sampleAt(s, 26)?.v, 3);
+  assert.equal(sampleAt(s, 0)?.v, 1);
+  assert.equal(sampleAt(s, 99)?.v, 4);
+  assert.equal(sampleAt(s, 99, 5), null);
+  assert.equal(sampleAt([], 1), null);
 });
