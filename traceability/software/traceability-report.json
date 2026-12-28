@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6125,
+    "test_cases": 6149,
     "test_cases_owned": 1059,
-    "test_cases_unowned": 5066,
+    "test_cases_unowned": 5090,
     "test_cases_quarantined": 0,
     "gaps": 113
   },
@@ -4321,7 +4321,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1790,
+        "cases": 1794,
         "owned": 207,
         "quarantined": 0,
         "owners": [
@@ -5238,6 +5238,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:bridgeHub_test": {
+        "cases": 9,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:bridgeIssues_test": {
         "cases": 8,
         "owned": 0,
@@ -5832,7 +5841,7 @@
         "in_lane": true
       },
       "//web:discoveryMerge_test": {
-        "cases": 8,
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6298,7 +6307,7 @@
         "in_lane": true
       },
       "//web:idleCheck_test": {
-        "cases": 4,
+        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7609,6 +7618,15 @@
       },
       "//web:showListNav_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:showPeers_test": {
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -27162,6 +27180,36 @@
       "file": "pi/hitl/tests/test_hitl_metrics.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_monitor_open::test_failed_reset_is_reported",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_monitor_open::test_failed_reset_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_monitor_open.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_monitor_open::test_missing_port_is_reported_once_and_at_the_end",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_monitor_open::test_missing_port_is_reported_once_and_at_the_end",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_monitor_open.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_monitor_open::test_open_port_reads_quietly",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_monitor_open::test_open_port_reads_quietly",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_monitor_open.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_select::test_a_confident_stage_drops_and_says_why",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_select::test_a_confident_stage_drops_and_says_why",
@@ -35631,6 +35679,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_the_apps_first_line_proves_the_boot_without_the_rom_banner",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_the_apps_first_line_proves_the_boot_without_the_rom_banner",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_tty_probe_tells_a_dead_serial_node_from_a_live_one",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_tty_probe_tells_a_dead_serial_node_from_a_live_one",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -46517,6 +46575,96 @@
       "file": "web/dist-test/tests/boardMatch.test.js"
     },
     {
+      "case": "//web:bridgeHub_test#bridgeHub::a failed attempt or a dropped link is followed by the other way",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::a failed attempt or a dropped link is followed by the other way",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::an address that doesn't answer is given up soon, so the bridge has its turn",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::an address that doesn't answer is given up soon, so the bridge has its turn",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::an older bridge: Show mode offers its lamps whose own address this app has used",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::an older bridge: Show mode offers its lamps whose own address this app has used",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::an older bridge: its fixtures are listed but not usable through it",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::an older bridge: its fixtures are listed but not usable through it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::one connection for every user; its fixtures by MAC or, without one, by address",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::one connection for every user; its fixtures by MAC or, without one, by address",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::only the bridge, when this browser can't open the lamp's own address",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::only the bridge, when this browser can't open the lamp's own address",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::the bridge looks for new lamps when the app comes, and its answer is listed",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::the bridge looks for new lamps when the app comes, and its answer is listed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::the user's name for the bridge survives what the connection saves",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::the user's name for the bridge survives what the connection saves",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
+      "case": "//web:bridgeHub_test#bridgeHub::what the bridge said is there before the next connection, and gone after unpairing",
+      "target": "//web:bridgeHub_test",
+      "path": "bridgeHub::what the bridge said is there before the next connection, and gone after unpairing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bridgeHub.test.js"
+    },
+    {
       "case": "//web:bridgeIssues_test#bridgeIssues::bounded: the least recently failing fixtures go first",
       "target": "//web:bridgeIssues_test",
       "path": "bridgeIssues::bounded: the least recently failing fixtures go first",
@@ -53664,6 +53812,16 @@
       "file": "web/dist-test/tests/discoveryMerge.test.js"
     },
     {
+      "case": "//web:discoveryMerge_test#discoveryMerge::a lamp trusted at its saved address is connected there, not where the bridge heard it",
+      "target": "//web:discoveryMerge_test",
+      "path": "discoveryMerge::a lamp trusted at its saved address is connected there, not where the bridge heard it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/discoveryMerge.test.js"
+    },
+    {
       "case": "//web:discoveryMerge_test#discoveryMerge::an mDNS advert becomes a fixture at its IPv4 address",
       "target": "//web:discoveryMerge_test",
       "path": "discoveryMerge::an mDNS advert becomes a fixture at its IPv4 address",
@@ -58196,6 +58354,16 @@
       "case": "//web:idleCheck_test#idleCheck::no pings while the lamp talks, while the page is hidden, or on Bluetooth",
       "target": "//web:idleCheck_test",
       "path": "idleCheck::no pings while the lamp talks, while the page is hidden, or on Bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/idleCheck.test.js"
+    },
+    {
+      "case": "//web:idleCheck_test#idleCheck::through the bridge an idle app is silent, so the bridge can let the lamp go; direct again, it asks",
+      "target": "//web:idleCheck_test",
+      "path": "idleCheck::through the bridge an idle app is silent, so the bridge can let the lamp go; direct again, it asks",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -68386,6 +68554,96 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/showListNav.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::a lamp out of the show is let go",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::a lamp out of the show is let go",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::a lamp that comes back is brought to what the show plays now",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::a lamp that comes back is brought to what the show plays now",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::a lamp that joins gets the fader, both decks, their values and the show's clock",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::a lamp that joins gets the fader, both decks, their values and the show's clock",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::a lamp that refuses is tried again and doesn't hold up the others",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::a lamp that refuses is tried again and doesn't hold up the others",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::changes reach every lamp; only values that moved are sent",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::changes reach every lamp; only values that moved are sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::nothing is sent before the show is known",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::nothing is sent before the show is known",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::pause takes the effect off, play brings the loaded one back with its values",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::pause takes the effect off, play brings the loaded one back with its values",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::the clock is set again only when it moved",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::the clock is set again only when it moved",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
+    },
+    {
+      "case": "//web:showPeers_test#showPeers::the other lamps are fixtures once: not the connected one, nor members of its mesh",
+      "target": "//web:showPeers_test",
+      "path": "showPeers::the other lamps are fixtures once: not the connected one, nor members of its mesh",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showPeers.test.js"
     },
     {
       "case": "//web:showPreviewMode_test#showPreviewMode::HSV hits every hue sector, and sources of other sizes are sampled",
