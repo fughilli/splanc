@@ -120,6 +120,7 @@ py_test(
     data = glob([
         "_sphinx/**/*.md",
         "examples/*.fx",
+        "examples/*.py",
     ]) + ["//fx_compiler:fx_compile"],
     env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},
 )

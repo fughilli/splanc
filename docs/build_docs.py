@@ -109,10 +109,11 @@ def _stage(ws: Path, stage: Path) -> None:
     for img in sorted((docs_dir / "design").rglob("*.png")):
         _copy(img, stage / img.relative_to(ws))
 
-    # The fx programs the pages show with `literalinclude` (compiled by
+    # The programs the pages show with `literalinclude` (checked by
     # //docs:examples_test).
-    for fx in sorted((docs_dir / "examples").glob("*.fx")):
-        _copy(fx, stage / "docs" / "examples" / fx.name)
+    for ex in sorted((docs_dir / "examples").iterdir()):
+        if ex.suffix in {".fx", ".py"}:
+            _copy(ex, stage / "docs" / "examples" / ex.name)
 
     # 4. Subsystem READMEs at their real paths.
     for rel in NESTED_READMES:
