@@ -3210,7 +3210,7 @@ fn ble_world_of(n: usize, seed: u64) -> World {
 /// more than it knows; back on a link it steps in at once instead of slewing for a minute.
 #[test]
 fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
-    use splanc_mesh::meshtime::{SyncState, LAT_CLEAN_US};
+    use splanc_mesh::meshtime::SyncState;
     let mut coarse = 0;
     for seed in 61..125 {
         let mut w = ble_world(seed);
@@ -3233,7 +3233,7 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
             w.run_ms(1_000);
             let time = &w.nodes[3].stack.time;
             let off = skew_us(&w, 3).abs();
-            assert!(off <= time.report_err_us() + LAT_CLEAN_US, "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
+            assert!(off <= time.report_err_us(), "seed {seed}, {s} s without a link: {off} us off, claims {} us", time.report_err_us());
             if off > 5_000 {
                 assert_ne!(time.state, SyncState::Synced, "seed {seed}, {s} s without a link: synced, {off} us off");
             }
@@ -3253,10 +3253,10 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
 }
 
 /// However many connection events in a row a packet misses, and at a longer interval too, what a
-/// lamp states once it took its time from the others holds: while its link is up and after.
+/// lamp states once it has heard another holds: while its link is up and after.
 #[test]
 fn what_a_lamp_states_holds_however_late_the_packets_are() {
-    use splanc_mesh::meshtime::LAT_CLEAN_US;
+    use splanc_mesh::meshtime::SyncReport;
     let mut bad = Vec::new();
     for (interval_us, most, late) in [(50_000, 1, 0.5), (50_000, 2, 0.5), (50_000, 4, 0.5), (50_000, 8, 0.7), (100_000, 1, 0.5), (100_000, 4, 0.3)] {
         let (mut worst, mut kept, mut dropped) = (0, 0, 0);
@@ -3272,7 +3272,7 @@ fn what_a_lamp_states_holds_however_late_the_packets_are() {
             let t = w.local(GW);
             w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
             w.run_until(60_000, |w| is_member(w, 3)).expect("joined");
-            let mut took = false; // its time from the others (before that it only has its own)
+            let mut heard = false;
             for k in 0..500 {
                 if k == 150 {
                     w.ble_drop(3);
@@ -3280,13 +3280,14 @@ fn what_a_lamp_states_holds_however_late_the_packets_are() {
                 }
                 w.run_ms(100);
                 let time = &w.nodes[3].stack.time;
-                took |= time.unconfirmed();
-                if !took {
+                heard |= time.peers.iter().any(|p| p.is_some());
+                if !heard {
                     continue;
                 }
                 let (off, says) = (skew_us(&w, 3).abs(), time.report_err_us());
                 worst = worst.max(off);
-                if off > says + LAT_CLEAN_US {
+                assert!(off < 5_000 || time.report_last() != SyncReport::Synced, "{interval_us} {most} seed {seed}, {k}: synced, {off} us off");
+                if off > says {
                     bad.push((interval_us / 1000, most, seed, k, off, says));
                     break;
                 }

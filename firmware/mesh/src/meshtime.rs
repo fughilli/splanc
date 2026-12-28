@@ -117,8 +117,7 @@ pub const LISTEN_US: i64 = 1_500_000;
 pub const DEFAULT_LATENCY_US: i64 = 0;
 pub const ONE_WAY_ERR_US: i64 = 1_000;
 /// The largest `L` taken for a link with no late packets (measured over Bluetooth: 0.06 to 0.3 ms;
-/// not measured over Wi-Fi). More than that and one direction is late. Up to this much the stated
-/// error may be too small.
+/// not measured over Wi-Fi). More than that and one direction is late.
 pub const LAT_CLEAN_US: i64 = 1_000;
 /// An `L` beyond this is not a link's delay.
 pub const LAT_MAX_US: i64 = 20_000;
@@ -924,6 +923,7 @@ impl MeshTime {
         match self.state {
             SyncState::Unsynced => SyncReport::Unsynced,
             SyncState::Forming => SyncReport::Forming,
+            SyncState::Synced if self.uncompared(now_us) => SyncReport::Forming,
             SyncState::Synced if self.peers.iter().any(|p| p.is_some()) && now_us - self.quorum_us > DEGRADE_US => SyncReport::Degraded,
             SyncState::Synced => SyncReport::Synced,
         }
@@ -940,9 +940,15 @@ impl MeshTime {
     }
 
     /// The error to report (µs): [`TimeQuality::err_us`] when there were peers to measure
-    /// against, else the algorithm's own (a lone or unsynced node has nothing better).
+    /// against, else the algorithm's own (a lone or unsynced node has nothing better). `L` is
+    /// added: the two directions of a link may differ by that much. Unknown (`u32::MAX`, as while
+    /// unsynced) for a lamp that hears others but could not compare its time with theirs yet.
     pub fn report_err_us(&self) -> i64 {
-        let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us };
+        if self.uncompared(self.last_update_us.unwrap_or(0)) {
+            return i64::from(u32::MAX);
+        }
+        let l = self.peers.iter().flatten().filter_map(|p| p.lat_us).map(|l| i64::from(l).abs()).filter(|&l| l <= LAT_CLEAN_US).max();
+        let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us } + l.unwrap_or(0);
         if self.unconfirmed() {
             e.max(self.unconfirmed_err_us())
         } else {
@@ -1014,6 +1020,15 @@ impl MeshTime {
     /// the mesh it steps to.
     pub fn take_yielded(&mut self) -> i64 {
         core::mem::take(&mut self.yielded_us)
+    }
+
+    /// It runs on a time of its own and hears another lamp, but has too few usable readings of its
+    /// clock to compare: how far apart they are is not known.
+    fn uncompared(&self, now_us: i64) -> bool {
+        !self.met
+            && !self.followed
+            && self.quality.sources == 0
+            && self.peers.iter().flatten().any(|p| now_us - p.heard_us <= PEER_STALE_US)
     }
 
     /// The least error a time not confirmed yet has: a packet over the link may be one connection
@@ -1347,6 +1362,36 @@ mod tests {
             assert!((theta - 7_000).abs() <= err, "{there}/{back}: {theta} +- {err}");
             assert!(there + back > 2_000 || err <= 2 * MIN_ERR_US, "a clean link stays precise: {err}");
         }
+    }
+
+    /// A time not confirmed yet may be one connection event late, however long the link's
+    /// interval is: the lamp's report and both its beacons say so.
+    #[test]
+    fn an_unconfirmed_time_allows_for_the_links_own_interval() {
+        for (slot_us, least) in [(0, 60_000), (50_000, 60_000), (100_000, 110_000), (200_000, 210_000)] {
+            let mut t = MeshTime::new(1);
+            (t.state, t.err_us, t.slot_us) = (SyncState::Forming, 40, slot_us);
+            assert!(t.report_err_us() < 1_000, "its own time");
+            t.followed = true;
+            assert_eq!(t.report_err_us(), least);
+            assert!(t.beacon(1_000).err_us as i64 >= least && t.link_beacon(2_000).err_us as i64 >= least);
+        }
+    }
+
+    /// A lamp on its own time that hears another it can't compare with yet doesn't say it is
+    /// synced, nor how far off it is. Nobody there: its own time is all there is.
+    #[test]
+    fn a_lamp_that_could_not_compare_yet_is_not_synced() {
+        let mut t = MeshTime::new(1);
+        (t.state, t.err_us) = (SyncState::Synced, 40);
+        t.update(20_000_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Synced, 40), "alone");
+        let p = t.peer_mut(20_000_000, 2);
+        p.fit.push(19_000_000, 37_000);
+        t.update(20_500_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Forming, i64::from(u32::MAX)));
+        t.update(24_000_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, 40), "gone again");
     }
 
     #[test]
