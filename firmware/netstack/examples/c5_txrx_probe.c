@@ -61,6 +61,14 @@ uint32_t ns5_rd(uint32_t addr);
 // Arm -> completed includes the wait for a free channel: a 40-byte probe averages up
 // to 20 ms next to a busy AP at -20 dBm, and one took over 30 ms.
 #define TX_DONE_MS 250
+// The PMD word is read as soon as the completed bit is up, and again this much later: it
+// must not change any more, or what the first read says about the ACK is wrong (#2129).
+#define PMD_AGAIN_US 200
+// More GHOST frames, by hand (--per_file_copt=c5_txrx_probe@-DGHOST_MORE=4000): counted apart,
+// not in the verdict.
+#ifndef GHOST_MORE
+#define GHOST_MORE 0
+#endif
 #define STUDY_TRIALS 30
 #define NS5_HANDOVER_TRIES 400  // ns5_rx_handover's bound (c5_txrx_ffi.rs)
 #define STUDY_POLL_US 3000
@@ -118,7 +126,11 @@ typedef struct {
     bool done;      // the queue's completed bit came up within TX_DONE_MS
     uint32_t pmd;   // PMD word after completion
     uint32_t us;    // arm -> completed
+    uint32_t pmd2;  // PMD word PMD_AGAIN_US later
 } txres_t;
+
+static uint32_t g_pmd_moved;  // completed frames whose status changed after the first read
+static uint32_t status_of(uint32_t pmd) { return (pmd >> 12) & 0xf; }
 
 static txres_t send_wait(const uint8_t *f, uint32_t len, bool ack) {
     txres_t r = {0};
@@ -135,8 +147,51 @@ static txres_t send_wait(const uint8_t *f, uint32_t len, bool ack) {
     }
     r.us = (uint32_t)(now_us() - t0);
     r.pmd = ns5_tx_pmd();
+    esp_rom_delay_us(PMD_AGAIN_US);
+    r.pmd2 = ns5_tx_pmd();
+    if (r.done && status_of(r.pmd) != status_of(r.pmd2)) g_pmd_moved++;
     return r;
 }
+
+// Frames of the GHOST phase that may be replaced: 24 of 8000 were answered by a foreign ACK.
+#define FOREIGN_MAX 2
+
+// Whether an ACK to another station, as strong as the PMD word says, is among the frames heard.
+static bool foreign_ack(uint32_t pmd) {
+    bool yes = false;
+    uint32_t len;
+    while ((len = ns5_rx_take(0, g_buf, BUF_CAP)) != 0) {
+        const uint8_t *h = g_buf + VEC;
+        if (len >= VEC + 10 && h[0] == 0xd4 && memcmp(h + 4, g_own, 6) && g_buf[0] == ((pmd >> 16) & 0xff))
+            yes = true;
+    }
+    return yes;
+}
+
+static void print_ghost(int i, const txres_t *r) {
+    printf("TX ghost i=%d done=%d us=%" PRIu32 " pmd=%08" PRIx32 " then=%08" PRIx32 "\n", i,
+           r->done, r->us, r->pmd, r->pmd2);
+}
+
+#if GHOST_MORE
+static void ghost_more(uint8_t *f, const uint8_t *ghost) {
+    uint32_t n[3] = {0}, us[3] = {0}, foreign = 0;  // ACKed, timeout, other
+    for (int i = 0; i < GHOST_MORE; i++) {
+        while (ns5_rx_take(0, g_buf, BUF_CAP)) {
+        }
+        txres_t r = send_wait(f, probe_req(f, ghost), true);
+        int k = !r.done ? 2 : status_of(r.pmd) == 0 ? 0 : status_of(r.pmd) == 5 ? 1 : 2;
+        n[k]++;
+        if (r.us > us[k]) us[k] = r.us;
+        if (k != 1) print_ghost(i, &r);
+        if (k == 0) foreign += foreign_ack(r.pmd);
+        if (i % 4 == 3) vTaskDelay(1);
+    }
+    printf("GHOST_MORE sent=%d acked=%" PRIu32 " (foreign ACK heard: %" PRIu32 ") ack_timeout=%"
+           PRIu32 " other=%" PRIu32 " max_us=%" PRIu32 "/%" PRIu32 "/%" PRIu32 "\n",
+           GHOST_MORE, n[0], foreign, n[1], n[2], us[0], us[1], us[2]);
+}
+#endif
 
 // ---- RX: probe responses to us ---------------------------------------------------------
 typedef struct {
@@ -364,6 +419,9 @@ void app_main(void) {
     // 2. HIJACK on the target's channel.
     wifi_promiscuous_filter_t flt = {.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL};
     esp_wifi_set_promiscuous_filter(&flt);
+    // ACKs (control frames) too: the GHOST phase asks whose ACK it was.
+    wifi_promiscuous_filter_t cf = {.filter_mask = WIFI_PROMIS_CTRL_FILTER_MASK_ALL};
+    esp_wifi_set_promiscuous_ctrl_filter(&cf);
     esp_wifi_set_promiscuous_rx_cb(vendor_cb);
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_channel(g_ch, WIFI_SECOND_CHAN_NONE);
@@ -416,21 +474,36 @@ void app_main(void) {
            " retry_flag=%" PRIu32 " dup=%" PRIu32 "\n",
            N_TX, u_done, u_ack, u_to, u_other, su.resp, su.resp_target, su.resp_retry, su.dup);
 
-    // 5. GHOST: ACK expected from nobody.
+    // 5. GHOST: ACK expected from nobody. The MAC takes any ACK that starts in its ACK window
+    // for its own, also one to another station (#2129): a frame answered by an ACK that was
+    // heard, went to someone else and has the PMD word's signal strength says nothing, and
+    // another one takes its place. An ACK no one else got still fails.
     uint32_t g_done = 0, g_ack = 0, g_to = 0, g_other = 0;
-    for (int i = 0; i < N_TX; i++) {
+    uint32_t g_foreign = 0;
+    for (int i = 0; i < N_TX + (int)g_foreign; i++) {
+        while (ns5_rx_take(0, g_buf, BUF_CAP)) {
+        }
         txres_t r = send_wait(f, probe_req(f, ghost), true);
         uint32_t st = (r.pmd >> 12) & 0xf;
+        if (r.done && st == 0 && g_foreign < FOREIGN_MAX && foreign_ack(r.pmd)) {
+            g_foreign++;
+            print_ghost(i, &r);
+            continue;
+        }
         g_done += r.done;
         if (r.done && st == 0) g_ack++;
         else if (r.done && st == 5) g_to++;
         else g_other++;
-        if (i < 2) printf("TX ghost i=%d done=%d us=%" PRIu32 " pmd=%08" PRIx32 "\n", i, r.done, r.us, r.pmd);
+        if (i < 2 || !r.done || st != 5) print_ghost(i, &r);
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     printf("GHOST sent=%d done=%" PRIu32 " acked=%" PRIu32 " ack_timeout=%" PRIu32
-           " other=%" PRIu32 "\n",
-           N_TX, g_done, g_ack, g_to, g_other);
+           " other=%" PRIu32 " foreign_ack=%" PRIu32 "\n",
+           N_TX, g_done, g_ack, g_to, g_other, g_foreign);
+    printf("PMD status_changed_after_read=%" PRIu32 "\n", g_pmd_moved);
+#if GHOST_MORE
+    ghost_more(f, ghost);
+#endif
     // ACKs by TX rate (1, 2, 11, 6, 24 Mb/s): 10 frames to the target, 5 to the ghost.
     static const uint8_t rates[] = {0x00, 0x01, 0x03, 0x0B, 0x09};
     static const char *rn[] = {"1M", "2M", "11M", "6M", "24M"};
