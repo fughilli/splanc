@@ -84,6 +84,12 @@ jobs:
               > "observe/journal/$h.txt" 2>/dev/null || rm -f "observe/journal/$h.txt"
           done
           ls -la observe/status observe/journal
+          # Keep what run_caprec.py reads (its STATUS_KEYS).
+          for f in observe/status/*.json; do
+            [ -e "$f" ] || continue
+            jq -e 'select(.units) | {host, units, max_concurrent_per_class}
+              | with_entries(select(.value != null))' "$f" > "$f.tmp" && mv "$f.tmp" "$f" || rm -f "$f" "$f.tmp"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: observe
