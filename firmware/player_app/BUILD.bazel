@@ -4300,6 +4300,7 @@ py_test(
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "main.cpp",
+        "mesh_glue.h",  # the mesh tick stack (#2126)
         "mini_board.cpp",
         "mini_board.h",
         "mini_power.h",

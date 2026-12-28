@@ -49,6 +49,43 @@
       "name": "logdrain",
       "symbol": "log_drain_task(void*)",
       "reserved_from": ["firmware/player_app/serial_log.h", "StackType_t stack\\[(\\d+) /", 1]
+    },
+    {
+      "name": "meshtick",
+      "_doc": "The mesh tick stack on a player (mesh_glue.h kTickStack, after the mesh in its heap block, #2163): the tick, session crypto, the mesh creation and the staged FX load (lm_mesh_on_tick_stack) run on it. MbedTLS ROM frames come from rom_frames; the painted high water (status [stack] meshtick=) is the runtime check.",
+      "symbol": "(anonymous namespace)::lm_mesh::tick_on_stack()",
+      "reserved_from": [
+        "firmware/player_app/mesh_glue.h",
+        "#else\\nconstexpr uint32_t kTickStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    },
+    {
+      "name": "meshcrypto",
+      "symbol": "(anonymous namespace)::lm_mesh::crypto_on_stack()",
+      "reserved_from": [
+        "firmware/player_app/mesh_glue.h",
+        "#else\\nconstexpr uint32_t kTickStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    },
+    {
+      "name": "meshcreate",
+      "symbol": "(anonymous namespace)::lm_mesh::create_on_stack()",
+      "reserved_from": [
+        "firmware/player_app/mesh_glue.h",
+        "#else\\nconstexpr uint32_t kTickStack = (\\d+) \\* 1024;",
+        1024
+      ]
+    },
+    {
+      "name": "meshfxload",
+      "symbol": "lm_fx_staged_apply",
+      "reserved_from": [
+        "firmware/player_app/mesh_glue.h",
+        "#else\\nconstexpr uint32_t kTickStack = (\\d+) \\* 1024;",
+        1024
+      ]
     }
   ],
   "_noreturn": "Callees that never return, so their stack use only changes HOW an already-fatal error presents: Rust panics, and C++ throws (the only catch handlers in the image are libstdc++'s nothrow operator new, so every throw unwinds into std::terminate -> abort).",
