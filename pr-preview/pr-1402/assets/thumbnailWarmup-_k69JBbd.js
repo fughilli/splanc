@@ -1,1 +1,0 @@
-import{n as e}from"./thumbnail-runtime-Cm_DUKdW.js";location.hash.split(`?`)[0]===`#/effects`&&e();
