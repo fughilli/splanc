@@ -211,13 +211,6 @@ export function ShowModeScreen(_router: Router): Screen {
 
   // -- adjusting the decks ----------------------------------------------------
 
-  /** Narrow: the decks' adjustments share the full width, so one deck's show at a time. */
-  const oneAdjust = window.matchMedia?.("(width < 700px)");
-  const fitAdjust = (): void => {
-    for (const a of adjust) a.restore();
-    if (oneAdjust?.matches && adjust[0].isOpen) adjust[1].fold();
-  };
-
   const adjust = ([0, 1] as const).map((deck) => new DeckControls(deck, {
     onChange: (slot, value) => {
       previews.setValues(deck, adjust[deck].values());
@@ -227,7 +220,7 @@ export function ShowModeScreen(_router: Router): Screen {
     onCommit: () => {
       if (connected()) appState.client?.live.commit(deck);
     },
-    onOpen: () => { if (oneAdjust?.matches) adjust[deck === 0 ? 1 : 0].fold(); },
+    onToggle: (open) => adjust[deck === 0 ? 1 : 0].setOpen(open),
   })) as [DeckControls, DeckControls];
   /** The program each deck's adjustments are for. */
   const adjusting: [string | null, string | null] = [null, null];
@@ -1400,8 +1393,6 @@ export function ShowModeScreen(_router: Router): Screen {
     onMount: () => {
       mounted = true;
       reduceMotion?.addEventListener("change", syncTileMotion);
-      oneAdjust?.addEventListener("change", fitAdjust);
-      fitAdjust();
       appearanceUnsub = subscribeAppearance(syncTileMotion);
       syncFixtures();
       render();
@@ -1444,7 +1435,6 @@ export function ShowModeScreen(_router: Router): Screen {
     onUnmount: () => {
       mounted = false;
       reduceMotion?.removeEventListener("change", syncTileMotion);
-      oneAdjust?.removeEventListener("change", fitAdjust);
       appearanceUnsub?.();
       appearanceUnsub = null;
       tiles.dispose();

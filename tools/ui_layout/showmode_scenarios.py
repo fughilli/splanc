@@ -3,7 +3,7 @@
 On the app's `?demo=device` seam (a connected "Living Room" lamp with an effect library;
 `device,loops` adds keypoints):
 the two deck cards side by side, the crossfader and the effect list. A deck's adjustments
-and keypoints open in a pane that scrolls: below its card, or across the full width on a phone.
+and keypoints open in a pane that scrolls, below its card.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ SCENARIOS = [
         "showmode-decks-keypoints",
         "#/show",
         search=KEYPOINTS,
-        seed={"splanc.show-adjust.0": "true"},
+        seed={"splanc.show-adjust": "true"},
         steps=[
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
@@ -76,12 +76,12 @@ SCENARIOS = [
         ],
         expect=".show-fixture canvas",
     ),
-    # Both decks loaded, with the sliders and colours open (one deck's at a time on a phone)
+    # Both decks loaded, with the sliders and colours open side by side,
     # and the effect list still in view below them.
     Scenario(
         "showmode-adjust",
         "#/show",
-        seed={"splanc.show-adjust.0": "true", "splanc.show-adjust.1": "true"},
+        seed={"splanc.show-adjust": "true"},
         steps=[
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),

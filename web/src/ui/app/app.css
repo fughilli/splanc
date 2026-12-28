@@ -1648,6 +1648,8 @@ body.is-locked {
   display: none;
 }
 .show-adjust {
+  container: show-adjust / inline-size;
+  position: relative; /* what is placed inside scrolls with it, never past it */
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -1664,6 +1666,26 @@ body.is-locked {
 }
 .show-adjust > * {
   flex: none;
+}
+/* Half a phone wide: the name and its value on one line, the control below them. */
+@container show-adjust (max-width: 15rem) {
+  .show-adjust .upanel-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-flow: dense;
+    gap: 0 var(--sp-2);
+    padding: 0;
+  }
+  .show-adjust :is(.upanel-ctrl, .upanel-mat) {
+    grid-column: 1 / -1;
+    min-height: 2.75rem;
+  }
+  .show-adjust .upanel-name {
+    grid-column: 1;
+  }
+  .show-adjust .upanel-val {
+    grid-column: 2;
+    max-width: 4.125rem;
+  }
 }
 /* Only what is above it needs a line between. */
 .show-adjust > [hidden] + .kp-strip {
@@ -1685,9 +1707,6 @@ body.is-locked {
   display: none;
 }
 @media (width < 700px) {
-  .show-adjust {
-    grid-column: 1 / -1;
-  }
   .show-adjust-toggle.k-btn {
     width: 44px;
     height: 44px;
@@ -1937,7 +1956,7 @@ body.is-locked {
   gap: var(--sp-1);
   flex: 1 1 0;
   /* The decks' adjustments never take more than this from it. */
-  min-height: max(11rem, 36%);
+  min-height: max(11rem, 30%);
 }
 /* Effects or scenes, the folder tabs (on a line of their own on a phone), and the
    highlighted effect's folder. */

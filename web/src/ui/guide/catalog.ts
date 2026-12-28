@@ -683,7 +683,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "blends their output per LED. Each deck carries its effect's keypoint pads and " +
             "morph fader.",
           "**Adjust** on a deck opens the sliders and colors of the effect on it, and its keypoints, in a " +
-            "panel that scrolls, so the effect list stays in view. On a phone it shows one deck's at a time. Both decks can be " +
+            "panel that scrolls, so the effect list stays in view. It opens for both decks together. Both decks can be " +
             "adjusted at any time: the one you are about to fade to changes in its preview, and on the lights " +
             "only as far as the crossfader shows it.",
           "The row at the top lists the lamps in the connected fixture's mesh. Tap one to add it " +
