@@ -27,8 +27,7 @@ Rebuilding the whole SDK for one option would mean taking over the arduino-esp32
 Instead, `firmware/player_app/flash_suspend/spi_flash_os_func_app.c` is IDF's file with the
 lock mode chosen at run time, linked ahead of the prebuilt `libspi_flash.a` member (the
 player links with `--allow-multiple-definition`, so the first definition wins), plus
-`lm_flash_auto_suspend_enable()`. It is called after `setup()`, once the app is valid (see
-"When it goes on" below). It:
+`lm_flash_auto_suspend_enable()`. `setup()` calls that first thing. It:
 
 1. checks the chip (ESP32-C6 >= v0.2, as `esp_flash_suspend_cmd_init()` does) and the flash:
    JEDEC manufacturer 0x46 (XMC), the in-package flash of the ESP32-C6FH4 on the rigs and the
@@ -44,39 +43,31 @@ Any other flash or chip keeps the stock behaviour (the boot line says why):
 Each littlefs write is timed in the log (`[fs] wrote <path> <bytes> B us=<µs>`), and the
 render task reports late frames (`[late]`, #594).
 
-## When it goes on (#2012)
+## What runs while the flash can't be read (#2109)
 
-Until 1.20.0 `setup()` switched it on first thing. On the rigs 1 start in 300 (1 of about 75
-software restarts) died right there: an exception with the flash unreadable, then the panic
-path faulting on its own fetch from flash until a watchdog reset the chip. The cause is not
-known. In `setup()` that is fatal for an update: the bootloader rolls back any app still on
-trial (PENDING_VERIFY) after any reset, and the 1.19.x loader then locks the lamp out. So
-(`flash_suspend_late.h`, host-tested):
+Whenever auto-suspend is off (a flash it doesn't support, a chip below v0.2, or the switch-on
+itself), every flash operation suspends the cache. Interrupts that are allowed then (tick
+hooks, handlers allocated with `ESP_INTR_FLAG_IRAM`) still run, so nothing they reach may lie
+in flash.
 
-- it goes on once `setup()` has returned and the app is valid, `kDelayMs` (2 s) later, from
-  loopTask: never while an update is on trial. Before that, littlefs writes use the stock
-  lock (slower, never a hang). The switch is one exclusive cache-off flash operation, safe
-  while the lamp plays;
-- while it is being switched on the boot mark says `fsus_late` (step 19). A start
-  after a death there leaves it off for that start (`[flash] auto-suspend off (the last start
-  died switching it on ...)`), and safe start does not count the death as a failed start;
-- after 2 such deaths with the same firmware it stays off for that firmware: one small NVS
-  record (`splanc_fsus`/`rec`) per death, an Events entry (`flash_suspend_off`) and the log;
-- after a power-up RTC memory is random, so no death is known and it goes on as usual; a death
-  then resets the chip by watchdog, which keeps RTC memory, so the next start sees it.
-
-A panic while the flash can't be read used to loop in the exception vector until a watchdog
-fired, because the panic handler proper lies in flash. Putting it in IRAM
-(`CONFIG_ESP_PANIC_HANDLER_IRAM`) would cost about 4.5 KB of internal RAM (2.7 KB code,
-1.7 KB strings), more than the boot-heap headroom allows. So `panic_nest.c` wraps the vector's two
-IRAM stubs (`--wrap`): the first entry notes the exception in RTC memory and hands over to the
-stock handler. An entry while that handler runs means it faulted: an immediate reset, as a panic.
-The next start logs `[panic] last panic: mcause= mepc= mtval=`, so the first exception is no
-longer lost. `cache_off_iram_test` checks that the wrappers reach nothing in flash.
-
-The C6 front end of a P4 lamp (`relay_main.cpp`) follows the same rule with an RTC word
-instead of the boot mark. `FLASH STATUS` on the console prints the state, the plan and the
-death count; step 4 logs the flash controller's suspend registers as the start found them.
+- **The clock check** (`cw::tick_hook`, clock_watch.h, #815) runs from flash. It used to test
+  `spi_flash_cache_enabled()`, which stays set while a flash operation has the cache
+  suspended. The fetch faulted, and so did the panic handler after it. On rig boards,
+  the first start after a fresh flash with auto-suspend still off fell back to the update
+  loader 7 times in 8. The hook now reads the cache's bus-shut bits
+  (`EXTMEM_L1_CACHE_CTRL`, #1372). With that, 8 of 8 fresh starts stayed up.
+- **`cache_off_iram_test`** checks the linked image. From the cache-off windows, the
+  panic stubs, every registered tick hook and the listed IRAM interrupt handlers, every call
+  must stay in IRAM or ROM, with no flash constant. The only exception is a flash call made
+  after reading that cache register (`GUARDED`).
+- **The panic handler proper lies in flash** (`CONFIG_ESP_PANIC_HANDLER_IRAM` is off in the
+  prebuilt SDK; turning it on would cost about 4.5 KB of internal RAM). `panic_nest.c` wraps
+  the vector's two IRAM stubs (`--wrap`). The first entry notes `mepc`, `mcause` and `mtval`
+  in loader-kept RTC memory and hands over to the stock handler. An entry while that handler
+  runs means it faulted, so the chip resets at once, as a panic. The next start logs
+  `[panic] last panic: mcause= mepc= mtval=`. That note found #2109. #2012 (a rare death
+  at the switch-on, about 1 start in 300) is not reproduced: holding the switch-on window
+  open for 20 ms with the tick firing does not fail. The note will catch its next occurrence.
 
 ## Handlers that write under the player mutex
 
