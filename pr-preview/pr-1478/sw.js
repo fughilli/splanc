@@ -45,9 +45,9 @@ const SHELL = [BASE, BASE + "index.html", BASE + "manifest.webmanifest", BASE + 
 // fall back on. Still network-first at runtime (NETWORK_FIRST below).
 const WARM = [
   BASE + "fx-compiler/fx_compiler_wasm_pkg.js",
-  BASE + "fx-compiler/fx_compiler_wasm_pkg_bg.wasm",
+  BASE + "../shared/files/be77a550ad0d9de2f8a1.wasm",
   BASE + "fx-vm/fx_vm_wasm_pkg.js",
-  BASE + "fx-vm/fx_vm_wasm_pkg_bg.wasm",
+  BASE + "../shared/files/2e3b133fcaeb8c664d4f.wasm",
 ];
 
 // Deploy-root-relative request path (BASE stripped, no leading slash), e.g.
@@ -101,7 +101,8 @@ async function warmOfflineEffects() {
     const cache = await caches.open(CACHE);
     for (const file of files) {
       if (typeof file !== "string" || !VERSIONED_APP_ASSET.test(file)) continue;
-      const url = BASE + file;
+      const own = file.startsWith("assets/compile-worker-");
+      const url = BASE + (own ? "" : "../shared/") + file;
       if (!(await cache.match(url, { ignoreVary: true }))) await cache.add(url).catch(() => {});
     }
   } catch {
