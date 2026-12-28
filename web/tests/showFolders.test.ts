@@ -1,9 +1,11 @@
-/** Show Mode's folder tabs (showFolders.ts) and crossfader drag math (crossfaderDrag.ts). */
+/** Show Mode's folder tabs (showFolders.ts), crossfader drag math (crossfaderDrag.ts) and
+ * tile dragging (showTileDrag.ts). */
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dragStart, dragValue } from "../src/ui/screens/crossfaderDrag";
+import { deckIsLive, dragStart, dragValue } from "../src/ui/screens/crossfaderDrag";
+import { deckAt, pressBecomes } from "../src/ui/screens/showTileDrag";
 import { folderTabs, inFolder, validView } from "../src/ui/screens/showFolders";
 
 const LIB = [
@@ -52,4 +54,25 @@ test("a mouse press off the thumb jumps there; on the thumb it doesn't", () => {
   assert.equal(dragStart(0, 274, TRACK, 48, true).value, 0.5);
   assert.equal(dragStart(0, 440, TRACK, 48, true).value, 1);
   assert.equal(dragStart(0.5, 290, TRACK, 48, true).value, 0.5);
+});
+
+test("a deck is on the lights unless the fader is all the way over to the other", () => {
+  assert.deepEqual([0, 0.5, 1].map((x) => [deckIsLive(0, x), deckIsLive(1, x)]), [[true, false], [true, true], [false, true]]);
+  assert.equal(deckIsLive(1, 0.02), true, "a little is still live");
+});
+
+test("a tile lands on the deck it is over, and nowhere else", () => {
+  const area = { left: 100, right: 300, top: 50, bottom: 150 };
+  assert.equal(deckAt(120, 100, area), 0);
+  assert.equal(deckAt(280, 100, area), 1);
+  assert.equal(deckAt(120, 200, area), null);
+  assert.equal(deckAt(90, 100, area), null);
+});
+
+test("a moving finger scrolls the tiles or carries one; a mouse always carries", () => {
+  assert.equal(pressBecomes(2, 3, false, true), "press");
+  assert.equal(pressBecomes(2, -30, false, true), "scroll");
+  assert.equal(pressBecomes(2, -30, false, false), "drag", "nothing to scroll");
+  assert.equal(pressBecomes(30, 4, false, true), "drag", "sideways");
+  assert.equal(pressBecomes(2, -30, true, true), "drag");
 });

@@ -16,6 +16,8 @@ DEMO = "?demo=device"
 KEYPOINTS = "?demo=device,loops,meshall"
 # A lamp in a mesh with two others, all controlled from here.
 MESH = "?demo=device,meshall"
+# The crossfader starts on Deck A, so cueing there asks first.
+CUE_ANYWAY = ".k-confirm button:has-text('Cue to A')"
 
 SCENARIOS = [
     Scenario(
@@ -34,6 +36,7 @@ SCENARIOS = [
         steps=[
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("click", CUE_ANYWAY),
             ("wait_for", "#show-adjust-0 .kp-head", 15000),
         ],
         expect="#show-adjust-0 .kp-head",
@@ -60,6 +63,7 @@ SCENARIOS = [
         steps=[
             ("wait_for", ".show-fixture:nth-child(3)[aria-pressed='true']", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("click", CUE_ANYWAY),
             ("click", ".show-row:nth-child(3) .show-cue-b"),
             ("wait_for", ".show-deck[data-deck='1'] .show-preview:nth-child(3) canvas", 20000),
         ],
@@ -72,6 +76,7 @@ SCENARIOS = [
         steps=[
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("click", CUE_ANYWAY),
             ("wait_for", ".show-deck[data-deck='0'] .show-preview canvas", 20000),
         ],
         expect=".show-fixture canvas",
@@ -85,9 +90,33 @@ SCENARIOS = [
         steps=[
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
+            ("click", CUE_ANYWAY),
             ("click", ".show-row:nth-child(3) .show-cue-b"),
             ("wait_for", "#show-adjust-0 .upanel-range", 20000),
         ],
         expect=".show-list",
+    ),
+    # The question itself.
+    Scenario(
+        "showmode-live-cue",
+        "#/show",
+        steps=[
+            ("wait_for", ".show-row:nth-child(2)", 20000),
+            ("click", ".show-row:nth-child(2) .show-cue-a"),
+        ],
+        expect=".k-confirm",
+    ),
+    # Effects as tiles in the little room Adjust leaves them, the highlighted one with its cue buttons.
+    Scenario(
+        "showmode-tiles",
+        "#/show",
+        seed={"splanc.library-view.show": "tiles", "splanc.show-adjust": "true"},
+        steps=[
+            ("wait_for", ".show-tile:nth-child(3)", 20000),
+            ("click", ".show-tile:nth-child(3)"),
+            ("click", ".show-tile:nth-child(3) .show-cue-b"),
+            ("wait_for", ".show-deck[data-deck='1'] .show-preview canvas", 20000),
+        ],
+        expect=".show-tile.show-row--focus .show-cue-a",
     ),
 ]
