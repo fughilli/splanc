@@ -17,8 +17,11 @@ from mesh_invite_core import (
     near_rtts,
     nearby_entry,
     rtt_summary,
+    signflip_p,
+    split_windows,
     stat_delta,
-    t3_summary,
+    t3_v2,
+    uplink_writes,
     verdict,
     verdict_ble,
     verdict_camp,
@@ -77,15 +80,26 @@ def _phases(**over):
         "control": {"sent": 8, "ok": 8},
         "foreign": {"foreign": 1, "stayed": True},
         "held": {"held": 1, "joined_unconfirmed": False, "joined_confirmed": True},
-        "t3": {"quiet": _t3([[10.0] * 50] * 3), "busy": _t3([[11.0] * 49 + [18.0]] * 3)},
+        "t3": _t3([[10.0] * 100] * 30, [[10.0] * 99 + [18.0]] * 30),
     }
     for k, v in over.items():
         p[k] = {**p[k], **v}
     return p
 
 
-def _t3(blocks: list[list[float]]) -> dict:
-    return t3_summary([{**rtt_summary(b, 0, 0), "samples": b} for b in blocks])
+def _t3(quiet: list[list[float]], busy: list[list[float]]) -> dict:
+    v2 = t3_v2(quiet, busy)
+    v2.update({"pings_sent": 6000, "rig_samples": 6000, "rto": 0})
+    return {
+        "v2": v2,
+        "quiet": rtt_summary([x for w in quiet for x in w], 0, 0),
+        "busy": rtt_summary([x for w in busy for x in w], 0, 0),
+    }
+
+
+def _jitter(i: int, n: int = 100, base: float = 10.0) -> list[float]:
+    """A window of quiet-looking RTTs: base +- a few ms, deterministic."""
+    return [base + ((i * 7 + k * 13) % 9) * 0.5 for k in range(n)]
 
 
 def test_verdict():
@@ -93,20 +107,69 @@ def test_verdict():
     assert ok, why
     ok, why = verdict(_phases(foreign={"stayed": False}), {}, {})
     assert not ok and any("foreign" in w for w in why)
-    ok, why = verdict(_phases(t3={"busy": _t3([[15.0] * 50] * 3)}), {}, {})
-    assert not ok and any("p50" in w for w in why)
-    # One retransmission timeout on the AP (one block's tail) does not fail T3; a busy
-    # condition that slows every block does.
-    rto = [10.0] * 44 + [300.0, 250.0, 200.0, 150.0, 100.0, 50.0]
-    ok, why = verdict(_phases(t3={"busy": _t3([[11.0] * 50, rto, [11.0] * 50])}), {}, {})
-    assert ok, why
-    slow = [10.0] * 47 + [40.0] * 3
-    ok, why = verdict(_phases(t3={"busy": _t3([slow] * 3)}), {}, {})
-    assert not ok and any("p99" in w for w in why)
     ok, why = verdict(_phases(held={"joined_unconfirmed": True}), {"c": ["boot"]}, {"x": "E"})
     assert not ok and len(why) == 3
+    ok, why = verdict(_phases(t3={"v2": {}}), {}, {})
+    assert not ok and "T3 measured nothing" in why
     s = rtt_summary([], 3, 0)
     assert s["p50_ms"] is None and s["drops"] == 3
+
+
+def test_t3_v2_null_passes():
+    q = [_jitter(i) for i in range(30)]
+    b = [_jitter(i + 100) for i in range(30)]
+    g = t3_v2(q, b)
+    assert g["fail"] is None and g["pairs"] == 30, g
+    # One AP hiccup (a burst of late pings) in one busy window is one pair: no late fail.
+    b2 = [list(w) for w in b]
+    b2[7][:6] = [300.0, 250.0, 200.0, 150.0, 100.0, 50.0]
+    assert t3_v2(q, b2)["fail"] is None
+
+
+def test_t3_v2_late_shift_stall():
+    q = [_jitter(i) for i in range(30)]
+    # More late pings in most busy windows: late.
+    late = [_jitter(i + 100)[:-2] + [45.0, 45.0] for i in range(30)]
+    assert t3_v2(q, late)["fail"] == "late"
+    # Every busy window 3.5 ms slower: shift.
+    shift = [[x + 3.5 for x in _jitter(i + 100)] for i in range(30)]
+    g = t3_v2(q, shift)
+    assert g["fail"] == "shift" and g["shift_ms"] > 1.5
+    # A 300 ms stall in 4 busy windows, none in quiet: stall (not enough pairs for late).
+    st = [_jitter(i + 100) for i in range(30)]
+    for i in (3, 11, 19, 27):
+        st[i][50] = 400.0
+    assert t3_v2(q, st)["fail"] == "stall"
+    # The same stalls in 3 quiet windows too: busy 4 < quiet 3 + 3, no stall fail.
+    q2 = [list(w) for w in q]
+    for i in (1, 9, 17):
+        q2[i][20] = 400.0
+    assert t3_v2(q2, st)["fail"] is None
+    ok, why = verdict(_phases(t3=_t3(q, shift)), {}, {})
+    assert not ok and any(w.startswith("T3 shift") for w in why)
+
+
+def test_signflip_p():
+    assert signflip_p([0, 0, -1]) == 1.0
+    assert signflip_p([1]) == 0.5
+    assert signflip_p([1] * 10) == 1 / 1024
+
+
+def test_split_windows_and_uplink_exclusion():
+    # 2 windows of 3 pings (quiet, busy); ping 1 timed out (no sample); ping 4 lies 0.1 s
+    # from a 25 ms uplink write and is left out; a 10 ms write excludes nothing.
+    writes = uplink_writes(
+        [
+            (4_100_000, "[loop] slow ws 30 ms: in 9 B dispatch 1, reply 600 B write 25 prio 9"),
+            (1_000_000, "[loop] slow ws 12 ms: in 9 B dispatch 1, reply 60 B write 10 prio 9"),
+        ]
+    )
+    assert writes == [4_100_000]
+    samples = [10.0, 11.0, 12.0, 13.0, 14.0]
+    at = [0, 2_000_000, 3_000_000, 4_000_000, 5_000_000]
+    idx = [0, 2, 3, 4, 5]
+    q, b, left = split_windows(samples, at, idx, [("quiet", 3), ("busy", 3)], writes)
+    assert q == [[10.0, 11.0]] and b == [[12.0, 14.0]] and left == 1
 
 
 def _ble_phases(**over) -> dict:
@@ -240,6 +303,7 @@ def test_near_rtts():
     recs.sort()
     r = near_rtts(recs)
     assert r["samples_ms"] == [12.0, 13.0, 14.0, 15.0] and r["unpaired"] == 1
+    assert r["idx"] == [0, 1, 2, 3]
     assert (r["up_len"], r["down_len"]) == (40, 58)
     # A pong that arrives after the next ping belongs to no ping (the harness waited no
     # longer): unpaired, not a late sample.
@@ -248,13 +312,11 @@ def test_near_rtts():
 
 
 def test_verdict_rig_stamps():
-    # The gate compares the rig-timed conditions; the tunnel's are context, but a rig count
-    # short of the pings the runner got answers to means the stamps are not the same pings.
-    tun = {"quiet": {"n": 150}, "busy": {"n": 150}}
-    ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
-    assert ok, why
-    tun = {"quiet": {"n": 150}, "busy": {"n": 160}}
-    ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
+    # The gate compares the rig-timed windows; a rig count short of the pings the runner got
+    # answers to means the stamps are not the same pings.
+    t = _phases()["t3"]
+    t["v2"] = {**t["v2"], "rig_samples": 5990}
+    ok, why = verdict(_phases(t3=t), {}, {})
     assert not ok and any("rig stamps" in w for w in why)
 
 
