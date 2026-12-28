@@ -203,6 +203,7 @@ splanc.touch registers <peripherals/splanc.touch/REGISTERS>
 :caption: Interactive pieces
 
 modules/touch
+modules/mini
 modules/recipes
 ```
 
