@@ -212,7 +212,7 @@ test("a P4 on the cable with a C6 image selected: the same release's P4 image", 
 });
 
 test("never another version: a release without an image for the board has no candidates", () => {
-  const sel = RELEASES.entries[3]!; // v1.9.0
+  const sel = RELEASES.entries[2]!; // v1.9.0
   assert.deepEqual(candidatesFor(RELEASES, sel, P4(302)), []);
   assert.match(unsupportedMessage(RELEASES, sel, P4(302), null), /firmware 1\.9\.0 has no image for it\. Pick a version that lists an ESP32-P4 image\. Nothing was written/);
 });
@@ -238,7 +238,7 @@ test("an unsupported board is named, with what is supported", () => {
   );
   // The right chip at the wrong revision reports the revision, not "no firmware".
   const why = fitProblem(set("esp32p4", 18, { min: 301, max: 399 }), P4(100));
-  assert.match(unsupportedMessage(RELEASES, RELEASES.entries[2]!, P4(100), why), /silicon revision v1\.0.*Nothing was written/);
+  assert.match(unsupportedMessage(RELEASES, RELEASES.entries[1]!, P4(100), why), /silicon revision v1\.0.*Nothing was written/);
 });
 
 // -- Both halves agree on what "for this board" means --------------------------
