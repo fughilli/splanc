@@ -80,8 +80,8 @@ Results from the host simulation (§8, three seeds, six fixtures):
 
 - **Airtime:** one 77-byte body per fixture every 250 ms, never relayed. That is ~0.6 % of
   the channel per fixture at 1 Mb/s, and ~0.1 % at 6 Mb/s.
-- **C6:** ~9 KB of heap, allocated only once a beat is heard, plus 1.8 KB of `.bss`;
-  ~30 KB of flash. The CPU cost is an estimated ~6 % of the 160 MHz core, which needs a
+- **C6:** one heap block, only while it is used (§9): 10.7 KB with a microphone, 7.6 KB
+  without; ~20 B of `.bss`; ~30 KB of flash. The CPU cost is an estimated ~6 % of the 160 MHz core, which needs a
   hardware measurement.
 
 ### Why not elect a fuser
@@ -536,15 +536,20 @@ that `send_local` reaches both neighbours exactly once.
 
 | | C6 player (mesh, 7 streams) | C3 badge (no mesh, 1 stream) |
 | --- | --- | --- |
-| Node, heap, allocated on the first hop or `BEAT` packet | 9.0 KB | 6.4 KB |
+| Node, in the heap block | 9.0 KB | 6.4 KB |
 | …of which tracker scratch (one per node) | 3.4 KB | 3.4 KB |
 | …pool (7 × 384 B rings + tracker) | 3.9 KB | 1.3 KB |
 | …own-mic tracker (solo detection; skipped with 1 stream) | 0.8 KB | (0.8 KB, unused) |
-| `beat_ffi` statics (rings, snapshots) | 1.8 KB | 1.8 KB (the mesh rings are unused) |
+| The rest of the block (packet rings, snapshots) | 1.7 KB | 1.7 KB (the mesh rings are unused) |
+| Statics | ~20 B | ~20 B |
 | Stack of a node pass | consensus ~0.7 KB + tracker frames; well inside the mesh tick's 14 KB (painted high water ~6.6 KB) | the audio task's |
 
-A fixture that never hears a beat and has no neighbour with one pays only the 1.8 KB of
-statics.
+A fixture without a microphone pays only those statics until an effect that reads the
+beat's uniforms runs while a neighbour sends one. Then it takes the block (7,648 B), if the
+heap can spare it: what a connecting app, Wi-Fi, Bluetooth and the mesh may still ask for
+stays free (`mesh_disc_pause.h` `spare_for`). If it can't, the effect runs on without a beat
+and the fixture asks again every 5 s. The block goes back 5 s after no effect reads the beat,
+or when the mesh ends.
 
 **CPU.** Estimated; needs a hardware measurement (§11). On the host, a 7-node mesh costs
 1.7 µs per node-hop (`node::tests::cost_per_hop`, `--ignored`, `-c opt`). On the C6 (RV32IMAC at 160 MHz, no FPU,
@@ -573,7 +578,7 @@ tracker, on whichever task runs the node.
   gossips its own oscillator, but never sends onsets. Listening players (splanc.mini)
   link `:player_ffi_listen` (`--cfg=lm_beat_listen`, `MeshNode`). In the generic C6
   image the beat is then ~18 KB (`splanc_beat` 12 KB, `beat_ffi` 6 KB).
-- **Room in the app slot:** splanc.mini has its own 8 MiB OTA layout (6400K slot;
+- **Room in the app slot:** splanc.mini has its own 8 MiB OTA layout (4992K slot;
   ota.md). The generic C6 image is 2,309,664 B, still 15.9 KB over the 4 MiB layout's
   2304K-minus-64K cap: open (see the PR).
 - On the C3, the node is linked only once the audio front end calls `feed_onset`.
@@ -600,15 +605,13 @@ tracker, on whichever task runs the node.
   C: `lm_beat_feed_onset`) and `mesh_time_us` (C: `lm_beat_mesh_time_us`).
 - **Mesh side:** `lm_beat_poll`, `lm_beat_rx` and `lm_beat_tx`.
 - **Render side:** `frame_out`.
-- **Concurrency.** Two tasks can drive the node: the audio task and the mesh (loopTask).
-  - The node belongs to whichever of them takes an atomic try-lock.
-  - The other task's input waits in a lock-free single-producer ring.
-  - Outbound bodies wait in a ring that the mesh drains.
-  - Nobody blocks. Under contention a hop is late by at most one hop, never lost.
-- **Allocation.** The node is allocated lazily with `heap_caps_aligned_alloc` (internal
-  RAM).
-  - If allocation fails, the beat is silently absent: the uniforms keep their UI values
-    and `audio_beat_conf` is 0.
+- **Concurrency.** Everything but `frame_out` runs on the loop task: the microphone's hops
+  (drained there), the mesh and the diagnostics. The render task gets the renderer through
+  a seqlock; a flag keeps the block from being freed while it is inside.
+- **Allocation.** The node, the packet rings and the snapshots are one block from the heap
+  (`heap_spare.rs`), made and freed as §9 says; a microphone keeps it for good.
+  - Without it the beat is silently absent: the uniforms keep their UI values and
+    `audio_beat_conf` is 0.
 
 **`uniform_pool.rs`:**
 
