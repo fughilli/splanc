@@ -1351,7 +1351,7 @@ function trustCert(certUrl: string): void {
     window.setTimeout(
       () =>
         movedId
-          ? appState.redialDevice(movedId)
+          ? appState.redialDevice(movedId, true)
           : appState.connect(wssUrl, undefined, { coldRetryLimit: 6, ...(confirmed ? { trustedBefore: true } : {}) }),
       800,
     );
