@@ -182,11 +182,8 @@ def symbol(objdump, elf, name):
     return None
 
 
-def data_refs(objdump, elf, start, end, cold):
-    """{function: {rodata address}} for each address a function in [start, end) forms
-    (auipc/lui + addi or a load, which objdump annotates `# <addr>`), except one that only
-    feeds a call to a COLD function (a panic's Location, a log format)."""
-    out = subprocess.run(
+def disasm(objdump, elf, start, end):
+    return subprocess.run(
         [
             objdump,
             "-d",
@@ -201,27 +198,169 @@ def data_refs(objdump, elf, start, end, cold):
         text=True,
         check=True,
     ).stdout
-    refs, cur, pend = {}, None, []
-    for line in out.splitlines():
+
+
+# Calls that never come back: what follows one in the listing isn't reached from it.
+NORETURN = re.compile(r"panic|_fail|expect_failed|unwrap_failed|abort|assert_func|_Unwind_Resume")
+CALLER_SAVED = {"ra", *(f"t{i}" for i in range(7)), *(f"a{i}" for i in range(8))}
+LOADS = {"lb", "lbu", "lh", "lhu", "lw", "flw"}
+STORES = {"sb", "sh", "sw", "fsw"}
+
+
+def functions(text):
+    """[(name, [(address, mnemonic, [operand], target name or None)])] of an objdump listing.
+    objdump's `# <address>` notes are dropped (see resolve()), except a far call's target when
+    the auipc it belongs to is the instruction right before it."""
+    fns = []
+    for line in text.splitlines():
         m = re.match(r"^[0-9a-f]+ <([^>+]+)(?:\+0x[0-9a-f]+)?>:", line)
         if m:
-            cur, pend = m.group(1), []
+            fns.append((m.group(1), []))
             continue
-        m = re.search(r"\s(?:jalr|jal|call|tail)\s.*?<([^>+]+)", line)
+        m = re.match(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$", line)
+        if m and fns:
+            insns, op = fns[-1][1], m.group(2)
+            ops, _, note = m.group(3).partition("#")
+            if op in ("jalr", "jr") and insns and insns[-1][1] == "auipc":
+                if f"({insns[-1][2][0]})" in ops:
+                    ops += re.sub(r"^\s*[0-9a-f]+", "", note)
+            sym = re.search(r"<([^>+]+)", ops)
+            ops = [o.strip() for o in re.sub(r"<.*?>", "", ops).split(",") if o.strip()]
+            insns.append((int(m.group(1), 16), op, ops, sym and sym.group(1)))
+    return fns
+
+
+def number(s):
+    try:
+        return int(s, 0)
+    except ValueError:
+        return None
+
+
+def step(insn, regs):
+    """Run one instruction over `regs` ({register: upper address halves it may hold}) in place.
+    Returns the addresses it forms: a lui/auipc half plus the low half in an addi or a load."""
+    addr, op, ops, _ = insn
+    if op in ("lui", "auipc"):
+        page = (number(ops[1]) & 0xFFFFF) << 12
+        regs[ops[0]] = frozenset({(page + (addr if op == "auipc" else 0)) & 0xFFFFFFFF})
+        return set()
+    if op in ("jal", "jalr", "call"):
+        for r in CALLER_SAVED:
+            regs.pop(r, None)
+        return set()
+    if op in STORES or op[0] in "bj" or op in ("ret", "tail") or not ops:
+        return set()
+    refs, out = set(), None
+    if op == "addi" and len(ops) == 3:
+        refs = {(p + number(ops[2])) & 0xFFFFFFFF for p in regs.get(ops[1], ())}
+    elif op in LOADS:
+        m = re.match(r"(-?\w+)\((\w+)\)", ops[1])
         if m:
-            if not cold.search(m.group(1)) and cur:
-                refs.setdefault(cur, set()).update(pend)
-            pend = []
-            continue
-        if re.search(r"\s(?:ret|j|b[a-z]+)(?:\s|$)", line):
-            if cur:
-                refs.setdefault(cur, set()).update(pend)
-            pend = []
-            continue
-        m = re.search(r"#\s*([0-9a-f]{8})", line)
-        if m:
-            pend.append(int(m.group(1), 16))
+            refs = {(p + number(m.group(1))) & 0xFFFFFFFF for p in regs.get(m.group(2), ())}
+    elif op == "mv":
+        out = regs.get(ops[1])
+    elif op == "add":  # upper half + index: the low half follows in the load
+        out = regs.get(ops[1], frozenset()) | regs.get(ops[2], frozenset())
+    regs.pop(ops[0], None)
+    if out:
+        regs[ops[0]] = out
     return refs
+
+
+def successors(insns, i, at, tables):
+    """Indices of the instructions that can run after insns[i]."""
+    _, op, ops, sym = insns[i]
+    after = [i + 1] if i + 1 < len(insns) else []
+    if op in ("ret", "tail"):
+        return []
+    if op == "jr":
+        return [] if sym else tables  # a far tail call leaves the function
+    if op == "j":
+        t = number("0x" + ops[-1])
+        return [at[t]] if t in at else []
+    if op in ("jal", "jalr", "call"):
+        return [] if sym and NORETURN.search(sym) else after
+    if op[0] == "b":
+        t = number("0x" + ops[-1])
+        return after + ([at[t]] if t in at else [])
+    return after
+
+
+def resolve(insns, rodata):
+    """[addresses formed] per instruction, along the function's own control flow.
+
+    objdump's `# <address>` note can't stand in for this. It reads the listing top to bottom and
+    adds an instruction's immediate to the last lui/auipc written to that register, wherever that
+    was: a loop counter's `addi a2,a2,1` gets an address from a lui on a path that never reaches
+    it. Whether such a made-up address lands on table-like bytes depends on the layout of the
+    whole image. It also leaves real ones out (no note on a compressed load)."""
+    base, data = rodata
+    at = {x[0]: i for i, x in enumerate(insns)}
+    tables = []
+    while True:
+        # Which instructions have a known way in; the rest (the function's entry aside) can only
+        # be the target of a jump through a register.
+        ways = {k for i in range(len(insns)) for k in successors(insns, i, at, [])}
+        jumps = sorted(set(tables) | {i for i in range(1, len(insns)) if i not in ways})
+        states, refs, todo = {0: {}}, [set() for _ in insns], [0] if insns else []
+        while todo:
+            i = todo.pop()
+            regs = dict(states[i])
+            refs[i] = step(insns[i], regs)
+            for k in successors(insns, i, at, jumps):
+                old = states.get(k)
+                new = dict(old or {})
+                for r, v in regs.items():
+                    new[r] = new.get(r, frozenset()) | v
+                if old is None or new != old:
+                    states[k] = new
+                    todo.append(k)
+        # The jump tables found so far name more ways in; look again until none is new.
+        found = set(tables)
+        for a in set().union(*refs) if refs else ():
+            o = a - base
+            while 0 <= o <= len(data) - 4:
+                t = int.from_bytes(data[o : o + 4], "little")
+                if t not in at:
+                    break
+                found.add(at[t])
+                o += 4
+        if found == set(tables):
+            return refs
+        tables = sorted(found)
+
+
+def data_refs(text, rodata, cold):
+    """{function: {rodata address}} for each address a listed function forms, except one that
+    only feeds a call to a COLD function (a panic's Location, a log format)."""
+    refs = {}
+    for name, insns in functions(text):
+        pend = set()
+        for (_, op, _, sym), formed in zip(insns, resolve(insns, rodata)):
+            if op in ("jal", "jalr", "call", "tail") or (op == "jr" and sym):
+                if not (sym and cold.search(sym)):
+                    refs.setdefault(name, set()).update(pend)
+                pend = set()
+            elif op in ("ret", "jr") or op[0] in "bj":
+                refs.setdefault(name, set()).update(pend | formed)
+                pend = set()
+            else:
+                pend |= formed
+        refs.setdefault(name, set()).update(pend)
+    return refs
+
+
+def stray_tables(text, rodata, ro_end, block, cold):
+    """{rodata address: function} for tables a pinned function reads past the pinned head."""
+    bad = {}
+    for fn, addrs in data_refs(text, rodata, cold).items():
+        if fn not in block or cold.search(fn):
+            continue
+        for a in sorted(addrs):
+            if ro_end <= a < rodata[0] + len(rodata[1]) and is_table(rodata, a):
+                bad.setdefault(a, fn)
+    return bad
 
 
 def is_table(rodata, addr):
@@ -325,12 +464,9 @@ def check(objdump, elf, rules_text):
             "(missing: ld/iram_to_flash.py emits it after the rodata pins)"
         )
         return bad, end
-    for fn, addrs in data_refs(objdump, elf, start, end, cold).items():
-        if fn not in block or cold.search(fn):
-            continue
-        for a in sorted(addrs):
-            if ro_end <= a < rodata[0] + len(rodata[1]) and is_table(rodata, a):
-                bad.setdefault(f"rodata {a:#x}", fn)
+    text = disasm(objdump, elf, start, end)
+    for a, fn in stray_tables(text, rodata, ro_end, block, cold).items():
+        bad.setdefault(f"rodata {a:#x}", fn)
     return bad, end
 
 
