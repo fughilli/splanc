@@ -109,12 +109,14 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
+#include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #if defined(LM_PDM)
@@ -2408,15 +2410,16 @@ static bool kiosk_boot_attract() {
 // Runs in setup() before the render task starts, so no player_mutex is needed.
 static void stored_files_close();
 static void fs_begin_and_restore() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  esp_err_t err = esp_vfs_littlefs_register(&conf);
-  if (err != ESP_OK) {
-    Log().printf("littlefs mount failed (%d); map persistence disabled\n", (int)err);
+  // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  const lm_fs::State st = lm_fs::mount_keep_data(ops);
+  if (st == lm_fs::State::kFailed) {
+    Log().printf("[fs] storage does not mount and is not blank: left untouched, nothing can be saved\n");
+    lm_set_storage_lost(true);
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage", 0, 0);
     return;
   }
+  if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
@@ -2622,7 +2625,18 @@ static void poll_kiosk_config() {
   Log().printf("[kiosk] config saved (%s)\n", lm_kiosk_enabled() ? "enabled" : "disabled");
 }
 
+// An accepted reset_storage (the user's choice, only for a storage that didn't mount): clear it
+// and restart once the reply is out. A restart, so every module starts on the new storage.
+static void poll_storage_reset() {
+  if (!lm_take_storage_reset()) return;
+  const esp_err_t err = esp_littlefs_format(kFsPartition);
+  Log().printf("[fs] storage reset by the user: format %s; restarting\n", err == ESP_OK ? "ok" : "FAILED");
+  g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+  if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+}
+
 static void poll_after_message() {
+  poll_storage_reset();
   // The usage walk reads all of littlefs's metadata back (tens of ms): the writer task does it
   // after its writes (C13), so loopTask does it only for its own (synchronous) writes.
   if (!g_fs_writer_on) LOOP_TIMED("fs_usage", fs_usage_refresh());
@@ -2737,6 +2751,23 @@ static int dispatch_plain_(const uint8_t *msg, size_t len);
 static void stored_files_close();
 // Every message the player core handles goes through here: a change to what renders is
 // noted for the telemetry with whoever dispatched it (g_load_ctx).
+// A whole-frame map decode (lm_player_handle, submit_map) hands the player lock to a waiting
+// render between blocks of LEDs (ffi.rs MAP_YIELD_LEDS, #2071), as the windowed decode does
+// around its block reads (upload_refill_map; the same in-place contract). Only while
+// dispatch_plain_ holds the lock for a map.
+static bool g_map_yield_ok = false;
+static volatile bool g_render_waiting = false;  // the render task is blocked on player_mutex
+static uint32_t g_map_yields = 0;               // frames let through mid decode (the [net] line)
+extern "C" void lm_map_decode_yield(void) {
+  if (!g_map_yield_ok || !g_render_waiting) return;
+  xSemaphoreGive(player_mutex);
+  // The render runs above loopTask, or AT its priority during a session (#371): then it is
+  // only ready, and the yield lets it take the lock before this task takes it back.
+  taskYIELD();
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_map_yields++;
+}
+
 static int dispatch_plain(const uint8_t *msg, size_t len) {
   const uint32_t g0 = lm_fx_render_gen();
   const int n = dispatch_plain_(msg, len);
@@ -2783,7 +2814,9 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
   if (g_tr_cur) g_tr_cur->locked_us = tr_now();
 #endif
   g_fs_defer = true;
+  g_map_yield_ok = lm_envelope_arm(msg, len) == kArmSubmitMap;
   int32_t n = lm_player_handle(msg, len, now, now, tx, sizeof tx);
+  g_map_yield_ok = false;
   g_fs_defer = false;
   uint32_t t2 = (uint32_t)micros();
   xSemaphoreGive(player_mutex);
@@ -2967,7 +3000,8 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
   // EFFECT, GROUPS and MODULE frames are dispatched whole (<= kRxCap): RAM.
   if (ch->kind == 2 || ch->kind == 3 || ch->kind == 4) return process_effect_chunk_ram(ch, payload);
 #endif
-  if (!fs_ok) return -1;  // uploads need the fs (stream-decode + persistence)
+  // Uploads need the storage (stream-decode + persistence): say so, don't drop the phone.
+  if (!fs_ok) return lm_storage_unavailable_reply(tx, sizeof tx);
 
   if (ch->seq == 0) {
     Log().printf("[upload] kind %d id %u: first window %u B%s\n", (int)ch->kind, (unsigned)ch->upload_id,
@@ -4378,6 +4412,22 @@ static void smp_start() {
 }
 #endif
 
+// Where a late frame's time went (#2071): the [late] line carries the worst one of the window,
+// split into the previous frame's tail after its start stamp (tail: update, shade, the cache
+// lock's ops, the hand-off to the transmit task), the cache lock's register ops in it (lock),
+// the sleep the render task asked for (sleep), how late it woke past that (wake: preempted or
+// rounded to a tick), the wait for player_mutex at this frame's start (wait: a message handler
+// holds it) and the rest before the start stamp (pre). Render task only.
+struct LateWhy {
+  uint32_t iv_us = 0, tail_us = 0, lock_us = 0, sleep_ms = 0, wait_us = 0, pre_us = 0;
+  int32_t wake_us = 0;
+};
+static LateWhy s_late_why;              // the worst of the current [ft] window
+static int64_t s_ro_end_us = 0;         // when the previous render_once returned
+static uint32_t s_ro_sleep_ms = 0;      // the sleep asked after it
+static uint32_t s_ro_lock_us = 0;       // cache lock ops in the render_once running now
+static uint32_t s_ro_lock_prev_us = 0;  // ...and in the previous one
+
 static uint32_t render_once() {
   static uint32_t last_shown_frame = 0xffffffff;
   static bool was_active = false;
@@ -4439,7 +4489,13 @@ static uint32_t render_once() {
   uint32_t perf_seq = 0, perf_update_c = 0, perf_shade_c = 0, perf_frame_c = 0;
   uint32_t perf_led_count = 0;
 
+  const int64_t ro_t0 = esp_timer_get_time();
+  s_ro_lock_prev_us = s_ro_lock_us;
+  s_ro_lock_us = 0;
+  g_render_waiting = true;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_render_waiting = false;
+  const uint32_t ro_wait_us = (uint32_t)(esp_timer_get_time() - ro_t0);
   g_render_in_frame = true;
 #if defined(LM_SENSORS)
   // The driver task's latest exports into the uniform pool (seqlock; never blocks).
@@ -4487,11 +4543,15 @@ static uint32_t render_once() {
   uint16_t power_q8 = 256;
   const bool power_render = (lm_power_frame(millis(), &power_q8) & 1) != 0;
   if (power_render) g_power_dark = false;
+  // The board's current limiter (splanc.mini: the input's power budget; 256 elsewhere).
+  const uint16_t board_q8 = mini_board::limit_q8();
+  if (board_q8 < 256) power_q8 = (uint16_t)(((uint32_t)power_q8 * board_q8) >> 8);
   g_frame_scale = power_q8 >= 256 ? g_brightness
                                   : (uint8_t)(((uint32_t)g_brightness * power_q8) >> 8);
 #if defined(LM_PDM)
   g_scale_q16 = (uint32_t)(((uint64_t)(g_brightness == 255 ? 65536u : g_brightness * 257u) *
                             lm_power_level_q16()) >> 16);
+  if (board_q8 < 256) g_scale_q16 = (uint32_t)(((uint64_t)g_scale_q16 * board_q8) >> 8);
   // Still and only dithered (pdm.h): dim enough, a 16-bit frame to hold, an effect too
   // heavy for the dither rate, and no shared time base (slowing a synced show would
   // break its sync with the other fixtures).
@@ -4693,7 +4753,21 @@ static uint32_t render_once() {
     if (s_fx_last_ms != 0 && fx_last_us != 0) {
       // A clock step (mesh time's `[clock] millis() stepped`) makes one interval negative:
       // neither an interval nor a late frame (telemetry.h).
-      g_tm.frame(now_us - fx_last_us, lm_fps_budget_cycles() / (kCpuHz / 1000000u), fx_last_us);
+      const uint32_t period_us = lm_fps_budget_cycles() / (kCpuHz / 1000000u);
+      const int64_t iv = now_us - fx_last_us;
+      g_tm.frame(iv, period_us, fx_last_us);
+      if (period_us != 0 && iv > (int64_t)(period_us + period_us / 2) && iv > (int64_t)s_late_why.iv_us &&
+          s_ro_end_us > fx_last_us) {
+        LateWhy w;
+        w.iv_us = iv > 0xffffffffLL ? 0xffffffffu : (uint32_t)iv;
+        w.tail_us = (uint32_t)(s_ro_end_us - fx_last_us);
+        w.lock_us = s_ro_lock_prev_us;
+        w.sleep_ms = s_ro_sleep_ms;
+        w.wake_us = (int32_t)(ro_t0 - s_ro_end_us - (int64_t)s_ro_sleep_ms * 1000);
+        w.wait_us = ro_wait_us;
+        w.pre_us = (uint32_t)(now_us - ro_t0) - ro_wait_us;
+        s_late_why = w;
+      }
     }
     s_fx_last_ms = now == 0 ? 1 : now;
     fx_last_us = now_us;
@@ -4973,9 +5047,14 @@ static uint32_t render_once() {
           g_xf_hold_us = 0;
         }
         if (tw.late != 0) {
-          Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)tw.late, (unsigned)tw.late_max_us,
-                       (unsigned)((esp_timer_get_time() - tw.late_at_us) / 1000));
+          const LateWhy &lw = s_late_why;
+          Log().printf("[late] n=%u max=%u ago_ms=%u why: tail_us=%u lock_us=%u sleep_ms=%u wake_us=%d wait_us=%u pre_us=%u\n",
+                       (unsigned)tw.late, (unsigned)tw.late_max_us,
+                       (unsigned)((esp_timer_get_time() - tw.late_at_us) / 1000), (unsigned)lw.tail_us,
+                       (unsigned)lw.lock_us, (unsigned)lw.sleep_ms, (int)lw.wake_us, (unsigned)lw.wait_us,
+                       (unsigned)lw.pre_us);
         }
+        s_late_why = LateWhy{};
         if (g_rsv_frames != 0) {
           // The reserve's frames this window (D-460): the rung they ran at is fps= above.
           Log().printf("[rsv] frames=%u entered=%u\n", (unsigned)g_rsv_frames,
@@ -5515,11 +5594,16 @@ static void fx_cache_lock_begin() {
     vTaskPrioritySet(nullptr, configMAX_PRIORITIES - 1);
     s_fxl_boosted = true;
   }
+  const int64_t t0 = esp_timer_get_time();
   fx_cache_lock_do(a);
+  if (a != lm_cache_lock::Prober::kNone) s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0);
 }
 static void fx_cache_lock_end(uint32_t c) {
   lm_cache_lock::Prober::Verdict v;
-  fx_cache_lock_do(s_fxl.end(c, &v));
+  const lm_cache_lock::Prober::Action a = s_fxl.end(c, &v);
+  const int64_t t0 = esp_timer_get_time();
+  fx_cache_lock_do(a);
+  if (a != lm_cache_lock::Prober::kNone) s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0);
   if (s_fxl_boosted) {
     s_fxl_boosted = false;
     vTaskPrioritySet(nullptr, s_fxl_prio);
@@ -5559,6 +5643,8 @@ static void render_task(void *) {
     }
 #endif
     uint32_t delay_ms = render_once();
+    s_ro_end_us = esp_timer_get_time();
+    s_ro_sleep_ms = delay_ms;
     g_render_ticks = g_render_ticks + 1;
 #if defined(LM_NETSTACK)
     // The heapless netstack runs on the LOWER-priority Arduino loopTask. Under a
@@ -7217,8 +7303,16 @@ static void tx_atten_begin() {
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include <soc/extmem_reg.h>  // EXTMEM_L1_CACHE_CTRL_REG: the cache's bus-shut bits
 // The systimer guard's tick hook (clock_watch.h): the IRAM shim around the flash check.
+// spi_flash_cache_enabled() alone is not enough: a flash operation SUSPENDS the C6 cache
+// (cache_hal_suspend), which shuts its buses but leaves that flag set, so with flash
+// auto-suspend off (any flash but the C6FH4's XMC, e.g. the GD25Q64 of splanc.mini's
+// ESP32-C6-WROOM-1) this ran tick() from flash inside every flash read/write. The fetch
+// faulted, and so did the flash-resident panic handler, until the interrupt watchdog reset
+// the chip with nothing logged. The bus-shut bits are the cache's actual state.
 void IRAM_ATTR cw::tick_hook() {
+  if (REG_READ(EXTMEM_L1_CACHE_CTRL_REG) & (EXTMEM_L1_CACHE_SHUT_IBUS | EXTMEM_L1_CACHE_SHUT_DBUS)) return;
   if (spi_flash_cache_enabled()) tick();
 }
 #endif
@@ -7260,6 +7354,7 @@ static void poll_flash_load() {
 #endif  // LM_TRACKER_BENCH
 #endif
 void netstack_console_hook(const char *line, size_t len) {
+  if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -7828,6 +7923,9 @@ void setup() {
     if (prefs.isKey("sens_cal")) cal_len = prefs.getBytes("sens_cal", cal, sizeof cal);
     // The hardware RTC's config and last write-back (rtc_ffi.rs), probed in sensor_begin.
     lm_rtc_configure(prefs.getUShort("rtc_cfg", 0), prefs.getLong64("rtc_wb", 0));
+    // splanc.mini: PD contract, LED rail, eFuse ports, monitors, and the Qwiic port's power,
+    // which must be up before sensor_begin probes the sensor bus there (no-op elsewhere).
+    mini_board::begin();
     sensor_begin(prefs.getInt("sens_en", LM_SENSOR_ENABLED) != 0,
                  lm_pins::usable(prefs.getInt("sens_sda", LM_SENSOR_SDA), LM_SENSOR_SDA),
                  lm_pins::usable(prefs.getInt("sens_scl", LM_SENSOR_SCL), LM_SENSOR_SCL),
@@ -8218,7 +8316,7 @@ void loop() {
 #endif
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
-    Log().printf("[led] restarting to resize the LED buffers\n");
+    Log().printf("[boot] planned restart (LED buffers resized or storage reset)\n");
     lm_planned_restart();
   }
 #if !defined(LM_NETSTACK)
@@ -8418,8 +8516,8 @@ void loop() {
                  (unsigned)LM_MODE.unmodeled, (unsigned)con_rx_bytes, (unsigned)con_rx_lines);
     char net[352];  // the [net] fields run past 300 B with large counters (the txq_* and stall_us last)
     netstack_net_stats(net, sizeof net);
-    Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus\n", (unsigned long)millis(),
-                 net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us);
+    Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus map_yields=%lu\n", (unsigned long)millis(),
+                 net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us, (unsigned long)g_map_yields);
     g_mtx_wait_max_us = 0;
     g_handle_max_us = 0;
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -8518,6 +8616,7 @@ void loop() {
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();
+    mini_board::log_status();
 #endif
     for (int i = 0; i < g_n_modules; i++) {
       if (g_modules[i]->status) g_modules[i]->status();

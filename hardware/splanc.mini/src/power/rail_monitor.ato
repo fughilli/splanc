@@ -1,0 +1,42 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.INA226: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C49851"
+}
+
+.RailMonitor: @type {
+    /// INA226 on the LED-rail converter's 10 mR output shunt: total strip-rail
+    /// current and load-side bus voltage (pled droop). Firmware ramps strip
+    /// load (soft-start budget measurement) until pled or the PD source sags,
+    /// then holds brightness below that budget. Pairs with the per-channel
+    /// INA226s and the TPS25730 contract read over the same I2C bus.
+    /// The caller straps `a0`/`a1` for the address. ALERT is left open.
+
+    .logic:    ELEC::V2::Power::Interface  # 3V3: INA226 VS
+    .shunt_hi: ELEC::Electrical            # shunt, converter side (IN+)
+    .shunt_lo: ELEC::Electrical            # shunt, load side (IN-)
+    .bus:      ELEC::Electrical            # bus voltage sense (rail)
+    .sda:      ELEC::Electrical
+    .scl:      ELEC::Electrical
+    .a0 := .ina.A0
+    .a1 := .ina.A1
+
+    .ina: INA226::Texas_Instruments_INA226AIDGSR
+    .ina.VINpos ~ .shunt_hi
+    .ina.VINneg ~ .shunt_lo
+    .ina.VBUS   ~ .bus
+    .ina.VSpos  ~ .logic.vcc
+    .ina.GND    ~ .logic.gnd
+    .ina.SDA    ~ .sda
+    .ina.SCL    ~ .scl
+    # ALERT unused (open drain, left open).
+    .ina_dec: PAS::C100n
+    .ina_dec.p1 ~ .logic.vcc
+    .ina_dec.p2 ~ .logic.gnd
+}
