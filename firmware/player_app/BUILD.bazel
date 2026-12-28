@@ -1248,6 +1248,17 @@ cc_test(
 )
 
 # When mesh discovery pauses for a BLE central (#1360; mesh_glue.h discovery_central).
+# The RAM upload reassembly (upload_ram.h): sized to the upload, refusals answered.
+cc_test(
+    name = "upload_ram_test",
+    srcs = [
+        "upload_ram.h",
+        "upload_ram_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = ["@rules_requirements//cc:case"],
+)
+
 cc_test(
     name = "mesh_disc_pause_test",
     srcs = [
@@ -2118,6 +2129,7 @@ cc_library(
         "safe_start.cpp",
         "safe_start.h",
         "safe_start_core.h",
+        "upload_ram.h",
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "boot_mark.h",
@@ -2867,6 +2879,7 @@ P4_PLAYER_MODULES = select({
         "telemetry_record.h",
         "tls_region.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
         ":agent_bundle_h",
@@ -3108,6 +3121,7 @@ cc_binary(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -3210,6 +3224,7 @@ cc_binary(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -4235,6 +4250,7 @@ py_test(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf_released",
         "//firmware/p4/tracker:tracker_service.cpp",  # the tracker's stacks (psram_stack roots)
@@ -4283,6 +4299,7 @@ py_test(
         "telemetry.h",  # render health (#1424)
         "telemetry_record.h",
         "unmapped_layout.h",
+        "upload_ram.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],

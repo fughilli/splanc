@@ -89,6 +89,7 @@
 #include "firmware/player_app/identify_blink.h"
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
+#include "firmware/player_app/upload_ram.h"  // the RAM upload reassembly (effect / groups / module)
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
 #include "firmware/player_app/board_id.h"  // which board: the XIAO C6's RF switch (BOARD)
 #if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(LM_LINK)
@@ -693,14 +694,15 @@ static bool upload_active = false;    // a window sequence is in progress
 #if defined(LM_NETSTACK)
 // EFFECT uploads (kind 2) reassemble in RAM instead (owner rule: no blipping): a flash
 // write stalls the whole chip, so appending each window to upload.tmp dropped frames on the
-// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
-// held only while its windows arrive (freed at the last one, on a reset, or when idle).
-static uint8_t *upload_ram = nullptr;
+// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6), held in a heap
+// block grown to what has arrived (upload_ram.h), only while its windows arrive (freed at the
+// last one, on a reset, or when idle).
+static lm_upload_ram::State g_up;
+static void *up_realloc(void *p, size_t n) { return realloc(p, n); }
+static void up_free(void *p) { free(p); }
+static const lm_upload_ram::Hooks kUpHooks{up_realloc, up_free};
 static int64_t upload_ram_ms = 0;
-static void upload_ram_free() {
-  if (upload_ram) rx_stage_put(upload_ram);
-  upload_ram = nullptr;
-}
+static void upload_ram_free() { lm_upload_ram::release(g_up, kUpHooks); }
 #endif
 #if !defined(LM_NETSTACK)
 static uint8_t hs[1024];        // handshake request accumulator
@@ -2899,63 +2901,54 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
 #if defined(LM_NETSTACK)
 static int dispatch_effect_frame(uint8_t *buf, size_t n);
 
-// The upload refused for outgrowing kRxCap (its id + 1; 0 = none): its later windows
-// (a flow-controlled client has several in flight) are dropped without a reply, since
-// the client already has its answer.
-static uint32_t upload_refused_id1 = 0;
+// An EFFECT / GROUPS / MODULE upload, reassembled in RAM (no flash write while it arrives),
+// in a buffer grown to what has arrived (upload_ram.h): a refusal for want of heap is
+// answered at once (error{no_memory}) on every transport, never a dropped window.
 
-// An EFFECT upload window, reassembled in RAM (no flash write while it arrives).
 static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *payload) {
-  if (ch->seq != 0 && upload_refused_id1 == ch->upload_id + 1) return 0;
   if (ch->seq == 0) {
-    upload_refused_id1 = 0;
     Log().printf("[upload] kind %d id %u: first window %u B%s (ram)\n", (int)ch->kind, (unsigned)ch->upload_id,
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
-    upload_ram_free();
     upload_active = false;
-    upload_ram = rx_stage_get(kRxCap);
-    if (upload_ram == nullptr) {
-      Log().printf("[upload] no heap for a %u B effect upload\n", (unsigned)kRxCap);
+  }
+  using lm_upload_ram::Out;
+  const Out o = lm_upload_ram::window(g_up, kUpHooks, ch->upload_id, ch->seq, ch->last, (int)ch->kind, payload,
+                                      ch->payload_len, kRxCap);
+  upload_active = g_up.active;
+  switch (o) {
+    case Out::kIgnore:
+      return 0;
+    case Out::kDrop:
+      Log().printf("[upload] window %u out of order (expected %u): dropped\n", (unsigned)ch->seq,
+                   (unsigned)g_up.next_seq);
       return -1;
-    }
-    upload_total = 0;
-    upload_next_seq = 0;
-    upload_kind = (int)ch->kind;
-    upload_active = true;
-  } else if (!upload_active || upload_ram == nullptr || ch->seq != upload_next_seq ||
-             (int)ch->kind != upload_kind) {
-    Log().printf("[upload] window %u out of order (expected %u, active %d): dropped\n", (unsigned)ch->seq,
-                 (unsigned)upload_next_seq, (int)upload_active);
-    upload_active = false;
-    upload_ram_free();
-    return -1;
+    case Out::kTooLarge:
+      // Bigger than this player holds: answer effect_too_large now (the client waits on
+      // this window's ack, and a silent drop left the app at "Uploading..." for good).
+      Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", (int)ch->kind, (unsigned)kRxCap);
+      return lm_encode_effect_too_large(tx, sizeof tx);
+    case Out::kNoMemory:
+      Log().printf("[upload] kind %d: no heap for %u B at window %u (largest %u): refused (no_memory)\n",
+                   (int)ch->kind, (unsigned)(g_up.total + ch->payload_len), (unsigned)ch->seq,
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+      return lm_encode_upload_no_memory(tx, sizeof tx);
+    case Out::kAck:
+      upload_ram_ms = (int64_t)millis();
+      return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
+    case Out::kDone:
+      break;
   }
-  if (upload_total + ch->payload_len > kRxCap) {
-    // Bigger than this player holds: answer effect_too_large now (the client waits on
-    // this window's ack, and a silent drop left the app at "Uploading..." for good).
-    Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", upload_kind, (unsigned)kRxCap);
-    upload_active = false;
-    upload_ram_free();
-    upload_refused_id1 = ch->upload_id + 1;
-    return lm_encode_effect_too_large(tx, sizeof tx);
-  }
-  memcpy(upload_ram + upload_total, payload, ch->payload_len);
-  upload_total += ch->payload_len;
-  upload_next_seq = ch->seq + 1;
-  upload_ram_ms = (int64_t)millis();
-  if (!ch->last) return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
-  upload_active = false;
-  uint8_t *buf = upload_ram;
-  upload_ram = nullptr;
-  int32_t r = dispatch_effect_frame(buf, upload_total);
-  rx_stage_put(buf);
+  const size_t total = g_up.total;
+  uint8_t *buf = lm_upload_ram::take(g_up);
+  int32_t r = dispatch_effect_frame(buf, total);
+  up_free(buf);
   return r;
 }
 
 // Each loop pass: an EFFECT upload abandoned mid-way (the client went away) gives its
 // buffer back after 15 s.
 static void upload_ram_gc() {
-  if (upload_ram && (int64_t)millis() - upload_ram_ms > 15000) {
+  if (g_up.buf && (int64_t)millis() - upload_ram_ms > 15000) {
     Log().printf("[upload] effect upload idle: buffer freed\n");
     upload_active = false;
     upload_ram_free();
@@ -3007,7 +3000,7 @@ static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payl
   g_upl_bytes += ch->payload_len;
   if (ch->last || n < 0) {
 #if defined(LM_NETSTACK)
-    const bool refused = upload_refused_id1 == ch->upload_id + 1;
+    const bool refused = g_up.refused_id1 == ch->upload_id + 1;
 #else
     const bool refused = false;
 #endif

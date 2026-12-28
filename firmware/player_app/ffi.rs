@@ -4409,6 +4409,20 @@ pub unsafe extern "C" fn lm_encode_effect_too_large(out: *mut u8, out_cap: usize
     encode_reply(&fx_error("effect_too_large", "fxb exceeds this player's effect buffer"), out, out_cap)
 }
 
+/// Encode the `error{no_memory}` reply to an upload window the device has no heap to hold:
+/// the client's waiter fails at once (over Bluetooth a dropped window left the phone waiting
+/// for a reply that never came). Returns the encoded length, or -2 if it doesn't fit.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_upload_no_memory(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(&fx_error("no_memory", "no room to hold the upload right now"), out, out_cap)
+}
+
 /// Refill callback for [`lm_decode_upload_stream`]: fill up to `cap` bytes at
 /// `buf` from the caller's source (a LittleFS read), returning the count, or 0
 /// at EOF. Not called again after it returns 0 until a `rewind`.
