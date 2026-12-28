@@ -2112,6 +2112,17 @@ impl Player {
         }
     }
 
+    /// End the active capture and the counting pattern (their client lost the lamp to
+    /// another one). True if either was on.
+    pub fn end_patterns(&mut self) -> bool {
+        let was = self.active.is_some() || self.counting.is_some();
+        self.active = None;
+        self.counting = None;
+        self.counting_order = [0, 1, 2];
+        self.counting_channel = 0;
+        was
+    }
+
     /// Pattern clock epoch of the active capture, if any (integer ms).
     pub fn pattern_epoch_ms(&self) -> Option<i64> {
         self.active.as_ref().map(|a| a.epoch_ms)

@@ -1145,7 +1145,8 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
 bool lm_ws_reply_droppable() { return g_reply_droppable; }
 // A newcomer may take the session over (#444): the uploads and updates that make a session
 // busy are the P4's, and it refuses a second client's window itself (link_transport.cpp).
-bool lm_ws_session_busy() { return false; }
+lm_takeover::Busy lm_ws_session_busy() { return lm_takeover::Busy::kIdle; }
+void lm_ws_session_handover() {}  // the P4 is told the session closed (netstack_session_closed)
 
 // Improv Identify (#605): the shared netstack loop starts the picker's Blink here. The
 // relay front end drives no LEDs (the P4 renders), so there is nothing to blink.

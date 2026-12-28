@@ -1873,7 +1873,7 @@ struct Session {
   // The session is closing: ws_pump returned false (the peer's WS close / TLS
   // close_notify, a torn read, or a reply that couldn't be written) and our close_notify is
   // out, but the slot stays Established — ws_up still set — until the peer's FIN lands and
-  // the s==4/0 path re-listens. Load-shedding (serving_live) must stay DISARMED for that whole
+  // the s==4/0 path re-listens (or the goodbye reclaim does, kGoodbyeLingerMs on). Load-shedding (serving_live) must stay DISARMED for that whole
   // stretch: the client that just closed reconnects at once on a fresh port (the agent
   // bridge's reconnect, the post-WS cert-trust GET, a HITL driver's next session) and must
   // never be RST-refused. Set where the close starts; cleared by the next WS upgrade.
@@ -1923,6 +1923,7 @@ struct Session {
   uint32_t txstuck_since = 0, last_una = 0;
   uint32_t quiet_since = 0, last_rx = 0;
   uint32_t close_since = 0, close_prog = 0;
+  uint32_t bye_since = 0;  // a closing WS session's wait for the peer's FIN (goodbye_overdue)
   // When the peer last acknowledged (or nothing was outstanding): the incident ring's
   // ms-since-ACK. una_seen = snd_una at that moment.
   uint32_t una_seen = 0, una_ms = 0;
@@ -3371,6 +3372,8 @@ static void takeover_scan(bool live) {
   ws_send(WS_OP_CLOSE, cf + kWsSendHeadroom, n, kWsSendHeadroom);  // best-effort
   mbedtls_ssl_close_notify(cur_ssl());
   g_s->takeover.begin_close(now);
+  // Its pattern or pause goes with it, unless a client on Bluetooth may be the one using it.
+  if (!(improv_ble_central_connected() && improv_ble_player_used())) lm_ws_session_handover();
 }
 
 // Once the takeover close is ACKed (or lingered), re-listen for the newcomer's SYN
@@ -3626,19 +3629,42 @@ __attribute__((always_inline)) static inline void serve_slot() {
   // closed socket answers with a RST (the slot re-listens), and a vanished host never
   // ACKs, so the peer-gone gate reclaims the slot 6 s later.
   {
-    if (s == 2 && TLS_SERVER && g_s->tls_hs && g_s->ws_up && ns_tcp_tx_room() >= 2048) {
+    if (s == 2 && TLS_SERVER && g_s->tls_hs && g_s->ws_up && !g_s->ws_closing) {
       uint32_t rx = ns_tcp_rcv_nxt();
       if (g_s->quiet_since == 0 || rx != g_s->last_rx) {
         g_s->quiet_since = millis() == 0 ? 1 : millis();
         g_s->last_rx = rx;
-      } else if (millis() - g_s->quiet_since > 15000) {
+        g_s->takeover.on_heard(millis());
+      } else if (millis() - g_s->quiet_since > lm_takeover::kPingEveryMs && ns_tcp_tx_room() >= 2048) {
+        // (Only the ping waits for the window: what we push to a quiet client must not keep
+        // restarting its clock, or it is never asked and can't answer.)
         uint8_t ping[kWsSendHeadroom + 1];
         ws_send(WS_OP_PING, ping + kWsSendHeadroom, 0, kWsSendHeadroom);
+        g_s->takeover.on_ping();
         g_s->quiet_since = millis() == 0 ? 1 : millis();
       }
     } else {
       g_s->quiet_since = 0;
     }
+  }
+  // Goodbye reclaim: a WS session that is closing (the peer's Close, or ours) hangs up by
+  // itself kGoodbyeLingerMs after its close_notify when the peer's FIN hasn't come. A client
+  // that sent its Close and was then frozen (a phone's background app), or that keeps the
+  // socket open, still ACKs from its kernel, so no gate here fired, and load-shedding is off
+  // while closing: every newcomer's SYN was dropped for as long as that client existed
+  // (~170 s in train 1227-519, heavy_effect_reachability). RST so its socket goes too.
+  if (lm_takeover::goodbye_overdue(g_s->bye_since, s == 2 && TLS_SERVER && g_s->ws_up && g_s->ws_closing, millis())) {
+    Console().println("*** SERVER goodbye, no FIN — reclaiming ***");
+    close_note(lm_devlog::kCloseReclaim, 0);  // (the close itself was named already)
+    reclaim_rst();
+    static uint32_t giss = 0x9000;
+    ns_tcp_listen(g_offer_ip, SERVER_PORT, giss + 0x100000u * (uint32_t)sess_index(g_s));
+    giss += 0x1000;
+    session_clear();
+    g_s->bio_tx = g_s->bio_rx = 0;
+    g_s->bye_since = 0;
+    g_s->last_state = 99;
+    s = ns_tcp_state();
   }
   // Served-and-closing reclaim. A one-shot GET (the agent's /.well-known/splanc.json
   // manifest, the cert-trust page) sets g_s->responding, writes its reply + close_notify and

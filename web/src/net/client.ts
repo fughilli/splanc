@@ -466,6 +466,13 @@ export interface ClientOptions {
   replyWatchdog?: boolean;
 }
 
+/** A pattern a client leaves lit on the lamp: a capture's code, or the LED test. */
+export type LitPattern = "mapping" | "test";
+/** While one is lit, a small request this often (see armLitKeepalive). */
+export const LIT_KEEPALIVE_MS = 60_000;
+/** An LED test nobody has touched for this long no longer counts as in use. */
+export const LED_TEST_IN_USE_MS = 5 * 60_000;
+
 export interface ClientEvents {
   /** Connection state changes (true right after welcome). */
   onConnected?: (welcome: WelcomeMessage) => void;
@@ -747,6 +754,11 @@ export class LedMapperClient {
    * `no_session` error (nothing left to stop), or a new {@link startMapping}.
    */
   stopPending = false;
+  /** The pattern this client left lit on the lamp ({@link litPattern}), and when it was
+   * last asked for. */
+  private lit: { kind: LitPattern; at: number } | null = null;
+  /** The armed pattern keepalive (a token: a stale timer finds another one and stops). */
+  private litTimer: object | null = null;
   readonly clock: ServerClock;
   events: ClientEvents = {};
 
@@ -1215,6 +1227,7 @@ export class LedMapperClient {
       { type: "start_mapping", options: { ledCount, ...config } },
       "mapping_started",
     );
+    this.setLit("mapping");
     return reply as MappingStartedMessage;
   }
 
@@ -1260,6 +1273,7 @@ export class LedMapperClient {
    * this can take seconds; resolves with the result_ready message.
    */
   async stopMapping(): Promise<ResultReadyMessage> {
+    this.setLit(null);
     const reply = await this.request({ type: "stop_mapping" }, "result_ready");
     return reply as ResultReadyMessage;
   }
@@ -1278,6 +1292,7 @@ export class LedMapperClient {
    */
   async stopMappingNoSolve(timeoutMs = STOP_ACK_TIMEOUT_MS): Promise<MappingStoppedMessage> {
     this.stopPending = true;
+    this.setLit(null);
     try {
       const reply = await this.request(
         { type: "stop_mapping", solveOnHost: false },
@@ -2707,7 +2722,40 @@ export class LedMapperClient {
     const msg: Record<string, unknown> = { type: "set_counting_pattern", blocks };
     if (channel !== undefined) msg.channel = channel;
     if (colorOrder !== undefined) msg.colorOrder = colorOrder;
-    return await this.request(msg as unknown as ClientMessage, "counting_state");
+    const reply = await this.request(msg as unknown as ClientMessage, "counting_state");
+    this.setLit(blocks.length > 0 ? "test" : null);
+    return reply;
+  }
+
+  /** What this client has running on the lamp's LEDs: a capture, an LED test, or null. It
+   * outlives a dropped socket (the lamp keeps it lit), until it is stopped. */
+  get litPattern(): LitPattern | null {
+    return this.lit?.kind ?? null;
+  }
+
+  private setLit(kind: LitPattern | null): void {
+    this.lit = kind === null ? null : { kind, at: this.now() };
+    if (kind === null) this.litTimer = null;
+    else if (this.litTimer === null) this.armLitKeepalive();
+  }
+
+  /** A lamp hands a session whose client sent nothing for 30 min to the next client that
+   * asks, even with its pattern lit (firmware session_takeover.h: the page was left open). A
+   * capture sends nothing by itself on a lamp that doesn't solve, so say something now and
+   * then: any capture on a visible page, an LED test while somebody is still at it. */
+  private armLitKeepalive(): void {
+    const token = {};
+    this.litTimer = token;
+    this.schedule(() => {
+      if (this.litTimer !== token || this.lit === null) return;
+      if (this.closed) {
+        this.litTimer = null;
+        return;
+      }
+      const inUse = this.lit.kind === "mapping" || this.now() - this.lit.at < LED_TEST_IN_USE_MS;
+      if (inUse && this.isConnected && !this.pageHidden()) void this.getStatus().catch(() => undefined);
+      this.armLitKeepalive();
+    }, LIT_KEEPALIVE_MS);
   }
 
   /** Stream a video frame into a loaded effect's 2D texture. Build the message

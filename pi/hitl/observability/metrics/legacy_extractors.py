@@ -256,7 +256,7 @@ def no_reboot_no_park(gate, lines):
 
 # ---- heavy_effect_reachability (core: handshake <= 8 s; rejoin/boot first ok <= 60
 # s; a session dies after a 4 s silence + 2 missed 5 s pings) --------------------
-_HEAVY_PHASE = re.compile(r"^\s+(?P<phase>idle|rejoin|boot|session): (?P<js>\{.*)")
+_HEAVY_PHASE = re.compile(r"^\s+(?P<phase>slot|idle|rejoin|boot|session): (?P<js>\{.*)")
 
 
 @extractor(r"^heavy_effect_reachability")
@@ -275,6 +275,10 @@ def heavy_effect_reachability(gate, lines):
             for t, cat in zip(d.get("times_s") or [], d.get("cats") or []):
                 if cat == "ok":
                     yield rec(g, "connect_latency", t, "s", 8.0, phase="idle")
+        elif ph == "slot":
+            for case, limit in (("goodbye", 5.0), ("frozen", 60.0)):
+                if d.get(f"{case}_s") is not None:
+                    yield rec(g, "next_client_after", d[f"{case}_s"], "s", limit, phase=case)
         elif ph in ("rejoin", "boot") and d.get("first_ok_s") is not None:
             yield rec(g, "first_connect_after", d["first_ok_s"], "s", 60.0, phase=ph)
         elif ph == "session" and d.get("max_silence_s") is not None:

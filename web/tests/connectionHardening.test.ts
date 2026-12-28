@@ -605,3 +605,33 @@ test("when another client takes the device's idle session over, the app says so 
   assert.equal(appState.status.state, "connected");
   assert.equal(appState.status.error, null);
 });
+
+test("a capture or LED test lost to another client is said plainly, with one tap back", async () => {
+  const lamp = lan.add("10.0.0.68", { mac: mac(0x68), deviceName: "Big Lamp" });
+  const dialogs = (): string[] => all(".k-confirm").map((d) => d.textContent);
+  for (const [lost, says] of [
+    ["mapping", /so mapping stopped\. What you captured so far is kept/],
+    ["test", /so the LED test stopped\. Reconnect to run it again/],
+  ] as const) {
+    appState.connect("wss://10.0.0.68/ws");
+    await settle();
+    const c = appState.client!;
+    if (lost === "mapping") await c.startMapping(64);
+    else await c.setCountingPattern([{ start: 0, count: 8, rgb: [1, 0, 0] }], 0);
+    const n = lan.socketsTo("10.0.0.68").length;
+    lan.takeOver("10.0.0.68"); // the phone was locked; the lamp gave its session away
+    await settle();
+    assert.equal(dialogs().length, 1);
+    assert.match(dialogs()[0]!, /Big Lamp is in use elsewhere/);
+    assert.match(dialogs()[0]!, says);
+    await advance(60_000);
+    assert.equal(lan.socketsTo("10.0.0.68").length, n, "nothing dials by itself");
+    button("Reconnect", all(".k-confirm")[0]).click();
+    await advance(500);
+    assert.equal(appState.status.state, "connected");
+    assert.equal(dialogs().length, 0);
+    appState.disconnect();
+    await settle();
+  }
+  assert.ok(lamp.count("hello") >= 4);
+});

@@ -1096,6 +1096,25 @@ fn group_capture_auto_stops() {
     assert!(!player.expire_pattern(i64::MAX / 2));
 }
 
+/// The session went to another client: its capture and its test pattern both end (the lamp
+/// goes back to its effect), and a second call has nothing left to end.
+#[test]
+fn a_handover_ends_the_capture_and_the_counting_pattern() {
+    let mut player = Player::new("esp32-0005", 64);
+    send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+    let mut opts = pb::StartMappingOptions::default();
+    opts.r#led_count = 16;
+    let mut start = pb::StartMapping::default();
+    start.set_options(opts);
+    assert!(matches!(send(&mut player, CMsg::StartMapping(start), 1000.0), Some(SMsg::MappingStarted(_))));
+    player.set_counting_blocks(1000, &[(0, 8, (255, 0, 0))], Some("GRB"), None);
+    assert!(player.pattern_timing().is_some() && player.counting_len() == 8);
+    assert!(player.end_patterns());
+    assert!(player.pattern_timing().is_none());
+    assert_eq!(player.counting_len(), 0);
+    assert!(!player.end_patterns());
+}
+
 /// Hue code v2 phase 2: start_mapping's syncPattern "stagger_pilot" runs the
 /// staggered pilot only on a player advertising FEATURE_STAGGER_PILOT (the host
 /// player); every other player keeps v1 and says so in codeParams.syncPattern.

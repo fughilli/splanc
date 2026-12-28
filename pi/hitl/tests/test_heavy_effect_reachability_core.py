@@ -230,3 +230,70 @@ def test_session_result_line_and_window():
         ("idle", False),
         ("session", True),
     ]
+
+
+def slot(**over):
+    cases = {
+        "goodbye": {"in_s": 3.4, "pattern": False, "asked_s": 3.4},
+        "frozen": {"in_s": 49.8, "pattern": False, "asked_s": 49.8},
+        "silent": {"in_s": None, "a_alive": True, "a_end": "alive", "asked_s": 181.0},
+    }
+    for k, v in over.items():
+        cases[k] = {**cases[k], **v} if v is not None else None
+    return cases
+
+
+def test_slot_passes_and_reports_its_numbers():
+    g = core.grade_slot(slot())
+    assert g == {"goodbye_s": 3.4, "frozen_s": 49.8, "silent_held": True, "verdict": "PASS"}
+    v = {"verdict": "PASS", "skip": None, "problems": []}
+    line = core.result_line("c6-003f08", {}, {"slot": g}, v)
+    assert "slot=PASS(goodbye_s=3.4,frozen_s=49.8,silent_held=True)" in line
+
+
+def test_slot_fails_when_a_quiet_client_keeps_the_next_one_out():
+    # 1.19.5: refused for as long as the frozen or never-hanging-up client existed.
+    g = core.grade_slot(slot(goodbye={"in_s": None, "asked_s": 35.0}))
+    assert g["verdict"] == "FAIL" and "goodbye: no newcomer let in for 35.0s" in g["why"]
+    g = core.grade_slot(slot(frozen={"in_s": 71.0}))
+    assert g["verdict"] == "FAIL" and "after 71s (> 60s)" in g["why"]
+    assert core.grade_slot(slot(goodbye={"in_s": 5.1}))["verdict"] == "FAIL"
+
+
+def test_slot_fails_when_the_old_pattern_stays_lit_or_its_state_is_unknown():
+    for lit in (True, None):
+        g = core.grade_slot(slot(frozen={"pattern": lit}))
+        assert g["verdict"] == "FAIL" and "still lit" in g["why"]
+
+
+def test_slot_fails_when_a_live_capture_loses_the_lamp():
+    g = core.grade_slot(slot(silent={"in_s": 48.0, "a_alive": False}))
+    assert g["verdict"] == "FAIL" and "lost the lamp after 48s" in g["why"]
+    g = core.grade_slot(slot(silent={"a_alive": False, "a_end": "error EOFError: closed"}))
+    assert g["verdict"] == "FAIL" and "EOFError" in g["why"]
+    g = core.grade_slot(slot(silent={"asked_s": 20.0}))
+    assert g["verdict"] == "FAIL" and "only asked for" in g["why"]
+
+
+def test_slot_a_case_that_did_not_run_fails():
+    assert core.grade_slot({})["verdict"] == "FAIL"
+    g = core.grade_slot(slot(frozen=None), rig_ok=False)
+    assert g["verdict"] == "FAIL" and g["why"].startswith("rig unreachable: frozen: did not run")
+    g = core.grade_slot(slot(silent={"setup": "error TimeoutError: deadline"}))
+    assert g["verdict"] == "FAIL" and "TimeoutError" in g["why"]
+
+
+def test_slot_probe_frames():
+    import wifi_slot_probe as probe
+
+    f = probe.frame(probe.OP_PING, b"abc")
+    assert f[:2] == bytes([0x89, 0x83]) and len(f) == 9
+    assert bytes(b ^ f[2 + i % 4] for i, b in enumerate(f[6:])) == b"abc"
+    assert probe.parse(b"\x82") is None and probe.parse(b"\x82\x03ab") is None
+    assert probe.parse(b"\x82\x03abcX") == (2, b"abc", b"X")
+    long = b"\x82\x7e\x01\x00" + b"z" * 256
+    assert probe.parse(long[:-1]) is None and probe.parse(long) == (2, b"z" * 256, b"")
+    # pattern_state (ServerMessage field 5): active set, cleared, and another reply.
+    assert probe.pattern_active(b"\x2a\x02\x08\x01") is True
+    assert probe.pattern_active(b"\x2a\x00") is False
+    assert probe.pattern_active(b"\x5a\x00") is None

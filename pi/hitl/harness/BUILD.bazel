@@ -271,6 +271,7 @@ py_library(
         "video_latency_core.py",
         "wide_osc_core.py",
         "wifi_cadence_core.py",
+        "wifi_slot_probe.py",
     ],
     # HITL_BACKEND=pyrite (pi/hitl/sim/README.md): pyrite_backend.py renders the
     # scenario from these templates and runs the rig-side scripts over the shims. Off
