@@ -58,6 +58,10 @@ export interface KnownDevice {
    * browser. A later failure there is then far likelier a busy or unreachable device
    * than a cert to trust (net/client.ts trustedBefore). */
   wssOkAt?: string;
+  /** The lamp's next start brings a new certificate, as far as the app knows (it couldn't read
+   * its storage): the failure after it is the certificate, not a lamp that is off. Until the
+   * next welcome. */
+  certNew?: true;
   /** This app gave the lamp its Wi-Fi (store/lampRecovery.ts). */
   wifiSetup?: WifiSetup;
   /** An update that was started and not seen to finish (store/lampRecovery.ts). */
@@ -142,6 +146,7 @@ function normalize(d: Partial<KnownDevice> & { id: string; wssUrl: string }): Kn
     ...(d.captureStride !== undefined ? { captureStride: d.captureStride } : {}),
     ...(d.lanUrl ? { lanUrl: d.lanUrl } : {}),
     ...(d.wssOkAt ? { wssOkAt: d.wssOkAt } : {}),
+    ...(d.certNew ? { certNew: true as const } : {}),
     ...((): Pick<KnownDevice, "wifiSetup" | "unfinishedUpdate"> => {
       const s = parseWifiSetup(d.wifiSetup);
       const u = parseUnfinishedUpdate(d.unfinishedUpdate);
@@ -456,6 +461,14 @@ class DeviceStore {
     if (isBleKey(wssUrl)) return;
     this.mutate(this.idAt(wssUrl), (d) => {
       d.wssOkAt = new Date().toISOString();
+      delete d.certNew;
+    });
+  }
+
+  /** The lamp said that its next start brings a new certificate (KnownDevice.certNew). */
+  expectNewCert(id: string): void {
+    this.mutate(id, (d) => {
+      d.certNew = true;
     });
   }
 
