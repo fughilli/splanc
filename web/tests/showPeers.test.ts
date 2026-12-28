@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { otherFixtures, type OtherLamp } from "../src/ui/screens/showFixtures";
 import { ShowPeers, type PeerClient, type PeerDeck } from "../src/ui/screens/showPeers";
 
 function lamp(features = ["crossfade", "time_base"]) {
@@ -177,4 +178,14 @@ test("a lamp out of the show is let go", async () => {
   show.setLamps([]);
   assert.equal(lamps.get("a")!.closed, true);
   assert.equal(show.state("a"), null);
+});
+
+test("the other lamps are fixtures once: not the connected one, nor members of its mesh", () => {
+  const l = (key: string, over: Partial<OtherLamp> = {}): OtherLamp => ({ key, name: key, deviceId: null, reachable: true, ...over });
+  const lamps = [
+    l("58:E6:C5:00:00:01"), l("58:E6:C5:00:12:34"), l("58:E6:C5:00:00:03"),
+    l("58:E6:C5:00:00:04", { reachable: false }), l("58:E6:C5:00:00:05", { reachable: false }), l("dev-a", { deviceId: "dev-a" }),
+  ];
+  const got = otherFixtures(lamps, "58:E6:C5:00:00:01", "dev-a", [0x1234], ["58:E6:C5:00:00:03", "58:E6:C5:00:00:05"]);
+  assert.deepEqual(got.map((f) => [f.lamp, f.on]), [["58:E6:C5:00:00:03", true], ["58:E6:C5:00:00:05", true]]);
 });

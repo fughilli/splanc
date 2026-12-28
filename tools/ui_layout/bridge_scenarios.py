@@ -257,4 +257,27 @@ SCENARIOS = [
         root=".device-summary",
         expect=".device-summary .k-card .k-btn",
     ),
+    # Show mode with the bridge's fixtures beside the connected one, and the sheet that
+    # picks which of them play.
+    Scenario(
+        "bridge-26-show",
+        "#/show",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[("wait_for", "[aria-label='Fixtures']", 15000)],
+        expect="[aria-label='Fixtures']",
+    ),
+    Scenario(
+        "bridge-27-show-fixtures",
+        "#/show",
+        search="?demo=device,bridgelive",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", "[aria-label='Fixtures']", 15000),
+            ("click", "[aria-label='Fixtures']"),
+            ("wait_for", ".show-fixtures-sheet .show-lamp:has-text('Kitchen')", 15000),
+        ],
+        root=".show-fixtures-sheet",
+        expect=".show-fixtures-sheet .show-lamp",
+    ),
 ]
