@@ -1,0 +1,89 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.AP63205: @STD::Import { .uri &= "parts/jlc_c2071056/Diodes_Incorporated_AP63205WU_7.ato" }
+
+.Logic5V: @type {
+    /// AP63205WU-7 fixed 5 V / 2 A synchronous buck (3.8-32 V in), VSYS -> p5v.
+    /// Always-on logic rail: feeds the TLV62569 3V3 buck and the LED data
+    /// level-shifter VCCB. Kept independent of the selectable 5/12 V LED rail
+    /// so 12 V strip mode can never over-volt logic or the 5 V data swing.
+    /// Fixed-output part: FB ties straight to VOUT (Diodes AP63205 datasheet).
+    /// EN tied to VIN: on whenever the PD sink presents VSYS.
+    /// Load: TLV62569 3V3 (ESP32-C6 + sensors + the Qwiic port up to its
+    /// 988.7 mA switch limit) and two SN74LVC1T45 VCCB: about 0.98 A at the
+    /// 3V3 sum of maximums (1.39 A), half of the 2 A rating.
+
+    .input:  ELEC::V2::Power::Interface  # VSYS, 5-21 V
+    .output: ELEC::V2::Power::Interface  # p5v logic, fixed 5 V
+    .input.gnd ~ .output.gnd
+
+    .ic: AP63205::Diodes_Incorporated_AP63205WU_7
+    .ic.VIN ~ .input.vcc
+    .ic.GND ~ .input.gnd
+    .ic.EN  ~ .input.vcc
+    .ic.FB  ~ .output.vcc
+
+    .bootstrap: PAS::C100n
+    .bootstrap.p1 ~ .ic.BST
+    .bootstrap.p2 ~ .ic.SW
+    # 4.7 uH per Diodes AP63205 Table 3 (5 V out: L 4.7 uH, C1 10 uF,
+    # C2 2x22 uF, C3 100 nF). v1's 1 uH would ripple ~3.4 A p-p at 20 V in.
+    .inductor: PAS::L4u7
+    .inductor.p1 ~ .ic.SW
+    .inductor.p2 ~ .output.vcc
+
+    # Input: 10 uF 25 V bulk + 100 nF 50 V HF (VSYS reaches 20 V; the 16 V
+    # 0402 C100n is not rated for it).
+    .input_bulk: PAS::C10u
+    .input_bulk.p1 ~ .input.vcc
+    .input_bulk.p2 ~ .input.gnd
+    .input_hf:   PAS::C100n_50V
+    .input_hf.p1   ~ .input.vcc
+    .input_hf.p2   ~ .input.gnd
+
+    .output_cap: [2]PAS::C22u
+    @for(.output_cap, {
+        .obj.p1 ~ output.vcc
+        .obj.p2 ~ output.gnd
+    })
+
+    # ---- heat, for the board power simulation ----
+    # Load: 4.9 W on p5v (0.98 A), the 3V3 sum of maximums through the
+    # TLV62569 (logic_3v3.ato). AP63205 datasheet p.6 Figure 5 (VIN 24 V,
+    # VOUT 5 V) reads ~91 % at 1 A: 4.9 W / 0.91 - 4.9 W = 0.49 W total, the
+    # 20 V contract's figure taken from the nearest curve above it. (Figure 4,
+    # VIN 12 V, reads ~94 %: 0.30 W, so the 9 V cases are overstated.) Less
+    # the inductor's 0.07 W below = 0.42 W in the chip.
+    @trait(.ic_heat, .ic): ELEC::V2::has_power_dissipation { .power &= 0.42W }
+    # p.4 Thermal Resistance, note 6: single-layer FR-4, 2 oz, minimum pads.
+    # p.4 absolute maximum TJ +160 C; p.12 section 8: keep below +125 C.
+    @trait(.ic_theta, .ic):  ELEC::V2::has_thermal_resistance {
+        .theta_ja            &= 89KpW
+        .ja_board            &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_3
+        .theta_ja_source     &= "AP63205 p.4, Thermal Resistance, note 6 (single-layer board)"
+        .theta_jc_top        &= 39KpW
+        .theta_jc_top_source &= "AP63205 p.4, Thermal Resistance"
+    }
+    @trait(.ic_rating, .ic): ELEC::V2::has_operating_temperature {
+        .junction             &= -40degC..160degC
+        .junction_recommended &= -40degC..125degC
+    }
+    # Vishay IHLP-2020CZ-01 p.1, 4.7 uH: DCR 73.8 mohm typ, 77.5 mohm max at
+    # 25 C. DC load current only; ripple is not included.
+    @trait(.l_heat, .inductor.part.inner): ELEC::V2::has_power_dissipation {
+        .current    &= 0.98A
+        .resistance &= 73.8mohm..77.5mohm
+    }
+    # What the logic rails draw from VSYS at the 3V3 sum of maximums:
+    # 4.9 W + 0.49 W = 5.4 W, 0.27 A at 20 V and 0.60 A at 9 V.
+    # VIN as a power sink (local part copy parts/jlc_c2071056, 3.8 V minimum).
+    # VSYS's source is a current terminal, not a declared power peripheral.
+    .ic.supply.interface ~ .input
+    .ic.supply.current.sink        &= 0.27A..0.6A
+    .ic.supply.connection_required &= false
+}
