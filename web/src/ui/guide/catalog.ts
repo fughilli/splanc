@@ -222,6 +222,16 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "start after the update; the app switches to it without a warning.",
         ],
       },
+      {
+        heading: "If the browser asks about your local network",
+        body: [
+          "Chrome, and browsers based on it, ask before a website may reach devices on your " +
+            "local network. Choose **Allow**: without it the app can't connect to your " +
+            "fixtures over Wi-Fi. If you blocked it earlier, the device sheet says so: open " +
+            "the browser's settings for this site (the icon next to the address) and allow " +
+            "local network access. Bluetooth works without it.",
+        ],
+      },
     ],
     steps: [
       {

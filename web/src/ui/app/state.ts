@@ -58,6 +58,7 @@ import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../..
 import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
+import { localNetwork } from "../../net/localNetwork";
 import { deviceHasLog } from "../../net/deviceLog";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
@@ -198,6 +199,19 @@ class AppState {
     }
   }
 
+  /** Follow the browser's local network permission (net/localNetwork.ts): the device sheet
+   * shows it, and a connection it held back is made as soon as the user allows it. */
+  private followLocalNetwork(): void {
+    localNetwork.start(() => {
+      const url = this.client?.url;
+      if (url && !this.client?.isConnected && this.status.state !== "connected" && localNetwork.for(url) === "granted") {
+        this.connect(url, undefined, { coldRetryLimit: 6 });
+        return;
+      }
+      this.emit();
+    });
+  }
+
   /** Connect to a device by wss URL, tearing down any current client. Records
    * it in the known-devices list and marks it active. Reconnect + cert-trust
    * are handled here so the pill/sheet reflect them everywhere. */
@@ -221,6 +235,7 @@ class AppState {
     },
   ): void {
     this.hookForeground();
+    this.followLocalNetwork();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
