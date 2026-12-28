@@ -342,6 +342,8 @@ pub unsafe extern "C" fn lm_beat_rx(origin: u16, body: *const u8, len: u32) {
     let p = BEAT.load(Ordering::Relaxed);
     if !p.is_null() {
         (*p).rx.push(origin, core::slice::from_raw_parts(body, len as usize));
+        #[cfg(lm_beat_listen)]
+        crate::lab::packet(Some(origin), core::slice::from_raw_parts(body, len as usize));
     }
 }
 
@@ -363,6 +365,8 @@ pub unsafe extern "C" fn lm_beat_tx(out: *mut u8, cap: u32) -> u32 {
         return 0;
     }
     core::ptr::copy_nonoverlapping(s.b.as_ptr(), out, n);
+    #[cfg(lm_beat_listen)]
+    crate::lab::packet(None, &s.b[..n]);
     tx.pop();
     n as u32
 }
@@ -414,6 +418,31 @@ pub fn debug_peek() -> Option<(splanc_beat::node::DebugView, i64)> {
     }
     // SAFETY: the loop task's block.
     unsafe { (*p).applied_off.map(|off| ((*p).node.0.debug_view(raw_mono_us() + off), off)) }
+}
+
+/// lab/mini-field: the node itself, its mesh offset and the ring drops. Loop task.
+#[cfg(lm_beat_listen)]
+pub(crate) fn lab_view(f: impl FnOnce(&splanc_beat::node::Node<STREAMS>, i64, u32)) {
+    let p = BEAT.load(Ordering::Relaxed);
+    if p.is_null() {
+        return;
+    }
+    // SAFETY: the loop task's block.
+    unsafe {
+        if let Some(off) = (*p).applied_off {
+            f(&*addr_of!((*p).node.0), off, DROPPED.load(Ordering::Relaxed));
+        }
+    }
+}
+
+/// lab/mini-field: the mesh offset of the last [`frame_out`]. Render task.
+#[cfg(lm_beat_listen)]
+pub(crate) unsafe fn frame_off() -> Option<i64> {
+    IN_RENDER.store(true, Ordering::SeqCst);
+    let p = BEAT.load(Ordering::SeqCst);
+    let off = if p.is_null() { None } else { Some((*addr_of!((*p).snap_last)).off) };
+    IN_RENDER.store(false, Ordering::SeqCst);
+    off
 }
 
 // -- the render task ------------------------------------------------------------------------

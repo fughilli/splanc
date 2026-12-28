@@ -4288,6 +4288,8 @@ void netstack_loop() {
           netstack_console_hook(pbuf, plen);
         } else if (plen >= 3 && log_console(pbuf, plen)) {
           // The log (serial_log.h): LOG TEXT | LOG BIN | LOG ID | LOGSTR <offset>...
+        } else if (plen >= 3 && strncasecmp(pbuf, "LAB", 3) == 0) {
+          netstack_console_hook(pbuf, plen);  // lab.h
         } else if (plen >= 3 && strncasecmp(pbuf, "MIC", 3) == 0) {
           // The on-board microphone and the beat (audio_i2s.cpp): MIC / MIC RAW.
           netstack_console_hook(pbuf, plen);

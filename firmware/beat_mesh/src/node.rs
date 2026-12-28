@@ -240,6 +240,12 @@ impl<const S: usize> Node<S> {
         self.me
     }
 
+    /// lab/mini-field: the octave vote (segments in a row for the other octave, segments
+    /// most of the weight was incompatible).
+    pub fn votes(&self) -> (u8, u8) {
+        (self.octave_n, self.outvoted)
+    }
+
     /// The mesh's node id (it can change when the node (re)joins a mesh).
     pub fn set_id(&mut self, me: u16) {
         self.me = me;

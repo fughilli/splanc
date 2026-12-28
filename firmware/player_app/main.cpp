@@ -4384,6 +4384,9 @@ static void smp_start() {
 }
 #endif
 
+#if defined(LM_MINI_LAB)
+static bool g_lab_beat = false;  // render task: lab.h's frames are on the LEDs
+#endif
 static uint32_t render_once() {
   static uint32_t last_shown_frame = 0xffffffff;
   static bool was_active = false;
@@ -5088,6 +5091,9 @@ static uint32_t render_once() {
 #if defined(LM_PDM)
     g_pdm_longest = wire_leds;
 #endif
+#if defined(LM_MINI_LAB)
+    if (!g_lab_beat)  // the beat is on the LEDs (lab.h)
+#endif
     led_show_async(fx_frame_rendered, count0, count1, use_frame_order ? frame_order : nullptr);
 #if defined(LM_NETOUT)
     // The same frame to the network channels. The counting probe (direct_split)
@@ -5553,8 +5559,7 @@ static void fx_cache_lock_end(uint32_t c) {
 static volatile bool g_render_quiesce = false, g_render_parked = false;
 #endif
 
-// TEST ONLY (lab/mini-field): mesh_ffi.rs's data-log lines (@E, @C), whole.
-extern "C" void lm_lab_text(const uint8_t *s, uint32_t n) { Log().write(s, n); }
+#include "firmware/player_app/lab.h"
 
 static void render_task(void *) {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -5569,6 +5574,17 @@ static void render_task(void *) {
         esp_task_wdt_reset();
         vTaskDelay(pdMS_TO_TICKS(100));
       }
+    }
+#endif
+#if defined(LM_MINI_LAB)
+    g_lab_beat = lab_frame();
+    if (g_lab_beat) {
+      // The rest of the render pass (scheduled changes, brightness) still runs, less often.
+      static uint32_t pass = 0;
+      if (++pass % 16 == 0) render_once();
+      g_render_ticks = g_render_ticks + 1;
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
     }
 #endif
     uint32_t delay_ms = render_once();
@@ -7307,6 +7323,9 @@ static void poll_flash_load() {
 #endif  // LM_TRACKER_BENCH
 #endif
 void netstack_console_hook(const char *line, size_t len) {
+#if defined(LM_MINI_LAB)
+  if (lab_console(line, len)) return;
+#endif
   if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   if (audio_i2s::console(line, len)) return;   // "MIC ..." (boards with a mic)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
@@ -8355,6 +8374,9 @@ void loop() {
   // frame start). Try-lock: a busy render frame publishes it itself.
   if (xSemaphoreTake(player_mutex, 0) == pdTRUE) {
     sensor_loop();
+#if defined(LM_MINI_LAB)
+    lab_loop();
+#endif
     xSemaphoreGive(player_mutex);
   }
 #endif

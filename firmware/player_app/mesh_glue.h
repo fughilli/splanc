@@ -543,6 +543,10 @@ bool on() {
       bool bad = n && !ns_mesh_restore(g_mesh, st, n, esp_timer_get_time());
       memset(st, 0, cap);  // the state holds the mesh key and site secret
       free(st);
+      if (n && !bad) {  // TEST ONLY (lab/mini-field): back in its mesh, it ranges by itself
+        ns_mesh_set(g_mesh, 10, 1000);
+        ns_mesh_set(g_mesh, 7, 1);
+      }
       if (bad && lm_mesh_state_store) {
         // Unusable (another version, torn): forget it rather than mesh on every boot.
         Console().printf("[mesh] stored state unusable: erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
@@ -1356,6 +1360,9 @@ bool console(const char *line) {
       Console().printf("[mesh] ? key wants <mesh_id hex> <64 hex>\n");
     }
 #endif
+  } else if (!strcmp(a, "KEEP")) {
+    // TEST ONLY (lab/mini-field): store the key, for a board with no console to send it again.
+    Console().printf("[mesh] %s keep\n", ns_mesh_set(g_mesh, 60, 1) ? "ok" : "?");
   } else if (!strcmp(a, "IP on") || !strcmp(a, "IP off")) {
     // The IP leg (host members through this fixture): on by default.
     bool on = !strcmp(a + 3, "on");

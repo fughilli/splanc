@@ -1900,6 +1900,11 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // the RX counters.
         // A setting makes the topic state if it does not exist yet (refused if no room).
         40..=43 if !mesh_topic::ensure(m) => return 0,
+        // 60: MESH KEEP (lab/mini-field): the console's key is stored and rejoined at start.
+        60 => {
+            m.persist = true;
+            m.dirty = true;
+        }
         40 => m.topics.get_mut().map_or((), |t| t.pacer.set_hz(v)),
         41 => m.topics.get_mut().map_or((), |t| t.fake = v != 0),
         42 => m.topics.get_mut().map_or((), |t| t.reset_rx()),

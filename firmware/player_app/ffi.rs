@@ -118,6 +118,8 @@ pub mod heap_spare;
 // mesh's BEAT port, the audio_beat* uniforms out. `beat_mesh::feed_onset` is the audio
 // contract's entry point.
 pub mod beat_ffi;
+#[cfg(lm_beat_listen)]
+pub mod lab;
 // The deferred-log renderer (deflog.h lm_deflog::render): //shared/deflog.
 pub mod deflog_ffi;
 pub use beat_ffi as beat_mesh;

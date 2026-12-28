@@ -1,0 +1,21 @@
+load("@pypi//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# TEST ONLY (branch lab/mini-field): the recorder is stdlib only (run it with python3).
+py_binary(
+    name = "minilab",
+    srcs = ["minilab.py"],
+)
+
+py_binary(
+    name = "update",
+    srcs = [
+        "minilab.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)

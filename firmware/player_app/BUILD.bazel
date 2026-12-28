@@ -134,6 +134,7 @@ exports_files([
         "gm.rs",
         "heap_spare.rs",
         "kiosk_ffi.rs",
+        "lab.rs",
         "live_move.rs",
         "loop_ffi.rs",
         "member_record.rs",
@@ -2092,6 +2093,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
+        "lab.h",
         "main.cpp",
         "safe_start.cpp",
         "safe_start.h",
@@ -2646,6 +2648,19 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# Test-signed packages of the field image for //tools/minilab:update; two version numbers of
+# the same image (an update from one test image to the next).
+[ota_package(
+    name = "esp32c6_netstack_minilab_testsigned" + sfx,
+    app = ":esp32c6_netstack_minilab",
+    manifest_key = "//firmware/ota:keys/test.key",
+    tags = ["manual"],
+    version = version,
+) for sfx, version in [
+    ("", "910001"),
+    ("_next", "910002"),
+]]
+
 # The measurement image //pi/hitl/harness:ctrl_budget flashes (not shipped).
 flash_bundle(
     name = "esp32c6_netstack_ctrltrace_flashbundle",
@@ -2907,6 +2922,7 @@ P4_PLAYER_MODULES = select({
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "improv_ble.h",
+        "lab.h",
         "led_config.h",
         "link_stubs.cpp",
         "link_transport.cpp",
@@ -3164,6 +3180,7 @@ cc_binary(
         "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
+        "lab.h",
         "led_config.h",
         "main.cpp",
         "never_pins.h",
@@ -3265,6 +3282,7 @@ cc_binary(
         "fx_sel_tag.h",
         "improv_ble.cpp",
         "improv_ble.h",
+        "lab.h",
         "led_config.h",
         "main.cpp",
         "never_pins.h",
@@ -4136,6 +4154,7 @@ py_test(
         "eth_p4.cpp",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "lab.h",
         "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
@@ -4184,6 +4203,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "lab.h",
         "main.cpp",
         "mesh_disc_pause.h",
         "mini_board.cpp",
@@ -4243,6 +4263,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "lab.h",
         "main.cpp",
         "mesh_disc_pause.h",
         "mini_board.cpp",

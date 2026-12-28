@@ -404,7 +404,12 @@ pub unsafe extern "C" fn lm_audio_drain(now_us: i64) {
             lp.mesh_time = mesh;
             // The beat stamps on its own view of the mesh clock (the one it re-expresses
             // its state in when the clock steps), so the two can never disagree.
-            beat_feed(super::beat_ffi::mesh_time_us(h.t_local_us), h.flux, h.low_flux, h.level);
+            let t = super::beat_ffi::mesh_time_us(h.t_local_us);
+            #[cfg(lm_beat_listen)]
+            let (flux, low, level) = super::lab::hop(t, h.flux, h.low_flux, h.level);
+            #[cfg(not(lm_beat_listen))]
+            let (flux, low, level) = (h.flux, h.low_flux, h.level);
+            beat_feed(t, flux, low, level);
         }
     }
     AUDIO_LIVE.store(lp.have && now_us.saturating_sub(lp.last_ingest_us) <= STALE_US, Ordering::Release);
@@ -769,6 +774,36 @@ pub(crate) unsafe fn push_pcm(out: *mut u8, out_cap: usize) -> (i32, u32) {
         }),
         end,
     )
+}
+
+/// lab/mini-field: the samples not yet handed out (at most 100 ms): their first index, its
+/// mesh time, and the mu-law bytes. False when nothing streams.
+#[cfg(lm_beat_listen)]
+pub(crate) fn lab_pcm(f: impl FnOnce(u32, i64, &[u8])) -> bool {
+    note_use();
+    // SAFETY: the loop task's; only it frees the ring.
+    let Some(ring) = (unsafe { PCM.load(Ordering::Relaxed).as_ref() }) else { return false };
+    let h = ring.head.load(Ordering::Acquire);
+    let mut t = ring.tail.load(Ordering::Relaxed);
+    if h.wrapping_sub(t) > PCM_N {
+        t = h.wrapping_sub(PCM_N);
+    }
+    let n = h.wrapping_sub(t).min(480);
+    if n < 160 {
+        return true;
+    }
+    let mut tmp = [0u8; 480];
+    // SAFETY: as push_pcm.
+    let buf = unsafe { &*ring.buf.get() };
+    for i in 0..n {
+        tmp[i as usize] = buf[(t.wrapping_add(i) % PCM_N) as usize];
+    }
+    // SAFETY: esp_timer is up.
+    let now = unsafe { super::clock_ffi::raw_mono_us() };
+    let m = pcm_time_of(ring, t, now).map_or(0, super::beat_ffi::mesh_time_us);
+    f(t, m, &tmp[..n as usize]);
+    ring.tail.store(t.wrapping_add(n), Ordering::Relaxed);
+    true
 }
 
 /// The push [`push_pcm`] built was sent: advance past it.

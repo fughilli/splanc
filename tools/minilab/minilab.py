@@ -26,9 +26,11 @@ recording. Python 3.9 or later, no other packages.
 from __future__ import annotations
 
 import argparse
+import bisect
 import getpass
 import glob
 import json
+import math
 import os
 import queue
 import re
@@ -272,6 +274,7 @@ class Recorder:
         self.period = a.period_ms
         self.after = a.send
         self.channel = a.channel
+        self.keep = a.keep
         self.restarts, self.restart_every = a.restarts, a.restart_every
         ports = a.port or sorted(glob.glob("/dev/cu.usbmodem*"))
         if not ports:
@@ -331,6 +334,8 @@ class Recorder:
             and b.ask("MESH RANGE on", r"\[mesh\] ok range on")
             and b.ask("MESH INFO", r"\[mesh\] info id=")
         )
+        if ok and self.keep:
+            ok = b.ask("MESH KEEP", r"\[mesh\] ok keep")
         for c in self.after:
             b.send(c)
         print(
@@ -467,6 +472,14 @@ class Rec:
         )  # (sender, seq) -> [(computer time, boot, mesh µs, sent, stated error)]
         self.ex: dict = {}  # (boot, my id, peer) -> [x4 raw]
         self.ex_bad = 0
+        self.beats: list = (
+            []
+        )  # (computer time, boot, mesh µs the light was on, count, period µs, µs after the beat)
+        self.view: list = []  # the @B fields, split
+        self.heap: list = (
+            []
+        )  # (computer time, boot, boots, temperature, free, lowest, largest, drops)
+        self.heard = self.sent = self.hops = 0
         self.drops = 0
         self.resets: list = []
         self.lost = self.steps = 0
@@ -497,6 +510,24 @@ class Rec:
                             self.frames.setdefault((src, seq), []).append(
                                 (t, self.boot, mesh, src == me, err, f8[8])
                             )
+                elif "@F " in s:
+                    v = [num(x) for x in s[s.index("@F ") :].split()[1:]]
+                    if len(v) == 6 and None not in v:
+                        self.beats.append((t, self.boot, v[1], v[2], v[4], v[5]))
+                elif "@B " in s:
+                    self.view.append((t, s[s.index("@B ") :].split()))
+                elif "@H " in s:
+                    v = [num(x) for x in s[s.index("@H ") :].split()[1:]]
+                    if len(v) == 8 and None not in v:
+                        self.heap.append((t, self.boot, v[1], v[2], v[3], v[4], v[5], v[6]))
+                        self.drops = max(self.drops, v[6])
+                elif "@O " in s:
+                    o6 = s[s.index("@O ") :].split()
+                    self.hops += len(o6[3]) // 4 if len(o6) == 6 else 0
+                elif "@R " in s:
+                    self.heard += 1
+                elif "@T " in s:
+                    self.sent += 1
                 elif "@E " in s:
                     e14 = s[s.index("@E ") :].split()
                     if len(e14) == 15 and num(e14[11]) is not None:
@@ -598,7 +629,91 @@ def sync_report(rs: list) -> None:
                 )
 
 
-def summary(out: str) -> int:
+def f_measure(beats: list, period: float, offset: float | None) -> tuple[float, float]:
+    """(F-measure at +-70 ms, the click track's offset in ms) of beat times (µs) against
+    clicks every `period` µs; an unknown offset is the one the beats agree on."""
+    if offset is None:
+        a = [2 * math.pi * (b % period) / period for b in beats]
+        offset = math.atan2(sum(map(math.sin, a)), sum(map(math.cos, a))) / (2 * math.pi) * period
+    off = [(b - offset + period / 2) % period - period / 2 for b in beats]
+    hit = {round((b - offset) / period) for b, o in zip(beats, off) if abs(o) <= 70_000}
+    clicks = max(1, round((beats[-1] - beats[0]) / period) + 1)
+    p, r = len(hit) / len(beats), len(hit) / clicks
+    return (2 * p * r / (p + r) if p + r else 0.0), offset / 1000
+
+
+def beat_report(rs: list, bpm: float) -> None:
+    if not any(r.view for r in rs):
+        return
+    print("\n== Beats")
+    for r in rs:
+        out = [num(v[27], 0) / 100 for _, v in r.view if len(v) > 38]
+        own = [num(v[12], 0) / 100 for _, v in r.view if len(v) > 38]
+        conf = [num(v[30], 0) / 1000 for _, v in r.view if len(v) > 38]
+        live = [num(v[19], 0) for _, v in r.view if len(v) > 38]
+        if out:
+            print(
+                "%s: tempo %.1f (own microphone alone %.1f), confidence %.2f, streams used %.1f, "
+                "beats shown %d, packets sent %d heard %d, sound seconds %.0f"
+                % (
+                    r.name,
+                    statistics.median(out),
+                    statistics.median(own),
+                    statistics.median(conf),
+                    statistics.fmean(live),
+                    len(r.beats),
+                    r.sent,
+                    r.heard,
+                    r.hops / 100,
+                )
+            )
+        if r.beats:
+            late = [b[5] / 1000 for b in r.beats]
+            print(
+                "%s: light on %.1f ms after the beat (p99 %.1f ms)"
+                % (r.name, pct(late, 50), pct(late, 99))
+            )
+        if bpm and len(r.beats) > 10:
+            f, off = f_measure([b[2] for b in r.beats], 60e6 / bpm, None)
+            print(
+                "%s: F-measure %.3f against %g clicks a minute (constant offset %.0f ms taken out)"
+                % (r.name, f, bpm, off)
+            )
+    for i, a in enumerate(rs):
+        for b in rs[i + 1 :]:
+            ys = sorted(x[2] for x in b.beats)
+            d = []
+            for x in a.beats:
+                j = bisect.bisect(ys, x[2])
+                n = min((y - x[2] for y in ys[max(0, j - 1) : j + 1]), key=abs, default=None)
+                if n is not None and abs(n) < x[4] / 2:
+                    d.append(abs(n) / 1000)
+            if len(d) > 10:
+                print(
+                    "%s-%s: lights apart p50 %.1f ms, p99 %.1f ms, %d beats (on mesh time: add the sync spread above)"
+                    % (a.name, b.name, pct(d, 50), pct(d, 99), len(d))
+                )
+
+
+def memory_report(rs: list) -> None:
+    for r in rs:
+        if r.heap:
+            print(
+                "%s: lowest free memory %d B, largest piece at least %d B, chip %.0f to %.0f C, "
+                "start counter %d to %d"
+                % (
+                    r.name,
+                    min(h[5] for h in r.heap),
+                    min(h[6] for h in r.heap),
+                    min(h[3] for h in r.heap) / 100,
+                    max(h[3] for h in r.heap) / 100,
+                    r.heap[0][2],
+                    r.heap[-1][2],
+                )
+            )
+
+
+def summary(out: str, bpm: float = 0) -> int:
     rs = [Rec(p) for p in sorted(glob.glob(os.path.join(out, "board*.log")))]
     if not rs:
         print("no recordings in %s" % out)
@@ -609,6 +724,7 @@ def summary(out: str) -> int:
             "%s  id %s  restarts seen %d  console records lost %d"
             % (r.name, ",".join(sorted(r.ids)) or "?", len(r.resets), r.drops)
         )
+    memory_report(rs)
     sync_report(rs)
     if any(r.ap for r in rs):
         print("at the same access point beacon:")
@@ -687,6 +803,7 @@ def summary(out: str) -> int:
             "pair %s-%s: %+.2f m over %d starts/ends, spread between them %.2f m"
             % (*pair, statistics.fmean(ms), len(ms), max(ms) - min(ms))
         )
+    beat_report(rs, bpm)
     return 0
 
 
@@ -794,15 +911,16 @@ def main() -> int:
     r.add_argument("--key", default=KEYFILE, help=argparse.SUPPRESS)
     s = sub.add_parser("summary")
     s.add_argument("out")
+    s.add_argument("--bpm", type=float, default=0, help="the click track's tempo")
     c = sub.add_parser("check")
     c.add_argument("port", nargs="*")
     a = ap.parse_args()
     if a.cmd == "check":
         return check(a.port)
     if a.cmd == "summary":
-        return summary(a.out)
+        return summary(a.out, a.bpm)
     Recorder(a).run(a.seconds)
-    return summary(a.out)
+    return summary(a.out, a.bpm)
 
 
 if __name__ == "__main__":
