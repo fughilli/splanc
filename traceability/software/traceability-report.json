@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6050,
+    "test_cases": 6051,
     "test_cases_owned": 1050,
-    "test_cases_unowned": 5000,
+    "test_cases_unowned": 5001,
     "test_cases_quarantined": 0,
     "gaps": 104
   },
@@ -4599,6 +4599,15 @@
         "in_lane": true
       },
       "//tools/ci:gh_pages_preview_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/ci:gh_pages_publish_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -42445,6 +42454,16 @@
     {
       "case": "//tools/ci:gh_pages_preview_test#[target]",
       "target": "//tools/ci:gh_pages_preview_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//tools/ci:gh_pages_publish_test#[target]",
+      "target": "//tools/ci:gh_pages_publish_test",
       "path": "[target]",
       "owner": null,
       "via": null,
