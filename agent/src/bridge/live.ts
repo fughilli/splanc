@@ -458,6 +458,7 @@ export class LiveMux {
         // The hub's view: a session whose heartbeat declared it dead is not connected,
         // even before its socket notices.
         connected,
+        ...(s?.released === "idle" ? { idle: true as const } : {}),
         ...reach,
         ...(p.trust?.kind === "changed" ? { new_identity: true as const } : {}),
         ...(p.lastSeen > 0 ? { last_seen: p.lastSeen } : {}),

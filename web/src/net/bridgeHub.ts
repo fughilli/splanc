@@ -182,7 +182,8 @@ class BridgeHub {
   /** The bridge has a session with this lamp right now: another Wi-Fi connection to the
    * lamp would take it away from everybody who uses it through the bridge. */
   holds(ref: { mac?: string | undefined; url?: string | undefined }): boolean {
-    return this.state_ === "live" && this.lamp(ref)?.connected === true;
+    const p = this.lamp(ref);
+    return this.state_ === "live" && p?.connected === true && !p.idle;
   }
 
   /** Keep the connection up until the returned function is called. */

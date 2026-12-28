@@ -145,6 +145,9 @@ export interface LivePlayer {
   host: string;
   /** A /ws session to it is up (and its heartbeat says alive). */
   connected: boolean;
+  /** Nobody has used it through the bridge for a while: the bridge let its session go (and
+   * opens it again when needed), so a direct connection takes it away from nobody. */
+  idle?: true;
   /** Whether the bridge actually reached it lately ({@link LiveReach}). Absent on an
    * older bridge: the app then trusts only `connected` and shows the rest as unknown
    * (never as reachable). */

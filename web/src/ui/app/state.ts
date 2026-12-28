@@ -349,7 +349,8 @@ class AppState {
         }
         if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
         if (this.client === client && path) {
-          if (!path.hasDirect && bridgeHub.state === "offline") this.withoutBridge(wssUrl, label);
+          const noBridge = bridgeHub.state === "offline" || (bridgeHub.state === "live" && !bridgeHub.passesFrames);
+          if (!path.hasDirect && noBridge) this.withoutBridge(wssUrl, label);
           else this.setStatus({ error: `${name()} isn't answering. Retrying…` });
           return;
         }
@@ -851,7 +852,7 @@ class AppState {
     const client = this.client;
     const release = bridgeHub.use();
     const unsub = bridgeHub.subscribe(() => {
-      if (bridgeHub.state !== "live" || this.client !== client || client?.isConnected) return;
+      if (bridgeHub.state !== "live" || !bridgeHub.passesFrames || this.client !== client || client?.isConnected) return;
       this.connect(wssUrl, label);
     });
     this.bridgeWatch = () => {
