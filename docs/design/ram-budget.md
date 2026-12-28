@@ -299,10 +299,15 @@ With both reserves in, these still allocate from the shared heap after boot:
 
 | What | Peak | Basis | If it can't |
 | --- | ---: | --- | --- |
-| Mesh load stack (`link_transport.cpp` `kLoadStack`), from the first staged share on | 7,168 + mutex | `stack_bound_p4.json` `mesh_load`: 5,200 B bound | Taken only while 16 KB is free (`kLoadStackFree`); otherwise a share loads when it arrives instead of at its time, logged once. In the model, every gated profile. |
-| File writer task (`fsw`), while writes are queued | ~3.5 KB | code: 3 KB stack + task block | The write runs late |
+| Mesh load stack (`link_transport.cpp` `kLoadStack`), while a share is staged | 7,168 + mutex | `stack_bound_p4.json` `mesh_load`: 5,200 B bound | Taken only while 16 KB is free (`kLoadStackFree`); otherwise a share loads when it arrives instead of at its time, logged once. In the model, every gated profile. |
 | A connected tracker's USB transfers | up to ~4.6 KB | code: 4 interfaces x 4 in flight + control + endpoints; not measured | Tracker input lost |
 | Firmware update buffers | 4 KB + ~11 KB | code | Only taken while 16 KB stays free after them; else PSRAM (slower) |
+
+Saving takes nothing from it: the file writer's task (`fsw`) is static on the P4. The dithering
+buffers, a sensor driver's VM and the stacks of a WLED scan and of the tracker's recording are in
+PSRAM. The tracker takes all it needs at once or doesn't start (and asks again); it and Ethernet
+switched on live leave 8 KB: `running_needs` in `p4_internal_ram_budget.json` lists what a running
+lamp takes at the same time, and `p4_reachable_test` walks every permitted setup.
 
 The load stack was 16 KB, unbudgeted and unguarded: on any setup, its first staged share could
 take the last 16 KB. It runs `lm_fx_staged_apply`, the held load's function (7 KB, same

@@ -3968,6 +3968,39 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Every permitted combination of LED counts, Ethernet and the tracker on that heap, in every
+# order: what is left at the lowest point.
+py_test(
+    name = "p4_reachable_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+        "tests/test_p4_reachable.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "main.cpp",
+        "net_arena.h",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",
+        "//firmware/p4/tracker:usb_tracker.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+        "USB_TRACKER_H": "$(rlocationpath //firmware/p4/tracker:usb_tracker.h)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_reachable.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
 # roots, the P4 mask ROM's frames, and the vendor code only it links).
 py_test(

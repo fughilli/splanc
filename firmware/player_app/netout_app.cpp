@@ -1,6 +1,7 @@
 // The P4 player's Ethernet + network LED outputs: see netout_app.h.
 #include "netout_app.h"
 
+#include <esp_heap_caps.h>
 #include <Preferences.h>
 #include <string.h>
 
@@ -114,10 +115,14 @@ int netout_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap
   const int32_t arm = netout_arm(msg, len);
   if (arm == 0) return 0;
   if (arm == NETOUT_ARM_DISCOVER_CONTROLLERS) {
-    static NetoutController found[WLED_DISCOVERY_MAX];
+    NetoutController *found = static_cast<NetoutController *>(
+        heap_caps_calloc(WLED_DISCOVERY_MAX, sizeof *found, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!found) return 0;
     const char *err = nullptr;
     const size_t n = wled_discover(netout_discover_timeout_ms(msg, len), found, WLED_DISCOVERY_MAX, &err);
-    return (int)netout_encode_controllers(found, n, err, out, cap);
+    const int m = (int)netout_encode_controllers(found, n, err, out, cap);
+    heap_caps_free(found);
+    return m;
   }
   const char *err = nullptr;
   if (arm == NETOUT_ARM_SET_ETHERNET_CONFIG || arm == NETOUT_ARM_SET_NETWORK_OUTPUT) {
