@@ -125,6 +125,8 @@ export interface LanBridgeOptions {
   hub: Hub;
   /** Bundle root (passed to createServer). */
   root?: string;
+  /** The software version the app shows. */
+  version?: string;
   statusPath?: string;
   controlPath?: string;
   log?: (...a: unknown[]) => void;
@@ -219,6 +221,7 @@ export class LanBridge {
     this.live = new LiveMux({
       hub: opts.hub,
       bridgeId: () => this.link.bridgeId ?? "",
+      ...(opts.version ? { version: opts.version } : {}),
       lan: () => this.lan?.info() ?? null,
       ...(this.tickets ? { tickets: this.tickets } : {}),
       ...(opts.mesh ? { mesh: opts.mesh } : {}),
