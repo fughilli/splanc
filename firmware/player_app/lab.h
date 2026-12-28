@@ -22,6 +22,9 @@ void lm_lab_set(uint32_t what, uint32_t v);
 uint32_t lm_lab_synth(void);
 }
 
+// ota_app.cpp's ota_reboot{target: APP}: a restart in a moment, after the reply is out.
+extern "C" void lm_lab_restart(void) { safe_start_request_restart(); }
+
 static volatile bool g_lab_log = true, g_lab_led = true;
 static bool g_lab_mic = true;
 static uint32_t g_lab_pcm_end = 0;  // loop task; 0: not streaming

@@ -23,9 +23,8 @@ extern "C" void lm_planned_restart_prepare(void) __attribute__((weak));
 // netstack_transport.cpp (weak, as above): a mesh member tells its gateway it is leaving.
 void netstack_mesh_leaving(void) __attribute__((weak));
 
-#if defined(LM_MINI_LAB)
-void safe_start_request_restart(void);  // main.cpp: after the reply is on the wire
-#endif
+// lab.h, TEST ONLY: only the lab image has it (this library is shared by all of them).
+extern "C" void lm_lab_restart(void) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (lm_planned_restart_prepare) lm_planned_restart_prepare();
@@ -284,16 +283,13 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
       }
       g_handoff_at = 0;
-#if defined(LM_MINI_LAB)
+      if (!lm_lab_restart) return status_reply(OTA_STATE_IDLE, nullptr, out, cap);
       // TEST ONLY: a plain restart of the app, for boards without a cable. Never on an unproven
       // install: that restart would end in the recovery program.
       if (g_pending) return status_reply(OTA_STATE_FAILED, "not_marked_valid_yet", out, cap);
       Log().printf("[lab] restart asked for over the network\n");
-      safe_start_request_restart();
+      lm_lab_restart();
       return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
-#else
-      return status_reply(OTA_STATE_IDLE, nullptr, out, cap);
-#endif
     default:
       return 0;
   }
