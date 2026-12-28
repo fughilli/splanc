@@ -274,7 +274,7 @@ class Recorder:
         self.period = a.period_ms
         self.after = a.send
         self.channel = a.channel
-        self.keep = a.keep
+        self.keep, self.watch = a.keep, a.watch
         self.restarts, self.restart_every = a.restarts, a.restart_every
         ports = a.port or sorted(glob.glob("/dev/cu.usbmodem*"))
         if not ports:
@@ -308,6 +308,13 @@ class Recorder:
             if b.port is not None and not b.need_setup.is_set():
                 print("%s: no answer on the console yet" % b.name, flush=True)
                 b.need_setup.set()
+            return
+        if self.watch:
+            info = b.ask("MESH INFO", r"\[mesh\] (info |off|discovery|\?)")
+            b.note("watch %s" % (info or "no answer"))
+            print("%s: %s" % (b.name, info or "no answer to MESH INFO"), flush=True)
+            if not (info and "phase=member" in info):
+                b.need_setup.set()  # look again
             return
         if self.wifi:
             # Joined means an address: the mesh follows the access point's channel.
@@ -908,6 +915,17 @@ def main() -> int:
         default=[],
         help="a console command for every board after its setup",
     )
+    r.add_argument(
+        "--keep",
+        action="store_true",
+        help="the boards store the key: after a restart they are back in the mesh by themselves",
+    )
+    r.add_argument(
+        "--watch",
+        action="store_true",
+        help="only record: no key, no Wi-Fi, no ranging command (what a board does by itself)",
+    )
+    r.add_argument("--bpm", type=float, default=0, help="the click track's tempo, for the summary")
     r.add_argument("--key", default=KEYFILE, help=argparse.SUPPRESS)
     s = sub.add_parser("summary")
     s.add_argument("out")
