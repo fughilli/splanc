@@ -118,6 +118,23 @@ pub unsafe extern "C" fn lm_relay_local(frame: *const u8, len: usize, out: *mut 
     }
 }
 
+/// The front end's own storage couldn't be read at boot (fs_mount.h): the `storage_info`
+/// {unavailable, link_only} it then answers get_storage and reset_storage with, instead of the P4.
+/// Its length, or -2 when it doesn't fit.
+///
+/// # Safety
+/// `out` points to `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_relay_storage_lost_info(out: *mut u8, cap: usize) -> i32 {
+    if out.is_null() {
+        return -2;
+    }
+    write_arm(out, cap, ARM_STORAGE_INFO, |w| {
+        w.uint(4, 1); // unavailable
+        w.uint(5, 1); // link_only: not the P4's map and effects
+    })
+}
+
 // -- the mesh gateway (relay_main.cpp: the app's mesh_send into this chip's mesh layer) --
 
 /// The `UploadChunk.Kind` of a sharded effect upload: a whole-mesh effect share (mesh M6)
@@ -125,6 +142,8 @@ pub unsafe extern "C" fn lm_relay_local(frame: *const u8, len: usize, out: *mut 
 pub const UPLOAD_KIND_EFFECT: u32 = 2;
 /// The ServerMessage arm of a chunk_ack.
 const ARM_CHUNK_ACK: u32 = 18;
+/// The ServerMessage arm of storage_info.
+const ARM_STORAGE_INFO: u32 = 86;
 
 /// One sharded-upload window, as [`lm_relay_upload_chunk`] reads it: the payload is
 /// `frame[payload_off .. payload_off + payload_len]` (no copy).

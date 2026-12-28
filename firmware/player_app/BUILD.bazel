@@ -1291,6 +1291,24 @@ cc_test(
     deps = [":ble_retire"],
 )
 
+# Mounting the storage without erasing it by mistake (#2041): retries, and a format only of a
+# blank area. fs_mount.h is the pure rule, fs_mount_idf.h the device's flash behind it.
+cc_library(
+    name = "fs_mount",
+    hdrs = [
+        "fs_mount.h",
+        "fs_mount_idf.h",
+    ],
+    visibility = ["//firmware:__subpackages__"],
+)
+
+cc_test(
+    name = "fs_mount_test",
+    srcs = ["fs_mount_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [":fs_mount"],
+)
+
 # The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
 # drain before a planned reboot. Header-only; main.cpp includes it.
 cc_test(
@@ -2005,6 +2023,7 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":board_caps_res",
         ":board_caps_xiao_res",
         ":color_correction",
@@ -2152,6 +2171,7 @@ cc_binary(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        ":fs_mount",
         ":device_cert",
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":identify_blink",
@@ -2704,6 +2724,7 @@ P4_PLAYER_MODULES = select({
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
@@ -2921,6 +2942,7 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
@@ -3021,6 +3043,7 @@ cc_binary(
     }),
     deps = [
         ":color_correction",
+        ":fs_mount",
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
