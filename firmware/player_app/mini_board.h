@@ -41,6 +41,7 @@ struct Snapshot {
 };
 
 // After sensor_begin (the bus pins are known). Starts the task.
+void early();  // DEBUG: first thing in setup()
 void begin();
 // The current limiter's scale for this frame, 256 = unlimited (render task; lock-free).
 uint16_t limit_q8();
