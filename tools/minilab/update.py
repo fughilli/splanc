@@ -10,7 +10,9 @@
 
 ranges: every 10 s, what the lamp at --host knows of the whole mesh: each pair's range as each
 end measured it, and how long each lamp has been running. One lamp is enough, also for pairs it
-is not part of (the lamps tell each other every 10 s). Changes nothing. Until Ctrl-C or --seconds.
+is not part of (the lamps tell each other every 10 s), and whether three ranges contradict each
+other. Changes nothing. One lamp takes one Wi-Fi client at a time: close the live view first.
+Until Ctrl-C or --seconds.
 
 restart: a plain restart of the app, needs the lab image from its restart command on. Stops at
 the first lamp that doesn't come back.
@@ -40,6 +42,7 @@ import websockets
 
 # This folder before tools/: there "minilab" is the folder itself, a package under bazel run.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import triangles  # noqa: E402
 from minilab import KEYFILE, load_key  # noqa: E402
 
 pb = oc.pb
@@ -147,17 +150,20 @@ async def join(lamp: Lamp, keyfile: str) -> dict:
 
 async def mesh(lamp: Lamp) -> dict:
     """Everybody's ranges and uptime as one lamp knows them (it stays connected)."""
-    pairs, up, at = [], {}, 0
+    pairs, up, at, cal = [], {}, 0, []
 
     def links(node: int, ns, age_ms: int) -> None:
         for n in ns:
             if n.HasField("range_m"):
+                cal.append(n.range_calibrated)
                 pairs.append(
                     {
                         "from": "%04x" % node,
                         "to": "%04x" % n.node,
                         "m": round(n.range_m, 3),
-                        "sigma_m": round(n.range_sigma_m, 3),
+                        # From image 910009 on: the scatter of the better direction (over 0.5:
+                        # doubtful; 2.55: not judged yet or impossible). Before: a standard error.
+                        "quality_m": round(n.range_sigma_m, 3),
                         "phase": [n.range_phase_self, n.range_phase_peer],
                         "age_ms": age_ms,
                     }
@@ -173,7 +179,13 @@ async def mesh(lamp: Lamp) -> dict:
             if m.neighbours:
                 links(m.node, m.neighbours, m.topology_ms_ago)
         if s.topology_next <= at:
-            return {"me": "%04x" % s.node, "channel": s.channel, "pairs": pairs, "members": up}
+            return {
+                "me": "%04x" % s.node,
+                "channel": s.channel,
+                "calibrated": bool(cal) and all(cal),
+                "pairs": pairs,
+                "members": up,
+            }
         at = s.topology_next
 
 
@@ -185,6 +197,7 @@ async def ranges(lamp: Lamp, out: str | None, every: float, seconds: float) -> N
             if lamp.sock is None:
                 await lamp.open(time.monotonic() + 60)
             r = {"t": time.time(), **await mesh(lamp)}
+            r["triangles"] = triangles.broken(r["pairs"], r["calibrated"])
         except (oc.OtaError, TimeoutError, OSError) as e:
             r = {"t": time.time(), "error": str(e)[:120]}
             await lamp.close()
@@ -192,6 +205,8 @@ async def ranges(lamp: Lamp, out: str | None, every: float, seconds: float) -> N
             f.write(json.dumps(r) + "\n")
             f.flush()
         show = ["%s>%s %.2f m" % (p["from"], p["to"], p["m"]) for p in r.get("pairs", [])]
+        for t in r.get("triangles", []):
+            show.append("CAN'T ALL BE TRUE: %s (%.1f m over)" % ("-".join(t["lamps"]), t["over_m"]))
         print(
             time.strftime("%H:%M:%S"),
             "  ".join(show) or r.get("error", "no ranges yet"),
