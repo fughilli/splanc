@@ -101,6 +101,14 @@ pub const DELIVER_RETRY_US: i64 = 20_000_000;
 /// no other for this long, to any device: with more such lamps around than the attempts
 /// remembered here, they would otherwise follow each other without a pause.
 pub const DISCOVER_PAUSE_US: i64 = 30_000_000;
+/// After a link to a member went down, both ends make room for the next one for this long: the
+/// lamp that hears no mesh on the air scans harder for a parent
+/// ([`crate::discovery::SCAN_DUTY_RELINK`]), and neither uses its one connection for discovery.
+pub const RELINK_US: i64 = 30_000_000;
+/// A link that keeps dropping must not cost Wi-Fi again and again: used relink time comes back
+/// at one part in this many, unused time (the link came back) at once. With [`RELINK_US`] to
+/// start with, that is at most 60 s in any 10 minutes, 5 % in the long run.
+pub const RELINK_REFILL: i64 = 20;
 /// A link that carried nothing for this long closes when its peer has another path.
 pub const IDLE_CLOSE_US: i64 = 300_000_000;
 /// A member that opened no mesh frame from the air for this long wants a BLE parent.
@@ -376,6 +384,11 @@ pub struct BleLeg {
     tried: [(NodeId, Why, i64); 4],
     /// Until when (s) no discovery link is asked for ([`DISCOVER_PAUSE_US`]).
     pause_until_s: u32,
+    /// See [`BleLeg::relinking`]: until then (ms), and what is left of [`RELINK_US`] for the
+    /// next loss (ms), as of the last one.
+    relink_until_ms: u32,
+    relink_left_ms: u32,
+    relink_at_ms: u32,
     seq: u16,
     next_order: u32,
     /// The link's TX ring and carried packets, while lent ([`BleLeg::lend`]).
@@ -408,6 +421,9 @@ impl BleLeg {
             last_air_us: 0,
             tried: [(0, Why::Discover, i64::MIN / 2); 4],
             pause_until_s: 0,
+            relink_until_ms: 0,
+            relink_left_ms: (RELINK_US / 1000) as u32,
+            relink_at_ms: 0,
             seq: 0,
             next_order: 0,
             mem: None,
@@ -508,6 +524,33 @@ impl BleLeg {
         self.enabled && member && self.link.is_none() && now_us - self.last_air_us > ORPHAN_US
     }
 
+    /// A link to a member went down within [`RELINK_US`].
+    pub fn relinking(&self, now_us: i64) -> bool {
+        self.link.is_none() && (self.relink_until_ms.wrapping_sub((now_us / 1000) as u32) as i32) > 0
+    }
+
+    /// A member link dropped: start what is left of the relink time.
+    fn relink(&mut self, now_us: i64) {
+        let now = (now_us / 1000) as u32;
+        let max = (RELINK_US / 1000) as u32;
+        let back = now.wrapping_sub(self.relink_at_ms) / RELINK_REFILL as u32;
+        let grant = self.relink_left_ms.saturating_add(back).min(max);
+        self.relink_left_ms = 0;
+        self.relink_at_ms = now;
+        self.relink_until_ms = now.wrapping_add(grant);
+        self.pause_until_s = self.pause_until_s.max(((now_us + grant as i64 * 1000) / 1_000_000) as u32);
+    }
+
+    /// A link is up: the relink time not used is there for the next loss.
+    fn relinked(&mut self, now_us: i64) {
+        let now = (now_us / 1000) as u32;
+        let unused = self.relink_until_ms.wrapping_sub(now) as i32;
+        if unused > 0 {
+            self.relink_left_ms = self.relink_left_ms.saturating_add(unused as u32);
+            self.relink_until_ms = now;
+        }
+    }
+
     /// Ask for a link as central (ignored if one is up or being made, or the leg is off).
     pub fn request(&mut self, now_us: i64, addr: [u8; 6], node: NodeId, why: Why) -> bool {
         if !self.enabled || self.busy() || (why == Why::Discover && now_us < self.pause_until_s as i64 * 1_000_000) {
@@ -568,12 +611,17 @@ impl BleLeg {
         self.rx_tokens_m = RX_BURST * 1000;
         self.rx_refill_us = now_us;
         self.stats.links_up += 1;
+        self.relinked(now_us);
     }
 
     /// The firmware: the link went down (or the connection attempt failed).
-    pub fn link_down(&mut self, _now_us: i64) {
-        if self.link.take().is_some() {
+    pub fn link_down(&mut self, now_us: i64) {
+        if let Some(l) = self.link.take() {
             self.stats.links_down += 1;
+            // (Not one this lamp closed itself: the peer has another path, or fell silent.)
+            if l.proven_us.is_some() && l.closing.is_none() {
+                self.relink(now_us);
+            }
         }
         self.connecting = None;
         self.order = None;
@@ -1370,6 +1418,35 @@ mod tests {
         }
         assert_eq!(taken, RX_BURST);
         assert_eq!(b.ble.stats.rx_limited, 4);
+    }
+
+    /// A link to a member dropped: for [`RELINK_US`] both ends look for the next one and leave
+    /// discovery alone. Not after a link to a stranger, or one this lamp closed itself.
+    #[test]
+    fn a_lost_member_link_makes_room_for_the_next() {
+        for (proven, closed, want) in [(true, false, true), (false, false, false), (true, true, false)] {
+            let mut a = lamp(A);
+            let t = 100_000_000;
+            a.ble.request(t, [7; 6], 0x3003, Why::Parent);
+            a.ble.link_up(t, LinkRole::Central, [7; 6], -60);
+            if proven {
+                a.ble.opened_from_link(t + 1, 0x3003);
+            }
+            if closed {
+                a.ble.order_close();
+            }
+            assert!(!a.ble.relinking(t + 5_000_000), "still linked");
+            a.ble.link_down(t + 5_000_000);
+            let what = (proven, closed);
+            assert_eq!(a.ble.relinking(t + 6_000_000), want, "{what:?}");
+            assert_eq!(!a.ble.request(t + 6_000_000, [9; 6], 9, Why::Discover), want, "{what:?}");
+            assert!(!a.ble.relinking(t + 5_000_001 + RELINK_US));
+            if want {
+                assert!(a.ble.request(t + 7_000_000, [7; 6], 0x3003, Why::Parent), "a parent at any time");
+                a.ble.link_down(t + 8_000_000);
+                assert!(a.ble.request(t + 5_000_001 + RELINK_US, [9; 6], 9, Why::Discover), "discovery goes on");
+            }
+        }
     }
 
     #[test]
