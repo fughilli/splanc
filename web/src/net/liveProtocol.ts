@@ -209,7 +209,8 @@ export interface LanHealth {
 export interface WelcomeMsg {
   t: "welcome";
   v: number;
-  bridge: { id: string };
+  /** `version`: its software (absent: an older bridge). */
+  bridge: { id: string; version?: string };
   via: "relay" | "lan";
   /** The bridge's direct LAN endpoint (null: disabled, or no LAN address). */
   lan: LanInfo | null;

@@ -77,6 +77,8 @@ export interface TicketMinter {
 export interface LiveMuxOptions {
   hub: Hub;
   bridgeId: () => string;
+  /** The bridge's software version, for the app. */
+  version?: string;
   /** The direct LAN endpoint, when enabled. */
   lan?: () => LanInfo | null;
   tickets?: TicketMinter;
@@ -409,7 +411,7 @@ export class LiveMux {
     this.send(cs, {
       t: "welcome",
       v: LIVE_VERSION,
-      bridge: { id: this.opts.bridgeId() },
+      bridge: { id: this.opts.bridgeId(), ...(this.opts.version ? { version: this.opts.version } : {}) },
       via: cs.conn.via,
       lan,
       ...(lan && cs.conn.via === "relay" && this.opts.tickets

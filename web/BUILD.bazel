@@ -182,6 +182,7 @@ copy_to_bin(
         "src/hardware/peripheralRegistry.gen.ts",
         "src/geom/mapExport.ts",  # export_map (TouchDesigner CSV / Chromatik .lxf)
         "src/net/bridgeLive.ts",  # the app's live-VJ client (the bridge's live e2e test drives it)
+        "src/net/bridgeSocket.ts",  # a lamp behind the bridge, as a socket (live_frames.test.ts)
         "src/net/client.ts",
         "src/net/clocksync.ts",
         "src/net/closeReason.ts",  # socket-close records (net/client.ts onSocketClosed)
