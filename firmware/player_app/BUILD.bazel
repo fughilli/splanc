@@ -2172,6 +2172,7 @@ cc_library(
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
@@ -2321,6 +2322,7 @@ cc_binary(
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
         ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
         # and forwards control for its own P4 over the link (relay_main.cpp).
@@ -2887,6 +2889,7 @@ P4_PLAYER_MODULES = select({
         ":player_ffi",
         ":restart_eth_p4",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
@@ -3106,6 +3109,7 @@ cc_binary(
         ":ota_app",
         ":player_ffi",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3208,6 +3212,7 @@ cc_binary(
         ":ota_app",
         ":player_ffi",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
