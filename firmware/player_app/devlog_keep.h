@@ -1,5 +1,5 @@
-// The device log's retained stores (docs/design/device-log.md): the keep ring (the log text
-// a device keeps across reboots) and the session-close store (the last close records and
+// The device log's retained stores (docs/design/device-log.md): the keep ring (the log
+// records a device keeps across reboots) and the session-close store (the last close records and
 // per-reason counters). Pure (no Arduino, no IDF), host-tested (devlog_keep_test.cc).
 //
 // Both live in RTC no-init RAM on the device: a software reset, a panic or a watchdog
@@ -28,22 +28,26 @@ inline uint32_t crc32(const void *data, size_t n, uint32_t crc = 0) {
 
 // -- the keep ring -----------------------------------------------------------------------
 
-constexpr uint32_t kKeepMagic = 0x4b4c4744;  // "DGLK"
+// Records (deflog.h), not text: "DGLR". A ring of the text layout ("DGLK") is cleared.
+constexpr uint32_t kKeepMagic = 0x524c4744;
 // A noisy periodic line (a status line) is kept at most this often per prefix.
 constexpr uint32_t kSampleMs = 60000;
 
-// The retained header: {magic, boot_count, head (absolute byte position), crc32 of the three}.
+// The retained header: {magic, boot_count, head and start (absolute byte positions; start
+// is the oldest whole record's), the build its records' string offsets are into (a
+// different image's are cleared at boot: they name its strings, not ours), crc32 of those}.
 struct KeepHeader {
   uint32_t magic;
   uint32_t boot_count;
   uint64_t head;
+  uint64_t start;
+  uint32_t build;
   uint32_t crc;
-  uint32_t reserved;
 };
-static_assert(sizeof(KeepHeader) == 24, "KeepHeader layout");
+static_assert(sizeof(KeepHeader) == 32, "KeepHeader layout");
 
-// Noisy periodic lines: sampled into the keep ring (they still go to the console in full).
-// The status lines every image prints every few seconds.
+// Noisy periodic lines: sampled into the keep ring (they still go to the console in full),
+// by their format string's start. The status lines every image prints every few seconds.
 constexpr const char *kNoisyPrefixes[] = {
     "[mt] st ",            // mesh time (mesh_ffi.rs)
     "[mt] ap ",            // mesh time vs the AP's TSF
@@ -57,12 +61,13 @@ constexpr const char *kNoisyPrefixes[] = {
     "[mono] checks=",      // the systimer guard
     "[rsv] frames=",       // render reserve
     "[xf] hold_us=",       // crossfade hold
+    "[log] ring ",         // the log ring's own counters
 };
 constexpr size_t kNumNoisy = sizeof kNoisyPrefixes / sizeof kNoisyPrefixes[0];
-constexpr size_t kPrefixMax = 20;  // >= the longest prefix
 
 // Operates on a header + buffer that live elsewhere (RTC no-init RAM on the device, plain
-// arrays in the host tests). Not thread-safe: the caller holds its lock.
+// arrays in the host tests). Not thread-safe: the caller holds its lock. Whole records
+// only: the oldest go whole to make room, a read returns whole records.
 class KeepRing {
  public:
   void attach(KeepHeader *h, uint8_t *buf, uint32_t cap) {
@@ -72,11 +77,11 @@ class KeepRing {
   }
   bool attached() const { return h_ != nullptr; }
 
-  // At boot, before anything is logged: keep what a reset left (true) and count this boot,
-  // or clear it (a power-on, another image's layout). The caller then logs the boot marker
-  // (boot_marker) and the current boot's lines start there (boot_start()).
-  bool boot() {
-    const bool ok = valid();
+  // At boot, before anything is logged: keep what a reset of this same image left (true)
+  // and count this boot, or clear it (a power-on, another image). The caller then logs the
+  // boot marker (boot_marker) and the current boot's records start there (boot_start()).
+  bool boot(uint32_t build) {
+    const bool ok = valid() && h_->build == build;
     if (ok) {
       h_->boot_count++;
     } else {
@@ -84,131 +89,129 @@ class KeepRing {
       h_->magic = kKeepMagic;
       h_->boot_count = 1;
       h_->head = 0;
-      h_->reserved = 0;
+      h_->start = 0;
+      h_->build = build;
     }
     seal();
     boot_start_ = h_->head;
-    pfx_n_ = 0;
-    mode_ = kUndecided;
     for (uint32_t &t : last_kept_) t = 0;
     kept_once_ = 0;
     return ok;
   }
 
   bool valid() const {
-    return h_->magic == kKeepMagic && h_->crc == header_crc(*h_) && h_->boot_count != 0;
+    return h_->magic == kKeepMagic && h_->crc == header_crc(*h_) && h_->boot_count != 0 && h_->start <= h_->head &&
+           h_->head - h_->start <= cap_;
   }
 
-  // Append raw bytes (no sampling).
-  void append(const uint8_t *p, size_t n) {
-    if (n == 0) return;
-    if (n > cap_) {  // only the last cap_ bytes can be kept
-      h_->head += n - cap_;
-      p += n - cap_;
-      n = cap_;
+  // Append one record a[0..an) + b[0..bn) (no sampling).
+  void append(const uint8_t *a, size_t an, const uint8_t *b = nullptr, size_t bn = 0) {
+    const size_t n = an + bn;
+    if (n == 0 || n > cap_) return;
+    while (h_->head - h_->start + n > cap_) {
+      const uint8_t len = at(h_->start);
+      if (len == 0 || h_->start + len > h_->head) {  // not a record: start over
+        h_->start = h_->head;
+        break;
+      }
+      h_->start += len;
     }
-    uint32_t at = (uint32_t)(h_->head % cap_);
-    const size_t first = n < cap_ - at ? n : cap_ - at;
-    memcpy(buf_ + at, p, first);
-    if (n > first) memcpy(buf_, p + first, n - first);
+    put(h_->head, a, an);
+    put(h_->head + an, b, bn);
     h_->head += n;
     seal();
   }
 
-  // The logger's tap: whole lines, a noisy one at most once per kSampleMs per prefix.
-  // Bytes may come one at a time or many lines at once; '\n' ends a line.
-  void tap(const uint8_t *p, size_t n, uint32_t now_ms) {
-    size_t run = 0;  // bytes of p[i - run, i) to append as one run
-    for (size_t i = 0; i < n; i++) {
-      const uint8_t c = p[i];
-      if (mode_ == kUndecided) {
-        pfx_[pfx_n_++] = c;
-        const Decision d = c == '\n' ? kKeep : decide(now_ms);
-        if (d == kUndecided) continue;
-        mode_ = d;
-        if (d == kKeep) append(pfx_, pfx_n_);
-        pfx_n_ = 0;
-        if (c == '\n') mode_ = kUndecided;
-        continue;
-      }
-      if (mode_ == kKeep) run++;
-      if (c == '\n') {
-        if (run) append(p + i + 1 - run, run);
-        run = 0;
-        mode_ = kUndecided;
-      }
-    }
-    if (run) append(p + n - run, run);
+  // The logger's tap: every record, a noisy status line (by its format string `fmt`; text
+  // records have none) at most once per kSampleMs per prefix.
+  void tap(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, const char *fmt, uint32_t now_ms) {
+    if (fmt != nullptr && !keep_line(fmt, now_ms)) return;
+    append(a, an, b, bn);
   }
 
   uint64_t end() const { return h_->head; }
-  uint64_t start() const { return h_->head > cap_ ? h_->head - cap_ : 0; }
+  uint64_t start() const { return h_->start; }
   uint64_t boot_start() const { return boot_start_ < start() ? start() : boot_start_; }
   uint32_t boot_count() const { return h_->boot_count; }
   uint32_t capacity() const { return cap_; }
 
-  // The kept bytes from `pos` (below start(): from start()), at most `max`, as up to two
-  // segments of the ring. Returns the byte count; *from = where it starts.
+  // The first record boundary at or after `pos` (start() below it).
+  uint64_t align(uint64_t pos) const {
+    uint64_t p = h_->start;
+    while (p < pos && p < h_->head) {
+      const uint8_t len = at(p);
+      if (len == 0) return h_->head;
+      p += len;
+    }
+    return p < h_->head ? p : h_->head;
+  }
+
+  // Whole records from `pos` (aligned up to a record), at most `max` bytes of them, as up to
+  // two segments of the ring. Returns the byte count; *from = where it starts.
   size_t read(uint64_t pos, size_t max, uint64_t *from, const uint8_t **a, size_t *an, const uint8_t **b,
               size_t *bn) const {
-    if (pos < start()) pos = start();
-    if (pos > end()) pos = end();
+    pos = align(pos);
     *from = pos;
-    uint64_t avail = end() - pos;
-    const size_t n = avail < max ? (size_t)avail : max;
-    const uint32_t at = (uint32_t)(pos % cap_);
-    const size_t first = n < cap_ - at ? n : cap_ - at;
-    *a = buf_ + at;
+    uint64_t p = pos;
+    while (p < h_->head) {
+      const uint8_t len = at(p);
+      if (len == 0 || p + len > h_->head || p + len - pos > max) break;
+      p += len;
+    }
+    const size_t n = (size_t)(p - pos);
+    const uint32_t off = (uint32_t)(pos % cap_);
+    const size_t first = n < cap_ - off ? n : cap_ - off;
+    *a = buf_ + off;
     *an = first;
     *b = buf_;
     *bn = n - first;
     return n;
   }
 
+  // One record at `pos` (a boundary) copied into out[0..cap): its length, 0 at the end.
+  size_t record_at(uint64_t pos, uint8_t *out, size_t cap) const {
+    if (pos < h_->start || pos >= h_->head) return 0;
+    const uint8_t len = at(pos);
+    if (len == 0 || len > cap || pos + len > h_->head) return 0;
+    for (size_t i = 0; i < len; i++) out[i] = at(pos + i);
+    return len;
+  }
+
   static uint32_t header_crc(const KeepHeader &h) {
-    uint8_t b[16];
+    uint8_t b[28];
     memcpy(b, &h.magic, 4);
     memcpy(b + 4, &h.boot_count, 4);
     memcpy(b + 8, &h.head, 8);
+    memcpy(b + 16, &h.start, 8);
+    memcpy(b + 24, &h.build, 4);
     return crc32(b, sizeof b);
   }
 
  private:
-  enum Decision : uint8_t { kUndecided, kKeep, kDrop };
-
   void seal() { h_->crc = header_crc(*h_); }
+  uint8_t at(uint64_t pos) const { return buf_[pos % cap_]; }
+  void put(uint64_t pos, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) buf_[(pos + i) % cap_] = p[i];
+  }
 
-  // With pfx_[0..pfx_n_) seen at the start of a line: keep, drop, or wait for more bytes.
-  Decision decide(uint32_t now_ms) {
-    bool could = false;
+  // A line with this format string: keep it, unless it is a noisy one kept < kSampleMs ago.
+  bool keep_line(const char *fmt, uint32_t now_ms) {
     for (size_t k = 0; k < kNumNoisy; k++) {
       const char *s = kNoisyPrefixes[k];
-      const size_t sl = strlen(s);
-      const size_t m = pfx_n_ < sl ? pfx_n_ : sl;
-      if (memcmp(pfx_, s, m) != 0) continue;
-      if (pfx_n_ < sl) {
-        could = true;
-        continue;
-      }
-      // A noisy line: the first one, then at most one per kSampleMs.
+      if (strncmp(fmt, s, strlen(s)) != 0) continue;
       const uint32_t bit = 1u << k;
-      if ((kept_once_ & bit) && now_ms - last_kept_[k] < kSampleMs) return kDrop;
+      if ((kept_once_ & bit) && now_ms - last_kept_[k] < kSampleMs) return false;
       kept_once_ |= bit;
       last_kept_[k] = now_ms;
-      return kKeep;
+      return true;
     }
-    if (could && pfx_n_ < kPrefixMax) return kUndecided;
-    return kKeep;
+    return true;
   }
 
   KeepHeader *h_ = nullptr;
   uint8_t *buf_ = nullptr;
   uint32_t cap_ = 0;
   uint64_t boot_start_ = 0;
-  // The line filter (RAM, per boot).
-  Decision mode_ = kUndecided;
-  uint8_t pfx_[kPrefixMax];
-  size_t pfx_n_ = 0;
   uint32_t last_kept_[kNumNoisy] = {};
   uint32_t kept_once_ = 0;
 };

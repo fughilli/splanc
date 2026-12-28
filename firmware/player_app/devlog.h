@@ -72,17 +72,80 @@ inline const char *reset_name(esp_reset_reason_t r) {
 inline void boot() {
   KeepRing &k = keep();
   k.attach(&g_keep_store.h, g_keep_store.buf, sizeof g_keep_store.buf);
-  const bool kept = k.boot();
+  // The records name strings by offset: only this image's are kept.
+  const lm_deflog::BuildId &id = log_build_id();
+  const bool kept = k.boot(id.crc);
   const uint64_t was = k.end() - k.start();
   char mk[64];
   const size_t n = boot_marker(mk, sizeof mk, k.boot_count(), reset_name(esp_reset_reason()));
-  k.append(reinterpret_cast<const uint8_t *>(mk), n);
+  uint8_t hdr[lm_deflog::kMaxHeader];
+  const size_t hn = lm_deflog::text_header(hdr, (uint32_t)millis(), n);
+  k.append(hdr, hn, reinterpret_cast<const uint8_t *>(mk), n);
   Log().keep_attach(&k);
+  // The image the console's records are for, as text (a decoder reads it before it has
+  // any strings): tools/logstrings.py matches it to a string table.
+  Log().textf("[log] build=%08lx:%lu:%08lx (records; LOG TEXT for text)\n", (unsigned long)id.base,
+              (unsigned long)id.size, (unsigned long)id.crc);
 #if !defined(LM_LINK)
   closes_boot(&g_close_store);
 #endif
   Log().printf("[devlog] keep ring %u B: %s (%u B from before), boot %u\n", (unsigned)k.capacity(),
                kept ? "kept" : "cleared", (unsigned)was, (unsigned)k.boot_count());
+}
+
+// DEVICE_LOG_TEXT from the records: rendered whole records from q.offset, up to `max` bytes
+// of text. noinline: its text buffer stays off the dispatch path's other frames.
+__attribute__((noinline)) inline int serve_text(const Request &q, Reply r, size_t max, uint8_t *out, size_t cap) {
+  char text[kMaxBytesWss];
+  if (max > sizeof text) max = sizeof text;
+  size_t tn = 0;
+  int n = -1;
+  Log().locked([&] {
+    const KeepRing &k = keep();
+    uint64_t p = k.align(q.offset);
+    r.offset = p;
+    uint8_t rec[lm_deflog::kMaxRecord];
+    for (;;) {
+      const size_t rn = k.record_at(p, rec, sizeof rec);
+      if (rn == 0) break;
+      // Rendered straight into the page; a line that doesn't fit waits for the next page
+      // (one longer than a whole page is cut).
+      const size_t ln = lm_deflog::render(rec, rn, log_rodata_at, nullptr, text + tn, max - tn);
+      if (tn + ln > max) {
+        if (tn != 0) break;
+        tn = max;
+      } else {
+        tn += ln;
+      }
+      p += rn;
+    }
+    r.start = k.start();
+    r.end = k.end();
+    r.next = p;
+    r.boot_start = k.boot_start();
+    r.seg[0] = reinterpret_cast<const uint8_t *>(text);
+    r.seg_len[0] = tn;
+    n = encode_reply(r, out, cap);
+  });
+  return n;
+}
+
+// get_log_strings: the strings at these offsets of this image's read-only data (owner
+// checks are the caller's). The reply length, or <= 0.
+inline int serve_strings(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
+  uint32_t offs[kMaxStrings];
+  size_t n = 0;
+  if (!parse_strings_request(msg, len, offs, &n)) return -1;
+  const char *strs[kMaxStrings];
+  for (size_t i = 0; i < n; i++) strs[i] = log_rodata_at(nullptr, offs[i]);
+  uint8_t build[12];
+  log_build_id().put(build);
+  // Fewer strings until the reply fits.
+  for (; n > 0; n--) {
+    const int k = encode_strings(build, offs, strs, n, nullptr, out, cap);
+    if (k > 0) return k;
+  }
+  return encode_strings(build, offs, strs, 0, nullptr, out, cap);
 }
 
 // Answer `q` from this chip's stores into out[0..cap): the reply length, or -1 (no room).
@@ -98,8 +161,12 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
   r.source = q.source;
   r.node = q.node;
   r.boot_count = keep().attached() ? keep().boot_count() : 0;
-  if (q.part == kPartText) {
+  if (q.part == kPartRecords) {
     if (!keep().attached()) return encode_error(q, "unsupported", out, cap);
+    uint8_t build[12];
+    log_build_id().put(build);
+    r.build = build;
+    r.build_len = sizeof build;
     int n = -1;
     Log().locked([&] {
       const KeepRing &k = keep();
@@ -113,6 +180,13 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
       n = encode_reply(r, out, cap);
     });
     return n;
+  }
+  if (q.part == kPartText) {
+    // Clients that don't decode records (older apps, a mesh gateway's reader): the device
+    // renders them. Offsets are record positions, as for RECORDS (a client only pages by
+    // `next`).
+    if (!keep().attached()) return encode_error(q, "unsupported", out, cap);
+    return serve_text(q, r, max, out, cap);
   }
   if (q.part == kPartCloses) {
 #if defined(LM_LINK)

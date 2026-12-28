@@ -128,7 +128,7 @@ int64_t g_last_recovery_us = -1000000;
   const esp_err_t e = i2c_master_bus_reset(g_bus);
   // Rate-limited log (the first, then every 64th): no printf on these stacks.
   if (g_recoveries == 1 || (g_recoveries & 63) == 0) {
-    Print &log = Log();
+    RingLog &log = Log();
     log.print("[sensor] i2c bus recovery #");
     log.print(g_recoveries);
     log.print(e == ESP_OK ? " ok\n" : " failed\n");
@@ -363,7 +363,7 @@ void recover_bus(int sda, int scl) {
   gpio_set_level((gpio_num_t)sda, 1);
   // No printf here: this runs under the FX VM's I2C reads (render and loopTask stacks), and
   // ROM vsnprintf alone costs ~1.5 KB of stack (//firmware/player_app:stack_bound_test).
-  Print &log = Log();
+  RingLog &log = Log();
   log.print("[sensor] bus clear: ");
   log.print(pulses);
   log.print(" SCL pulses, sda=");
@@ -465,7 +465,7 @@ bool drv_bus_ensure() {
   // driver task's stack; the stack bound counts every LmDrvHost callback under the poll,
   // stack_bound.json indirect edges), and the P4 links newlib's vsnprintf (~2 KB of
   // stack with _dtoa_r), not the C6's ROM one (//firmware/player_app:p4_stack_bound_test).
-  Print &log = Log();
+  RingLog &log = Log();
   log.print("[sensor] i2c bus up for the driver VM (sda=");
   log.print(g_sda);
   log.print(" scl=");
@@ -554,7 +554,7 @@ bool drv_gpio_mode(uint8_t pin, uint8_t mode) {
   g_gpio_mode[pin] = (int8_t)mode;
   // No printf: this runs under the driver VM's poll (the driver task's stack; ROM
   // vsnprintf alone is ~1.5 KB, //firmware/player_app:stack_bound_test).
-  Print &log = Log();
+  RingLog &log = Log();
   log.print("[drv] gpio ");
   log.print((unsigned)pin);
   log.print(": input, pull ");
