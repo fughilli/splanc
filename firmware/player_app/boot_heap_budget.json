@@ -673,6 +673,7 @@
     "block_heap": 53248,
     "block_margin": 1024,
     "min_after_on": 22164,
+    "min_after_on_status": "PROVISIONAL: from a run in which a function failed at 580+580 (effect over Bluetooth) with a 60-LED map. The final value comes from the run in which every function passes at the promised LED count with a full map.",
     "source": "#1991 image (3f2c57f85f), 2026-12-28, a member at 580+580 restarting: \"[mesh] boot: set aside the mesh's 53236-byte block before the saved driver (free 72208, largest 56308)\" (the largest block before the block is cut: the set-aside replaced MESH ON's own allocation at boot) and \"[mesh] heap after_on free=23188\". 1.19.6 never shipped, so there is no 1.19.6 after_on figure: min_after_on is this measurement less 1 KB."
   }
 }
