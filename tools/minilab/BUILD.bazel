@@ -35,3 +35,13 @@ py_test(
         "settle_test.py",
     ],
 )
+
+py_test(
+    name = "offsets_test",
+    size = "small",
+    srcs = [
+        "minilab.py",
+        "offsets.py",
+        "offsets_test.py",
+    ],
+)
