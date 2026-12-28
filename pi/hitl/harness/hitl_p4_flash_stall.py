@@ -248,6 +248,7 @@ async def stream(
     samples: list[core.PerfSample] = []
     cut_log: list[dict] = []
     session = -1
+    stalls: list[dict] = []
     t_start = time.time()
     while True:
         sock, _ = await _sock(url, RESTART_S)
@@ -324,7 +325,16 @@ async def stream(
                 "samples": samples,
                 "cuts": cut_log,
                 "sessions": session + 1,
+                "stalls": stalls,
             }
+        except asyncio.TimeoutError:
+            # A reply that never came (12-28 p4-d, the image without auto-suspend: the C6's
+            # "forward: no reply to 4108 B in 10000 ms" and the P4's "front end quiet"): the
+            # app starts a new session and resumes, and so does this, counting it.
+            stalls.append({"session": session, "t": round(time.time() - t_start, 1)})
+            log(f"[ota] no reply in session {session}: resuming (stall {len(stalls)})")
+            if len(stalls) > 3:
+                raise HarnessError(f"{len(stalls)} stalled sessions in one update") from None
         finally:
             await sock.close()
 
@@ -358,6 +368,7 @@ def update_record(text: str, u: dict, booted: str) -> dict:
     rec = {
         "wall_s": round(u["t_end"] - u["t_start"], 1),
         "sessions": u["sessions"],
+        "stalls": len(u["stalls"]),
         **late_in(text, u["t_start"], u["t_end"]),
     }
     if m := list(TRANSFER.finditer(text)):
