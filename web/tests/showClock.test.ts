@@ -32,9 +32,17 @@ class FakeVm {
   set_topology(): void {}
   set_graph(): void {}
   set_texture(): void {}
-  seek(): void {}
+  ticks = 0;
+  last = -1;
+  /** How often the program found the clock somewhere else, where a phase_sync() re-seeds. */
+  jumps = 0;
+  seek(ticks: number): void { this.ticks = ticks; }
   update(time: number, dt: number): void {
     this.updates++;
+    const before = this.ticks;
+    this.ticks = (before + Math.round(dt * 65536)) % 2 ** 32;
+    if (before !== this.last) this.jumps++;
+    this.last = this.ticks;
     this.time = time;
     this.words[0]! += dt * this.rate;
     this.words[1]! += dt;
@@ -61,6 +69,7 @@ stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => und
 import { LiveTiles, wallNow } from "../src/fx/liveTiles";
 import { sharedSlots, withShared } from "../src/fx/sharedState";
 import { LampShowClock, pickOrigin } from "../src/ui/screens/lampShowClock";
+import { roomPlace } from "../src/ui/screens/showFixtures";
 import type { FxDebugLink } from "../src/fx/fxDebug";
 
 const FRAME = 1000 / 60;
@@ -160,7 +169,9 @@ test("the lamp's shared phase replaces the previews' on its deck only", async ()
   // The lamp has run for 100 s and read 42.0 a tenth of a second ago.
   const words = new Uint32Array(new Float32Array([42, 7, 0, 0]).buffer);
   h.live.sync({ origin: h.at() - 100_000, lamp: { deck: 0, time: 99.9, words } });
+  const jumps = a.jumps;
   h.run(1);
+  assert.equal(a.jumps, jumps, "the clock runs on, so a phase_sync() keeps the lamp's phase");
   for (const vm of [a, b]) {
     assert.ok(Math.abs(vm.words[0]! - 42.1) < 2 * IN_STEP, `${vm.words[0]}`);
     assert.ok(Math.abs(vm.time - 100) < 2 * IN_STEP, `${vm.time}`);
@@ -212,4 +223,13 @@ test("reading the lamp: decks that play what the page shows; a paused lamp is le
   const calls = asked;
   assert.deepEqual(await clock.read(["a", "b"]), []);
   assert.equal(asked, calls, "asking again would renew the hold");
+});
+
+test("a fixture's place in the room, as the lamp reports it", () => {
+  assert.equal(roomPlace(undefined), undefined);
+  const self = { room: "bar", translation: [0, 0, 0], rotation: [], scale: 0, roomMin: [-1, 0, -1], roomMax: [1, 2, 1] };
+  assert.deepEqual(roomPlace(self), { pose: [0, 0, 0, 0, 0, 0, 1, 0], bounds: [-1, 0, -1, 1, 2, 1] });
+  assert.deepEqual(roomPlace({ room: "bar", translation: [1, 2, 3] }, self),
+    { pose: [1, 2, 3, 0, 0, 0, 1, 0], bounds: [-1, 0, -1, 1, 2, 1] }, "a member in the same room shares its box");
+  assert.deepEqual(roomPlace({ room: "hall", translation: [1, 2, 3] }, self), { pose: [1, 2, 3, 0, 0, 0, 1, 0] });
 });

@@ -8,6 +8,7 @@
 
 import type { FixtureLayout } from "./effectFixturePreview";
 import type { UniformValueFlat } from "../../net/proto";
+import type { RoomPlace } from "../../fx/preview";
 import { wallNow, type ShowSync } from "../../fx/liveTiles";
 import type { ThumbnailReply, ThumbnailRequest } from "../../fx/thumbnailFrames";
 
@@ -22,6 +23,8 @@ export interface PreviewDeck {
 export interface PreviewFixture {
   key: string;
   name: string;
+  /** Where it is in the room. */
+  room?: RoomPlace | undefined;
 }
 
 /** Previews at once (two effects each); the rest of a big mesh is counted, not drawn. */
@@ -47,6 +50,8 @@ interface Tile {
 }
 
 interface Row {
+  /** Where the fixture is in the room. */
+  room?: RoomPlace | undefined;
   /** undefined while its map loads; null when none is saved (a sample shape is drawn). */
   layout: FixtureLayout | null | undefined;
   tiles: [Tile, Tile];
@@ -93,9 +98,15 @@ export class ShowPreviews {
       this.rows.delete(key);
       this.close(row);
     }
-    for (const { key } of drawn) {
-      if (this.rows.has(key)) continue;
-      const row: Row = { layout: undefined, tiles: [makeTile(), makeTile()], output: null };
+    for (const { key, room } of drawn) {
+      const known = this.rows.get(key);
+      if (known) {
+        if (JSON.stringify(known.room) === JSON.stringify(room)) continue;
+        known.room = room;
+        this.sync(known);
+        continue;
+      }
+      const row: Row = { room, layout: undefined, tiles: [makeTile(), makeTile()], output: null };
       this.rows.set(key, row);
       void this.loadLayout(key).catch(() => null).then((layout) => {
         if (this.disposed || this.rows.get(key) !== row) return;
@@ -189,7 +200,7 @@ export class ShowPreviews {
         tile.host.replaceChildren();
         continue;
       }
-      const signature = `${this.animate}|${row.layout !== null}|${effect.effectId}|${effect.source}`;
+      const signature = `${this.animate}|${row.layout !== null}|${JSON.stringify(row.room)}|${effect.effectId}|${effect.source}`;
       if ((tile.next ?? tile.shown)?.signature !== signature) this.start(row, deck, effect.source, signature);
       for (const job of [tile.shown, tile.next]) if (job) this.send({ freeze: { id: job.id, on: !effect.playing } });
     }
@@ -212,6 +223,7 @@ export class ShowPreviews {
           uniforms: undefined,
           assetRoot: new URL(".", document.baseURI).href,
           show: { deck, since: this.since[deck] },
+          room: layout && row.room,
         },
       } satisfies ThumbnailRequest, [offscreen]);
     } catch {

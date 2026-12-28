@@ -7,6 +7,65 @@
 use ledmapper_fx_vm::{dbg, link, Budget, Frame, Led, Module, Program, Vm, MAX_STATE};
 use wasm_bindgen::prelude::*;
 
+/// The fixture's place in the room, and the room's box (the device's FX_ROOM_*).
+#[derive(Default)]
+struct Room {
+    posed: bool,
+    m: [[f32; 3]; 3],
+    t: [f32; 3],
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+impl Room {
+    /// `pose`: translation xyz, rotation quaternion xyzw, scale (0 = 1); else unposed.
+    fn new(pose: &[f32]) -> Room {
+        let &[tx, ty, tz, x, y, z, w, scale] = pose else { return Room::default() };
+        let n = (x * x + y * y + z * z + w * w).sqrt();
+        let [x, y, z, w] = if n > 1e-6 { [x / n, y / n, z / n, w / n] } else { [0.0, 0.0, 0.0, 1.0] };
+        let r = [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ];
+        let sc = if scale == 0.0 { 1.0 } else { scale };
+        Room { posed: true, m: r.map(|row| row.map(|v| v * sc)), t: [tx, ty, tz], ..Room::default() }
+    }
+
+    /// A map position in the room.
+    fn of(&self, v: [f32; 3]) -> [f32; 3] {
+        if !self.posed {
+            return v;
+        }
+        std::array::from_fn(|k| self.t[k] + self.m[k][0] * v[0] + self.m[k][1] * v[1] + self.m[k][2] * v[2])
+    }
+
+    /// The box around these LEDs (flat map xyz) where they are in the room.
+    fn fit(&mut self, positions: &[f32]) {
+        let mut mn = [f32::INFINITY; 3];
+        let mut mx = [f32::NEG_INFINITY; 3];
+        for p in positions.chunks_exact(3) {
+            let o = self.of([p[0], p[1], p[2]]);
+            for k in 0..3 {
+                mn[k] = mn[k].min(o[k]);
+                mx[k] = mx[k].max(o[k]);
+            }
+        }
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        self.min = mn.map(finite);
+        self.max = mx.map(finite);
+    }
+
+    fn apply(&self, f: &mut Frame) {
+        let q16 = |x: f32| (x * 65536.0) as i32;
+        f.room_posed = self.posed;
+        f.room_min = self.min;
+        f.room_max = self.max;
+        f.room_min_fix = self.min.map(q16);
+        f.room_max_fix = self.max.map(q16);
+    }
+}
+
 #[wasm_bindgen]
 pub struct FxPreview {
     bytes: Vec<u8>, // owned .fxb; re-parsed per tick (cheap header parse)
@@ -30,6 +89,9 @@ pub struct FxPreview {
     // The LED groups link region (docs/design/led-groups.md §3.5); the Vm
     // holds a pointer into it, so it is only replaced via relink().
     link: Vec<u8>,
+    room: Room,
+    /// set_room() was called: shade_all leaves the box alone.
+    room_set: bool,
 }
 
 #[wasm_bindgen]
@@ -48,6 +110,8 @@ impl FxPreview {
             topo_branch: Vec::new(),
             topo_dist: Vec::new(),
             link: Vec::new(),
+            room: Room::default(),
+            room_set: false,
         })
     }
 
@@ -153,6 +217,20 @@ impl FxPreview {
         self.vm.set_arena(&mut self.arena);
     }
 
+    /// Where the fixture is in the room, as the device works it out from its FixturePose
+    /// (fx_rebuild_room): `pose` is translation xyz, rotation quaternion xyzw and scale (0 =
+    /// 1), or empty for an unposed fixture; `bounds` is the room's box, min xyz then max xyz,
+    /// or empty for the fixture's own. `positions` is flat xyz, as for shade_all.
+    pub fn set_room(&mut self, positions: &[f32], pose: &[f32], bounds: &[f32]) {
+        self.room = Room::new(pose);
+        self.room.fit(positions);
+        if self.room.posed && bounds.len() == 6 {
+            self.room.min.copy_from_slice(&bounds[..3]);
+            self.room.max.copy_from_slice(&bounds[3..]);
+        }
+        self.room_set = true;
+    }
+
     /// Advance one frame: sets time/dt/frame and runs update().
     pub fn update(&mut self, time: f32, dt: f32, frame: u32, led_count: u32) {
         // Q16.16 mirrors so a fixed-only shader (LoadCtxFix) previews identically
@@ -172,6 +250,7 @@ impl FxPreview {
             ticks: self.ticks,
             ..Default::default()
         };
+        self.room.apply(&mut self.frame);
         if let Ok(prog) = Program::parse(&self.bytes) {
             // Size + (re)bind the hidden-buffer arena for this led_count. Resize
             // preserves existing contents (persistence); rebind every tick since
@@ -205,23 +284,12 @@ impl FxPreview {
             if mx[0] - mn[0] > 1e-6 { 1.0 / (mx[0] - mn[0]) } else { 0.0 },
             if mx[1] - mn[1] > 1e-6 { 1.0 / (mx[1] - mn[1]) } else { 0.0 },
         ];
-        // room.min / room.max: the preview shows one unposed fixture, so (like the
-        // device) the room box is the map's own 3D box and led.room == led.pos.
-        let mut rmn = [f32::INFINITY; 3];
-        let mut rmx = [f32::NEG_INFINITY; 3];
-        for i in 0..n {
-            for k in 0..3 {
-                rmn[k] = rmn[k].min(positions[3 * i + k]);
-                rmx[k] = rmx[k].max(positions[3 * i + k]);
-            }
+        if !self.room_set {
+            // No set_room: one unposed fixture, so (like the device) the room box is the
+            // map's own 3D box and led.room == led.pos.
+            self.room.fit(positions);
         }
-        let q16b = |x: f32| (x * 65536.0) as i32;
-        for k in 0..3 {
-            self.frame.room_min[k] = if rmn[k].is_finite() { rmn[k] } else { 0.0 };
-            self.frame.room_max[k] = if rmx[k].is_finite() { rmx[k] } else { 0.0 };
-            self.frame.room_min_fix[k] = q16b(self.frame.room_min[k]);
-            self.frame.room_max_fix[k] = q16b(self.frame.room_max[k]);
-        }
+        self.room.apply(&mut self.frame);
         if let Ok(prog) = Program::parse(&self.bytes) {
             for i in 0..n {
                 let uv = [
@@ -231,8 +299,10 @@ impl FxPreview {
                 let q16 = |x: f32| (x * 65536.0) as i32;
                 let s = self.topo_s.get(i).copied().unwrap_or(0.0);
                 let dist = self.topo_dist.get(i).copied().unwrap_or(0.0);
+                let pos = [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]];
+                let room = self.room.of(pos);
                 let led = Led {
-                    pos: [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]],
+                    pos,
                     idx: i as u32,
                     seg: self.topo_seg.get(i).copied().unwrap_or(-1),
                     s,
@@ -244,9 +314,8 @@ impl FxPreview {
                     uv_fix: [q16(uv[0]), q16(uv[1])],
                     s_fix: q16(s),
                     dist_fix: q16(dist),
-                    // Unposed: the VM reads led.pos for led.room (frame.room_posed).
-                    room: [0.0; 3],
-                    room_fix: [0; 3],
+                    room,
+                    room_fix: room.map(q16),
                 };
                 let (r, g, b) = self.vm.run_shade(&prog, &self.frame, &led);
                 out.push(r);

@@ -69,6 +69,8 @@ import { folderTabs, inFolder, saveFolderView, savedFolderView, validView, type 
 import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import {
+  roomPlace,
+  type ReportedPose,
   connectedFixtures, meshTargets, previewFixtures, savedMeshPick, savedPreviewPick, saveMeshPick, savePreviewPick, togglePick,
   type MeshPick, type ShowFixture, type ShowMember,
 } from "./showFixtures";
@@ -106,6 +108,11 @@ const EMPTY_DECK: DeckState = { effectId: null, name: "", playing: false, source
 
 /** How often the decks and the mesh are read back from the lamp while the screen is open. */
 const POLL_MS = 2500;
+/** Read where the mesh's members are every this many polls. */
+const PLACE_POLLS = 8;
+
+const ownPose = (c: LedMapperClient): ReportedPose | undefined =>
+  (c.welcome as unknown as { pose?: ReportedPose } | null)?.pose;
 /** After a cue or a pause, how long the lamp may still answer with what it played before (a
  * mesh switches once every member has the effect). */
 const SETTLE_MS = 15_000;
@@ -273,7 +280,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         releaseTargets();
       }
       fixtures = connectedFixtures(
-        { key: `lamp:${pickKey()}`, name: c.welcome?.deviceName || deviceStore.active()?.label || "This fixture", deviceId: deviceStore.activeId() },
+        { key: `lamp:${pickKey()}`, name: c.welcome?.deviceName || deviceStore.active()?.label || "This fixture", deviceId: deviceStore.activeId(), room: roomPlace(ownPose(c)) },
         others, pick, cannot,
       );
     } else {
@@ -388,6 +395,9 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   /** Not read yet on this connection: the lamp's answer wins over what was cued offline. */
   const unread: [boolean, boolean] = [false, false];
   let polling = false;
+  let polls = 0;
+  /** Where each mesh member is in the room, as last read. */
+  let places = new Map<number, ReportedPose | undefined>();
   let pollTimer: ReturnType<typeof setInterval> | undefined;
 
   /** Follow the lamp: what its decks play (cued here, from another phone or by an agent),
@@ -399,7 +409,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     const gone = (): boolean => !mounted || appState.client !== c || !c.isConnected;
     try {
       if (deviceHasMesh(c.welcome)) {
-        let state = await c.getMesh();
+        // Where the members are in the room comes with the topology, which is more to read.
+        const placing = polls++ % PLACE_POLLS === 0;
+        let state = placing ? await c.getMeshTopology() : await c.getMesh();
+        if (placing) places = new Map((state.members ?? []).map((m) => [m.node, m.pose]));
         await meshStore.load().catch(() => undefined);
         const rec = state.on ? meshStore.peek(state.meshId) : undefined;
         // Unlock the mesh with the stored key, as the device sheet does (once per connection).
@@ -411,6 +424,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         const bridges = new Set((state.members ?? []).filter((m) => isBridgeFirmware(m.firmware)).map((m) => m.node));
         others = mesh.members.filter((m) => !m.self && !bridges.has(m.node)).map((m) => ({
           node: m.node, name: m.name, deviceId: rec?.members.find((x) => x.node === m.node)?.deviceId || null,
+          room: roomPlace(places.get(m.node), ownPose(c)),
         }));
       } else {
         mesh = null;

@@ -9,6 +9,7 @@ import { isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { PREVIEW_FPS } from "./previewGrid";
 import { planPreviewLevels, PreviewCost } from "./previewQuality";
 import { makeFrameProducer, prepareEffectFrames, type FrameProducer, type PreparedEffectFrames } from "./previewVideo";
+import type { RoomPlace } from "./preview";
 import { withShared } from "./sharedState";
 import type { ThumbnailRender } from "./thumbnailFrames";
 
@@ -18,6 +19,8 @@ export interface LiveRender extends ThumbnailRender {
   size: number;
   /** On the show's clock (Show Mode): tiles of one deck run in step, as a mesh does. */
   show?: { deck: number; since: number } | undefined;
+  /** Where the fixture is in the room. */
+  room?: RoomPlace | undefined;
 }
 
 /** The show's clock, and what a deck of the connected lamp held on it. Times on the page
@@ -191,9 +194,13 @@ export class LiveTiles {
     return Math.max(0, Math.round((wallNow(Math.max(this.now, performance.now())) - (this.origin ?? 0)) * FRAMES_PER_MS));
   }
 
+  /** Move a tile on the clock, `frame` being the next one to draw: it runs at
+   * `frame / PREVIEW_FPS`. The one before it runs here, so that the program knows the clock
+   * is there and a phase_sync() goes on from a phase it is then given. */
   private seek(tile: Tile, frame: number): void {
-    tile.frame = frame;
-    tile.prepared.preview.seek(frame / PREVIEW_FPS);
+    tile.frame = Math.max(0, frame - 1);
+    tile.prepared.preview.seek((tile.frame - 1) / PREVIEW_FPS);
+    this.catchUp(tile, frame);
   }
 
   /** Start a tile that was cued at `since`: run what it missed while it compiled, then take
@@ -228,34 +235,42 @@ export class LiveTiles {
     for (const other of this.tiles.values()) {
       if (other === tile || other.job.show?.deck !== tile.job.show?.deck || other.job.source !== tile.job.source) continue;
       if (this.frozen.has(other.job.id)) continue;
-      this.setShared(tile, other.frame, other.prepared.preview.state());
+      this.catchUp(tile, other.frame);
+      this.setShared(tile, other.frame - 1, other.prepared.preview.state());
       return;
     }
   }
 
   private takeLamp(tile: Tile, time: number, words: Uint32Array): void {
     const { shared, preview } = tile.prepared;
-    if (shared.length && preview.canWatch) this.setShared(tile, Math.round(time * PREVIEW_FPS), words);
+    if (!shared.length || !preview.canWatch) return;
+    const frame = Math.round(time * PREVIEW_FPS);
+    if (frame - tile.frame < MAX_CATCH_UP) this.catchUp(tile, frame + 1);
+    this.setShared(tile, frame, words);
   }
 
-  /** Give a tile the shared values another fixture held at `frame`, run on to the tile's own
-   * frame. Everything else it holds is its own and stays. */
+  /** Give a tile the shared values another fixture held after `frame`, run on to where the
+   * tile is. Everything else it holds is its own and stays. */
   private setShared(tile: Tile, frame: number, words: Uint32Array): void {
     const { prepared: { preview, shared }, producer: { ledCount } } = tile;
     const own = preview.state();
-    const behind = tile.frame - frame;
-    let from = words;
+    let now = words;
     // Further apart than this, the two clocks don't agree: the values alone are the best guess.
-    if (behind > 0 && behind <= FINE_FRAMES * 5) {
+    if (tile.frame - 1 > frame && tile.frame - frame <= FINE_FRAMES * 5) {
+      const { clock } = preview;
       const arena = preview.arena();
-      preview.setState(withShared(own, words, shared));
-      preview.seek(frame / PREVIEW_FPS);
-      for (let i = frame; i < tile.frame; i++) preview.tick(i / PREVIEW_FPS, 1 / PREVIEW_FPS, i, ledCount);
-      from = preview.state();
+      const run = (i: number): void => preview.tick(i / PREVIEW_FPS, 1 / PREVIEW_FPS, i, ledCount);
+      // Running `frame` first tells the program its clock is there, so that a phase_sync()
+      // goes on from the phase it is given instead of working out its own.
+      preview.seek((frame - 1) / PREVIEW_FPS);
+      run(frame);
+      preview.setState(withShared(preview.state(), words, shared));
+      for (let i = frame + 1; i < tile.frame; i++) run(i);
+      now = preview.state();
       preview.setArena(arena);
+      preview.clock = clock;
     }
-    preview.setState(withShared(own, from, shared));
-    preview.seek(tile.frame / PREVIEW_FPS);
+    preview.setState(withShared(own, now, shared));
   }
 
   /** Set a tile's uniforms live, by slot. */
@@ -396,7 +411,7 @@ export class LiveTiles {
     if (fresh) {
       if (job.show && old.preview.canWatch) {
         fresh.preview.setState(old.preview.state());
-        fresh.preview.seek(tile.frame / PREVIEW_FPS);
+        fresh.preview.clock = old.preview.clock;
       }
       old.preview.dispose();
       tile.prepared = fresh;
@@ -424,7 +439,7 @@ export class LiveTiles {
 
 function options(job: LiveRender, scale: number) {
   return {
-    size: edge(job, scale), showUnlit: true, preferStrip: true, scalable: true, layout: job.layout, uniforms: job.uniforms,
+    size: edge(job, scale), showUnlit: true, preferStrip: true, scalable: true, layout: job.layout, room: job.room, uniforms: job.uniforms,
   };
 }
 
