@@ -71,6 +71,7 @@ export type QueryOp =
   | "lock" // {on: boolean}: the Show Mode lock
   | "probe" // per player device round trip, through the same queue as controls
   | "identify"
+  | "trust" // the user reset these lamps: accept the certificate each has now
   // Multi-fixture localization (docs/design/multi-fixture-localization.md §4):
   // {action: "prepare"|"start"|"stop"|"set_pose", ...} — see web/src/net/groupCapture.ts.
   | "group_capture"
@@ -144,6 +145,9 @@ export interface LivePlayer {
   host: string;
   /** A /ws session to it is up (and its heartbeat says alive). */
   connected: boolean;
+  /** Nobody has used it through the bridge for a while: the bridge let its session go (and
+   * opens it again when needed), so a direct connection takes it away from nobody. */
+  idle?: true;
   /** Whether the bridge actually reached it lately ({@link LiveReach}). Absent on an
    * older bridge: the app then trusts only `connected` and shows the rest as unknown
    * (never as reachable). */
@@ -152,6 +156,10 @@ export interface LivePlayer {
   last_seen?: number;
   /** Why it is unreachable (the bridge's last failure for it), when `reach` says so. */
   reach_error?: string;
+  /** Its certificate isn't the one the bridge remembers: it was reset, or something else
+   * answers in its place. The bridge doesn't use it until the user says it was reset
+   * (query `trust`). */
+  new_identity?: true;
   fw?: string;
   /** Live-relevant firmware features (decks, crossfade, keypoints, time_base, uniform_commit). */
   features: string[];

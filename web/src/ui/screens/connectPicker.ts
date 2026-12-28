@@ -21,10 +21,12 @@ import { Button, Sheet } from "../kit";
 import { assetUrl } from "../../assetBase";
 import { bleAvailable } from "../../net/improv";
 import { isNativePlatform } from "../../net/native";
+import { bridgeHub } from "../../net/bridgeHub";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { summarizeEnv } from "../../flash/env";
 import { appState } from "../app/state";
 import { connectOverBle, openAddDevice } from "./addDevice";
+import { openPairBridge } from "./bridgeSheet";
 import { installConnectStyles } from "./connectPicker.css";
 
 let openHandle: { close: () => void } | null = null;
@@ -130,13 +132,14 @@ export function openConnectPicker(onDone?: () => void): void {
   // A bridge isn't a fixture: its own flow (#698), named here so nobody has to guess
   // that "Set up a new fixture" would do.
   const bridge = Button({
-    label: "Set up a Splanc bridge",
+    label: bridgeHub.paired ? "Set up a Splanc bridge" : "Add a Splanc bridge",
     icon: "bridge",
     variant: "quiet",
     block: true,
     onClick: () => {
       sheet.close();
-      location.hash = "#/bridge/setup";
+      if (bridgeHub.paired) location.hash = "#/bridge/setup";
+      else openPairBridge();
     },
   });
   bridge.classList.add("connect-footer");
