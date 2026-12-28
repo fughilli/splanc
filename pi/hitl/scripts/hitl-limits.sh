@@ -13,7 +13,8 @@
 #
 # The admin token is read from the rig over ssh (root, /var/lib/hitl/admin-token;
 # the daemon creates it on first start) unless $HITL_ADMIN_TOKEN is set. ssh uses
-# pi/secrets/deploy_key when present, else your default ssh identity.
+# the host's own pi/secrets/deploy_key.HOST and the shared pi/secrets/deploy_key when
+# present, else your default ssh identity.
 set -euo pipefail
 
 RIGS_ALL=(hitl-rig-1 hitl-rig-2 hitl-rig-3 hitl-rig-4 hitl-rig-5 hitl-rig-mac-2)
@@ -73,7 +74,9 @@ TOKEN="${HITL_ADMIN_TOKEN:-}"
 if [ -z "$TOKEN" ]; then
   WS="${BUILD_WORKSPACE_DIRECTORY:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel 2>/dev/null || pwd)}"
   SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-  [ -f "$WS/pi/secrets/deploy_key" ] && SSH+=(-i "$WS/pi/secrets/deploy_key" -o IdentitiesOnly=yes)
+  for k in "$WS/pi/secrets/deploy_key.${HOST%%.*}" "$WS/pi/secrets/deploy_key"; do
+    [ -f "$k" ] && SSH+=(-i "$k" -o IdentitiesOnly=yes)
+  done
   TOKEN="$("${SSH[@]}" "root@$HOST" 'cat /var/lib/hitl/admin-token')"
 fi
 [ -n "$TOKEN" ] || { echo "no admin token for $HOST" >&2; exit 1; }

@@ -21,10 +21,14 @@ HOST="${1:-hitl-rig.local}"
 WS="${BUILD_WORKSPACE_DIRECTORY:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)}"
 SECRETS="$WS/pi/secrets"
 ENV_FILE="$SECRETS/grafana.env"
-DEPLOY_KEY="$SECRETS/deploy_key"
+# The host's own key (rig-keys.sh) when it has one, and the shared one until every host does.
+KEYS=()
+for k in "$WS/pi/secrets/deploy_key.${HOST%%.*}" "$WS/pi/secrets/deploy_key"; do
+  [ -f "$k" ] && KEYS+=(-i "$k")
+done
 
 [ -f "$ENV_FILE" ]   || { echo "missing $ENV_FILE (create it — see this script's header)" >&2; exit 1; }
-[ -f "$DEPLOY_KEY" ] || { echo "missing $DEPLOY_KEY (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
+[ ${#KEYS[@]} -gt 0 ] || { echo "missing $SECRETS/deploy_key (run: bazel run //pi/hitl:hitl.keys -- init)" >&2; exit 1; }
 
 # Fail loudly if a required key is absent rather than shipping a half-config that
 # makes Alloy crash-loop on the rig.
@@ -32,11 +36,11 @@ for k in GRAFANA_CLOUD_PROM_URL GRAFANA_CLOUD_PROM_USER GRAFANA_CLOUD_PROM_KEY; 
   grep -q "^${k}=" "$ENV_FILE" || { echo "$ENV_FILE is missing ${k}=" >&2; exit 1; }
 done
 
-SSH=(ssh -i "$DEPLOY_KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+SSH=(ssh "${KEYS[@]}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
 
 echo "seeding grafana creds -> root@$HOST:/var/lib/hitl/grafana.env"
 "${SSH[@]}" "root@$HOST" 'install -d -m755 /var/lib/hitl'
-scp -i "$DEPLOY_KEY" -o IdentitiesOnly=yes "$ENV_FILE" "root@$HOST:/var/lib/hitl/grafana.env"
+scp "${KEYS[@]}" -o IdentitiesOnly=yes "$ENV_FILE" "root@$HOST:/var/lib/hitl/grafana.env"
 "${SSH[@]}" "root@$HOST" '
   chmod 600 /var/lib/hitl/grafana.env
   if [ "$(uname -s)" = Darwin ]; then
