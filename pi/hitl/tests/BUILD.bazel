@@ -73,6 +73,7 @@ py_test(
         "test_heavy_effect_reachability_core.py",
         "test_hitl_flash_post.py",
         "test_hitl_metrics.py",
+        "test_hitl_monitor_open.py",
         "test_hitl_select.py",
         "test_hitl_verdict.py",
         "test_identify_blink_core.py",
