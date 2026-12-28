@@ -6585,6 +6585,11 @@ void netstack_console_hook(const char *line, size_t len) {
       return;
     }
 #endif
+    if (len >= 18 && strncasecmp(line + 13, "CRASH", 5) == 0) {  // a plain crash (panic reset)
+      Serial.printf("[test] hookovf crash: abort()\n");
+      Serial.flush();
+      abort();
+    }
     if (len >= 16 && strncasecmp(line + 13, "REC", 3) == 0) {
       Serial.printf("[test] hookovf rec: taking the heap\n");
       Serial.flush();
