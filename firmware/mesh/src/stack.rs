@@ -1305,6 +1305,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(st) = self.node.backhaul.ble_leg().and_then(|b| b.take_stamp()) {
             self.time.on_link_stamp(st.done_us, st.err_us);
         }
+        self.time.slot_us = self.node.backhaul.ble_leg().map_or(0, |b| b.slot_us);
         // 1. Receive: link frames into the mesh, plain frames to membership, time beacons
         // to mesh time. The backhaul queues only the sealed frames the guard can open (set
         // again after the tick, for a key installed meanwhile).
@@ -1430,6 +1431,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let jitter = (self.rng.u32() as i64).rem_euclid((period / 4).max(1));
             self.next_time_us = OptUs::some(now_us + period - jitter);
             let b = self.time.beacon(now_us);
+            let jump = self.time.take_yielded();
+            if jump != 0 {
+                // The rest that is kept in mesh time was made in the old one.
+                self.wall.rebase(jump);
+                if self.scene_s != 0 {
+                    self.scene_s = (i64::from(self.scene_s) + jump / 1_000_000).clamp(1, i64::from(u32::MAX)) as u32;
+                }
+            }
             let mut body = [0u8; BEACON_MAX];
             let sent = match b.encode(&mut body) {
                 Some(n) => self.node.send_time(now_us, &body[..n], &mut self.plain_tx, &mut self.plain_sealed),
@@ -1924,19 +1933,22 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         let Some(conn) = self.clock_conn() else { return };
         let Some(c) = self.wall.candidate(now_us, self.time.mesh_us(now_us), self.time.err_us) else { return };
-        if !self.wall.due(now_us, &c) {
+        let to = self.gateway.as_ref().map_or(0, |g| g.roster().count().min(255)) as u8;
+        if !self.wall.due(now_us, &c, to) {
             return;
         }
         let mut probe = c;
         probe.gen = self.wall.rec.map_or(0, |r| r.gen).wrapping_add(1);
         probe.origin = self.me();
         let mut b = [0u8; RECORD_MAX];
-        let Some(n) = probe.encode(&mut b) else { return };
+        let Some(n) = probe.encode(self.time.mesh_us(now_us), &mut b) else { return };
+        #[cfg(feature = "host")]
+        let n = if self.wall.v1 { n - crate::wallclock::LATER } else { n };
         match self.send_admin(now_us, conn, Port::Clock, &b[..n], None) {
             // No member confirmed yet: it is still this node's clock (its schedules map
-            // through it); the next round tries the members again.
+            // through it); it goes out again once one is.
             Ok(_) | Err(SendError::NoRecipients) => {
-                self.wall.sent(now_us, self.me(), c);
+                self.wall.sent(now_us, self.me(), c, to);
             }
             Err(_) => {}
         }
@@ -2087,9 +2099,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // The wall clock (RTC PR-8). Admin-class: signed, or envelope trust on a dev mesh
             // (the router refuses envelope framing on a mesh that holds an admin key).
             Port::Clock => match WallRecord::decode(body) {
-                Some(r) => {
-                    if self.wall.take(now_us, self.me(), r) {
-                        on(Event::WallClock { gen: r.gen, origin: r.origin });
+                Some((r, sent_ms)) => {
+                    #[cfg(feature = "host")]
+                    let sent_ms = sent_ms.filter(|_| !self.wall.v1);
+                    let r = if self.wall.late(now_us, &r, sent_ms) {
+                        None
+                    } else if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
+                    if let Some(r) = r {
+                        if self.wall.take(now_us, self.me(), r) {
+                            self.wall.stamped(sent_ms);
+                            on(Event::WallClock { gen: r.gen, origin: r.origin });
+                        }
                     }
                 }
                 None => self.wall.stats.bad += 1,

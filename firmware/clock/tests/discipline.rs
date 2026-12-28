@@ -549,3 +549,36 @@ fn the_first_sample_step_needs_a_clearly_better_sample_soon() {
     let r = wc.offer(sntp(T0 + 6 * S, m2, FINE_ERR), m2);
     assert!(matches!(r, Ok(Applied::Slew { .. })), "{r:?}");
 }
+
+/// The user sets the clock on another lamp, an hour on, two hours back, right again: the mesh's new
+/// time counts at once, also with a larger error than the one held (HITL, 2026-12-28: a lamp
+/// stayed three hours off, for up to `stale_us`).
+#[test]
+fn a_new_time_from_the_mesh_replaces_its_old_one() {
+    let mesh = |unix, at, err| Offer::new(Source::Mesh, unix, at, err);
+    let mut wc = WallClock::default();
+    wc.offer(mesh(T0, M0, 14 * MS), M0).unwrap();
+    let mut held = T0 - M0;
+    for (k, ahead) in [HOUR, -2 * HOUR, 0, 40 * S].into_iter().enumerate() {
+        let at = M0 + (k as i64 + 1) * 11 * S;
+        let new = T0 - M0 + ahead;
+        assert_eq!(
+            wc.offer(mesh(at + new, at, (16 + 2 * k as i64) * MS), at),
+            Ok(Applied::Step { delta_us: new - held }),
+            "{ahead}"
+        );
+        held = new;
+    }
+    // The same time again, less certain: nothing to correct.
+    let at = M0 + 60 * S;
+    let same = wc.offer(mesh(at + held + 5 * MS, at, 40 * MS), at);
+    assert!(matches!(same, Err(Reject::NotBetter { .. })));
+    // Less than a second apart but more than the errors allow: taken, without a jump.
+    let near = wc.offer(mesh(at + held + 500 * MS, at, 40 * MS), at);
+    assert_eq!(near, Ok(Applied::Slew { delta_us: 500 * MS }));
+    // Other sources still have to be better.
+    let mut wc = WallClock::default();
+    wc.offer(app(T0, M0, 14 * MS), M0).unwrap();
+    assert!(wc.offer(app(T0 + HOUR, M0, 16 * MS), M0).is_err());
+    assert!(wc.offer(mesh(T0 + 30 * S, M0, 16 * MS), M0).is_err());
+}
