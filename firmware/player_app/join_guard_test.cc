@@ -178,6 +178,229 @@ static void test_assoc_resends_then_restarts() {
   assert(a.poll(10000 + lm_join::kAssocResendMs) == AssocWatch::Action::kResend);
 }
 
+using lm_join::ApWatch;
+
+// Polls every 20 ms from `from` until something other than kWait, at most `ms`.
+static ApWatch::Action run(ApWatch &w, uint32_t &now, uint32_t ms, bool up = true, bool heard = false) {
+  for (uint32_t end = now + ms; now != end;) {
+    now += 20;
+    const ApWatch::Action a = w.poll(now, up, heard);
+    if (a != ApWatch::Action::kWait) return a;
+  }
+  return ApWatch::Action::kWait;
+}
+
+static void test_a_vanished_ap_is_lost_after_unanswered_questions() {
+  ApWatch w;
+  uint32_t now = 0xfffff000u;  // across the wrap
+  assert(run(w, now, 60000, true, true) == ApWatch::Action::kWait);
+  const uint32_t t0 = now;
+  for (uint32_t i = 0; i < lm_join::kApAsks; i++) assert(run(w, now, 7000) == ApWatch::Action::kAsk);
+  assert(run(w, now, 7000) == ApWatch::Action::kLost);
+  assert(now - t0 == lm_join::kApQuietMs + lm_join::kApAsks * lm_join::kApAskEveryMs);
+  // reported once; the next link starts over
+  assert(run(w, now, 60000, false) == ApWatch::Action::kWait);
+  assert(run(w, now, lm_join::kApQuietMs - 20) == ApWatch::Action::kWait);
+}
+
+static void test_an_ap_that_answers_keeps_its_link() {
+  ApWatch w;
+  uint32_t now = 0;
+  for (int i = 0; i < 100; i++) {  // beacons unheard for ten minutes, every question ACKed
+    assert(run(w, now, 7000) == ApWatch::Action::kAsk);
+    w.on_answer();
+  }
+  // one frame after four failed questions is as good
+  for (uint32_t i = 0; i + 1 < lm_join::kApAsks; i++) assert(run(w, now, 7000) == ApWatch::Action::kAsk);
+  now += 20;
+  assert(w.poll(now, true, true) == ApWatch::Action::kWait);
+  assert(run(w, now, lm_join::kApQuietMs - 20) == ApWatch::Action::kWait);
+}
+
+static void test_not_listening_is_not_silence() {
+  ApWatch w;
+  uint32_t now = 0;
+  // a sweep on other channels, and a loop that stood still: neither counts as quiet
+  assert(run(w, now, 5000) == ApWatch::Action::kWait);
+  assert(run(w, now, 3000, false) == ApWatch::Action::kWait);
+  assert(run(w, now, lm_join::kApQuietMs - 20) == ApWatch::Action::kWait);
+  now += 30000;
+  assert(w.poll(now, true, false) == ApWatch::Action::kWait);
+  assert(run(w, now, lm_join::kApQuietMs - 20) == ApWatch::Action::kWait);
+}
+
+using lm_join::LinkProof;
+using lm_join::TsfWatch;
+
+static const uint8_t kAp[6] = {2, 0, 0, 0, 0, 1}, kAp2[6] = {2, 0, 0, 0, 0, 2};
+
+static void test_an_ap_restart_shows_in_its_clock() {
+  TsfWatch w;
+  for (uint32_t t = 1000; t < 2000; t += 2) assert(!w.on_beacon(kAp, t));
+  assert(!w.on_beacon(kAp, 1995));  // jitter
+  assert(!w.on_beacon(kAp, 3));     // one beacon behind may be damaged ...
+  assert(!w.on_beacon(kAp, 3));     // ... also when it is read twice
+  assert(w.on_beacon(kAp, 4));      // the next one confirms it
+  assert(!w.on_beacon(kAp, 6));     // reported once
+  assert(!w.on_beacon(kAp, 900));
+  // a damaged one between good ones, forwards or backwards
+  assert(!w.on_beacon(kAp, 5));
+  assert(!w.on_beacon(kAp, 902));
+  assert(!w.on_beacon(kAp, 6));
+  assert(!w.on_beacon(kAp, 904));
+  // two damaged ones far apart confirm nothing
+  assert(!w.on_beacon(kAp, 10));
+  assert(!w.on_beacon(kAp, 10 + lm_join::kTsfConfirm + 1));
+  // a new link starts over
+  w.reset();
+  assert(!w.on_beacon(kAp, 1));
+  assert(!w.on_beacon(kAp, 2));
+}
+
+static void test_another_ap_has_another_clock() {
+  TsfWatch w;
+  for (uint32_t t = 9000; t < 9100; t += 2) assert(!w.on_beacon(kAp, t));
+  // moved to a second AP of the same network that has run for less long, and back again
+  for (uint32_t t = 100; t < 200; t += 2) assert(!w.on_beacon(kAp2, t));
+  for (uint32_t t = 9200; t < 9300; t += 2) assert(!w.on_beacon(kAp, t));
+  // beacons of both in turn: never two in a row to compare
+  for (uint32_t i = 0; i < 100; i++) {
+    assert(!w.on_beacon(kAp2, 300 + i));
+    assert(!w.on_beacon(kAp, 9400 + i));
+  }
+  assert(!w.on_beacon(kAp, 5));
+  assert(w.on_beacon(kAp, 7));
+}
+
+// Polls every 20 ms until something other than kWait, at most `ms`; `answers`: the router
+// answers each question at once.
+static LinkProof::Action prove(LinkProof &p, uint32_t &now, uint32_t ms, bool answers, bool listening = true,
+                               bool can_ask = true, uint32_t *asked = nullptr) {
+  for (uint32_t end = now + ms; now != end;) {
+    now += 20;
+    const LinkProof::Action a = p.poll(now, true, listening, can_ask);
+    if (a == LinkProof::Action::kLost) return a;
+    if (a == LinkProof::Action::kAsk) {
+      if (asked) ++*asked;
+      if (answers) {
+        p.on_proof(now);
+        p.on_router_answer();
+      }
+    }
+  }
+  return LinkProof::Action::kWait;
+}
+
+static void test_a_quiet_healthy_link_stays() {
+  LinkProof p;
+  uint32_t now = 0xffff0000u, asked = 0;  // across the wrap
+  assert(prove(p, now, 30 * 60000, true, true, true, &asked) == LinkProof::Action::kWait);
+  assert(asked >= 80 && asked <= 91);  // one small question every 20 s
+}
+
+static void test_an_ap_that_forgot_us_is_left_within_half_a_minute() {
+  LinkProof p;
+  uint32_t now = 0;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  const uint32_t t0 = now;
+  assert(prove(p, now, 60000, false) == LinkProof::Action::kLost);
+  assert(now - t0 <= lm_join::kProofQuietMs + (lm_join::kProofAsks + 1) * lm_join::kProofAskEveryMs);
+}
+
+static void test_a_restarted_ap_is_asked_at_once() {
+  LinkProof p;
+  uint32_t now = 0;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  p.on_ap_restart();
+  uint32_t t0 = now;
+  assert(prove(p, now, 60000, false) == LinkProof::Action::kLost);
+  assert(now - t0 <= (lm_join::kProofRestartAsks + 1) * lm_join::kProofAskEveryMs);
+  // its clock jumped but it still knows us: the link stays
+  LinkProof q;
+  assert(prove(q, now, 60000, true) == LinkProof::Action::kWait);
+  q.on_ap_restart();
+  assert(prove(q, now, 60000, true) == LinkProof::Action::kWait);
+}
+
+static void test_a_router_that_never_answers_proves_nothing() {
+  LinkProof p;
+  uint32_t now = 0, asked = 0;
+  assert(prove(p, now, 30 * 60000, false, true, true, &asked) == LinkProof::Action::kWait);
+  assert(asked > 0 && asked <= 8 * 30);
+  LinkProof q;  // no router address to ask for
+  assert(prove(q, now, 30 * 60000, false, true, false) == LinkProof::Action::kWait);
+  // the AP's restart is reason enough
+  p.on_ap_restart();
+  q.on_ap_restart();
+  assert(prove(p, now, 1000, false) == LinkProof::Action::kLost);
+  assert(prove(q, now, 1000, false, true, false) == LinkProof::Action::kLost);
+}
+
+static void test_a_router_that_stops_answering_costs_few_rejoins() {
+  // data still flows, the questions are ignored: every decrypted frame is proof
+  LinkProof p;
+  uint32_t now = 0;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  p.on_proof(now);
+  for (int i = 0; i < 200; i++) {
+    assert(prove(p, now, 19000, false) == LinkProof::Action::kWait);
+    p.on_proof(now);
+  }
+  // nothing else flows, and after each rejoin it answers once and stops again
+  int lost = 0;
+  uint32_t last = 0, gap = 0;
+  for (const uint32_t end = now + 24 * 3600000u; now < end;) {
+    prove(p, now, 10000, true);
+    while (now < end && prove(p, now, 10000, false) != LinkProof::Action::kLost) {
+    }
+    if (now >= end) break;
+    if (lost > 0) {
+      assert(now - last >= lm_join::kProofGapMs);
+      assert(now - last + 60000 >= gap);  // never shorter than the pause before
+      gap = now - last;
+    }
+    last = now;
+    lost++;
+    p.poll(now += 20, false, true, true);  // joining again
+  }
+  assert(lost >= 5 && lost <= 32);
+  // a restarted AP needs no pause
+  prove(p, now, 60000, true);
+  p.on_ap_restart();
+  assert(prove(p, now, 5000, false) == LinkProof::Action::kLost);
+}
+
+static void test_a_new_group_key_changes_nothing() {
+  LinkProof p;
+  uint32_t now = 0;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  for (int hour = 0; hour < 24; hour++) {
+    // group frames every 5 s, then the AP's message with the new key (a unicast frame) ...
+    for (int i = 0; i < 360; i++) {
+      assert(prove(p, now, 5000, true) == LinkProof::Action::kWait);
+      p.on_proof(now);
+    }
+    p.on_proof(now);
+    // ... and if that message was missed, group frames no longer decrypt: the router answers
+    assert(prove(p, now, 30 * 60000, true) == LinkProof::Action::kWait);
+  }
+}
+
+static void test_no_verdict_while_not_listening() {
+  LinkProof p;
+  uint32_t now = 0;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  // off the channel for minutes, then a loop that stood still: the questions start afresh
+  assert(prove(p, now, 300000, false, false) == LinkProof::Action::kWait);
+  assert(prove(p, now, (lm_join::kProofAsks - 1) * lm_join::kProofAskEveryMs, false) == LinkProof::Action::kWait);
+  now += 5000;
+  assert(p.poll(now, true, true, true) == LinkProof::Action::kWait);
+  assert(prove(p, now, (lm_join::kProofAsks - 1) * lm_join::kProofAskEveryMs, false) == LinkProof::Action::kWait);
+  // a new link knows nothing of the old one's router
+  assert(p.poll(now += 20, false, true, true) == LinkProof::Action::kWait);
+  assert(prove(p, now, 30 * 60000, false) == LinkProof::Action::kWait);
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "join_guard",
                       {
@@ -199,5 +422,21 @@ int main(int argc, char **argv) {
                           {"new_ap_forgets_answered", test_new_ap_forgets_answered},
                           {"wrap_safe", test_wrap_safe},
                           {"assoc_resends_then_restarts", test_assoc_resends_then_restarts},
+                          {"a_vanished_ap_is_lost_after_unanswered_questions",
+                           test_a_vanished_ap_is_lost_after_unanswered_questions},
+                          {"an_ap_that_answers_keeps_its_link", test_an_ap_that_answers_keeps_its_link},
+                          {"not_listening_is_not_silence", test_not_listening_is_not_silence},
+                          {"an_ap_restart_shows_in_its_clock", test_an_ap_restart_shows_in_its_clock},
+                          {"another_ap_has_another_clock", test_another_ap_has_another_clock},
+                          {"a_router_that_stops_answering_costs_few_rejoins",
+                           test_a_router_that_stops_answering_costs_few_rejoins},
+                          {"a_new_group_key_changes_nothing", test_a_new_group_key_changes_nothing},
+                          {"a_quiet_healthy_link_stays", test_a_quiet_healthy_link_stays},
+                          {"an_ap_that_forgot_us_is_left_within_half_a_minute",
+                           test_an_ap_that_forgot_us_is_left_within_half_a_minute},
+                          {"a_restarted_ap_is_asked_at_once", test_a_restarted_ap_is_asked_at_once},
+                          {"a_router_that_never_answers_proves_nothing",
+                           test_a_router_that_never_answers_proves_nothing},
+                          {"no_verdict_while_not_listening", test_no_verdict_while_not_listening},
                       });
 }
