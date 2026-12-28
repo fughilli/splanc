@@ -121,6 +121,14 @@
     padding-right: max(var(--sp-2), min(8.5rem, 10 * env(safe-area-inset-top, 0px)));
   }
 
+  /* Show mode has no bar: its own first line shares the icons' row the same way. */
+  .shell--status-corner.shell--desktop-nav .shell-page-content:has(.show-screen) {
+    padding-top: 0;
+  }
+  .shell--status-corner.shell--desktop-nav .show-top {
+    padding-right: min(8.5rem, 10 * env(safe-area-inset-top, 0px));
+  }
+
   .shell--desktop-nav .desktop-rail {
     /* The open rail's inset narrows toward the collapsed one as it closes, so an
        icon stays put while the rail is swiped or animates between the two. */

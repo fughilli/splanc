@@ -117,7 +117,7 @@ const ownPose = (c: LedMapperClient): ReportedPose | undefined =>
  * mesh switches once every member has the effect). */
 const SETTLE_MS = 15_000;
 
-export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement } {
+export function ShowModeScreen(_router: Router): Screen {
   installSceneStyles();
   const el = document.createElement("div");
   el.className = "screen show-screen";
@@ -220,6 +220,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     onCommit: () => {
       if (connected()) appState.client?.live.commit(deck);
     },
+    onToggle: (open) => adjust[deck === 0 ? 1 : 0].setOpen(open),
   })) as [DeckControls, DeckControls];
   /** The program each deck's adjustments are for. */
   const adjusting: [string | null, string | null] = [null, null];
@@ -239,7 +240,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
       previews.setValues(deck, adjust[deck].values());
       return;
     }
-    adjust[deck].clear();
+    adjust[deck].clear(effectId !== null);
     if (source === null || program === null) return;
     const r = await compiler.compile(source).catch(() => null);
     if (!r?.ok || !mounted || adjusting[deck] !== program) return;
@@ -346,9 +347,7 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   const fixtureEls = new Map<string, HTMLButtonElement>();
   function renderFixtures(): void {
     const on = fixtures.filter((f) => f.on).length;
-    fixturesTitle.textContent = connected() ? "Fixtures in the show" : "Preview on";
-    const hidden = on - MAX_PREVIEWED;
-    fixturesCount.textContent = `${on} of ${fixtures.length}${hidden > 0 ? ` · previewing ${MAX_PREVIEWED}` : ""}`;
+    fixturesRow.setAttribute("aria-label", `${connected() ? "Fixtures in the show" : "Preview on"}: ${on} of ${fixtures.length}`);
     for (const key of [...fixtureEls.keys()]) if (!fixtures.some((f) => f.key === key)) fixtureEls.delete(key);
     const els = fixtures.map((f) => {
       let btn = fixtureEls.get(f.key);
@@ -365,7 +364,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         nm.className = "show-preview-name";
         const sub = document.createElement("span");
         sub.className = "show-fixture-sub";
-        btn.append(out, tick, nm, sub);
+        const text = document.createElement("span");
+        text.className = "show-fixture-text";
+        text.append(nm, sub);
+        btn.append(out, tick, text);
         const key = f.key;
         btn.addEventListener("click", () => {
           const now = fixtures.find((x) => x.key === key);
@@ -373,11 +375,12 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
         });
         fixtureEls.set(f.key, btn);
       }
-      const [out, , nm, sub] = [...btn.children] as HTMLElement[];
+      const [out, , text] = [...btn.children] as HTMLElement[];
+      const [nm, sub] = [...text!.children] as HTMLElement[];
       const canvas = f.on ? previews.output(f.key) : null;
       if (out!.firstChild !== canvas) out!.replaceChildren(...(canvas ? [canvas] : []));
       nm!.textContent = f.name;
-      sub!.textContent = f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : f.on ? "On" : "Off";
+      sub!.textContent = f.on && previews.sampleShape(f.key) ? "No map" : f.connected ? "Connected" : !f.on ? "Off" : canvas ? "On" : "On, not previewed";
       btn.setAttribute("aria-pressed", String(f.on));
       btn.setAttribute("aria-disabled", String(f.fixed !== null));
       btn.title = f.fixed ?? (sub!.textContent === "No map" ? "No saved map for this fixture, so it is drawn as a sample shape" : "");
@@ -743,30 +746,15 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   // -- DOM ------------------------------------------------------------------
 
-  // In the app bar, beside the screen's title.
-  const midiBtn = Button({ label: "MIDI map", icon: "midi", variant: "quiet", onClick: openMidiSheet });
-  midiBtn.classList.add("show-midi-btn");
-  midiBtn.setAttribute("aria-label", "MIDI map");
-
-  const offlineHint = document.createElement("div");
-  offlineHint.className = "show-offline";
-  offlineHint.textContent = "Nothing connected, so this plays in the previews only. Connect a fixture to run it on your lights.";
+  const midiBtn = IconButton("midi", { title: "MIDI map", className: "show-midi-btn", onClick: openMidiSheet });
 
   // Fixtures in the show, each with what it shows now.
-  const fixturesWrap = document.createElement("div");
-  fixturesWrap.className = "show-fixtures";
-  const fixturesHead = document.createElement("div");
-  fixturesHead.className = "show-list-head";
-  const fixturesTitle = document.createElement("span");
-  fixturesTitle.id = "show-fixtures-title";
-  const fixturesCount = document.createElement("span");
-  fixturesCount.className = "show-list-count metric";
-  fixturesHead.append(fixturesTitle, fixturesCount);
   const fixturesRow = document.createElement("div");
   fixturesRow.className = "show-fixtures-row";
   fixturesRow.setAttribute("role", "group");
-  fixturesRow.setAttribute("aria-labelledby", fixturesTitle.id);
-  fixturesWrap.append(fixturesHead, fixturesRow);
+  const topLine = document.createElement("div");
+  topLine.className = "show-top";
+  topLine.append(fixturesRow, midiBtn);
 
   // Deck cards: built once and updated in place, so a render can't interrupt a drag in one.
   function deckCard(deck: 0 | 1): { card: HTMLElement; update: () => void } {
@@ -775,53 +763,32 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     card.dataset["deck"] = String(deck);
     const label = document.createElement("div");
     label.className = "show-deck-label";
-    label.textContent = `Deck ${deck === 0 ? "A" : "B"}`;
+    label.textContent = deck === 0 ? "A" : "B";
+    label.title = `Deck ${label.textContent}`;
     const name = document.createElement("div");
     name.className = "show-deck-name";
-    const controls = document.createElement("div");
-    controls.className = "show-deck-controls";
-    const pp = IconButton("play", { title: "Play deck" });
-    pp.addEventListener("click", () => playPauseDeck(deck));
-    const cue = Button({
-      label: "Cue selected",
-      icon: "cue",
-      variant: "quiet",
-      onClick: () => {
-        if (library[focusIndex]) void cueDeck(deck, library[focusIndex]!);
-      },
-    });
-    controls.append(pp, cue);
     const title = document.createElement("div");
     title.className = "show-deck-title";
     title.append(label, name, adjust[deck].toggle);
-    const body = document.createElement("div");
-    body.className = "show-deck-body";
-    body.append(previews.decks[deck], controls);
-    card.append(title, body, adjust[deck].el, strips[deck].el);
-    let playing: boolean | undefined;
+    card.append(title, previews.decks[deck]);
     const update = (): void => {
       const d = decks[deck];
       name.textContent = d.effectId ? d.name : "— empty —";
+      name.title = d.effectId ? d.name : "";
       name.classList.toggle("show-deck-name--empty", !d.effectId);
-      pp.disabled = !d.effectId;
-      if (playing === d.playing) return;
-      playing = d.playing;
-      pp.replaceChildren(icon(playing ? "pause" : "play"));
-      pp.title = playing ? "Pause deck" : "Play deck";
-      pp.setAttribute("aria-label", pp.title);
     };
     return { card, update };
   }
   const deckCards = [deckCard(0), deckCard(1)];
+  // Each deck's adjustments and keypoints scroll in a pane of their own below its card.
+  for (const deck of [0, 1] as const) adjust[deck].el.append(strips[deck].el);
   const decksRow = document.createElement("div");
   decksRow.className = "show-decks";
-  decksRow.append(...deckCards.map((d) => d.card));
+  decksRow.append(...deckCards.map((d) => d.card), ...adjust.map((a) => a.el));
 
   // Crossfader
   const xfWrap = document.createElement("div");
   xfWrap.className = "show-xfader";
-  const xfLabels = document.createElement("div");
-  xfLabels.className = "show-xfader-labels";
   const aLbl = document.createElement("span");
   aLbl.textContent = "A";
   const xfReadout = document.createElement("span");
@@ -829,7 +796,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   xfReadout.textContent = crossfadeLabel();
   const bLbl = document.createElement("span");
   bLbl.textContent = "B";
-  xfLabels.append(aLbl, xfReadout, bLbl);
   const fader = document.createElement("input");
   fader.type = "range";
   fader.min = "0";
@@ -840,10 +806,10 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   fader.className = "show-xfader-input";
   fader.setAttribute("aria-label", "Crossfade A to B");
   fader.addEventListener("input", () => setCrossfade(Number(fader.value), true));
-  // The labels and the fader are one drag target.
+  // The ends and the fader are one drag target.
   const grab = document.createElement("div");
   grab.className = "show-xfader-grab";
-  grab.append(xfLabels, fader);
+  grab.append(aLbl, fader, bLbl, xfReadout);
   attachCrossfaderDrag(grab, fader, {
     value: () => crossfade,
     onGrab: () => cancelAnimationFrame(fadeRaf),
@@ -860,9 +826,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
   const listHead = document.createElement("div");
   listHead.className = "show-list-head";
   listHead.id = "show-list-head";
-  const listTitle = document.createElement("span");
-  listTitle.textContent = "Effects";
-  listTitle.className = "show-list-title";
   // Effects (cue a deck) or Scenes (cue the whole mesh).
   const listTabs = document.createElement("div");
   listTabs.className = "show-list-tabs";
@@ -879,23 +842,21 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     return b;
   });
   listTabs.append(...listTabBtns);
-  const listCount = document.createElement("span");
-  listCount.className = "show-list-count metric";
-  const moveBtn = Button({ label: "Move to folder", icon: "folder", variant: "quiet", onClick: () => void moveHighlighted() });
-  moveBtn.classList.add("show-move-btn");
-  moveBtn.title = "Put the highlighted effect in a folder";
-  listHead.append(listTabs, listCount, moveBtn);
+  const moveBtn = IconButton("folder", {
+    title: "Move the highlighted effect to a folder", className: "show-move-btn", onClick: () => void moveHighlighted(),
+  });
   const folderRow = document.createElement("div");
   folderRow.className = "show-folders";
   folderRow.setAttribute("role", "group");
   folderRow.setAttribute("aria-label", "Folders");
+  listHead.append(listTabs, folderRow, moveBtn);
   const listEl = document.createElement("div");
   listEl.className = "show-list";
   // A listbox: focusable, arrow keys move the highlight; aria-activedescendant
   // keeps keyboard focus on the list itself while the highlight moves.
   listEl.tabIndex = 0;
   listEl.setAttribute("role", "listbox");
-  listEl.setAttribute("aria-labelledby", "show-list-head");
+  listEl.setAttribute("aria-label", "Effects");
   listEl.addEventListener("keydown", (ev) => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const rowH = rowEls[0]?.offsetHeight || 40;
@@ -975,7 +936,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     listEl.replaceChildren();
     moveBtn.disabled = library.length === 0;
     rowEls = [];
-    if (listKind === "effects") listCount.textContent = library.length ? String(library.length) : "";
     if (library.length === 0) {
       listEl.append(EmptyState({ icon: "sparkles", title: "No effects in your library yet" }));
       return;
@@ -1040,8 +1000,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     sceneEl.hidden = k !== "scenes";
     folderRow.hidden = tabs.length === 0 || k !== "effects";
     moveBtn.hidden = k !== "effects";
-    listTitle.textContent = k === "effects" ? "Effects" : "Scenes";
-    listCount.textContent = k === "effects" ? (library.length ? String(library.length) : "") : scenes.length ? String(scenes.length) : "";
     if (k === "scenes") void loadScenes();
   }
 
@@ -1073,7 +1031,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     sceneBook = await sceneStore.book(meshId);
     if (c && lampHasScenes()) sceneState = await c.getScenes().catch(() => sceneState);
     if (sceneFocus >= scenes.length) sceneFocus = 0;
-    if (listKind === "scenes") listCount.textContent = scenes.length ? String(scenes.length) : "";
     renderScenes();
   }
 
@@ -1188,15 +1145,14 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
     }
   }
 
-  listWrap.append(listHead, folderRow, listEl, sceneEl);
+  listWrap.append(listHead, listEl, sceneEl);
 
   function render(): void {
-    offlineHint.style.display = connected() ? "none" : "";
     for (const d of deckCards) d.update();
     renderFixtures();
   }
 
-  el.append(offlineHint, fixturesWrap, decksRow, xfWrap, listWrap);
+  el.append(topLine, decksRow, xfWrap, listWrap);
 
   // -- MIDI mapping sheet ---------------------------------------------------
 
@@ -1434,7 +1390,6 @@ export function ShowModeScreen(_router: Router): Screen & { action: HTMLElement 
 
   return {
     el,
-    action: midiBtn,
     onMount: () => {
       mounted = true;
       reduceMotion?.addEventListener("change", syncTileMotion);

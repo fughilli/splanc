@@ -42,3 +42,19 @@ test("the lamp's values don't move a control in use, and a rounded one isn't a c
   assert.deepEqual(c.values(), [{ slot: 0, value: [0.7] }]);
   c.dispose();
 });
+
+test("the adjustments open and close for both decks together", () => {
+  const decks: InstanceType<typeof mod.DeckControls>[] = [];
+  for (const deck of [0, 1] as const) {
+    decks.push(new mod.DeckControls(deck, { onChange: () => {}, onCommit: () => {}, onToggle: (open) => decks[1 - deck]!.setOpen(open) }));
+  }
+  for (const d of decks) {
+    d.load([slider("speed", 0, 0.5)]);
+    d.setOpen(false);
+  }
+  fire(decks[1]!.toggle, "click");
+  assert.deepEqual(decks.map((d) => d.el.hidden), [false, false]);
+  fire(decks[0]!.toggle, "click");
+  assert.deepEqual(decks.map((d) => d.el.hidden), [true, true]);
+  for (const d of decks) d.dispose();
+});

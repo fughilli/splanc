@@ -105,7 +105,7 @@ const CSS = `
 .scn-stack { display: flex; flex-direction: column; gap: var(--sp-3); }
 
 .show-list-tabs { display: inline-flex; gap: var(--sp-1); }
-.show-list-tabs .scn-tab { min-height: 32px; padding: 0 var(--sp-3); }
+.show-list-tabs .scn-tab { min-height: 40px; padding: 0 var(--sp-3); }
 .show-scenes { display: flex; flex-direction: column; gap: var(--sp-2); }
 .show-scene-now {
   padding: var(--sp-3);
