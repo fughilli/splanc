@@ -76,6 +76,7 @@ struct LmRelayChunk {
 };
 int32_t lm_relay_upload_chunk(const uint8_t *frame, size_t len, LmRelayChunk *out);
 uint32_t lm_relay_frame_len(const uint8_t *head, size_t len);
+int32_t lm_relay_storage_lost_info(uint8_t *out, size_t cap);
 int32_t lm_relay_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out, size_t cap);
 }
 
@@ -113,6 +114,8 @@ constexpr int32_t kArmSetDeviceName = 27;
 constexpr int32_t kArmUploadChunk = 29;
 constexpr int32_t kArmSubmitEffect = 21;
 constexpr int32_t kArmGetTlsInfo = 45;
+constexpr int32_t kArmGetStorage = 174;
+constexpr int32_t kArmResetStorage = 177;
 constexpr int32_t kArmOtaBegin = 70;
 constexpr int32_t kArmGetOtaStatus = 74;
 constexpr int32_t kArmOtaReboot = 75;
@@ -124,6 +127,8 @@ constexpr int32_t kArmMeshAdmin = 101;
 constexpr int32_t kArmGetDeviceLogMesh = 161;
 // Whether handle()'s reply may be dropped on a full send window (lm_ws_reply_droppable).
 bool g_reply_droppable = false;
+// millis() of an accepted reset_storage for this chip's lost storage (0: none).
+uint32_t g_storage_reset_at = 0;
 constexpr int32_t kArmMeshSend = 99;
 // ServerMessage arm of an error reply (a local part the P4 refused).
 constexpr int32_t kArmErrorReply = 9;
@@ -747,6 +752,20 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
       return n > 0 ? (int)n : -1;
     }
   }
+  // This chip's own storage (certificate, mesh key) didn't mount (fs_mount.h): report and
+  // reset that one first. Once it works, both arms are the P4's.
+  if (!g_fs_ok && (arm == kArmGetStorage || arm == kArmResetStorage)) {
+    g_stats.local++;
+    if (arm == kArmResetStorage) {
+      if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
+        g_stats.kiosk_refused++;
+        return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+      }
+      g_storage_reset_at = millis() | 1;
+    }
+    const int32_t n = lm_relay_storage_lost_info(tx, sizeof tx);
+    return n > 0 ? (int)n : -1;
+  }
   // The mesh's membership and listing are this chip's: the mesh layer runs here. A kiosk
   // (the P4's player state) refuses them on a session its owner has not unlocked, as a C6
   // player's kiosk gate does (D-505): the P4 gates every session on its own and says which
@@ -1300,7 +1319,10 @@ void setup() {
   Log().printf("[flash] auto-suspend %s jedec=%06lx\n", fsus == LM_FLASH_SUSPEND_ON ? "on" : "off",
                (unsigned long)jedec);
   g_fs_ok = fs_mount();
-  if (!g_fs_ok) Log().printf("[relay] littlefs mount failed: the TLS identity is RAM-only\n");
+  if (!g_fs_ok) {
+    Log().printf("[relay] littlefs mount failed: left untouched, the TLS identity is RAM-only\n");
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage-c6", 0, 0);
+  }
   g_prefs.begin("ledmapper");
   identity_begin();
   Log().printf("[relay] identity %s / \"%s\"\n", g_mac, g_name);
@@ -1334,6 +1356,13 @@ void loop() {
   poll_staged_reports();
   poll_fx_copy();
   poll_wifi_policy();
+  if (g_storage_reset_at != 0 && millis() - g_storage_reset_at > 1500) {  // the reply is out
+    g_storage_reset_at = 0;
+    const esp_err_t err = esp_littlefs_format(kFsPartition);
+    Log().printf("[fs] storage reset by the user: format %s; restarting\n", err == ESP_OK ? "ok" : "FAILED");
+    netstack_prepare_restart();  // planned_restart.h's step for this chip: no LED or DDP DMA here
+    esp_restart();
+  }
   {
     // OTA health: nothing renders here, so "alive" is the loop itself. Offline / manual
     // (outside a join window): the board isn't supposed to reach a network, so a fresh

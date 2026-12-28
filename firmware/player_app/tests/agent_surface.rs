@@ -184,6 +184,20 @@ fn the_agent_surface() {
     assert_eq!(storage(), (300_000, 1_441_792, 250_000));
     assert!(FEATURES.contains(&"storage"));
 
+    // reset_storage never clears a storage that works.
+    let reset = || handle(CMsg::ResetStorage(pb::ResetStorage::default()));
+    assert!(matches!(reset(), Some(SMsg::Error(e)) if e.r#code == "storage_ok"));
+    assert!(!lm_take_storage_reset());
+    // One that couldn't be read at boot: reported, saves refused, a reset accepted once.
+    lm_set_storage_lost(true);
+    assert!(matches!(handle(CMsg::GetStorage(pb::GetStorage::default())), Some(SMsg::StorageInfo(s)) if s.r#unavailable));
+    let map = handle(CMsg::SubmitMap(pb::SubmitMap::default()));
+    assert!(matches!(map, Some(SMsg::Error(e)) if e.r#code == "storage_unavailable" && !e.r#message.is_empty()));
+    assert!(matches!(reset(), Some(SMsg::StorageInfo(s)) if s.r#unavailable));
+    assert!(lm_take_storage_reset() && !lm_take_storage_reset());
+    lm_set_storage_lost(false);
+    assert!(FEATURES.contains(&"storage_reset"));
+
     // mDNS: the service carries the player's live identity.
     let ip = [192u8, 168, 4, 23];
     let mut q = vec![0u8, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];

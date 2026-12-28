@@ -702,7 +702,17 @@ message StorageInfo {
   // refused rather than eat into it. So the room left for new saved things is
   // total_bytes - used_bytes - reserve_bytes.
   uint32 reserve_bytes = 3;
+  // The storage holds something but could not be read at boot. The device left it untouched
+  // and runs without it: nothing can be saved (error "storage_unavailable") until a restart
+  // reads it again or reset_storage clears it.
+  bool unavailable = 4;
 }
+
+// Clear the device's storage and restart (feature "storage_reset"): its map, effects,
+// settings and certificate are lost; Wi-Fi and the name are kept. Only accepted while
+// StorageInfo.unavailable is set, else error "storage_ok". Ask the user first.
+// Reply: storage_info.
+message ResetStorage {}
 
 // Override the effect framerate target (FUG-82; firmware advertising the "fps"
 // feature). By default the player autoscales the effect FPS on a 5-fps ladder
@@ -1534,6 +1544,8 @@ message ClientMessage {
     GetScenes get_scenes = 173;
     // How full the device's storage is (feature "storage"). Reply: storage_info.
     GetStorage get_storage = 174;
+    // Clear a storage that could not be read (feature "storage_reset"). Reply: storage_info.
+    ResetStorage reset_storage = 177;
   }
 }
 

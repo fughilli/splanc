@@ -1737,6 +1737,41 @@ static FS_USAGE: [core::sync::atomic::AtomicU32; 3] = [
     core::sync::atomic::AtomicU32::new(0),
 ];
 
+/// The storage didn't mount at boot and was left untouched (fs_mount.h): saves are refused.
+static STORAGE_LOST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The user asked for a lost storage to be cleared; main.cpp takes it after the reply.
+static STORAGE_RESET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[no_mangle]
+pub extern "C" fn lm_set_storage_lost(lost: bool) {
+    STORAGE_LOST.store(lost, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// True once per accepted reset_storage.
+#[no_mangle]
+pub extern "C" fn lm_take_storage_reset() -> bool {
+    STORAGE_RESET.swap(false, core::sync::atomic::Ordering::Relaxed)
+}
+
+fn storage_unavailable() -> pb::ServerMessage {
+    fx_error("storage_unavailable", "the lamp's storage can't be read, so nothing can be saved until it is reset")
+}
+
+/// The "storage_unavailable" error, encoded into `out` (a map upload main.cpp can't stage).
+#[no_mangle]
+pub unsafe extern "C" fn lm_storage_unavailable_reply(out: *mut u8, cap: usize) -> i32 {
+    encode_reply(&storage_unavailable(), out, cap)
+}
+
+/// Arms that exist to be kept: accepting one without a storage would only seem to work.
+/// (Effects still play; keypoints, stored effects, schedules and loops answer for themselves.)
+fn needs_storage(arm: Option<u32>) -> bool {
+    matches!(
+        arm,
+        Some(ARM_SUBMIT_MAP | ARM_SUBMIT_TOPOLOGY | ARM_SUBMIT_GROUPS | ARM_SUBMIT_MODULE | ARM_SUBMIT_DRIVER)
+    )
+}
+
 /// Publish littlefs usage (bytes): what is in use, the filesystem's size, and the space
 /// kept free for replacing the map (a saved effect or keypoint is refused before it).
 #[no_mangle]
@@ -2222,6 +2257,7 @@ pub unsafe extern "C" fn lm_player_handle(
         return n;
     }
     let reply = match envelope_arm(frame) {
+        arm if needs_storage(arm) && STORAGE_LOST.load(core::sync::atomic::Ordering::Relaxed) => storage_unavailable(),
         Some(ARM_SUBMIT_MAP) => {
             let r = handle_map_upload(frame, frame.len());
             #[cfg(feature = "host_store")]
@@ -2264,6 +2300,7 @@ pub unsafe extern "C" fn lm_player_handle(
         Some(ARM_GET_TLS_INFO) => handle_get_tls_info(),
         // How full littlefs is, as main.cpp last measured it (lm_set_fs_usage).
         Some(ARM_GET_STORAGE) => handle_get_storage(),
+        Some(ARM_RESET_STORAGE) => handle_reset_storage(),
         // Framerate autoscaler override (FUG-82): pin / unpin / hold the target.
         Some(ARM_SET_FPS) => handle_set_fps(frame),
         // The motion sensor's snapshot (sensor_ffi.rs), zero-copy into `out`;
@@ -4541,6 +4578,7 @@ const ARM_GET_KEYPOINT: u32 = 43;
 const ARM_BLEND_KEYPOINTS: u32 = 44;
 const ARM_GET_TLS_INFO: u32 = 45;
 const ARM_GET_STORAGE: u32 = 174;
+const ARM_RESET_STORAGE: u32 = 177;
 const ARM_SET_FPS: u32 = 46;
 const ARM_GET_SENSORS: u32 = 48;
 const ARM_CALIBRATE_SENSORS: u32 = 49;
@@ -4612,6 +4650,8 @@ macro_rules! features {
         "effect_store",
         // get_storage: how full littlefs is (main.cpp measures it after each write).
         "storage",
+        // reset_storage: clear a storage that couldn't be read at boot (fs_mount.h).
+        "storage_reset",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -5696,8 +5736,19 @@ fn handle_get_storage() -> pb::ServerMessage {
         r#used_bytes: FS_USAGE[0].load(core::sync::atomic::Ordering::Relaxed),
         r#total_bytes: FS_USAGE[1].load(core::sync::atomic::Ordering::Relaxed),
         r#reserve_bytes: FS_USAGE[2].load(core::sync::atomic::Ordering::Relaxed),
+        r#unavailable: STORAGE_LOST.load(core::sync::atomic::Ordering::Relaxed),
     };
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::StorageInfo(s)) }
+}
+
+/// reset_storage: only a storage that couldn't be read is ever cleared, so a stray or
+/// repeated request can't cost a working lamp its map.
+fn handle_reset_storage() -> pb::ServerMessage {
+    if !STORAGE_LOST.load(core::sync::atomic::Ordering::Relaxed) {
+        return fx_error("storage_ok", "the lamp's storage works; it is not reset");
+    }
+    STORAGE_RESET.store(true, core::sync::atomic::Ordering::Relaxed);
+    handle_get_storage()
 }
 
 /// list_effects: one entry per loaded deck (deck A's is the persisted one: boot
