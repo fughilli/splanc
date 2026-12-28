@@ -125,3 +125,8 @@ test("updateAppearance persists a partial patch and live renderSettings tracks i
   resetAppearance();
   assert.equal(renderSettings().ledSize, 1);
 });
+
+test("cueing to a live deck asks unless turned off", () => {
+  assert.equal(normalizeSettings({}).confirmLiveCue, true);
+  assert.equal(normalizeSettings({ confirmLiveCue: false }).confirmLiveCue, false);
+});

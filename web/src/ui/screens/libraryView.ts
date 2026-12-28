@@ -7,7 +7,7 @@ import { IconButton, icon } from "../kit";
 import { installTilePinch } from "./tilePinch";
 
 export type LibraryView = "list" | "tiles";
-export type LibraryScope = "effects" | "maps";
+export type LibraryScope = "effects" | "maps" | "show";
 
 const viewKey = (scope: LibraryScope): string => `splanc.library-view.${scope}`;
 
@@ -34,11 +34,14 @@ export interface LibraryViewControl {
   view: () => LibraryView;
 }
 
-/** The toolbar button that switches between the two; `list` gets the tile layout's class,
- * and a pinch on its tiles changes their size (`onTileSize` runs after). */
+/** The toolbar button that switches between the two; each of `lists` gets the tile layout's
+ * class, and a pinch on its tiles changes their size (`onTileSize` runs after).
+ * `ownScroll`: the lists scroll themselves, not the page. */
 export function libraryViewControl(
-  scope: LibraryScope, list: HTMLElement, onChange: () => void, onTileSize?: () => void,
+  scope: LibraryScope, target: HTMLElement | readonly HTMLElement[], onChange: () => void, onTileSize?: () => void,
+  ownScroll = false,
 ): LibraryViewControl {
+  const lists = target instanceof Array ? target : [target as HTMLElement];
   let view = readLibraryView(scope);
   const button = IconButton("tiles", {
     className: "library-view-toggle",
@@ -55,16 +58,18 @@ export function libraryViewControl(
   function sync(): void {
     const tiles = view === "tiles";
     const label = tiles ? "Show as list" : "Show as tiles";
-    list.classList.toggle("maps-list--tiles", tiles);
+    for (const list of lists) list.classList.toggle("maps-list--tiles", tiles);
     button.replaceChildren(icon(tiles ? "list" : "tiles"));
     button.title = label;
     button.setAttribute("aria-label", label);
   }
   sync();
-  installTilePinch(list, {
+  for (const list of lists) installTilePinch(list, {
     enabled: () => view === "tiles",
     size: readTileSize(scope),
+    ...(ownScroll ? { scroller: list } : {}),
     onSize: (size) => {
+      for (const other of lists) other.style.setProperty("--tile-size", `${size}px`);
       try {
         localStorage.setItem(sizeKey(scope), String(size));
       } catch { /* Storage can be unavailable in a private context. */ }

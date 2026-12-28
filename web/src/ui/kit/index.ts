@@ -706,6 +706,8 @@ export function confirmDialog(opts: {
   cancelLabel?: string;
   danger?: boolean;
   trippy?: boolean;
+  /** Hands out a way to answer it from elsewhere (a MIDI button, leaving the page). */
+  onOpen?: (answer: (result: boolean) => void) => void;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     const scrim = document.createElement("div");
@@ -777,6 +779,7 @@ export function confirmDialog(opts: {
     }
     document.addEventListener("keydown", onKey);
     scrim.addEventListener("click", () => done(false));
+    opts.onOpen?.(done);
   });
 }
 
