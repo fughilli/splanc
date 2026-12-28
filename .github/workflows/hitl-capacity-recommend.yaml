@@ -8,10 +8,10 @@
 # Inputs:
 #   - fleet: each rig's /status over the tailnet (HITL environment's TS_AUTHKEY; read
 #     only). Unreachable rigs fall back to recommend/fleet_status_snapshot.json.
-#   - demand: the rigs' hitl-reserved journals, read over Tailscale SSH when the CI tag
-#     is allowed to (read-only grep); otherwise the demand bank on the release
-#     (caprec-bank.json.gz, refreshed with `run_caprec.py bank --ssh ...` from a tailnet
-#     host) scaled by the live demand drift from capacity.json.
+#   - demand: the reservation history each rig's daemon serves (GET /journal, hitl-reserve
+#     #56); no login on a rig. Unless every rig answers, the demand bank on the release
+#     (caprec-bank.json.gz, refreshed with `run_caprec.py bank --ssh ...` from a host with
+#     admin access) scaled by the live demand drift from capacity.json.
 #   - CI history for run attribution: GitHub API (GITHUB_TOKEN).
 # PRs that touch the recommender only run its unit tests. A dispatch on a branch runs the
 # branch's code in full, but only main uploads to the release.
@@ -60,8 +60,8 @@ jobs:
         working-directory: pi/hitl/observability/capacity/recommend
         run: SCHEDSIM_DIR="$GITHUB_WORKSPACE/schedsim-src/tools/schedsim" python3 test_caprec.py
 
-  # Read-only tailnet reads: /status of each rig, and the journals if Tailscale SSH lets
-  # the CI tag in. Best effort: publish falls back to the snapshot / release bank.
+  # Read-only tailnet reads from each rig's daemon: /status and /journal. Best effort:
+  # publish falls back to the snapshot / release bank.
   observe:
     needs: test
     if: github.event_name != 'pull_request'
@@ -74,14 +74,15 @@ jobs:
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
           args: --accept-routes
-      - name: Read /status and journals (read-only)
+      - name: Read /status and /journal (read-only)
         run: |
           mkdir -p observe/status observe/journal
           for h in ${HOSTS//,/ }; do
             curl -sf -m 15 "http://$h:8087/status" -o "observe/status/$h.json" || rm -f "observe/status/$h.json"
-            timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "root@$h" \
-              "nice -n 19 journalctl -t hitl-reserved --since '-8d' --no-pager -o short-iso | grep -E ' reserve: | reconcile: .* active | release: '" \
-              > "observe/journal/$h.txt" 2>/dev/null || rm -f "observe/journal/$h.txt"
+            curl -sSf -m 180 "http://$h:8087/journal?days=8" -o "observe/journal/$h.txt" || {
+              rm -f "observe/journal/$h.txt"
+              echo "::notice::$h serves no reservation history; the demand bank on the release is used"
+            }
           done
           ls -la observe/status observe/journal
       - uses: actions/upload-artifact@v4
@@ -132,7 +133,10 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             UPLOAD=(--upload-release) UPLOAD_BANK=(--upload-bank)
           fi
-          if [ -n "$(ls observe/journal/*.txt 2>/dev/null)" ] && [ "$(cat observe/journal/*.txt | wc -l)" -gt 1000 ]; then
+          # Only with every rig's history: a missing rig would read as less demand.
+          want="$(tr ',' '\n' <<<"$HOSTS" | wc -l)"
+          have="$({ find observe/journal -name '*.txt' 2>/dev/null || true; } | wc -l)"
+          if [ "$have" -eq "$want" ] && [ "$(cat observe/journal/*.txt | wc -l)" -gt 1000 ]; then
             # Fresh journals: rebuild the bank (labels from the CI logs of the same days).
             python3 "$R" labels --repo "${{ github.repository }}" --since "$(date -u -d '-8 days' +%F)" --out out/labels.json || echo '[]' > out/labels.json
             python3 "$R" bank --journal-dir observe/journal --days 7 --repo "${{ github.repository }}" --labels out/labels.json --out out/caprec-bank.json.gz
