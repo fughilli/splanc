@@ -1,10 +1,12 @@
 # Publishes the collected site changes, one GitHub Pages build at a time (#2066). Everything that
 # changes the site pushes to gh-pages-next and then starts this workflow; only this workflow
-# pushes to gh-pages. Three steps (tools/ci/gh_pages_upkeep.py, gh_pages_publish.py):
+# pushes to gh-pages. Four steps (tools/ci/gh_pages_upkeep.py, gh_pages_slim.py,
+# gh_pages_publish.py):
 #
 #   sweep    removes the previews of closed PRs. test.yaml's cleanup-preview does it when a PR
 #            closes; this catches the ones it misses (610 were left over and the build ran out
 #            of disk).
+#   slim     stores what the previews have in common once (GitHub allows 1 GB per upload).
 #   publish  moves gh-pages to what has collected and waits for the build.
 #   check    opens an issue, and fails this run, when a commit has been waiting to be published
 #            for more than 4 hours. The issue closes itself.
@@ -40,6 +42,9 @@ jobs:
       - name: Remove previews of closed PRs
         continue-on-error: true # leftovers must not stop the publishing
         run: python3 tools/ci/gh_pages_upkeep.py sweep
+      - name: Store what previews share once
+        continue-on-error: true # a large site is better than an old one
+        run: python3 tools/ci/gh_pages_slim.py
       - name: Publish what has collected
         run: python3 tools/ci/gh_pages_publish.py
       - name: Raise the alert when nothing is published
