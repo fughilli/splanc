@@ -57,7 +57,7 @@ import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
 import { Button, Card, Chip, toast } from "../kit";
 import { FIXTURE_COLORS, RoomView, type RoomViewFixture } from "../roomView";
-import { loadCreds } from "./bridgeLive";
+import { loadCreds } from "../../net/bridgeHub";
 import { installRoomLocalizeStyles } from "./roomLocalize.css";
 
 const LIVE_SOLVE_MS = 2500;

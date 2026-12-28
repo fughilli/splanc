@@ -483,8 +483,9 @@ export interface ClientOptions {
   pageHidden?: () => boolean;
   /** The in-use reply watchdog (see {@link REPLY_WATCHDOG_SILENCE_MS}). Default true. */
   replyWatchdog?: boolean;
-  /** The idle check (see {@link IDLE_CHECK_SILENCE_MS}). Default: on, except over ble://. */
-  idleCheck?: boolean;
+  /** The idle check (see {@link IDLE_CHECK_SILENCE_MS}); a function is asked once per session.
+   * Default: on, except over ble://. */
+  idleCheck?: boolean | (() => boolean);
 }
 
 /** A pattern a client leaves lit on the lamp: a capture's code, or the LED test. */
@@ -686,7 +687,7 @@ export class LedMapperClient {
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   /** Messages received on the current socket (checkAlive: any answer proves the link). */
   private rxCount = 0;
-  private readonly idleCheckOn: boolean;
+  private readonly idleCheckOn: () => boolean;
   /** Why the app is closing a socket (set just before it closes it; absent: the peer did). */
   private closeIntent = new WeakMap<SocketLike, { cause: CloseCause; detail?: string }>();
   /** Per socket: report its close now (close() reports at once; the browser's onclose
@@ -820,7 +821,8 @@ export class LedMapperClient {
     this.clientName = opts.clientName ?? "android-web";
     this.pageHidden = opts.pageHidden ?? (() => typeof document !== "undefined" && document.visibilityState === "hidden");
     this.watchdogOn = opts.replyWatchdog ?? true;
-    this.idleCheckOn = opts.idleCheck ?? !url.startsWith("ble:");
+    const idleCheck = opts.idleCheck ?? !url.startsWith("ble:");
+    this.idleCheckOn = typeof idleCheck === "function" ? idleCheck : () => idleCheck;
     this.clock = new ServerClock({ offsetMs: 0, rttMs: Infinity }, this.now);
     this.live = new LiveControl(
       {
@@ -1033,7 +1035,7 @@ export class LedMapperClient {
           welcomed = true;
           welcomedAt = this.now();
           this.resetWatchdog();
-          this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS);
+          if (this.idleCheckOn()) this.armIdleCheck(sock, IDLE_CHECK_SILENCE_MS);
           this.redeliverOwedStop();
           this.flushBatches();
           this.events.onConnected?.(msg);
@@ -3420,7 +3422,6 @@ export class LedMapperClient {
 
   /** The idle check of one session (see IDLE_CHECK_SILENCE_MS); it ends with its socket. */
   private armIdleCheck(sock: SocketLike, delay: number): void {
-    if (!this.idleCheckOn) return;
     this.schedule(() => {
       if (this.sock !== sock || !this.isConnected) return;
       const quiet = this.now() - this.lastRxAt;

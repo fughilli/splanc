@@ -119,11 +119,14 @@ interface Bound {
 
 export class FrameMux {
   private readonly owners = new Map<FrameOwner, Map<number, Channel>>();
+  /** Why each player's channels were last ended, so that an app's retries log it once. */
+  private readonly ended = new Map<string, string>();
   private readonly bound = new WeakMap<DeviceSession, Bound>();
 
   constructor(
     private readonly hub: Hub,
     private readonly timeouts: { replyMs?: number; resultMs?: number; uploadGapMs?: number } = {},
+    private readonly log: (...a: unknown[]) => void = () => undefined,
   ) {}
 
   open(owner: FrameOwner, ch: number, playerId: string): void {
@@ -179,6 +182,8 @@ export class FrameMux {
   private end(c: Channel, code: number, reason: string): void {
     if (!c.open) return;
     this.drop(c);
+    if (this.ended.get(c.player.id) !== reason) this.log(`live: ${c.player.name}: ${reason}`);
+    this.ended.set(c.player.id, reason);
     c.owner.shut(c.id, code, reason);
   }
 
@@ -194,6 +199,7 @@ export class FrameMux {
           return;
         }
         c.session = s;
+        this.ended.delete(c.player.id);
         this.bind(s).channels.add(c);
         await s.run(() => this.turn(s, c));
       }

@@ -12,7 +12,7 @@ import { isNativePlatform } from "../../net/native";
 import { nativeRequest } from "../../net/nativeHttp";
 import { prefs } from "../../store/prefs";
 import { wifiDraft } from "../../store/wifiDraft";
-import { DEFAULT_RELAY, loadCreds, newClientId, saveCreds } from "./bridgeLive";
+import { DEFAULT_RELAY, loadCreds, newClientId, saveCreds } from "../../net/bridgeHub";
 import { abortableSleep, type BridgeSetupIO, type PairedWelcome } from "./bridgeSetupRun";
 
 /** The bridge's direct LAN port (agent/src/bridge/liveLan.ts DEFAULT_LIVE_PORT). */

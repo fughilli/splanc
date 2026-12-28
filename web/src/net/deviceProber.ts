@@ -14,6 +14,7 @@ import { LedMapperClient } from "./client";
 import { connectionRegistry } from "./connectionRegistry";
 import { nativeSocketFactory } from "./nativeSocket";
 import { isBleUrl } from "./bleTransport";
+import { bridgeHub } from "./bridgeHub";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 
 const MIN_INTERVAL = 60_000; // one request / minute
@@ -193,6 +194,8 @@ class DeviceProber {
   /** Probe one device: update reachability + folded-in identity; return whether
    * anything changed. Shared by the background tick and the on-demand probes. */
   private async probeOne(dev: KnownDevice): Promise<boolean> {
+    // The bridge has a session with it: a probe would take that away.
+    if (bridgeHub.holds({ mac: dev.bleMac, url: dev.wssUrl })) return false;
     const was = this.reachable.get(dev.id);
     const info = await probeDevice(dev.wssUrl);
     this.probed.add(dev.id);

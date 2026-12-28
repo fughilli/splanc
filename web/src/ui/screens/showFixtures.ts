@@ -27,6 +27,10 @@ export interface ShowFixture {
   node?: number;
   /** The lamp the app is connected to. */
   connected?: boolean;
+  /** A lamp with a connection of its own ({@link showPeers.ts}); its saved-choice key. */
+  lamp?: string;
+  /** What is wrong with it, or what a tap does. */
+  note?: string | undefined;
   /** Where it is in the room, once it has been placed. */
   room?: RoomPlace | undefined;
 }
@@ -86,6 +90,38 @@ export function connectedFixtures(
   ];
 }
 
+/** Another lamp the app can reach: at the paired bridge, or on the network. */
+export interface OtherLamp {
+  /** Its MAC, or its record's id (firmware that doesn't say). */
+  key: string;
+  name: string;
+  deviceId: string | null;
+  reachable: boolean;
+  room?: RoomPlace | undefined;
+  note?: string | undefined;
+}
+
+/** A mesh node's number: the last two bytes of its MAC. */
+export function nodeOfMac(mac: string): number | null {
+  const h = mac.replace(/[^0-9a-f]/gi, "");
+  return h.length === 12 ? parseInt(h.slice(8), 16) : null;
+}
+
+/** The lamps beside the connected one and the mesh members it controls (`nodes`), which are
+ * fixtures already. One that can't be reached is left out, unless it is in the show. */
+export function otherFixtures(
+  lamps: readonly OtherLamp[], self: string, selfId: string | null, nodes: readonly number[], pick: readonly string[],
+): ShowFixture[] {
+  return lamps
+    .filter((l) => l.key !== self && (l.deviceId === null || l.deviceId !== selfId))
+    .filter((l) => !nodes.includes(nodeOfMac(l.key) ?? -1))
+    .filter((l) => l.reachable || pick.includes(l.key))
+    .map((l) => ({
+      key: `lamp:${l.key}`, name: l.name, deviceId: l.deviceId, room: l.room, lamp: l.key, note: l.note,
+      on: pick.includes(l.key), fixed: null,
+    }));
+}
+
 /** Switch one member in or out of the pick. Null: it can't be said to the mesh, which takes
  * either everyone or a short list. */
 export function togglePick(pick: MeshPick, node: number, members: readonly number[]): MeshPick | null {
@@ -143,14 +179,17 @@ interface Saved {
   /** By the connected fixture's MAC (or its saved id). */
   mesh: Record<string, MeshPick>;
   preview: string[] | null;
+  /** Lamps in the show beside the connected one and its mesh. */
+  lamps: string[];
 }
 
 function read(): Saved {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Saved> | null;
-    return { mesh: { ...(v?.mesh ?? {}) }, preview: Array.isArray(v?.preview) ? v.preview.filter((k) => typeof k === "string") : null };
+    const keys = (l: unknown): string[] | null => (Array.isArray(l) ? l.filter((k) => typeof k === "string") : null);
+    return { mesh: { ...(v?.mesh ?? {}) }, preview: keys(v?.preview), lamps: keys(v?.lamps) ?? [] };
   } catch {
-    return { mesh: {}, preview: null };
+    return { mesh: {}, preview: null, lamps: [] };
   }
 }
 
@@ -180,4 +219,12 @@ export function savedPreviewPick(): string[] | null {
 
 export function savePreviewPick(keys: readonly string[]): void {
   write({ ...read(), preview: [...keys] });
+}
+
+export function savedLampPick(): string[] {
+  return read().lamps;
+}
+
+export function saveLampPick(keys: readonly string[]): void {
+  write({ ...read(), lamps: [...keys] });
 }
