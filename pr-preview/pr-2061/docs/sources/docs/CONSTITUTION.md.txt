@@ -66,6 +66,9 @@ source of truth. In short:
     a feature needs go into that feature's PR.
 12. **Public means public.** Commits, PRs and docs contain no private names,
     hosts, addresses, conversations or secrets.
+13. **Never lock a lamp out.** No permitted user input or interrupted update may
+    leave a lamp unreachable over the air. A release that breaks this is not
+    proposed.
 
 ## 4. Design principles
 

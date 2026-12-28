@@ -26,8 +26,9 @@ over HTTP:
 bazel run //docs:serve       # serves docs/site/html on http://localhost:8000
 ```
 
-CI publishes the site from `main` at
-<https://fughilli.github.io/splanc/docs/>.
+The site at <https://fughilli.github.io/splanc/docs/> is published together with each
+release of the web app. A page merged to `main` appears there with the next app
+release, not right away.
 
 ## What's hand-written vs folded in
 

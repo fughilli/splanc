@@ -400,7 +400,8 @@ disabling the cache. In IDF v5.5.4 that switch touches two places:</p>
 Instead, <code class="docutils literal notranslate"><span class="pre">firmware/player_app/flash_suspend/spi_flash_os_func_app.c</span></code> is IDF’s file with the
 lock mode chosen at run time, linked ahead of the prebuilt <code class="docutils literal notranslate"><span class="pre">libspi_flash.a</span></code> member (the
 player links with <code class="docutils literal notranslate"><span class="pre">--allow-multiple-definition</span></code>, so the first definition wins), plus
-<code class="docutils literal notranslate"><span class="pre">lm_flash_auto_suspend_enable()</span></code>. <code class="docutils literal notranslate"><span class="pre">setup()</span></code> calls that first thing. It:</p>
+<code class="docutils literal notranslate"><span class="pre">lm_flash_auto_suspend_enable()</span></code>. It is called after <code class="docutils literal notranslate"><span class="pre">setup()</span></code>, once the app is valid (see
+“When it goes on” below). It:</p>
 <ol class="arabic simple">
 <li><p>checks the chip (ESP32-C6 &gt;= v0.2, as <code class="docutils literal notranslate"><span class="pre">esp_flash_suspend_cmd_init()</span></code> does) and the flash:
 JEDEC manufacturer 0x46 (XMC), the in-package flash of the ESP32-C6FH4 on the rigs and the
@@ -414,6 +415,38 @@ the controller for auto-suspend.</p></li>
 <code class="docutils literal notranslate"><span class="pre">[flash]</span> <span class="pre">auto-suspend</span> <span class="pre">on</span> <span class="pre">jedec=464016</span></code> or <code class="docutils literal notranslate"><span class="pre">off</span> <span class="pre">(flash</span> <span class="pre">not</span> <span class="pre">supported)</span> <span class="pre">jedec=...</span></code>.</p>
 <p>Each littlefs write is timed in the log (<code class="docutils literal notranslate"><span class="pre">[fs]</span> <span class="pre">wrote</span> <span class="pre">&lt;path&gt;</span> <span class="pre">&lt;bytes&gt;</span> <span class="pre">B</span> <span class="pre">us=&lt;µs&gt;</span></code>), and the
 render task reports late frames (<code class="docutils literal notranslate"><span class="pre">[late]</span></code>, #594).</p>
+</section>
+<section id="when-it-goes-on-2012">
+<h2>When it goes on (#2012)<a class="headerlink" href="#when-it-goes-on-2012" title="Link to this heading">¶</a></h2>
+<p>Until 1.20.0 <code class="docutils literal notranslate"><span class="pre">setup()</span></code> switched it on first thing. On the rigs 1 start in 300 (1 of about 75
+software restarts) died right there: an exception with the flash unreadable, then the panic
+path faulting on its own fetch from flash until a watchdog reset the chip. The cause is not
+known. In <code class="docutils literal notranslate"><span class="pre">setup()</span></code> that is fatal for an update: the bootloader rolls back any app still on
+trial (PENDING_VERIFY) after any reset, and the 1.19.x loader then locks the lamp out. So
+(<code class="docutils literal notranslate"><span class="pre">flash_suspend_late.h</span></code>, host-tested):</p>
+<ul class="simple">
+<li><p>it goes on once <code class="docutils literal notranslate"><span class="pre">setup()</span></code> has returned and the app is valid, <code class="docutils literal notranslate"><span class="pre">kDelayMs</span></code> (2 s) later, from
+loopTask: never while an update is on trial. Before that, littlefs writes use the stock
+lock (slower, never a hang). The switch is one exclusive cache-off flash operation, safe
+while the lamp plays;</p></li>
+<li><p>while it is being switched on the boot mark says <code class="docutils literal notranslate"><span class="pre">fsus_late</span></code> (step 19). A start
+after a death there leaves it off for that start (<code class="docutils literal notranslate"><span class="pre">[flash]</span> <span class="pre">auto-suspend</span> <span class="pre">off</span> <span class="pre">(the</span> <span class="pre">last</span> <span class="pre">start</span> <span class="pre">died</span> <span class="pre">switching</span> <span class="pre">it</span> <span class="pre">on</span> <span class="pre">...)</span></code>), and safe start does not count the death as a failed start;</p></li>
+<li><p>after 2 such deaths with the same firmware it stays off for that firmware: one small NVS
+record (<code class="docutils literal notranslate"><span class="pre">splanc_fsus</span></code>/<code class="docutils literal notranslate"><span class="pre">rec</span></code>) per death, an Events entry (<code class="docutils literal notranslate"><span class="pre">flash_suspend_off</span></code>) and the log;</p></li>
+<li><p>after a power-up RTC memory is random, so no death is known and it goes on as usual; a death
+then resets the chip by watchdog, which keeps RTC memory, so the next start sees it.</p></li>
+</ul>
+<p>A panic while the flash can’t be read used to loop in the exception vector until a watchdog
+fired, because the panic handler proper lies in flash. Putting it in IRAM
+(<code class="docutils literal notranslate"><span class="pre">CONFIG_ESP_PANIC_HANDLER_IRAM</span></code>) would cost about 4.5 KB of internal RAM (2.7 KB code,
+1.7 KB strings), more than the boot-heap headroom allows. So <code class="docutils literal notranslate"><span class="pre">panic_nest.c</span></code> wraps the vector’s two
+IRAM stubs (<code class="docutils literal notranslate"><span class="pre">--wrap</span></code>): the first entry notes the exception in RTC memory and hands over to the
+stock handler. An entry while that handler runs means it faulted: an immediate reset, as a panic.
+The next start logs <code class="docutils literal notranslate"><span class="pre">[panic]</span> <span class="pre">last</span> <span class="pre">panic:</span> <span class="pre">mcause=</span> <span class="pre">mepc=</span> <span class="pre">mtval=</span></code>, so the first exception is no
+longer lost. <code class="docutils literal notranslate"><span class="pre">cache_off_iram_test</span></code> checks that the wrappers reach nothing in flash.</p>
+<p>The C6 front end of a P4 lamp (<code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code>) follows the same rule with an RTC word
+instead of the boot mark. <code class="docutils literal notranslate"><span class="pre">FLASH</span> <span class="pre">STATUS</span></code> on the console prints the state, the plan and the
+death count; step 4 logs the flash controller’s suspend registers as the start found them.</p>
 </section>
 <section id="handlers-that-write-under-the-player-mutex">
 <h2>Handlers that write under the player mutex<a class="headerlink" href="#handlers-that-write-under-the-player-mutex" title="Link to this heading">¶</a></h2>
@@ -1173,6 +1206,7 @@ retries a slower one up to 3 times, 8 frames each, and never boosts the relock f
 <li><a class="reference internal" href="#">Flash auto-suspend: flash writes never stall the render task</a><ul>
 <li><a class="reference internal" href="#problem">Problem</a></li>
 <li><a class="reference internal" href="#what-changed">What changed</a></li>
+<li><a class="reference internal" href="#when-it-goes-on-2012">When it goes on (#2012)</a></li>
 <li><a class="reference internal" href="#handlers-that-write-under-the-player-mutex">Handlers that write under the player mutex</a></li>
 <li><a class="reference internal" href="#writes-off-looptask-ctrldrop-c13">Writes off loopTask (ctrldrop C13)</a></li>
 <li><a class="reference internal" href="#nothing-read-from-flash-under-the-lock">Nothing read from flash under the lock</a></li>
