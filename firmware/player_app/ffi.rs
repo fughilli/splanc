@@ -3291,6 +3291,21 @@ unsafe fn reset_topo_cache() {
     FX_TOPO_READY = false;
 }
 
+/// main.cpp: let the render task have the player lock for a frame if it is waiting,
+/// mid map decode (#2071). Only while a whole-frame map is being dispatched (a no-op
+/// otherwise: the windowed decode drops the lock per block already). The host builds have
+/// no render task.
+#[cfg(not(feature = "host_store"))]
+extern "C" {
+    fn lm_map_decode_yield();
+}
+#[cfg(feature = "host_store")]
+unsafe fn lm_map_decode_yield() {}
+
+/// LEDs decoded between lm_map_decode_yield calls: ~1 ms of decode on the C6 (a 150-LED
+/// map held the lock 10.5 ms in one piece and cost a frame per upload, #2071).
+const MAP_YIELD_LEDS: u32 = 16;
+
 /// A map upload STREAMS each LED's position into FX_LED_POS (never a resident
 /// StoredMap) and replaces the topology (meaningless against a different solve).
 unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
@@ -3316,7 +3331,15 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     // names (their readers on the render path are the flag-gated rebuilds).
     mapped_store().fill(0);
     let mut pos_hash: u32 = 0x811c_9dc5;
+    let mut since_yield: u32 = 0;
     let res = decode_submit_map_streamed(reader, total, |_idx, led_count, led| {
+        // The render may play a frame here: the same in-place contract as the windowed
+        // decode's block reads (the comment above).
+        since_yield += 1;
+        if since_yield >= MAP_YIELD_LEDS {
+            since_yield = 0;
+            lm_map_decode_yield();
+        }
         pos_hash = pos_hash_led(pos_hash, led);
         // Key by the LED's id, not its list position: a map with unmapped LEDs
         // omits them, so positions past the first gap would land in the wrong

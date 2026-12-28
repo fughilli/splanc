@@ -2737,6 +2737,23 @@ static int dispatch_plain_(const uint8_t *msg, size_t len);
 static void stored_files_close();
 // Every message the player core handles goes through here: a change to what renders is
 // noted for the telemetry with whoever dispatched it (g_load_ctx).
+// A whole-frame map decode (lm_player_handle, submit_map) hands the player lock to a waiting
+// render between blocks of LEDs (ffi.rs MAP_YIELD_LEDS, #2071), as the windowed decode does
+// around its block reads (upload_refill_map; the same in-place contract). Only while
+// dispatch_plain_ holds the lock for a map.
+static bool g_map_yield_ok = false;
+static volatile bool g_render_waiting = false;  // the render task is blocked on player_mutex
+static uint32_t g_map_yields = 0;               // frames let through mid decode (the [net] line)
+extern "C" void lm_map_decode_yield(void) {
+  if (!g_map_yield_ok || !g_render_waiting) return;
+  xSemaphoreGive(player_mutex);
+  // The render runs above loopTask, or AT its priority during a session (#371): then it is
+  // only ready, and the yield lets it take the lock before this task takes it back.
+  taskYIELD();
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_map_yields++;
+}
+
 static int dispatch_plain(const uint8_t *msg, size_t len) {
   const uint32_t g0 = lm_fx_render_gen();
   const int n = dispatch_plain_(msg, len);
@@ -2783,7 +2800,9 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
   if (g_tr_cur) g_tr_cur->locked_us = tr_now();
 #endif
   g_fs_defer = true;
+  g_map_yield_ok = lm_envelope_arm(msg, len) == kArmSubmitMap;
   int32_t n = lm_player_handle(msg, len, now, now, tx, sizeof tx);
+  g_map_yield_ok = false;
   g_fs_defer = false;
   uint32_t t2 = (uint32_t)micros();
   xSemaphoreGive(player_mutex);
@@ -4442,7 +4461,9 @@ static uint32_t render_once() {
   const int64_t ro_t0 = esp_timer_get_time();
   s_ro_lock_prev_us = s_ro_lock_us;
   s_ro_lock_us = 0;
+  g_render_waiting = true;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_render_waiting = false;
   const uint32_t ro_wait_us = (uint32_t)(esp_timer_get_time() - ro_t0);
   g_render_in_frame = true;
 #if defined(LM_SENSORS)
@@ -8448,8 +8469,8 @@ void loop() {
                  (unsigned)LM_MODE.unmodeled, (unsigned)con_rx_bytes, (unsigned)con_rx_lines);
     char net[352];  // the [net] fields run past 300 B with large counters (the txq_* and stall_us last)
     netstack_net_stats(net, sizeof net);
-    Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus\n", (unsigned long)millis(),
-                 net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us);
+    Log().printf("[net] t=%lu %s mtx_wait_max=%uus handle_max=%uus map_yields=%lu\n", (unsigned long)millis(),
+                 net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us, (unsigned long)g_map_yields);
     g_mtx_wait_max_us = 0;
     g_handle_max_us = 0;
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
