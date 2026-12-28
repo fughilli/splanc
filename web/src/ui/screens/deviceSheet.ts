@@ -26,6 +26,7 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { LAN_PROMPT_TEXT, lanDeniedText, localNetwork } from "../../net/localNetwork";
 import { deviceHostKey } from "../../net/connectionRegistry";
 import {
   deviceStore,
@@ -329,8 +330,40 @@ function lampNoteCards(go: (hash: string) => void, name?: string): HTMLElement[]
   ];
 }
 
+/** A card's buttons: side by side, or below each other with room between them on a phone. */
+function buttonRow(...buttons: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.flexWrap = "wrap";
+  row.style.gap = "var(--sp-2)";
+  row.append(...buttons);
+  return row;
+}
+
 function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
+  // -- the browser blocks the local network (net/localNetwork.ts): neither the certificate nor
+  // another client is in the way then, so this replaces both of their texts.
+  const failing = status.certUrl !== null || (status.error !== null && status.state !== "connected");
+  const lanUrl = appState.client?.url ?? deviceStore.active()?.wssUrl;
+  const lan = failing ? localNetwork.for(lanUrl) : "unknown";
+  if (lan === "denied") {
+    const card = document.createElement("div");
+    card.className = "k-card";
+    card.style.borderColor = "var(--warn)";
+    card.style.marginBottom = "var(--sp-3)";
+    const p = document.createElement("div");
+    p.className = "device-lan-text";
+    p.textContent = lanDeniedText(deviceStore.active()?.label);
+    p.style.marginBottom = "var(--sp-2)";
+    const retry = Button({
+      label: "Try again",
+      onClick: () => appState.connect(lanUrl!, undefined, { coldRetryLimit: 6 }),
+    });
+    card.append(p, buttonRow(retry, Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() })));
+    wrap.append(card);
+    return;
+  }
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
   if (status.certUrl) {
@@ -341,6 +374,8 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     const p = document.createElement("div");
     p.className = "device-trust-text";
     p.textContent = trustText(status.trustKind ?? "first", deviceStore.active()?.label, status.certUrl);
+    // The browser's own question, which may be on screen already: before the rest.
+    if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again";
     const btn = Button({
@@ -349,7 +384,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
     const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, btn, ble);
+    card.append(p, buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
@@ -395,7 +430,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     e.style.borderColor = "var(--err)";
     e.style.color = "var(--err)";
     e.style.marginBottom = "var(--sp-3)";
-    e.textContent = status.error;
+    e.textContent = lan === "prompt" ? `${LAN_PROMPT_TEXT} ${status.error}` : status.error;
     wrap.append(e);
   }
 }
