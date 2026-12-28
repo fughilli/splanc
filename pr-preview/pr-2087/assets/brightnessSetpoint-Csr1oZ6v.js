@@ -1,0 +1,1 @@
+function e(e){return`brightness:${e}`}var t=e=>Math.min(1,Math.max(0,e));function n(n){if(n)try{let r=localStorage.getItem(e(n));if(r!==null){let e=Number(r);if(Number.isFinite(e))return t(e)}}catch{}return 1}function r(n,r){if(n)try{localStorage.setItem(e(n),String(t(r)))}catch{}}export{r as n,n as t};
