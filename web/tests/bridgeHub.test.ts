@@ -146,8 +146,9 @@ function sock(name: string, log: string[]): SocketLike {
 test("a failed attempt or a dropped link is followed by the other way", () => {
   const log: string[] = [];
   const p = new LampPath({ direct: () => sock("direct", log), bridge: () => sock("bridge", log), directFirst: () => true, directTimeoutMs: 50 });
-  for (let i = 0; i < 3; i++) p.factory("wss://x/ws");
+  const idleChecks = [0, 1, 2].map(() => (p.factory("wss://x/ws"), p.idleCheck()));
   assert.deepEqual(log, ["direct", "bridge", "direct"]);
+  assert.deepEqual(idleChecks, [true, false, true]);
   assert.equal(p.current, "direct");
 });
 

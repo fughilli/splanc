@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Publish or remove a PR's staging preview on the gh-pages branch, safely in parallel.
+"""Put a PR's staging preview on the gh-pages-next branch or remove it, safely in parallel.
 
     gh_pages_preview.py deploy --pr N --site _site [--repo .]
     gh_pages_preview.py remove --pr N [--repo .]
 
-Each PR's preview lives in pr-preview/pr-N/ on gh-pages and is the only thing a
-run touches. PR previews deploy concurrently (each PR has its own concurrency
-group in test.yaml), so the push must not lose anyone else's work:
+gh_pages_publish.py publishes what collects there, one Pages build at a time.
+
+Each PR's preview lives in pr-preview/pr-N/ and is the only thing a run touches. PR
+previews deploy concurrently (each PR has its own concurrency group in test.yaml), so the
+push must not lose anyone else's work:
 
 - fetch the branch tip, put our directory in place on top of it (a sparse
   worktree: only pr-preview/pr-N/ is ever on disk), commit, push WITHOUT force;
@@ -17,7 +19,7 @@ group in test.yaml), so the push must not lose anyone else's work:
 - after a successful push, check (after 20 s, then 40 s more) that our directory
   is still what we pushed. The main-site, release and traceability deploys
   (JamesIves/github-pages-deploy-action, force-push by default) still share their
-  own gh-pages-deploy group and no longer queue with previews; if one raced us
+  own concurrency groups and no longer queue with previews; if one raced us
   and dropped our commit, the directory is re-applied.
 
 Auth comes from the repository at --repo (actions/checkout's credentials), shared
@@ -48,7 +50,7 @@ class PublishError(RuntimeError):
 @dataclass
 class Options:
     remote: str = "origin"
-    branch: str = "gh-pages"
+    branch: str = "gh-pages-next"
     umbrella: str = "pr-preview"
     attempts: int = 8
     base_delay: float = 2.0
@@ -75,7 +77,7 @@ def backoff(attempt: int, opts: Options) -> float:
 
 
 class _Tree:
-    """A detached, sparse worktree of the gh-pages tip holding only our directory."""
+    """A detached, sparse worktree of the gh-pages-next tip holding only our directory."""
 
     def __init__(self, repo: str, path: str, opts: Options):
         self.repo, self.opts = repo, opts
@@ -209,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--site", help="the built site (deploy)")
     ap.add_argument("--repo", default=".", help="a checkout with push access (default: .)")
-    ap.add_argument("--branch", default="gh-pages")
+    ap.add_argument("--branch", default="gh-pages-next")
     ap.add_argument("--umbrella", default="pr-preview")
     ap.add_argument("--remote", default="origin")
     a = ap.parse_args(argv)

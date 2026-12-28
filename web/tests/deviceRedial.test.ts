@@ -244,16 +244,72 @@ test("in a browser with nothing to tell it the new address, the trust prompt poi
 
   assert.equal(appState.status.certUrl, `https://${name}/`);
   assert.equal(appState.status.trustKind, "moved");
+  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+  assert.match(appState.status.text, /^not reachable/, "it may just be off");
   assert.notEqual(deviceStore.active()?.wssUrl, `wss://${name}/ws`, "not adopted before its welcome is read");
 
-  // The user trusts it under its name (the cert page), then the app looks for it there.
-  atName.mode = "answer";
+  // The user trusts it under its name (the cert page), then the app looks for it there. The
+  // page still holds the lamp's one connection for the first tries.
+  atName.mode = "silent";
+  atName.refuseNext = 1;
   const id = deviceStore.activeId()!;
   appState.disconnect();
-  appState.redialDevice(id);
-  await advance(30_000, 100);
+  appState.redialDevice(id, true);
+  await advance(14_000, 100);
+  atName.mode = "answer";
+  await advance(16_000, 100);
   assert.equal(appState.status.state, "connected", appState.status.text);
   assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`, "saved under its stable name from now on");
+});
+
+test("a new certificate confirmed under the lamp's own name: accepting it goes back to the name", async () => {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  certPins.set(MAC_A, "aa".repeat(32));
+  lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" }).mode = "refuse";
+  const atName = lan.add(name, { mac: MAC_A, deviceName: "Desk Lamp" });
+  atName.features = ["tls_info"];
+  atName.certSha256 = "bb".repeat(32);
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  await advance(10_000, 100);
+  assert.equal(appState.status.certChanged?.reported, "bb".repeat(32));
+
+  atName.refuseNext = 2; // the connection it was read over is still closing
+  appState.retrustCert();
+  await advance(10_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`);
+  certPins.forget(MAC_A);
+});
+
+test("a lamp that refuses at its saved address is offered there first, its own name second", async () => {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  // Same address, new certificate; the name may lead nowhere on this network (many
+  // phones). A browser reports both the same way.
+  const lamp = lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.mode = "refuse";
+  lan.add(name, { mac: MAC_A, deviceName: "" }).mode = "refuse"; // fails at once, like an unknown name
+  appState.connect(`wss://${OLD}/ws`, undefined, { coldRetryLimit: 6, trustedBefore: true });
+  await advance(60_000, 100);
+  assert.equal(appState.status.trustKind, "again");
+  assert.equal(appState.status.certUrl, `https://${OLD}/`);
+  assert.equal(appState.trustAlternative(), `https://${name}/`);
+
+  // The same when the lamp itself said that its certificate is lost.
+  deviceStore.expectNewCert(deviceStore.activeId()!);
+  appState.disconnect();
+  appState.connect(`wss://${OLD}/ws`, undefined, { coldRetryLimit: 6, trustedBefore: true });
+  await advance(REDIAL_COOLDOWN_MS + 60_000, 100);
+  assert.equal(appState.status.trustKind, "renewed");
+  assert.equal(appState.status.certUrl, `https://${OLD}/`);
+  assert.equal(appState.trustAlternative(), `https://${name}/`);
+
+  lamp.mode = "answer"; // trusted there
+  await advance(30_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${OLD}/ws`);
+  assert.equal(appState.trustAlternative(), null);
 });
 
 test("an ordinary reboot at the same address reconnects there, without moving the record", async () => {

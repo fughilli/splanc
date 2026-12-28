@@ -357,7 +357,7 @@ test("once a dropped device's cert stops passing the handshake, warm reconnects 
   lan.dropAll("10.0.0.30");
   await advance(20_000);
 
-  assert.equal(appState.status.text, "trust needed");
+  assert.equal(appState.status.text, "not reachable");
   assert.equal(appState.status.certUrl, "https://10.0.0.30/", "the trust prompt targets that board's origin");
   assert.equal(appState.status.trustKind, "again", "worded as a once-trusted device (busy, or trust again)");
   // A once-trusted device keeps being retried, but slowly (#444): the same failure is

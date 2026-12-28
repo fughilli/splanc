@@ -29,14 +29,14 @@ import { fire, installFakeDom } from "./fakeDom";
 
 const dom = installFakeDom();
 // One mocked-timer session for the whole file (see deviceIdentity.test.ts).
-mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
 after(() => mock.timers.reset());
 
 import { LedMapperClient } from "../src/net/client";
 import { deviceProber } from "../src/net/deviceProber";
 import { deviceStore } from "../src/store/deviceStore";
 import { appState } from "../src/ui/app/state";
-import { openDeviceSheet } from "../src/ui/screens/deviceSheet";
+import { openDeviceSheet, trustText } from "../src/ui/screens/deviceSheet";
 import {
   FakeLan,
   FakePlayerGatt,
@@ -448,7 +448,7 @@ test("a once-trusted device that refuses (busy with another client) is not sent 
   await settle();
 
   assert.equal(appState.status.certUrl, null, "no trust card after one refusal");
-  assert.match(appState.status.error ?? "", /refused the connection.*one Wi-Fi connection at a time/);
+  assert.match(appState.status.error ?? "", /isn't reachable.*switched off.*one Wi-Fi connection at a time/);
   assert.match(appState.status.error ?? "", /Splanc agent/, "names the likely holder");
 
   await advance(5_000);
@@ -464,11 +464,12 @@ test("a once-trusted device that keeps refusing offers trust-again and Bluetooth
   appState.connect("wss://10.0.0.61/ws");
   await advance(20_000); // past the warm budget
 
-  assert.equal(appState.status.text, "trust needed");
+  assert.equal(appState.status.text, "not reachable", "a lamp that is only off asks nobody to trust anything");
   assert.equal(appState.status.trustKind, "again");
   openDeviceSheet();
   const text = all(".device-trust-text")[0]?.textContent ?? "";
-  assert.match(text, /Couldn't connect to Big Lamp over Wi-Fi/);
+  assert.match(text, /^Big Lamp isn't reachable over Wi-Fi\. It may be switched off/);
+  assert.match(text, /certificate may need confirming again.*$/, "second, under it");
   assert.match(text, /one Wi-Fi connection at a time/);
   assert.ok(button("Trust again & connect"));
   assert.ok(button("Connect over Bluetooth"), "the fallback that needs neither");
@@ -477,6 +478,48 @@ test("a once-trusted device that keeps refusing offers trust-again and Bluetooth
   await advance(20_000); // one slow retry (GAVE_UP_RETRY_MS)
   assert.equal(appState.status.state, "connected", "not wedged at the trust card");
   assert.equal(appState.status.certUrl, null);
+});
+
+test("a lamp that loses power while connected is not reachable, with how long; trust is never asked for", async () => {
+  const player = lan.add("10.0.0.65", { mac: mac(0x65), deviceName: "Hall" });
+  appState.connect("wss://10.0.0.65/ws");
+  await settle();
+  assert.equal(appState.status.state, "connected");
+  player.mode = "refuse"; // a phone fails at once for an address nothing holds
+  const seen = new Set<string>();
+  const off = appState.subscribe(() => seen.add(appState.status.text));
+  lan.dropAll("10.0.0.65");
+  await advance(5 * 60_000);
+  off();
+  assert.match(appState.status.text, /^not reachable \(\d+ min\)$/);
+  assert.ok(![...seen].some((t) => /trust/.test(t)), [...seen].join(", "));
+  const after = [...seen].slice([...seen].indexOf("not reachable") + 1);
+  assert.ok(after.every((t) => t.startsWith("not reachable")), "no flicker with each retry: " + after.join(", "));
+  player.mode = "answer";
+  await advance(20_000);
+  assert.equal(appState.status.text, "connected");
+});
+
+test("a lamp known to come back with a new certificate asks for trust, not whether it is off", async () => {
+  const player = lan.add("10.0.0.66", { mac: mac(0x66), deviceName: "Porch" });
+  appState.connect("wss://10.0.0.66/ws");
+  await settle();
+  assert.equal(appState.status.state, "connected");
+  deviceStore.expectNewCert(deviceStore.activeId()!); // it couldn't read its storage
+  player.mode = "refuse";
+  lan.dropAll("10.0.0.66");
+  await advance(60_000);
+  assert.equal(appState.status.text, "trust needed");
+  assert.equal(appState.status.trustKind, "renewed");
+  assert.match(trustText("renewed", "Porch"), /^Porch has a new certificate.*Confirm it once more/);
+  player.mode = "answer"; // trusted
+  await advance(20_000);
+  assert.equal(appState.status.text, "connected");
+  // Its storage works again: the next loss is a lamp that is off.
+  player.mode = "refuse";
+  lan.dropAll("10.0.0.66");
+  await advance(60_000);
+  assert.match(appState.status.text, /^not reachable/);
 });
 
 test("a device nothing answers is reported as not answering, never as a cert to trust, and is retried (#444)", async () => {
@@ -524,7 +567,7 @@ test("after the cert page confirms trust, a busy device is reported as busy and 
   await advance(900);
   await settle();
   assert.equal(appState.status.certUrl, null, "not straight back to the trust card");
-  assert.match(appState.status.error ?? "", /refused the connection/);
+  assert.match(appState.status.error ?? "", /isn't reachable/);
 
   await advance(60_000);
   if (appState.status.certUrl) assert.equal(appState.status.trustKind, "again", "worded as busy / trust again");
