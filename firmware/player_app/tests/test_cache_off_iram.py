@@ -110,14 +110,14 @@ def disassemble(objdump, elf):
         m = ins.match(line)
         if m and cur:
             funcs[cur][1].append((int(m.group(1), 16), m.group(2), m.group(3)))
-    nm = objdump[: -len("objdump")] + "nm" if objdump.endswith("objdump") else "nm"
+    # Symbols from `objdump -t` (no separate nm: the toolchain's objdump runfile may be a
+    # wrapper with no nm beside it).
     syms = {}
-    for line in subprocess.run(
-        [nm, elf], check=True, capture_output=True, text=True
-    ).stdout.splitlines():
+    tab = subprocess.run([objdump, "-t", elf], check=True, capture_output=True, text=True).stdout
+    for line in tab.splitlines():
         p = line.split()
-        if len(p) == 3:
-            syms.setdefault(p[2], int(p[0], 16))
+        if len(p) >= 2 and re.fullmatch(r"[0-9a-f]{8}", p[0]):
+            syms.setdefault(p[-1], int(p[0], 16))
     return funcs, syms
 
 
