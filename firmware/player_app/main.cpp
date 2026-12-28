@@ -108,7 +108,9 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
-#include "firmware/player_app/panic_nest.h"
+#endif
+#if defined(LM_FLASH_SUSPEND) && CONFIG_IDF_TARGET_ESP32C6
+#include "firmware/player_app/panic_nest.h"  // the C6's panic note (#2109)
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
@@ -7700,7 +7702,7 @@ void setup() {
                                               : "OTHER";
     Log().printf("[boot] reset_reason=%s (%d)\n", n, (int)rr);
   }
-#if defined(LM_FLASH_SUSPEND)
+#if defined(LM_FLASH_SUSPEND) && CONFIG_IDF_TARGET_ESP32C6
   // The last panic's first exception (panic_nest.c, #2109). NESTED: its handler faulted (the
   // flash unreadable) and panic_nest reset the chip; the stock panic print never happened.
   if (lm_panic_note.magic == LM_PANIC_NOTE_NESTED || lm_panic_note.magic == LM_PANIC_NOTE_FIRST) {

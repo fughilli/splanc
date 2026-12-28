@@ -3766,6 +3766,25 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The same check on the P4 player (#2082): the auto-suspend setup's windows, esp_timer and
+# the P4's suspend-done counter (suspend_isr, ESP_INTR_FLAG_IRAM), on the P4 memory map.
+py_test(
+    name = "cache_off_iram_p4_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "CHIP": "esp32p4",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The per-frame render path stays pinned at the start of .flash.text (ld/
 # esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
 # is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
