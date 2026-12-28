@@ -109,6 +109,7 @@
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
+#include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
@@ -2408,15 +2409,15 @@ static bool kiosk_boot_attract() {
 // Runs in setup() before the render task starts, so no player_mutex is needed.
 static void stored_files_close();
 static void fs_begin_and_restore() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  esp_err_t err = esp_vfs_littlefs_register(&conf);
-  if (err != ESP_OK) {
-    Log().printf("littlefs mount failed (%d); map persistence disabled\n", (int)err);
+  // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  const lm_fs::State st = lm_fs::mount_keep_data(ops);
+  if (st == lm_fs::State::kFailed) {
+    Log().printf("[fs] storage does not mount and is not blank: left untouched, nothing can be saved\n");
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage", 0, 0);
     return;
   }
+  if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
