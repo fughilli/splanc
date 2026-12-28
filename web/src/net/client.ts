@@ -251,6 +251,8 @@ export const DRIVER_SETUP_TIMEOUT_MS = 10_000;
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
 /** Whole-mesh sends remembered for that fallback (they are answered in order, at once). */
 const MESH_SENT_KEEP = 32;
+/** After a storage reset was accepted, the lamp clears the storage and is down by then. */
+export const STORAGE_RESET_RESTART_MS = 5000;
 /** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
  * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
  * end is answering, so ask again on it this often instead of dropping it at the connect
@@ -1925,7 +1927,21 @@ export class LedMapperClient {
       usedBytes: r.usedBytes ?? 0,
       totalBytes: r.totalBytes ?? 0,
       reserveBytes: r.reserveBytes ?? 0,
+      ...(r.unavailable ? { unavailable: true, linkOnly: r.linkOnly ?? false } : {}),
     };
+  }
+
+  /** Clear a storage the lamp couldn't read (feature "storage_reset"): the lamp answers, then
+   * restarts. It refuses with "storage_ok" when the storage works. Ask the user first
+   * (net/storageLost.ts). */
+  async resetStorage(timeoutMs = 8000): Promise<void> {
+    await this.request({ type: "reset_storage" } as unknown as ClientMessage, "storage_info", timeoutMs);
+    // The restart closes nothing: drop the socket ourselves once the lamp has gone down, or the
+    // app would sit there "connected".
+    const sock = this.sock;
+    this.schedule(() => {
+      if (this.sock === sock && this.isConnected) this.expectRestart();
+    }, STORAGE_RESET_RESTART_MS);
   }
 
   /** One page of the device's retained log, close records or incidents (feature
