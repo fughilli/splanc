@@ -4362,6 +4362,22 @@ static void smp_start() {
 }
 #endif
 
+// Where a late frame's time went (#2071): the [late] line carries the worst one of the window,
+// split into the previous frame's tail after its start stamp (tail: update, shade, the cache
+// lock's ops, the hand-off to the transmit task), the cache lock's register ops in it (lock),
+// the sleep the render task asked for (sleep), how late it woke past that (wake: preempted or
+// rounded to a tick), the wait for player_mutex at this frame's start (wait: a message handler
+// holds it) and the rest before the start stamp (pre). Render task only.
+struct LateWhy {
+  uint32_t iv_us = 0, tail_us = 0, lock_us = 0, sleep_ms = 0, wait_us = 0, pre_us = 0;
+  int32_t wake_us = 0;
+};
+static LateWhy s_late_why;              // the worst of the current [ft] window
+static int64_t s_ro_end_us = 0;         // when the previous render_once returned
+static uint32_t s_ro_sleep_ms = 0;      // the sleep asked after it
+static uint32_t s_ro_lock_us = 0;       // cache lock ops in the render_once running now
+static uint32_t s_ro_lock_prev_us = 0;  // ...and in the previous one
+
 static uint32_t render_once() {
   static uint32_t last_shown_frame = 0xffffffff;
   static bool was_active = false;
@@ -4423,7 +4439,11 @@ static uint32_t render_once() {
   uint32_t perf_seq = 0, perf_update_c = 0, perf_shade_c = 0, perf_frame_c = 0;
   uint32_t perf_led_count = 0;
 
+  const int64_t ro_t0 = esp_timer_get_time();
+  s_ro_lock_prev_us = s_ro_lock_us;
+  s_ro_lock_us = 0;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const uint32_t ro_wait_us = (uint32_t)(esp_timer_get_time() - ro_t0);
   g_render_in_frame = true;
 #if defined(LM_SENSORS)
   // The driver task's latest exports into the uniform pool (seqlock; never blocks).
@@ -4677,7 +4697,21 @@ static uint32_t render_once() {
     if (s_fx_last_ms != 0 && fx_last_us != 0) {
       // A clock step (mesh time's `[clock] millis() stepped`) makes one interval negative:
       // neither an interval nor a late frame (telemetry.h).
-      g_tm.frame(now_us - fx_last_us, lm_fps_budget_cycles() / (kCpuHz / 1000000u), fx_last_us);
+      const uint32_t period_us = lm_fps_budget_cycles() / (kCpuHz / 1000000u);
+      const int64_t iv = now_us - fx_last_us;
+      g_tm.frame(iv, period_us, fx_last_us);
+      if (period_us != 0 && iv > (int64_t)(period_us + period_us / 2) && iv > (int64_t)s_late_why.iv_us &&
+          s_ro_end_us > fx_last_us) {
+        LateWhy w;
+        w.iv_us = iv > 0xffffffffLL ? 0xffffffffu : (uint32_t)iv;
+        w.tail_us = (uint32_t)(s_ro_end_us - fx_last_us);
+        w.lock_us = s_ro_lock_prev_us;
+        w.sleep_ms = s_ro_sleep_ms;
+        w.wake_us = (int32_t)(ro_t0 - s_ro_end_us - (int64_t)s_ro_sleep_ms * 1000);
+        w.wait_us = ro_wait_us;
+        w.pre_us = (uint32_t)(now_us - ro_t0) - ro_wait_us;
+        s_late_why = w;
+      }
     }
     s_fx_last_ms = now == 0 ? 1 : now;
     fx_last_us = now_us;
@@ -4957,9 +4991,14 @@ static uint32_t render_once() {
           g_xf_hold_us = 0;
         }
         if (tw.late != 0) {
-          Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)tw.late, (unsigned)tw.late_max_us,
-                       (unsigned)((esp_timer_get_time() - tw.late_at_us) / 1000));
+          const LateWhy &lw = s_late_why;
+          Log().printf("[late] n=%u max=%u ago_ms=%u why: tail_us=%u lock_us=%u sleep_ms=%u wake_us=%d wait_us=%u pre_us=%u\n",
+                       (unsigned)tw.late, (unsigned)tw.late_max_us,
+                       (unsigned)((esp_timer_get_time() - tw.late_at_us) / 1000), (unsigned)lw.tail_us,
+                       (unsigned)lw.lock_us, (unsigned)lw.sleep_ms, (int)lw.wake_us, (unsigned)lw.wait_us,
+                       (unsigned)lw.pre_us);
         }
+        s_late_why = LateWhy{};
         if (g_rsv_frames != 0) {
           // The reserve's frames this window (D-460): the rung they ran at is fps= above.
           Log().printf("[rsv] frames=%u entered=%u\n", (unsigned)g_rsv_frames,
@@ -5473,6 +5512,12 @@ static int fx_cache_lock_all(bool unlock) {
 static lm_cache_lock::Prober s_fxl;
 static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
   using P = lm_cache_lock::Prober;
+  if (a == P::kNone) return;
+  const int64_t t0 = esp_timer_get_time();
+  struct Acc {
+    int64_t t0;
+    ~Acc() { s_ro_lock_us += (uint32_t)(esp_timer_get_time() - t0); }
+  } acc{t0};
   if (a == P::kUnlock || a == P::kUnlockInvalidate) fx_cache_lock_all(true);
   if (a == P::kUnlockInvalidate) Cache_Invalidate_ICache_All();
   if (a == P::kLock) fx_cache_lock_all(false);
@@ -5543,6 +5588,8 @@ static void render_task(void *) {
     }
 #endif
     uint32_t delay_ms = render_once();
+    s_ro_end_us = esp_timer_get_time();
+    s_ro_sleep_ms = delay_ms;
     g_render_ticks = g_render_ticks + 1;
 #if defined(LM_NETSTACK)
     // The heapless netstack runs on the LOWER-priority Arduino loopTask. Under a
