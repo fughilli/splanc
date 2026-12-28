@@ -1,5 +1,8 @@
 # Sensor core: on-board IMU, fusion, and sensor values in effects
 
+> Background for developers. To write a driver, start with
+> [How the driver engine works](https://fughilli.github.io/splanc/docs/drivers/engine.html).
+
 Status: phase 1 implemented (native MPU-6050-family driver, Mahony fusion,
 uniform pool, `get_sensors` / `calibrate_sensors`, agent tools). Not yet
 validated on hardware: the first target is the PixieLamp (ESP32-C6 netstack
