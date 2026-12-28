@@ -11,7 +11,7 @@
  *     list is on screen; adverts that vanish drop out.
  *   - **Any platform with a paired Splanc bridge** — the bridge browses mDNS (and
  *     sweeps the LAN) itself; its welcome lists every player it found with its
- *     address. Read once when a list opens, at most every two minutes.
+ *     address, and keeps the list up to date while one is open here.
  *   - **Plain browser** (desktop or Android Chrome, the installed PWA) — a web
  *     page cannot send or receive mDNS, and it cannot sweep the LAN for wss
  *     servers either (each fixture's self-signed certificate fails the same way
@@ -30,7 +30,7 @@ import { deviceStore } from "../store/deviceStore";
 import { isIosNative } from "./native";
 import type { NativeMdnsEvent } from "./nativeSocket";
 import type { LivePlayer } from "./liveProtocol";
-import type { BridgeCreds } from "./bridgeLive";
+import { bridgeHub } from "./bridgeHub";
 import { bridgeSaysReachable } from "./bridgeReach";
 
 export type FoundSource = "mdns" | "bridge";
@@ -157,13 +157,21 @@ export function mergeDiscovered(known: readonly KnownDevice[], found: readonly F
   return { matched, fresh };
 }
 
+/** The Wi-Fi address to connect a known device at (undefined: none known). Where it was heard
+ * now, unless this browser trusts the lamp only at the saved address: the found one would be
+ * refused there. (A saved address the lamp has left is handled by the redial.) Pure. */
+export function wifiUrl(
+  dev: Pick<KnownDevice, "wssUrl" | "lanUrl">,
+  found: Pick<FoundFixture, "url"> | undefined,
+  trusted: (url: string) => boolean,
+): string | undefined {
+  const saved = dev.wssUrl.startsWith("wss://") ? dev.wssUrl : dev.lanUrl;
+  if (!found || (saved && trusted(saved) && !trusted(found.url))) return saved;
+  return found.url;
+}
+
 // -- the live discovery service ---------------------------------------------
 
-const BRIDGE_CREDS_KEY = "splanc.bridge.v1";
-const BRIDGE_MIN_INTERVAL_MS = 120_000;
-const BRIDGE_TIMEOUT_MS = 8_000;
-/** After the welcome, wait this long for the bridge's re-checked player list. */
-const BRIDGE_SETTLE_MS = 4_000;
 /** Bridge answers are a snapshot: forget them if not refreshed for this long. */
 const BRIDGE_TTL_MS = 10 * 60_000;
 
@@ -178,26 +186,31 @@ class Discovery {
   private users = 0;
   private nativeOn = false;
   private nativeSub: { remove(): Promise<void> } | null = null;
-  private lastBridge = -Infinity;
+  private leaveBridge: (() => void) | null = null;
 
   /** Start discovering (refcounted: each open list holds one). Returns its stop. */
   start(): () => void {
     this.users++;
-    if (this.users === 1) void this.startNative();
-    this.pollBridge();
+    if (this.users === 1) {
+      void this.startNative();
+      this.startBridge();
+    }
     let stopped = false;
     return () => {
       if (stopped) return;
       stopped = true;
       this.users = Math.max(0, this.users - 1);
-      if (this.users === 0) void this.stopNative();
+      if (this.users > 0) return;
+      void this.stopNative();
+      this.leaveBridge?.();
+      this.leaveBridge = null;
     };
   }
 
   /** How this platform finds fixtures. */
   reach(): DiscoveryReach {
     if (isIosNative()) return "native";
-    return readBridgeCreds() ? "bridge" : "browser";
+    return bridgeHub.paired ? "bridge" : "browser";
   }
 
   /** Everything currently on the network, newest first. */
@@ -237,10 +250,9 @@ class Discovery {
     if (changed) this.emit();
   }
 
-  /** Test seam: forget everything and reset the bridge rate limit. */
+  /** Test seam: forget everything. */
   reset(): void {
     this.found.clear();
-    this.lastBridge = -Infinity;
     this.emit();
   }
 
@@ -287,6 +299,24 @@ class Discovery {
     if (f) this.report(f);
   }
 
+  /** Follow the paired bridge's list while a list is open here. */
+  private startBridge(): void {
+    let release: (() => void) | null = null;
+    let last: readonly LivePlayer[] | null = null;
+    const sync = (): void => {
+      if (bridgeHub.paired && !release) release = bridgeHub.use();
+      if (bridgeHub.state !== "live" || bridgeHub.players === last) return;
+      last = bridgeHub.players;
+      this.reportBridge(last);
+    };
+    const unsub = bridgeHub.subscribe(sync);
+    this.leaveBridge = () => {
+      unsub();
+      release?.();
+    };
+    sync();
+  }
+
   /** One bridge player list: its reachable players are found now; bridge-sourced
    * entries it no longer vouches for (left, or only remembered) drop out. */
   private reportBridge(players: readonly LivePlayer[]): void {
@@ -300,49 +330,6 @@ class Discovery {
     }
     this.forget((f) => f.source === "bridge" && !keep.has(f.key));
     this.emit();
-  }
-
-  /** Ask the paired bridge which players it sees (rate-limited, best effort). */
-  private pollBridge(): void {
-    const creds = readBridgeCreds();
-    const now = Date.now();
-    if (!creds || now - this.lastBridge < BRIDGE_MIN_INTERVAL_MS) return;
-    this.lastBridge = now;
-    void (async () => {
-      const { BridgeLiveClient } = await import("./bridgeLive");
-      const client = new BridgeLiveClient(creds);
-      try {
-        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), BRIDGE_TIMEOUT_MS));
-        // The bridge re-checks who is there when an app attaches and pushes the
-        // corrected list a moment later: take the welcome's, then any update briefly.
-        const updated = new Promise<void>((resolve) => {
-          client.events.onPlayers = (players) => {
-            if (players !== client.welcome?.players) {
-              this.reportBridge(players);
-              resolve();
-            }
-          };
-          setTimeout(resolve, BRIDGE_SETTLE_MS);
-        });
-        const w = await Promise.race([client.connect(), timeout]);
-        this.reportBridge(w.players ?? []);
-        await updated;
-      } catch {
-        // bridge offline / relay unreachable: nothing new
-      } finally {
-        client.close();
-      }
-    })();
-  }
-}
-
-function readBridgeCreds(): BridgeCreds | null {
-  try {
-    const raw = globalThis.localStorage?.getItem(BRIDGE_CREDS_KEY);
-    const c = raw ? (JSON.parse(raw) as BridgeCreds) : null;
-    return c && c.token && c.relay ? c : null;
-  } catch {
-    return null;
   }
 }
 

@@ -51,7 +51,7 @@ const CODE_PARAMS = { ledCount: 64, bits: 6, encoding: "hue", symbols: 2, bitPer
 
 
 /** A connected client on logical time. `lamp.answers` = the lamp answers pings. */
-async function setup(url = "wss://lamp.test/ws") {
+async function setup(url = "wss://lamp.test/ws", idleCheck?: () => boolean) {
   let now = 0;
   const lamp = { answers: true, hidden: false };
   const sockets: FakeSocket[] = [];
@@ -71,6 +71,7 @@ async function setup(url = "wss://lamp.test/ws") {
     },
     now: () => now,
     pageHidden: () => lamp.hidden,
+    ...(idleCheck ? { idleCheck } : {}),
   });
   client.events.onDisconnected = () => lost.push(now);
   client.events.onSocketClosed = (c) => closes.push(c);
@@ -108,6 +109,21 @@ test("an idle app notices a lamp that went away within 10 s, and reconnects", as
   assert.equal(t.client.isConnected, true);
   await t.run(60_000);
   assert.equal(t.lost.length, 1, "and the new link is watched too, without false alarms");
+  t.client.close();
+});
+
+test("through the bridge an idle app is silent, so the bridge can let the lamp go; direct again, it asks", async () => {
+  let bridge = true;
+  const t = await setup(undefined, () => !bridge);
+  await t.run(60_000);
+  assert.equal(t.pings(), 0);
+  bridge = false;
+  t.sockets[0]!.close();
+  await t.run(3000);
+  t.welcome(t.sockets[1]!);
+  await t.run(10_000);
+  assert.ok(t.sockets[1]!.sent.some((d) => decodeClient(d).type === "time_sync_ping"));
+  assert.equal(t.lost.length, 1);
   t.client.close();
 });
 
