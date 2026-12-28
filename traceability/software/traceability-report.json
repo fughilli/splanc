@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 5963,
+    "test_cases": 5972,
     "test_cases_owned": 1041,
-    "test_cases_unowned": 4922,
+    "test_cases_unowned": 4931,
     "test_cases_quarantined": 0,
     "gaps": 89
   },
@@ -7420,6 +7420,15 @@
       },
       "//web:sheetEscape_test": {
         "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:showClock_test": {
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -66324,6 +66333,96 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/sheetEscape.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::a fixture's place in the room, as the lamp reports it",
+      "target": "//web:showClock_test",
+      "path": "showClock::a fixture's place in the room, as the lamp reports it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::a late tile takes over a phase that a knob has moved",
+      "target": "//web:showClock_test",
+      "path": "showClock::a late tile takes over a phase that a knob has moved",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::a paused deck carries on from where it was",
+      "target": "//web:showClock_test",
+      "path": "showClock::a paused deck carries on from where it was",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::a stall or a hidden tab loses no time",
+      "target": "//web:showClock_test",
+      "path": "showClock::a stall or a hidden tab loses no time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::reading the lamp: decks that play what the page shows; a paused lamp is left alone",
+      "target": "//web:showClock_test",
+      "path": "showClock::reading the lamp: decks that play what the page shows; a paused lamp is left alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::shared slots come from the program's footer",
+      "target": "//web:showClock_test",
+      "path": "showClock::shared slots come from the program's footer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::the clock follows the quickest answer, and a new time base",
+      "target": "//web:showClock_test",
+      "path": "showClock::the clock follows the quickest answer, and a new time base",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::the lamp's shared phase replaces the previews' on its deck only",
+      "target": "//web:showClock_test",
+      "path": "showClock::the lamp's shared phase replaces the previews' on its deck only",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
+    },
+    {
+      "case": "//web:showClock_test#showClock::tiles that start at different moments show the same phase",
+      "target": "//web:showClock_test",
+      "path": "showClock::tiles that start at different moments show the same phase",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/showClock.test.js"
     },
     {
       "case": "//web:showDeckControls_test#showDeckControls::a cue starts from the effect's defaults, also when the same effect is cued again",
