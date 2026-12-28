@@ -980,6 +980,31 @@ struct CsiKeep {
 static mut CSI: CsiKeep = CsiKeep { full: false, head: [0; 16], len: 0, data: [0; 256] };
 static mut CSI_SEEN: [u32; 4] = [0; 4];
 
+/// TEST ONLY: the responses of one visit, each behind [`CSI_LOG_HEAD`] bytes: length, sender's last
+/// address bytes, sequence control, frame control's second byte, the RX vector's bytes 0-15, 32-39,
+/// 76-83 and its last 8.
+struct CsiLog {
+    buf: *mut u8,
+    cap: usize,
+    used: usize,
+    lost: u32,
+}
+const CSI_LOG_HEAD: usize = 48;
+static mut CSI_LOG: CsiLog = CsiLog { buf: core::ptr::null_mut(), cap: 0, used: 0, lost: 0 };
+
+/// Record into `buf` from now on (null: stop). Returns the bytes recorded so far, `lost` the
+/// responses there was no room for. The loop task's.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mac_csi_log(buf: *mut u8, cap: u32, lost: *mut u32) -> u32 {
+    let g = &mut *core::ptr::addr_of_mut!(CSI_LOG);
+    let (used, l) = (g.used, g.lost);
+    if !lost.is_null() {
+        *lost = l;
+    }
+    *g = CsiLog { buf, cap: cap as usize, used: 0, lost: 0 };
+    used as u32
+}
+
 /// The RX vector without the channel response between its two parts. `buf`: a whole reaped
 /// buffer; `rxv`: [`p2p::RXV_LEN`] bytes.
 unsafe fn rxv_copy(buf: &[u8], rxv: *mut u8) {
@@ -999,8 +1024,35 @@ unsafe fn rxv_copy(buf: &[u8], rxv: *mut u8) {
     seen[1] = seen[1].wrapping_add((len > 0) as u32);
     seen[2] = len as u32;
     seen[3] = seen[3].max(len as u32);
-    let k = &mut *core::ptr::addr_of_mut!(CSI);
     let f = rx_frame(buf);
+    let g = &mut *core::ptr::addr_of_mut!(CSI_LOG);
+    if !g.buf.is_null() {
+        // A walk's visit: every ranging or mesh frame of another lamp to this one, one behind the other.
+        let n = CSI_LOG_HEAD + (len + 3 & !3);
+        if len > 0 && f.len() >= 24 && f[0] == 0xd0 && f[4] & 1 == 0 && buf.len() >= CSI_AT + len {
+            if g.used + n > g.cap {
+                g.lost += 1;
+                return;
+            }
+            let o = core::slice::from_raw_parts_mut(g.buf.add(g.used), n);
+            o.fill(0);
+            o[0..2].copy_from_slice(&(len as u16).to_le_bytes());
+            o[2..4].copy_from_slice(&f[14..16]);
+            o[4..6].copy_from_slice(&f[22..24]);
+            o[6] = f[1];
+            o[8..24].copy_from_slice(&buf[0..16]);
+            o[24..32].copy_from_slice(&buf[32..40]);
+            // The vector's second part: behind the response.
+            let at = CSI_AT + room;
+            o[32..36].copy_from_slice(&buf[76..80]);
+            o[36..40].copy_from_slice(&buf[80..84]);
+            o[40..48].copy_from_slice(&buf[at..at + 8]);
+            o[CSI_LOG_HEAD..CSI_LOG_HEAD + len].copy_from_slice(&buf[CSI_AT..CSI_AT + len]);
+            g.used += n;
+        }
+        return;
+    }
+    let k = &mut *core::ptr::addr_of_mut!(CSI);
     // Ranging and the other mesh frames to one lamp are action frames (0xd0).
     if k.full || len == 0 || f.len() < 24 || f[0] != 0xd0 || f[4] & 1 != 0 || buf.len() < CSI_AT + len {
         return;

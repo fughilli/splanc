@@ -5597,10 +5597,18 @@ static void render_task(void *) {
     g_lab_beat = lab_frame();
     if (g_lab_beat) {
       // The rest of the render pass (scheduled changes, brightness) still runs, less often.
-      static uint32_t pass = 0;
-      if (++pass % 16 == 0) {
+      // At uneven times: every 16th frame was every 144 ms, and the microphone heard that as a
+      // rhythm. LAB PASS tells apart whether it hears the work or the pause in the LED frames.
+      static uint32_t left = 16, last_us = 3000;
+      if (g_lab_pass != 0 && --left == 0) {
         const int64_t t = esp_timer_get_time();
-        render_once();
+        left = g_lab_pass == 3 ? 10 + esp_random() % 29 : 16;
+        if (g_lab_pass == 2) {
+          vTaskDelay(pdMS_TO_TICKS(1 + last_us / 1000));
+        } else {
+          render_once();
+          last_us = (uint32_t)(esp_timer_get_time() - t);
+        }
         g_lab_pass_us = (uint32_t)(esp_timer_get_time() - t);
       }
       g_render_ticks = g_render_ticks + 1;

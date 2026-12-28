@@ -49,6 +49,7 @@ pub mod nearby;
 pub mod envelope;
 pub mod gateway;
 pub mod groups;
+pub mod hop;
 #[cfg(feature = "open_mode")]
 pub mod guest;
 #[cfg(any(test, feature = "host"))]

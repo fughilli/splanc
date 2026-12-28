@@ -53,6 +53,8 @@ pub const REPORT_MAX: usize = 10;
 pub const TX_RECS: usize = 12;
 /// RTTs a link's estimate is the robust mean of.
 pub const HIST: usize = 16;
+/// Single exchanges a direction's quality value looks back on.
+pub const RECENT: usize = 32;
 /// A responder reports once it holds this many unreported records...
 pub const REPORT_MIN: u8 = 8;
 /// ...or when the oldest unreported one is this old, or the initiator asked.
@@ -85,6 +87,9 @@ pub const TURN_MAX_US: i64 = 22;
 pub const RTT_WINDOW_RAW: i64 = 1_000;
 /// The drift fit needs its points spread over at least this (µs).
 pub const FIT_SPAN_US: i64 = 10_000;
+/// How far the clock rate between two lamps may be from the last fit, ppb (temperature moves it by
+/// tens a second at most).
+const FIT_STEP_PPB: i64 = 3_000;
 /// The zero-range RTT on the bench (hitl-rig-1, a short unmeasured distance) with both
 /// devices forced into phase state 41 ([`RangeConfig::force_phase`], S2 r3: 1423.4-1424.4
 /// raw): 1424.0 raw, x16. Uncalibrated until D-520 / D-521.
@@ -94,7 +99,9 @@ pub const K39_RAW_X16: i32 = 22_520;
 /// Message bytes: header + REPORT_MAX records + the sender's estimate.
 pub const MSG_MAX: usize = 4 + REPORT_MAX * REC_LEN + EST_LEN;
 const REC_LEN: usize = 12;
-const EST_LEN: usize = 7;
+const EST_LEN: usize = 8;
+/// The same from a sender without the quality value.
+const EST_LEN_OLD: usize = 7;
 
 /// lab/mini-field: one joined exchange, raw, for the field data log (accepted or not).
 #[derive(Clone, Copy, Debug)]
@@ -112,6 +119,8 @@ pub struct LabExchange {
     pub rejected: bool,
     pub phase_self: Phase,
     pub phase_peer: Phase,
+    /// The channel of a walk ([`crate::hop`]) it was measured on; 0: the home channel.
+    pub ch: u8,
 }
 /// Set once by the firmware before the mesh starts; called on the mesh tick.
 pub static mut LAB_EXCHANGE: Option<fn(&LabExchange)> = None;
@@ -218,6 +227,12 @@ pub struct LinkRange {
     /// The estimate's standard error (σ of one exchange / √n; of the two-way mean when
     /// `two_way`), mm.
     pub sigma_mm: u32,
+    /// Quality: the smaller of both directions' scatter of single exchanges, mm (0: not known
+    /// for both yet). Above ~500 the radio path is doubtful (provisional limit, #2151).
+    pub quality_mm: u16,
+    /// The distance can't be: under [`RangeConfig::too_short_mm`]. A steady wrong value has a
+    /// good quality, so this is a check of its own.
+    pub impossible: bool,
     /// Exchanges in the estimate (both directions' when `two_way`).
     pub n: u8,
     /// This end's direction alone (we initiated), mm: what `range_mm` was before two-way.
@@ -250,6 +265,14 @@ pub struct RangeConfig {
     pub force_phase: bool,
 }
 
+impl RangeConfig {
+    /// Below this a distance is impossible, mm. Uncalibrated, boards 3 cm apart read down to
+    /// -700, so only what is clearly past that; calibrated, the scatter of an estimate.
+    pub fn too_short_mm(&self) -> i32 {
+        if self.calibrated { -300 } else { -1_000 }
+    }
+}
+
 impl Default for RangeConfig {
     fn default() -> Self {
         RangeConfig { enabled: false, k_raw_x16: DEFAULT_K_RAW_X16, calibrated: false, period_us: PERIOD_US, burst: BURST, force_phase: true }
@@ -273,6 +296,8 @@ pub struct RangeStats {
     pub matched: u32,
     pub exchanges: u32,
     pub rejected: u32,
+    /// Exchanges left out because one end wasn't known to be in state 41.
+    pub not_41: u32,
     /// Drift fits made / skipped (span too short or too few points).
     pub fits: u32,
     pub no_fit: u32,
@@ -302,6 +327,8 @@ struct RxSlot {
 #[derive(Clone, Copy, Debug, Default)]
 struct TxRec {
     seq: u16,
+    /// [`Ranging::ch`] when it was sent.
+    ch: u8,
     t1: FtmStamp,
     /// t4 - t1, raw.
     span: i32,
@@ -315,13 +342,31 @@ pub struct OneWay {
     pub x4: i32,
     pub se_x4: u16,
     pub n: u8,
+    /// How far this direction's last [`RECENT`] single exchanges scatter: half the distance
+    /// between their 16th and 84th percentile, cm (0: not enough exchanges yet; 255: that or more).
+    pub spread_cm: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Rtt {
-    /// Drift-corrected RTT, raw x 4.
-    x4: i32,
-    at_ms: u32,
+    /// Drift-corrected RTT, raw x 4, over [`RTT_REF_X4`] (within [`RTT_WINDOW_RAW`] of any
+    /// `K` the console takes, it fits).
+    dx4: i16,
+    /// When, in 128 ms steps (wraps after 2.3 h; a silent link's history is dropped long before).
+    at: u16,
+}
+const RTT_REF_X4: i64 = DEFAULT_K_RAW_X16 as i64 / 4;
+
+impl Rtt {
+    fn new(x4: i64, now_us: i64) -> Rtt {
+        Rtt { dx4: (x4 - RTT_REF_X4).clamp(i16::MIN as i64, i16::MAX as i64) as i16, at: (now_us / 128_000) as u16 }
+    }
+    fn x4(self) -> i32 {
+        self.dx4 as i32 + RTT_REF_X4 as i32
+    }
+    fn age_us(self, now_us: i64) -> i64 {
+        ((now_us / 128_000) as u16).wrapping_sub(self.at) as i64 * 128_000
+    }
 }
 
 /// Record times are kept as wrapping ms (4 bytes, not 8: ~1.5 KB less over the table);
@@ -343,11 +388,15 @@ pub struct Peer {
     tx: [TxRec; TX_RECS],
     tx_head: u8,
     tx_n: u8,
-    hist: [Rtt; HIST],
+    /// The last [`RECENT`] single RTTs: the estimate takes the newest [`HIST`], the quality
+    /// value all of them.
+    hist: [Rtt; RECENT],
     hist_head: u8,
     hist_n: u8,
     /// The neighbour's clock rate against ours, ppb (from the last good fit).
     pub ppb: Option<i32>,
+    /// Reports in a row whose stamps mostly disagree with it.
+    fit_miss: u8,
     pub phase_peer: Phase,
     want_report: bool,
     last_report_us: i64,
@@ -387,10 +436,11 @@ impl Peer {
             tx: [TxRec::default(); TX_RECS],
             tx_head: 0,
             tx_n: 0,
-            hist: [Rtt::default(); HIST],
+            hist: [Rtt::default(); RECENT],
             hist_head: 0,
             hist_n: 0,
             ppb: None,
+            fit_miss: 0,
             phase_peer: Phase::Unknown,
             want_report: false,
             last_report_us: i64::MIN / 2,
@@ -405,6 +455,21 @@ impl Peer {
             theirs: None,
             theirs_us: 0,
         }
+    }
+
+    /// [`OneWay::spread_cm`] of our direction.
+    fn spread_cm(&self) -> u8 {
+        if (self.hist_n as usize) < RECENT {
+            return 0;
+        }
+        let mut v = [0i16; RECENT];
+        for (a, h) in v.iter_mut().zip(&self.hist) {
+            *a = h.dx4;
+        }
+        v.sort_unstable();
+        let (lo, hi) = (v[(RECENT - 1) * 16 / 100 + 1], v[(RECENT - 1) * 84 / 100]);
+        // x4 units of 234.2 mm / 4; half of it, in cm.
+        (((hi as i32 - lo as i32) * 234 + 40) / 80).clamp(1, 255) as u8
     }
 
     /// Unreported records, and the oldest one's age (µs).
@@ -433,7 +498,8 @@ impl Peer {
 /// 3  n records (report; 0 for a probe)
 /// n x 12: seq u16, t2 µs u32, t2 sub-µs i16 (raw), t3 - t2 i32 (raw)    (big-endian)
 /// report, optional: the sender's own estimate of this link ([`OneWay`]): x4 i32,
-///   se_x4 u16, n u8 (7 bytes; absent from older senders and when it has none)
+///   se_x4 u16, n u8, spread_cm u8 (8 bytes; 7 from senders without the spread; absent from
+///   older ones and when it has none)
 /// ```
 ///
 /// Decoders accept trailing bytes (later additions append).
@@ -468,6 +534,7 @@ impl RangeMsg {
             b[0..4].copy_from_slice(&e.x4.to_be_bytes());
             b[4..6].copy_from_slice(&e.se_x4.to_be_bytes());
             b[6] = e.n;
+            b[7] = e.spread_cm;
         }
         Some(len)
     }
@@ -494,7 +561,12 @@ impl RangeMsg {
                     };
                 }
                 let t = &b[4 + n * REC_LEN..];
-                let est = (t.len() >= EST_LEN && t[6] > 0).then(|| OneWay { x4: i32::from_be_bytes([t[0], t[1], t[2], t[3]]), se_x4: u16::from_be_bytes([t[4], t[5]]), n: t[6] });
+                let est = (t.len() >= EST_LEN_OLD && t[6] > 0).then(|| OneWay {
+                    x4: i32::from_be_bytes([t[0], t[1], t[2], t[3]]),
+                    se_x4: u16::from_be_bytes([t[4], t[5]]),
+                    n: t[6],
+                    spread_cm: if t.len() >= EST_LEN { t[7] } else { 0 },
+                });
                 Some(RangeMsg::Report { phase, n: n as u8, recs, est })
             }
             _ => None,
@@ -559,6 +631,27 @@ fn slope_ppb(pts: &[(i64, i64)]) -> Option<i64> {
     Some((sxy * 1_562_500 / sxx) as i64)
 }
 
+/// The first fit's rate: the median slope of the point pairs at least half the span apart, so a
+/// few wrong stamps don't move it.
+fn robust_ppb(pts: &[(i64, i64)], span_us: i64) -> Option<i64> {
+    if pts.len() < 4 || span_us < FIT_SPAN_US {
+        return None;
+    }
+    let mut v = [0i32; REPORT_MAX * (REPORT_MAX - 1) / 2];
+    let mut n = 0;
+    for (i, a) in pts.iter().enumerate() {
+        for b in &pts[i + 1..] {
+            let dx = b.0 - a.0;
+            if dx.abs() * 2 >= span_us {
+                v[n] = ((b.1 - a.1) * 1_562_500 / dx).clamp(-1_000_000_000, 1_000_000_000) as i32;
+                n += 1;
+            }
+        }
+    }
+    v[..n].sort_unstable();
+    Some(v[(n - 1) / 2] as i64).filter(|f| f.abs() < 200_000)
+}
+
 /// The per-neighbour records and estimates (~4 KB): not part of [`Ranging`], so ranging
 /// off costs the mesh nothing. The firmware allocates one when ranging is turned on and
 /// frees it when it is turned off ([`Ranging::attach`], [`Ranging::detach`]).
@@ -613,11 +706,17 @@ pub struct Ranging {
     pub force_pending: bool,
     /// RX stamps still to leave out of the vote after a force ([`FORCE_SETTLE_RECS`]).
     settle: u8,
+    /// TEST ONLY, a walk over channels ([`crate::hop`]): the plan passed on with every probe,
+    /// the last one heard, the channel being visited (0: home) and "send nothing now".
+    pub hop: Option<crate::hop::Plan>,
+    pub hop_heard: Option<crate::hop::Plan>,
+    pub ch: u8,
+    pub quiet: bool,
 }
 
 impl Ranging {
     pub fn new(seed: u32) -> Ranging {
-        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0 }
+        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0, hop: None, hop_heard: None, ch: 0, quiet: false }
     }
 
     /// Ranging is on: enabled, with a table.
@@ -773,9 +872,10 @@ impl Ranging {
             return;
         }
         self.stats.tx_recs += 1;
+        let ch = self.ch;
         let p = self.peer_mut(now_us, to);
         let i = p.tx_head as usize;
-        p.tx[i] = TxRec { seq, t1: t.t1, span: span as i32, at_ms: ms(now_us) };
+        p.tx[i] = TxRec { seq, ch, t1: t.t1, span: span as i32, at_ms: ms(now_us) };
         p.tx_head = ((i + 1) % TX_RECS) as u8;
         p.tx_n = (p.tx_n + 1).min(TX_RECS as u8);
         p.tx_since_burst = p.tx_since_burst.saturating_add(1);
@@ -795,6 +895,9 @@ impl Ranging {
                 let p = self.peer_mut(now_us, from);
                 p.phase_peer = phase;
                 p.want_report |= want_report;
+                if let Some(h) = body.get(4..).and_then(crate::hop::Plan::from_bytes) {
+                    self.hop_heard = Some(h);
+                }
             }
             RangeMsg::Report { phase, n, recs, est } => {
                 self.stats.reports_in += 1;
@@ -812,6 +915,7 @@ impl Ranging {
     fn on_report(&mut self, now_us: i64, from: NodeId, phase: Phase, recs: &[RxRec]) {
         let k_x4 = self.cfg.k_raw_x16 as i64 / 4;
         let phase_self = self.phase();
+        let only_41 = self.cfg.force_phase;
         let mut st = self.stats;
         let p = self.peer_mut(now_us, from);
         p.phase_peer = phase;
@@ -838,36 +942,55 @@ impl Ranging {
             pts[i] = (x / ftm::RAW_PER_US, r.t2.minus(r0.t2) - x);
         }
         let span_us = pts[..m].iter().map(|p| p.0).max().unwrap_or(0) - pts[..m].iter().map(|p| p.0).min().unwrap_or(0);
-        let fit = if span_us >= FIT_SPAN_US { slope_ppb(&pts[..m]) } else { None };
-        match fit {
-            // Two crystals within ±200 ppm; anything else is a bad join.
-            Some(f) if f.abs() < 200_000 => {
-                st.fits += 1;
-                // Refit without points far off the line (a stale stamp), if any.
-                let mut keep = [(0i64, 0i64); REPORT_MAX];
-                let mut kn = 0usize;
-                let mean_x = pts[..m].iter().map(|p| p.0 as i128).sum::<i128>() / m as i128;
-                let mean_y = pts[..m].iter().map(|p| p.1 as i128).sum::<i128>() / m as i128;
-                for &(x, y) in &pts[..m] {
-                    let pred = mean_y + (x as i128 - mean_x) * f as i128 * 640 / 1_000_000_000;
-                    if (y as i128 - pred).abs() <= 64 {
-                        keep[kn] = (x, y);
-                        kn += 1;
-                    }
+        // Leave out stamps that aren't this frame's: one of them bends the whole fit (seen: 43 ppm
+        // off, a metre of range). They stand off the line of the known rate, which moves by far
+        // less than FIT_STEP_PPB between reports, or of the first reports' most common slope.
+        let mut bad = 0u32;
+        if let Some((rate, step)) = p.ppb.map(|r| (r as i64, FIT_STEP_PPB)).or_else(|| robust_ppb(&pts[..m], span_us).map(|r| (r, FIT_STEP_PPB / 10))) {
+            let off = |(x, y): (i64, i64)| y - x * rate / 1_562_500;
+            let mut order = [(0i64, 0i64); REPORT_MAX];
+            for (o, &q) in order.iter_mut().zip(&pts[..m]) {
+                *o = (off(q), q.0);
+            }
+            order[..m].sort_unstable();
+            let (mid, mid_x) = order[(m - 1) / 2];
+            let mut keep = [(0i64, 0i64); REPORT_MAX];
+            let mut kn = 0usize;
+            for (i, &q) in pts[..m].iter().enumerate() {
+                if (off(q) - mid).abs() <= 64 + (q.0 - mid_x).abs() * step / 1_562_500 {
+                    keep[kn] = q;
+                    kn += 1;
+                } else {
+                    bad |= 1 << i;
                 }
-                let f = if kn < m { slope_ppb(&keep[..kn]).filter(|g| g.abs() < 200_000).unwrap_or(f) } else { f };
+            }
+            let keep = &keep[..kn];
+            let span = keep.iter().map(|p| p.0).max().unwrap_or(0) - keep.iter().map(|p| p.0).min().unwrap_or(0);
+            let fit = if span >= FIT_SPAN_US { slope_ppb(keep).filter(|f| f.abs() < 200_000) } else { None };
+            // The known rate itself may be the wrong one: start over when most points disagree.
+            p.fit_miss = if kn * 2 < m { p.fit_miss + 1 } else { 0 };
+            if p.fit_miss >= 4 {
+                p.fit_miss = 0;
+                p.ppb = None;
+                st.no_fit += 1;
+            } else if let Some(f) = fit {
+                st.fits += 1;
                 p.ppb = Some(match p.ppb {
                     None => f as i32,
                     Some(old) => (old as i64 + (f - old as i64) / 4) as i32,
                 });
+            } else {
+                st.no_fit += 1;
             }
-            _ => st.no_fit += 1,
+        } else {
+            st.no_fit += 1;
         }
         let Some(ppb) = p.ppb else {
             self.stats = st;
             return;
         };
-        for (t, r) in joined {
+        for (i, (t, r)) in joined.iter().enumerate() {
+            let stale = bad & (1 << i) != 0;
             let turn = r.turn as i64;
             // RTT x 4 = 4 (span - turn) + 4 turn x ppb.
             let x4 = 4 * (t.span as i64 - turn) + (4 * turn * ppb as i64) / 1_000_000_000;
@@ -882,20 +1005,35 @@ impl Ranging {
                     turn: r.turn,
                     ppb,
                     x4: x4.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                    rejected: (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW,
+                    rejected: stale || (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW,
                     phase_self,
                     phase_peer: phase,
+                    ch: t.ch,
                 });
             }
-            if (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW {
+            if stale || (x4 - k_x4).abs() > 4 * RTT_WINDOW_RAW {
                 st.rejected += 1;
                 continue;
             }
+            // Every device forces state 41; until both have said so (the first exchanges after a
+            // start) an exchange may carry another state's offset.
+            if only_41 && (phase_self, phase) != (Phase::High, Phase::High) {
+                st.not_41 += 1;
+                continue;
+            }
             st.exchanges += 1;
+            // A walk over other channels must not move the running estimate.
+            if t.ch != 0 {
+                continue;
+            }
+            if p.hist_n > 0 && p.est.is_some() && now_us - p.est_us > HIST_MAX_AGE_US {
+                p.hist_n = 0;
+                p.hist_head = 0;
+            }
             let i = p.hist_head as usize;
-            p.hist[i] = Rtt { x4: x4 as i32, at_ms: ms(now_us) };
-            p.hist_head = ((i + 1) % HIST) as u8;
-            p.hist_n = (p.hist_n + 1).min(HIST as u8);
+            p.hist[i] = Rtt::new(x4, now_us);
+            p.hist_head = ((i + 1) % RECENT) as u8;
+            p.hist_n = (p.hist_n + 1).min(RECENT as u8);
         }
         self.stats = st;
     }
@@ -914,15 +1052,16 @@ impl Ranging {
     /// then mean and standard error.
     fn estimate(&mut self, now_us: i64, id: NodeId) -> Option<(LinkRange, OneWay)> {
         let phase_self = self.phase();
-        let (k_x16, cal) = (self.cfg.k_raw_x16 as i64, self.cfg.calibrated);
+        let (k_x16, cal, too_short) = (self.cfg.k_raw_x16 as i64, self.cfg.calibrated, self.cfg.too_short_mm());
         let p = self.peers().iter().flatten().find(|p| p.id == id)?;
         let mut xs = [0i32; HIST];
         let mut newest_age = i64::MAX;
         let mut n = 0usize;
-        for r in &p.hist[..p.hist_n as usize] {
-            let age = age_us(now_us, r.at_ms);
+        for back in 1..=(p.hist_n as usize).min(HIST) {
+            let r = p.hist[(p.hist_head as usize + RECENT - back) % RECENT];
+            let age = r.age_us(now_us);
             if age <= HIST_MAX_AGE_US {
-                xs[n] = r.x4;
+                xs[n] = r.x4();
                 n += 1;
                 newest_age = newest_age.min(age);
             }
@@ -953,25 +1092,34 @@ impl Ranging {
                 var += d * d;
             }
         }
-        let sd_x4 = if k > 1 { isqrt(var / (k as u64 - 1)) } else { mad as u64 };
-        let se_x4 = sd_x4 * 1000 / isqrt(k as u64 * 1_000_000).max(1);
-        let own = OneWay { x4: mean_x4 as i32, se_x4: se_x4.min(u16::MAX as u64) as u16, n: k as u8 };
+        // The standard error in thousandths of an x4 unit (58.6 mm): whole units rounded a
+        // usual one (well under a unit) down to 0.
+        let k1 = k.max(1) as u64;
+        let se_m = if k > 1 { isqrt(var.saturating_mul(1_000_000) / ((k1 - 1) * k1)) } else { mad as u64 * 1000 };
+        let own = OneWay {
+            x4: mean_x4 as i32,
+            se_x4: ((se_m + 500) / 1000).min(u16::MAX as u64) as u16,
+            n: k as u8,
+            spread_cm: p.spread_cm(),
+        };
         // The neighbour's direction, if fresh: the mean of both cancels the per-device term.
         let theirs = p.theirs.filter(|_| now_us - p.theirs_us <= HIST_MAX_AGE_US);
-        let (both_x4, both_se_x4, both_n) = match theirs {
+        let (both_x4, both_se_m, both_n) = match theirs {
             Some(t) => {
-                let (a, b) = (se_x4, t.se_x4 as u64);
+                let (a, b) = (se_m, t.se_x4 as u64 * 1000);
                 ((mean_x4 + t.x4 as i64) / 2, isqrt(a * a + b * b) / 2, (k + t.n as i64).min(u8::MAX as i64))
             }
-            None => (mean_x4, se_x4, k),
+            None => (mean_x4, se_m, k),
         };
         // mm = raw x 234.21286; x4 units: / 4.
         let mm = |x4: i64| ((x4 * 4 - k_x16) * 234_213 / 16_000) as i32;
         Some((
             LinkRange {
                 range_mm: mm(both_x4),
-                sigma_mm: (both_se_x4 * 234_213 / 4_000) as u32,
+                sigma_mm: (both_se_m * 234_213 / 4_000_000) as u32,
+                quality_mm: theirs.map_or(0, |t| t.spread_cm.min(own.spread_cm) as u16 * 10),
                 n: both_n as u8,
+                impossible: mm(both_x4) < too_short,
                 oneway_mm: mm(mean_x4),
                 two_way: theirs.is_some(),
                 age_ms: (newest_age / 1000).clamp(0, u32::MAX as i64) as u32,
@@ -999,18 +1147,20 @@ impl Ranging {
     /// burst (only when `idle`: the backhaul has nothing else queued). `live(id)`: the
     /// neighbour is still heard. Returns the destination and the message length in `out`.
     pub fn poll(&mut self, now_us: i64, idle: bool, live: &dyn Fn(NodeId) -> bool, out: &mut [u8]) -> Option<(NodeId, usize)> {
-        if !self.on() {
+        if !self.on() || self.quiet {
             return None;
         }
         let phase = self.phase();
+        let (visiting, walking) = (self.ch != 0, self.hop.is_some());
+        let report_gap = if visiting { 15_000 } else if walking { 50_000 } else { REPORT_GAP_US };
         // Reports.
         for i in 0..self.peers().len() {
             let Some(p) = self.peers_mut()[i].as_mut() else { continue };
             let (n, oldest) = p.unreported(now_us);
-            if n == 0 || now_us - p.last_report_us < REPORT_GAP_US || !live(p.id) {
+            if n == 0 || now_us - p.last_report_us < report_gap || !live(p.id) {
                 continue;
             }
-            if !(n >= REPORT_MIN || p.want_report || oldest >= REPORT_STALE_US) {
+            if !(n >= REPORT_MIN || p.want_report || oldest >= REPORT_STALE_US || (walking && !visiting)) {
                 continue;
             }
             let mut recs = [RxRec::default(); REPORT_MAX];
@@ -1036,7 +1186,9 @@ impl Ranging {
         if !idle {
             return None;
         }
-        let (period, burst) = (self.cfg.period_us.max(1), self.cfg.burst.max(1));
+        // On a visit without a pause; at home between visits a few, which carry the plan.
+        let (period, burst) = if visiting { (1, REPORT_MIN) } else if walking { (300_000, 2) } else { (self.cfg.period_us.max(1), self.cfg.burst.max(1)) };
+        let hop = self.hop;
         for i in 0..self.peers().len() {
             let jitter = (self.rand() as i64).rem_euclid(period / 4 + 1);
             let Some(p) = self.peers_mut()[i].as_mut() else { continue };
@@ -1060,7 +1212,11 @@ impl Ranging {
             p.burst_left -= 1;
             p.next_probe_us = now_us + PROBE_GAP_US;
             let id = p.id;
-            let len = RangeMsg::Probe { phase, want_report: p.burst_left == 0 }.encode(out)?;
+            let mut len = RangeMsg::Probe { phase, want_report: p.burst_left == 0 }.encode(out)?;
+            if let (Some(h), Some(o)) = (hop, out.get_mut(len..len + 8)) {
+                o.copy_from_slice(&h.to_bytes());
+                len += 8;
+            }
             self.stats.probes += 1;
             return Some((id, len));
         }
@@ -1123,6 +1279,8 @@ mod tests {
             b.attach(table());
             a.cfg.enabled = true;
             b.cfg.enabled = true;
+            // A only sends here, so it hears no stamps to vote on: it has said 41 before.
+            a.vote = PhaseVote { low: 0, high: MIN_VOTES as u16, other: 0 };
             Pair { a, b, t_us: 1_000_000, seq: 100, ppb: ppm * 1000, rtt_raw, phase_b: 41 }
         }
 
@@ -1183,12 +1341,14 @@ mod tests {
         assert_eq!(n, 4 + 2 * 12);
         assert_eq!(RangeMsg::decode(&b[..n]), Some(m));
         // With the sender's estimate appended; a decoder that predates it reads the records.
-        let e = OneWay { x4: 5_699, se_x4: 3, n: 16 };
+        let e = OneWay { x4: 5_699, se_x4: 3, n: 16, spread_cm: 47 };
         let m = RangeMsg::Report { phase: Phase::High, n: 2, recs, est: Some(e) };
         let n = m.encode(&mut b).unwrap();
         assert_eq!(n, 4 + 2 * 12 + EST_LEN);
         assert_eq!(RangeMsg::decode(&b[..n]), Some(m));
         assert_eq!(RangeMsg::decode(&b[..n - EST_LEN]), Some(RangeMsg::Report { phase: Phase::High, n: 2, recs, est: None }));
+        let old = OneWay { spread_cm: 0, ..e };
+        assert_eq!(RangeMsg::decode(&b[..n - 1]), Some(RangeMsg::Report { phase: Phase::High, n: 2, recs, est: Some(old) }));
         let full = RangeMsg::Report { phase: Phase::High, n: REPORT_MAX as u8, recs, est: Some(e) };
         assert_eq!(full.encode(&mut b), Some(MSG_MAX));
         let p = RangeMsg::Probe { phase: Phase::Low, want_report: true };
@@ -1287,6 +1447,65 @@ mod tests {
         assert_eq!(p.b.phase(), Phase::High);
     }
 
+    /// Nothing is ranged until both ends say state 41; a value far below zero is flagged.
+    #[test]
+    fn only_41_counts_and_impossible_values_are_flagged() {
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        for (rtt, impossible) in [(k, false), (k - 3, false), (k - 6, true)] {
+            let mut p = Pair::new(4, rtt);
+            for _ in 0..REPORT_MIN {
+                p.exchange(180);
+            }
+            assert!(p.deliver_b_to_a());
+            assert_eq!(p.a.link(p.t_us, B).unwrap().impossible, impossible, "{rtt}");
+        }
+        let mut p = Pair::new(4, k);
+        p.a.vote = PhaseVote::default();
+        for _ in 0..REPORT_MIN {
+            p.exchange(180);
+        }
+        assert!(p.deliver_b_to_a());
+        assert_eq!((p.a.link(p.t_us, B), p.a.stats.exchanges), (None, 0));
+        assert!(p.a.stats.not_41 > 0);
+    }
+
+    /// The quality value: half the 16th-84th percentile distance of the last 32 single
+    /// exchanges, of the better direction, and nothing before both directions have it.
+    #[test]
+    fn quality_is_the_better_directions_scatter() {
+        let mut p = Peer::new(B, 0, 0);
+        assert_eq!(p.spread_cm(), 0);
+        for (i, v) in p.hist.iter_mut().enumerate() {
+            v.dx4 = (i as i16 - 16) * 4; // 1 raw (23.4 cm) apart
+        }
+        p.hist_n = RECENT as u8 - 1;
+        assert_eq!(p.spread_cm(), 0);
+        p.hist_n = RECENT as u8;
+        assert_eq!(p.spread_cm(), 246); // (26 - 5) raw / 2
+
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        let mut p = Pair::new(4, k);
+        for _ in 0..8 {
+            for _ in 0..REPORT_MIN {
+                p.exchange(180);
+            }
+            assert!(p.deliver_b_to_a());
+            p.t_us += REPORT_GAP_US;
+        }
+        let one = p.a.link(p.t_us, B).unwrap();
+        assert_eq!(one.quality_mm, 0, "one direction alone is not judged: {one:?}");
+        let own = p.a.peer(B).unwrap().own.unwrap();
+        assert!(own.spread_cm > 0);
+        for (theirs, want) in [(own.spread_cm.saturating_add(100), own.spread_cm), (own.spread_cm.max(2) - 1, own.spread_cm.max(2) - 1)] {
+            let recs = [RxRec::default(); REPORT_MAX];
+            let mut out = [0u8; MSG_MAX];
+            let est = Some(OneWay { spread_cm: theirs, ..own });
+            let n = RangeMsg::Report { phase: Phase::High, n: 0, recs, est }.encode(&mut out).unwrap();
+            p.a.on_msg(p.t_us, B, &out[..n]);
+            assert_eq!(p.a.link(p.t_us, B).unwrap().quality_mm, want as u16 * 10);
+        }
+    }
+
     /// A pair whose directions read apart (a per-device stamp term: hitl-rig-1, ~0.8 m): once
     /// B's report carries B's own estimate, A reports the mean of both, flagged two-way,
     /// and keeps its own direction in `oneway_mm`. A stale estimate from B is not used.
@@ -1306,7 +1525,7 @@ mod tests {
         // B's direction reads 4 raw (0.94 m) shorter: the mean is 2 raw (0.47 m) under ours.
         let own = p.a.peer(B).unwrap().own.unwrap();
         assert_eq!((own.n, mm(own.x4 as i64)), (one.n, one.oneway_mm));
-        let theirs = OneWay { x4: own.x4 - 16, se_x4: 2, n: 16 };
+        let theirs = OneWay { x4: own.x4 - 16, se_x4: 2, n: 16, spread_cm: 0 };
         let recs = [RxRec::default(); REPORT_MAX];
         let mut out = [0u8; MSG_MAX];
         let n = RangeMsg::Report { phase: Phase::High, n: 0, recs, est: Some(theirs) }.encode(&mut out).unwrap();
@@ -1484,6 +1703,89 @@ mod tests {
         assert_eq!(r.stats.rx_bad, 0);
         assert!(r.attach(table()).is_none());
         assert!(r.on() && r.detach().is_some() && !r.on() && !r.cfg.enabled);
+    }
+
+    /// One stamp of another frame (seen on a board: t2 302 µs late) must not bend the clock fit,
+    /// neither in the first report nor later, and must not count as an exchange.
+    #[test]
+    fn a_wrong_stamp_does_not_move_the_range() {
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        for first in [true, false] {
+            for at in 0..REPORT_MIN as usize {
+                let mut p = Pair::new(-9, k + 8);
+                let reports = if first { 1 } else { 4 };
+                for r in 0..reports {
+                    for i in 0..REPORT_MIN as usize {
+                        p.exchange(140);
+                        if r + 1 == reports && i == at {
+                            let q = p.b.peers_mut().iter_mut().flatten().next().unwrap();
+                            let n = q.rx.len();
+                            let s = &mut q.rx[(q.rx_head as usize + n - 1) % n].rec;
+                            s.t2.us = s.t2.us.wrapping_add(302);
+                        }
+                        p.t_us += 60_000;
+                    }
+                    assert!(p.deliver_b_to_a());
+                }
+                let ppb = p.a.peer(B).unwrap().ppb.unwrap();
+                assert!((ppb + 9_000).abs() < 200, "first {first} at {at}: {ppb}");
+                assert_eq!(p.a.stats.rejected, 1, "first {first} at {at}");
+                let l = p.a.link(p.t_us, B).unwrap();
+                assert!((l.range_mm - 1_760).abs() < 150, "first {first} at {at}: {l:?}");
+            }
+        }
+    }
+
+    /// A wrong known rate (not a wrong stamp) is dropped, not kept for good.
+    #[test]
+    fn a_wrong_rate_heals() {
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        let mut p = Pair::new(-9, k + 8);
+        for r in 0..8 {
+            for _ in 0..REPORT_MIN {
+                p.exchange(140);
+                p.t_us += 60_000;
+            }
+            p.deliver_b_to_a();
+            if r == 0 {
+                p.a.peers_mut()[0].as_mut().unwrap().ppb = Some(34_000);
+            }
+        }
+        let ppb = p.a.peer(B).unwrap().ppb.unwrap();
+        assert!((ppb + 9_000).abs() < 200, "{ppb}");
+    }
+
+    /// The plan of a walk travels with the probes; a visit's exchanges carry its channel and
+    /// leave the running estimate alone; a quiet moment sends nothing.
+    #[test]
+    fn a_walk_travels_with_the_probes_and_keeps_to_itself() {
+        let k = DEFAULT_K_RAW_X16 as i64 / 16;
+        let mut p = Pair::new(5, k + 8);
+        for _ in 0..REPORT_MIN {
+            p.exchange(140);
+        }
+        assert!(p.deliver_b_to_a());
+        let before = p.a.link(p.t_us, B).unwrap().range_mm;
+        let plan = crate::hop::Plan { start_ms: 7, len_ms: 60_000, csi: true };
+        p.b.hop = Some(plan);
+        p.t_us += 10_000_000;
+        let (mut out, live) = ([0u8; MSG_MAX], |_: NodeId| true);
+        p.b.quiet = true;
+        assert!(p.b.poll(p.t_us, true, &live, &mut out).is_none());
+        p.b.quiet = false;
+        let (_, n) = p.b.poll(p.t_us, true, &live, &mut out).unwrap();
+        p.a.on_msg(p.t_us, B, &out[..n]);
+        assert_eq!(p.a.hop_heard, Some(plan));
+        p.a.ch = 6;
+        p.rtt_raw += 40;
+        let kept = p.a.stats.exchanges;
+        for _ in 0..REPORT_MIN {
+            p.exchange(140);
+        }
+        p.a.ch = 0;
+        assert!(p.deliver_b_to_a());
+        assert_eq!(p.a.stats.exchanges, kept + REPORT_MIN as u32);
+        assert_eq!(p.a.link(p.t_us, B).unwrap().range_mm, before);
     }
 
     #[test]

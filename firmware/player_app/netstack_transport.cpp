@@ -64,6 +64,7 @@ void lm_sntp_net_down(void) __attribute__((weak));
 size_t lm_sntp_poll(int64_t now_us, uint8_t *out, size_t cap, uint8_t *dst, uint16_t *dport,
                     uint16_t *sport) __attribute__((weak));
 uint16_t lm_sntp_port(void) __attribute__((weak));
+extern "C" void lm_lab_net_cmd(const uint8_t *d, size_t n) __attribute__((weak));  // TEST ONLY: lab.h
 bool lm_sntp_stamping(void) __attribute__((weak));
 void lm_sntp_note_frame(int64_t reap_us, uint32_t hw_us) __attribute__((weak));
 bool lm_sntp_rx(int64_t reap_us, uint32_t hw_us, bool has_hw, const uint8_t *src, uint16_t sport,
@@ -912,6 +913,67 @@ static void tx_nap_us(uint32_t us) {
   const uint32_t until = (uint32_t)esp_timer_get_time() + us;
   while ((int32_t)(until - (uint32_t)esp_timer_get_time()) > 0) vTaskDelay(1);
 }
+// TEST ONLY (branch lab/mini-field): the walk of the ranging over other channels (mesh_ffi.rs
+// hop_walk, splanc_mesh::hop). The router is told "power save" first, so it keeps our packets.
+// Anything we have to send it ourselves brings the radio home at once, for that visit.
+extern "C" uint32_t ns_mesh_hop(void *m, int64_t now_us, uint32_t can) __attribute__((weak));
+extern "C" void ns_mesh_hop_at(void *m, uint32_t ch, uint32_t early, uint32_t away_us) __attribute__((weak));
+// lab.h: a visit begins (`v`: channel, bit 8 record responses, its number from bit 16) or ends (0).
+extern "C" void lm_lab_walk(uint32_t v) __attribute__((weak));
+static bool g_walk_away = false;    // the radio is off the home channel
+static bool g_walk_skip = false;    // came home early: not out again in this visit
+static uint32_t g_walk_tag = 0;     // the channel the ranging was told
+static int64_t g_walk_since = 0;
+static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries);
+static bool walk_null(bool away) {
+  uint8_t f[24] = {0x48, (uint8_t)(away ? 0x11 : 0x01)};  // Null (no data), ToDS, power management
+  memcpy(f + 4, g_bssid, 6);
+  memcpy(f + 10, OUR_MAC, 6);
+  memcpy(f + 16, g_bssid, 6);
+  return mgmt_send_acked(f, sizeof f, 2);
+}
+static void walk_home(bool early) {
+  if (g_walk_tag == 0) return;
+  const bool away = g_walk_away;
+  uint32_t us = 0;
+  if (away) {
+    tx_pace_before();  // a mesh frame still in flight ends on its channel
+    esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
+    us = (uint32_t)(esp_timer_get_time() - g_walk_since);
+  }
+  g_walk_away = false;
+  g_walk_tag = 0;
+  if (lm_lab_walk) lm_lab_walk(0);
+  if (early) g_walk_skip = true;
+  if (ns_mesh_hop_at) ns_mesh_hop_at(g_mesh, 0, early, us);
+  if (away) walk_null(false);
+}
+// Every loop pass, before the mesh's.
+static void walk_pass(bool can) {
+  if (!ns_mesh_hop) return;
+  const uint32_t want = g_mesh ? ns_mesh_hop(g_mesh, esp_timer_get_time(), can) : 0;
+  if (want == 0 || (g_walk_tag != 0 && want != g_walk_tag)) {
+    walk_home(false);
+    g_walk_skip = false;
+    return;
+  }
+  if (g_walk_tag != 0 || g_walk_skip) return;
+  const uint8_t ch = (uint8_t)want;
+  if (ch != g_chan) {
+    if (!walk_null(true)) {
+      g_walk_skip = true;  // the router doesn't know: stay
+      return;
+    }
+    tx_pace_before();
+    esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+    g_walk_away = true;
+    g_walk_since = esp_timer_get_time();
+  }
+  g_walk_tag = want;
+  if (ns_mesh_hop_at) ns_mesh_hop_at(g_mesh, ch, 0, 0);
+  if (lm_lab_walk) lm_lab_walk(want);
+}
+
 // tx_pace_before would wait longer than the fast window (or the mesh has a frame in flight).
 static bool tx_pace_long() {
   if (g_mesh && ns_mesh_settle(g_mesh, esp_timer_get_time())) return true;
@@ -922,6 +984,7 @@ static bool tx_pace_long() {
 static uint32_t g_stall_since_us = 0;
 static uint32_t g_stall_us[2] = {0, 0};
 static void tx_send_acked(uint8_t *frame, uint32_t flen) {
+  if (g_walk_away) walk_home(true);
   const uint32_t air = tx_airtime_1m_us(flen);
   // + ACK timeout, + up to ~10 ms the MAC can hold a frame back while BLE has the radio
   // (M3a r1: TX-to-air jitter up to 9.9 ms with BLE advertising every 200 ms).
@@ -1004,6 +1067,7 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
 // and nothing said whether a frame the AP never answered had even reached it. Busy-waits
 // at most tries * (airtime + 12 ms).
 static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
+  if (g_walk_away) walk_home(true);
   const uint32_t wait = tx_airtime_1m_us(n) + 12000u;
   uint32_t flags = 1u;  // expect the AP's ACK
   for (int a = 1; a <= tries; a++) {
@@ -1715,6 +1779,7 @@ void handle_l3(const uint8_t *pt, int pl) {
       g_log_peer_mac_ok = g_rx_sa_ok;
       if (g_rx_sa_ok) memcpy(g_log_peer_mac, g_rx_sa, 6);
       g_log_until_ms = millis() + kLogLeaseMs;
+      if (lm_lab_net_cmd) lm_lab_net_cmd(udp + 8, (size_t)(udplen - 8));
       return;
     }
     if (dport == 5353 && g_leased) { // mDNS query (multicast group or unicast to us)
@@ -4802,6 +4867,7 @@ void netstack_loop() {
     inited = false;
     t = 0;
   }
+  walk_pass(st == DONE && g_radio_up && !g_silent && g_leased && !g_hop.active() && g_camp_ch == 0);
   // An AP that vanished without a deauth (join_guard.h ApWatch): ask it, then look for the
   // network again as for one the last scan didn't see, whatever address it comes back with.
   {

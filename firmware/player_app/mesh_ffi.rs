@@ -168,6 +168,9 @@ const TB_EVERY_US: i64 = 50_000;
 /// lab/mini-field: one ranging exchange as a data-log line (lab.rs has the format).
 #[cfg(not(test))]
 fn lab_exchange(e: &splanc_mesh::ranging::LabExchange) {
+    if hop_walk::record(e) {
+        return; // kept for the walk's own read-out; the console has no room for this rate
+    }
     extern "C" {
         fn lm_lab_text(s: *const u8, n: u32);
     }
@@ -183,6 +186,214 @@ fn lab_exchange(e: &splanc_mesh::ranging::LabExchange) {
         );
         lm_lab_text(w.b.as_ptr(), w.n as u32);
     }
+}
+
+/// TEST ONLY: the walk over channels ([`splanc_mesh::hop`]): the plan in force, and this lamp's raw
+/// exchanges of it in one block of fixed size, read out afterwards. All on the loop task (the mesh
+/// tick runs on another stack, but in it).
+#[cfg(not(test))]
+mod hop_walk {
+    use super::*;
+    use splanc_mesh::hop::{Plan, CHANNELS, SPREAD_MS};
+    use splanc_mesh::ranging::{LabExchange, Phase, DEFAULT_K_RAW_X16};
+
+    /// 16-bit words: `0xC000 | visit` starts a visit's samples; else `peer << 14 | (rtt x 4 - REF)`
+    /// in 14 bits, two's complement.
+    const WORDS: usize = 4096;
+    const REF_X4: i32 = DEFAULT_K_RAW_X16 / 4;
+    const NO_VISIT: u32 = u32::MAX;
+    /// Away only while neighbours answer.
+    const ALONE_US: i64 = 6_000_000;
+
+    struct Walk {
+        want: Option<(u32, bool)>,
+        plan: Option<Plan>,
+        visit: u32,
+        written: u32,
+        buf: *mut u16,
+        used: usize,
+        cap: usize,
+        limit: u8,
+        got: [u8; 3],
+        peers: [u16; 3],
+        last_us: i64,
+        kept: u32,
+        thinned: u32,
+        full: u32,
+        bad: u32,
+        late: u32,
+        away: u32,
+        early: u32,
+        max_away_us: u32,
+    }
+    static mut W: Walk = Walk {
+        want: None, plan: None, visit: NO_VISIT, written: NO_VISIT, buf: core::ptr::null_mut(), used: 0, cap: 0, limit: 0,
+        got: [0; 3], peers: [0; 3], last_us: 0, kept: 0, thinned: 0, full: 0, bad: 0, late: 0, away: 0, early: 0, max_away_us: 0,
+    };
+    fn w() -> &'static mut Walk {
+        // SAFETY: the loop task's (see above).
+        unsafe { &mut *core::ptr::addr_of_mut!(W) }
+    }
+    extern "C" {
+        fn heap_caps_malloc(n: usize, caps: u32) -> *mut u8;
+        fn heap_caps_get_free_size(caps: u32) -> usize;
+        fn esp_timer_get_time() -> i64;
+    }
+    const CAP_8BIT: u32 = 1 << 2;
+
+    /// A new plan: empty the block (made at the first walk, then kept: a second one can't fail).
+    fn begin(p: Plan) {
+        let w = w();
+        w.plan = Some(p);
+        if p.len_ms == 0 {
+            return; // a stop keeps what was recorded
+        }
+        if w.buf.is_null() {
+            // SAFETY: plain allocation, never freed.
+            unsafe {
+                let cap = if heap_caps_get_free_size(CAP_8BIT) >= 2 * WORDS + 24_000 { WORDS } else { WORDS / 4 };
+                w.buf = heap_caps_malloc(cap * 2, CAP_8BIT) as *mut u16;
+                w.cap = if w.buf.is_null() { 0 } else { cap };
+            }
+        }
+        let v = p.visits().max(1);
+        w.limit = ((w.cap as u32).saturating_sub(v) / (2 * v)).clamp(1, 255) as u8;
+        (w.visit, w.written, w.used, w.got, w.peers) = (NO_VISIT, NO_VISIT, 0, [0; 3], [0; 3]);
+        (w.kept, w.thinned, w.full, w.bad, w.late, w.away, w.early, w.max_away_us) = (0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    /// True: it belongs to a walk and is dealt with.
+    pub fn record(e: &LabExchange) -> bool {
+        let w = w();
+        // SAFETY: esp_timer is always up here.
+        w.last_us = unsafe { esp_timer_get_time() };
+        if e.ch == 0 {
+            return false;
+        }
+        if w.visit == NO_VISIT || CHANNELS[w.visit as usize % CHANNELS.len()] != e.ch {
+            w.late += 1;
+            return true;
+        }
+        let d = e.x4 - REF_X4;
+        if e.rejected || e.phase_self != Phase::High || e.phase_peer != Phase::High || !(-8192..8192).contains(&d) {
+            w.bad += 1;
+            return true;
+        }
+        let Some(i) = w.peers.iter().position(|&p| p == e.peer || p == 0) else {
+            w.full += 1;
+            return true;
+        };
+        w.peers[i] = e.peer;
+        if w.got[i] >= w.limit {
+            w.thinned += 1;
+            return true;
+        }
+        let mark = w.written != w.visit;
+        if w.used + 1 + mark as usize > w.cap {
+            w.full += 1;
+            return true;
+        }
+        let mut put = |v: u16| {
+            // SAFETY: used < cap, checked above.
+            unsafe { w.buf.add(w.used).write(v) };
+            w.used += 1;
+        };
+        if mark {
+            put(0xC000 | (w.visit as u16 & 0x3FFF));
+            w.written = w.visit;
+        }
+        put((i as u16) << 14 | (d as u16 & 0x3FFF));
+        w.got[i] += 1;
+        w.kept += 1;
+        true
+    }
+
+    /// One loop pass, before the mesh's: the channel to be on now, 0 for home; bit 8: record the
+    /// channel response; from bit 16 the visit's number. `can`: associated,
+    /// no scan running.
+    #[no_mangle]
+    pub unsafe extern "C" fn ns_mesh_hop(m: *mut Mesh, now_us: i64, can: u32) -> u32 {
+        let m = &mut *m;
+        let w = w();
+        let r = &mut m.stack.node.backhaul.ranging;
+        if !m.stack.time.synced() {
+            (r.hop, r.quiet, w.want) = (None, false, None);
+            return 0;
+        }
+        let now = (m.stack.time.mesh_us(now_us) / 1000) as u32;
+        if let Some((ms, csi)) = w.want.take() {
+            begin(Plan { start_ms: if ms == 0 { now } else { now.wrapping_add(2_000) }, len_ms: ms, csi });
+        }
+        if let Some(h) = r.hop_heard.take() {
+            if h.valid(now) && w.plan.is_none_or(|p| h.newer_than(&p)) {
+                begin(h);
+            }
+        }
+        if w.plan.is_some_and(|p| !p.valid(now)) {
+            w.plan = None;
+        }
+        r.hop = w.plan;
+        let Some(v) = w.plan.and_then(|p| p.at(now)) else {
+            r.quiet = false;
+            return 0;
+        };
+        if can == 0 || now_us - w.last_us > ALONE_US {
+            r.quiet = false;
+            return 0;
+        }
+        if w.visit != v.n {
+            (w.visit, w.got) = (v.n, [0; 3]);
+        }
+        r.quiet = !v.open();
+        v.ch as u32 | (w.plan.is_some_and(|p| p.csi) as u32) << 8 | v.n << 16
+    }
+
+    /// The radio is on `ch` now (0: home). `early`: something had to be sent to the router.
+    #[no_mangle]
+    pub unsafe extern "C" fn ns_mesh_hop_at(m: *mut Mesh, ch: u32, early: u32, away_us: u32) {
+        let w = w();
+        if !m.is_null() {
+            let r = &mut (*m).stack.node.backhaul.ranging;
+            r.ch = ch as u8;
+            r.quiet = false;
+        }
+        w.away += (ch != 0) as u32;
+        w.early += early;
+        w.max_away_us = w.max_away_us.max(away_us);
+    }
+
+    /// Start a walk of `ms` (0: stop) at the next pass.
+    #[no_mangle]
+    pub extern "C" fn lm_lab_hop(ms: u32, csi: bool) {
+        w().want = Some((ms.min(splanc_mesh::hop::MAX_MS), csi && ms > 0));
+    }
+
+    /// Read-out: line `i` into `out`; 0 past the end. Line 0 is `@W`, the rest `@V i words`.
+    #[no_mangle]
+    pub unsafe extern "C" fn lm_lab_hop_line(i: u32, out: *mut u8, cap: u32) -> u32 {
+        let w = w();
+        let mut b = Buf { b: core::slice::from_raw_parts_mut(out, cap as usize), n: 0 };
+        if i == 0 {
+            let p = w.plan.unwrap_or_default();
+            let _ = write!(
+                b, "@W {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:04x} {:04x} {:04x}",
+                w.plan.is_some() as u8, p.start_ms, p.len_ms, w.visit as i32, w.used, w.cap, w.limit, w.kept, w.thinned, w.full, w.bad,
+                w.late, w.away, w.early, w.peers[0], w.peers[1], w.peers[2],
+            );
+            let _ = write!(b, " {}", w.max_away_us);
+            return b.n as u32;
+        }
+        let at = (i as usize - 1) * 64;
+        if at >= w.used {
+            return 0;
+        }
+        let _ = write!(b, "@V {i} ");
+        for k in at..(at + 64).min(w.used) {
+            let _ = write!(b, "{:04x}", w.buf.add(k).read());
+        }
+        b.n as u32
+    }
+    const _: () = assert!(SPREAD_MS > 2_000);
 }
 
 /// lab/mini-field: a time beacon heard or sent (`@C t from seq us stamp-err mesh err state`).
@@ -2172,7 +2383,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let (c, t, v) = (&r.cfg, &r.stats, &r.vote);
             write!(
                 w,
-                "[mesh] range self on={} phase={} votes={}/{}/{} k_x16={} cal={} period_ms={} force={} forced={} force_pending={} rx_recs={} tx_recs={} rx_bad={} tx_bad={} probes={} reports={} reports_in={} bad_msgs={} matched={} exch={} rejected={} fits={} no_fit={}",
+                "[mesh] range self on={} phase={} votes={}/{}/{} k_x16={} cal={} period_ms={} force={} forced={} force_pending={} rx_recs={} tx_recs={} rx_bad={} tx_bad={} probes={} reports={} reports_in={} bad_msgs={} matched={} exch={} rejected={} not_41={} fits={} no_fit={}",
                 c.enabled as u8,
                 r.phase().ticks(),
                 v.low,
@@ -2195,6 +2406,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 t.matched,
                 t.exchanges,
                 t.rejected,
+                t.not_41,
                 t.fits,
                 t.no_fit,
             )
@@ -2220,7 +2432,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let l = r.link(now, p.id);
             write!(
                 w,
-                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={} oneway_mm={} two_way={}",
+                "[mesh] range id={:04x} range_mm={} sigma_mm={} n={} age_ms={} phase_self={} phase_peer={} cal={} ppb={} oneway_mm={} two_way={} quality_mm={} impossible={}",
                 p.id,
                 l.map_or(i32::MIN, |l| l.range_mm),
                 l.map_or(0, |l| l.sigma_mm),
@@ -2232,6 +2444,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 p.ppb.map_or(i64::MIN, |x| x as i64),
                 l.map_or(i32::MIN, |l| l.oneway_mm),
                 l.is_some_and(|l| l.two_way) as u8,
+                l.map_or(0, |l| l.quality_mm as u32),
+                l.is_some_and(|l| l.impossible) as u8,
             )
         }
         (2, 0) => {

@@ -172,7 +172,9 @@ impl RangeC {
         };
         RangeC {
             range_cm: cm(l.range_mm as i64),
-            sigma_cm: ((l.sigma_mm as u64 + 5) / 10).min(255) as u8,
+            // TEST ONLY: the pair's quality in place of the standard error; not judged yet or
+            // impossible counts as the worst.
+            sigma_cm: if l.quality_mm > 0 && !l.impossible { ((l.quality_mm as u64 + 5) / 10).min(255) as u8 } else { 255 },
             flags: l.phase_self.code() | (l.phase_peer.code() << 2) | if l.calibrated { 0x10 } else { 0 },
         }
     }
@@ -539,7 +541,7 @@ mod tests {
     #[test]
     fn ranges_round_trip_and_degrade() {
         let mut l = links(3);
-        let r = RangeC::from_link(&LinkRange { range_mm: -1234, sigma_mm: 87, n: 16, age_ms: 5, phase_self: Phase::High, phase_peer: Phase::Low, calibrated: false, ..Default::default() });
+        let r = RangeC::from_link(&LinkRange { range_mm: -1234, quality_mm: 87, n: 16, age_ms: 5, phase_self: Phase::High, phase_peer: Phase::Low, calibrated: false, ..Default::default() });
         assert_eq!(r, RangeC { range_cm: -123, sigma_cm: 9, flags: 2 | (1 << 2) });
         assert_eq!((r.phase_self(), r.phase_peer(), r.calibrated()), (Phase::High, Phase::Low, false));
         l[1].range = Some(r);
@@ -557,7 +559,7 @@ mod tests {
         b[4 + 3 * 4] = 4;
         assert_eq!(TopoMsg::decode(&b[..len]), Some(old));
         // A huge sigma saturates.
-        assert_eq!(RangeC::from_link(&LinkRange { sigma_mm: 9_999_999, ..Default::default() }).sigma_cm, 255);
+        assert_eq!(RangeC::from_link(&LinkRange { quality_mm: 65_535, ..Default::default() }).sigma_cm, 255);
     }
 
     #[test]
