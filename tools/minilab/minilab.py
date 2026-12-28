@@ -174,6 +174,9 @@ class Board(threading.Thread):
         self.st: dict = {}
         self.range: dict = {}
         self.drops = "?"
+        self.ch: str | None = None
+        self.gone: dict = {}  # what is missing now -> since when (monotonic)
+        self.known: dict = {}  # peers heard so far -> when last (monotonic)
         self.f = open(os.path.join(rec.out, self.name + ".log"), "a", encoding="utf-8")
 
     def note(self, s: str) -> None:
@@ -223,16 +226,51 @@ class Board(threading.Thread):
             self.st, self.range = {}, {}
             self.need_setup.set()
         elif "[mesh] info " in s:
-            self.id = kv(s).get("id", self.id)
+            k = kv(s)
+            self.id = k.get("id", self.id)
+            ch = k.get("ch")
+            if ch and ch != self.ch:
+                if self.ch is not None:
+                    self.rec.event("%s: channel %s -> %s" % (self.name, self.ch, ch))
+                self.ch = ch
+        elif "[mesh] nb id=" in s:
+            k = kv(s)
+            age = num(k.get("age_ms"), -1)
+            if age >= 0:
+                self.known[k["id"]] = time.monotonic() - age / 1000
         elif "[mt] st " in s:
             self.st = {**kv(s), "state": s.split("[mt] st ", 1)[1].split()[0]}
         elif "[mesh] range id=" in s:
             k = kv(s)
             self.range[k.get("id")] = k
+            age = num(k.get("age_ms"), -1)
+            if age >= 0:
+                self.known["range " + k.get("id", "?")] = time.monotonic() - age / 1000
         elif "[log] build=" in s:
             self.drops = kv(s).get("drops", "?")
         if "[mesh]" in s or "[log]" in s or "[wire]" in s or "DHCP LEASE" in s:
             self.replies.put(s)
+
+    def missing(self, what: str, last: float, limit: float) -> None:
+        """One line when `what` has been silent for `limit` seconds, one when it is back."""
+        now = time.monotonic()
+        if what not in self.gone and now - last > limit:
+            self.gone[what] = last
+            at = time.strftime("%H:%M:%S", time.localtime(time.time() - (now - last)))
+            self.rec.event("%s: %s MISSING since %s" % (self.name, what, at))
+        elif what in self.gone and now - last < limit / 2:
+            self.rec.event(
+                "%s: %s back after %.1f s" % (self.name, what, last - self.gone.pop(what))
+            )
+
+    def watch(self) -> None:
+        if self.last:
+            self.missing("console", self.last, 5)
+        if "console" in self.gone:
+            return  # its view of the others is old too
+        for k, last in list(self.known.items()):
+            what = "ranging with " + k[6:] if k.startswith("range ") else "board " + k
+            self.missing(what, last, 10)
 
     def send(self, line: str) -> None:
         p = self.port
@@ -275,6 +313,7 @@ class Recorder:
         self.after = a.send
         self.channel = a.channel
         self.keep, self.watch = a.keep, a.watch
+        self.events = open(os.path.join(self.out, "events.txt"), "a", encoding="utf-8")
         self.restarts, self.restart_every = a.restarts, a.restart_every
         ports = a.port or sorted(glob.glob("/dev/cu.usbmodem*"))
         if not ports:
@@ -295,6 +334,11 @@ class Recorder:
         self.notes = open(os.path.join(self.out, "notes.txt"), "a", encoding="utf-8")
         if a.note:
             self.mark(a.note)
+
+    def event(self, s: str) -> None:
+        self.events.write("%d %s\n" % (time.time_ns() // 1000, s))
+        self.events.flush()
+        print("%s EVENT %s" % (time.strftime("%H:%M:%S"), s), flush=True)
 
     def mark(self, s: str) -> None:
         self.notes.write("%d %s\n" % (time.time_ns() // 1000, s))
@@ -370,9 +414,9 @@ class Recorder:
             self.stop.wait(0.35)
             if n % 2 == 0:
                 b.send("MESH TIME")
-            elif n % 10 == 1:
+            elif n % 4 == 1:
                 b.send("MESH INFO")
-            elif n % 10 == 3:
+            elif n % 12 == 3:
                 b.send("LOG ID")
             self.stop.wait(0.3)
             n += 1
@@ -422,10 +466,15 @@ class Recorder:
             flush=True,
         )
         end = time.monotonic() + seconds if seconds else float("inf")
+        tick = 0
         try:
             while time.monotonic() < end:
-                time.sleep(min(10, max(0.1, end - time.monotonic())))
-                self.status()
+                time.sleep(min(1, max(0.1, end - time.monotonic())))
+                for b in self.boards:
+                    b.watch()
+                tick += 1
+                if tick % 10 == 0:
+                    self.status()
         except KeyboardInterrupt:
             pass
         self.stop.set()
@@ -731,6 +780,13 @@ def summary(out: str, bpm: float = 0) -> int:
             "%s  id %s  restarts seen %d  console records lost %d"
             % (r.name, ",".join(sorted(r.ids)) or "?", len(r.resets), r.drops)
         )
+    events = os.path.join(out, "events.txt")
+    if os.path.exists(events) and os.path.getsize(events):
+        print("\n== Channel changes and missing boards")
+        for x in open(events, encoding="utf-8"):
+            t, _, what = x.rstrip("\n").partition(" ")
+            print(time.strftime("%H:%M:%S", time.localtime(int(t) / 1e6)), what)
+        print()
     memory_report(rs)
     sync_report(rs)
     if any(r.ap for r in rs):
