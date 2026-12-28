@@ -64,7 +64,7 @@ from mesh_smoke_core import (
     stats_complete,
     verdict,
 )
-from provision import ble_advertising
+from provision import SILENT_RESET, ble_advertising
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "abc"
@@ -273,7 +273,7 @@ def run(args: argparse.Namespace) -> int:
                     {"dut": d.label, "unit": d.res._unit, "log": path}
                 )
                 p = d.res.ssh(
-                    "ls -la /dev/ttyACM*; hitl-monitor --reset --seconds 12",
+                    SILENT_RESET,
                     capture=True,
                     timeout=90,
                 )

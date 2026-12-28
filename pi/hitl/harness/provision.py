@@ -55,6 +55,22 @@ def in_download_mode(log: str) -> bool:
 BLE_UP_RE = re.compile(r"\[ble\] advertising|\[ble\] link state=[67] ")
 
 
+# Before a silent board is reset: is the reservation's serial node still the board? A C6
+# reset that re-enumerates the USB device while the old tty is held open comes back under
+# the next free name (ttyACM6 -> ttyACM5); the container keeps the old node, whose open
+# then fails (ENXIO/ENODEV), so every reader (hitl-flash, the recorder, hitl-monitor, which
+# retries quietly) sees silence from a board that runs. One line decides it: "open ok"
+# with no output is a silent board, "open failed" a renamed port (rig-5 12-28 18:40, #2012).
+TTY_PROBE = (
+    "ls -la /dev/ttyACM* 2>&1; python3 -c 'import os\n"
+    'p = os.environ.get("HITL_TTY", "/dev/ttyACM0")\n'
+    'try:\n    os.close(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)); print("[tty-probe]", p, "open ok")\n'
+    'except OSError as e:\n    print("[tty-probe]", p, "open failed errno", e.errno, e.strerror)\''
+)
+# The reset after a silent boot, with the probe first (it must run before anything resets).
+SILENT_RESET = TTY_PROBE + "; hitl-monitor --reset --seconds 12"
+
+
 def ble_advertising(log: str) -> bool:
     """Whether the serial log shows the DUT's BLE (Improv) service up."""
     return BLE_UP_RE.search(log or "") is not None
