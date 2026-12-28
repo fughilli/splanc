@@ -49,6 +49,26 @@ class LayoutTest(unittest.TestCase):
         # Keep 64 KiB spare so the next release doesn't silently stop fitting.
         self.assertLessEqual(n, size - 64 * 1024, "app is %d B in a %d B slot" % (n, size))
 
+    def test_table_fits_the_flash(self):
+        # FLASH_BYTES: the part this table is for (4 MiB unless the test says otherwise).
+        flash = int(os.environ.get("FLASH_BYTES", "0x400000"), 0)
+        for name, row in self.parts.items():
+            _, _, _, off, size, _ = row
+            self.assertLessEqual(off + size, flash, name)
+
+    def test_shares_the_4mib_layout_below_the_app(self):
+        # Every table runs the same loader, so everything but the app slot's size is fixed.
+        self.assertEqual(self.slot("loader"), (0x10000, 0x150000))
+        self.assertEqual(self.slot("spiffs"), (0x160000, 0x60000))
+        self.assertEqual(self.slot("app")[0], 0x1C0000)
+
+    def test_an_8mib_table_keeps_room_for_a_loader_copy(self):
+        if int(os.environ.get("FLASH_BYTES", "0x400000"), 0) < 0x800000:
+            self.skipTest("a 4 MiB part has no room for one")
+        # A whole loader partition's worth, and one sector for the copy's header.
+        _, size = self.slot("ldrcopy")
+        self.assertGreaterEqual(size, self.slot("loader")[1] + 0x1000)
+
     def test_littlefs_holds_a_2048_led_upload(self):
         # PR #335: 1024 LEDs/channel x 2 channels. A map + topology upload peaks at ~245 KB
         # (the old map stays until the new one lands); keep >= 320 KB for littlefs's

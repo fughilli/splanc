@@ -1,0 +1,49 @@
+"""Mesh-pooled beat tracking (docs/design/beat-mesh.md): the tracker, the
+pool that fuses a node's microphone with its neighbours', the gossip-coupled beat clock
+(conductor + renderer), and the mesh `BEAT` port's messages. Leaderless: every node runs
+the same code; a node alone is a pool of one.
+
+no_std, zero-dependency, never allocates: linked into the player app (//firmware/player_app
+beat_ffi.rs owns the node, mesh_ffi.rs carries its messages) and host-tested here, including
+the multi-node room simulation (:beat_sim_test) whose numbers are in the design doc.
+"""
+
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "beat_mesh",
+    srcs = glob(["src/*.rs"]),
+    crate_name = "splanc_beat",
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    # Built for size on the ESP images (flash is the C6's scarce resource): it runs per
+    # 10 ms hop and per 250 ms analysis, not per LED; the per-frame part (Renderer::out)
+    # is a few integer ops either way.
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+)
+
+rust_test(
+    name = "beat_mesh_test",
+    size = "small",
+    crate = ":beat_mesh",
+    edition = "2021",
+)
+
+# The room simulation: N fixtures, synthetic music, noise, talkers, occlusion, lags, clock
+# residuals and packet loss; pooled vs the best single microphone (beat-mesh.md §8).
+# Optimized: it runs every tracker of every node for minutes of simulated music.
+rust_test(
+    name = "beat_sim_test",
+    size = "large",
+    srcs = [
+        "tests/sim.rs",
+        "tests/simlib.rs",
+    ],
+    crate_root = "tests/sim.rs",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    deps = [":beat_mesh"],
+)

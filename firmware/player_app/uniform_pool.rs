@@ -17,6 +17,9 @@
 //!   frame boundary, like OSC) or by a local driver export named after the topic;
 //! - the microphone (audio_ffi.rs): the fixed `audio_*` entries, the newest
 //!   10 ms hop's features, while audio is live;
+//! - the beat (beat_ffi.rs, docs/design/beat-mesh.md): the fixed `audio_beat*`
+//!   entries, the mesh-agreed beat clock evaluated at the frame's mesh time,
+//!   only when bound;
 //! - dynamic entries published by name (`publish`) — the hook the on-device
 //!   driver VM's exports use (FUG-107), so a VM-driven sensor lands in the
 //!   same pool.
@@ -33,7 +36,7 @@ use ledmapper_fx_vm::Program;
 use ledmapper_osc as osc;
 use ledmapper_sensor::math::Quat;
 
-use super::{audio_ffi, clock_ffi, deck, fx_set_uniform, sensor_ffi, N_DECKS};
+use super::{audio_ffi, beat_ffi, clock_ffi, deck, fx_set_uniform, sensor_ffi, N_DECKS};
 
 /// Pool entries: the fixed sensor names + up to 8 dynamic ones (one driver's
 /// exports, and the topics the loaded effects subscribe to; each dynamic entry is
@@ -135,10 +138,27 @@ pub const AUDIO_ENTRIES: [(&str, u8); 6] = [
     ("audio_bands_hi", 4),
 ];
 
+/// The beat's entries (docs/design/beat-mesh.md): one beat clock that every fixture in
+/// the room agrees on, pooled from every microphone in the mesh. Written while there is
+/// a beat, except `audio_beat_conf` (always; 0 with none), so an effect previews with its
+/// UI values on a fixture that hears nothing.
+pub const BEAT_ENTRIES: [(&str, u8); 4] = [
+    // Tempo, beats per minute.
+    ("audio_bpm", 1),
+    // 0..1 through the current beat, 0 on the beat.
+    ("audio_beat_phase", 1),
+    // Beat counter (increments on each beat, the same number on every fixture; compare
+    // to the last value in update(), like imu_tap).
+    ("audio_beat", 1),
+    // Confidence 0..1 (fades when the music stops or the beat is lost).
+    ("audio_beat_conf", 1),
+];
+
 const CLOCK0: usize = SENSOR_ENTRIES.len();
 const AUDIO0: usize = CLOCK0 + CLOCK_ENTRIES.len();
-/// Fixed entries (sensor + clock + audio); dynamic ones follow.
-const FIXED: usize = AUDIO0 + AUDIO_ENTRIES.len();
+const BEAT0: usize = AUDIO0 + AUDIO_ENTRIES.len();
+/// Fixed entries (sensor + clock + audio + beat); dynamic ones follow.
+const FIXED: usize = BEAT0 + BEAT_ENTRIES.len();
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -238,6 +258,8 @@ static mut OUT: [Out; OUT_CAP] = [NO_OUT; OUT_CAP];
 static mut OUT_LEN: usize = 0;
 /// Any deck reads an audio entry (gates the render read).
 static mut BINDS_AUDIO: [bool; N_DECKS] = [false; N_DECKS];
+/// Any deck reads a beat entry (gates the render read).
+static mut BINDS_BEAT: [bool; N_DECKS] = [false; N_DECKS];
 
 /// Some deck binds a `clock*` uniform (the loop task keeps the clock cache fresh).
 pub(crate) fn clock_bound() -> bool {
@@ -250,8 +272,10 @@ fn entry_name(i: usize) -> &'static [u8] {
         SENSOR_ENTRIES[i].0.as_bytes()
     } else if i < AUDIO0 {
         CLOCK_ENTRIES[i - CLOCK0].0.as_bytes()
-    } else if i < FIXED {
+    } else if i < BEAT0 {
         AUDIO_ENTRIES[i - AUDIO0].0.as_bytes()
+    } else if i < FIXED {
+        BEAT_ENTRIES[i - BEAT0].0.as_bytes()
     } else {
         // SAFETY: names are only mutated on the loop task under the mutex.
         unsafe {
@@ -266,8 +290,10 @@ fn entry_width(i: usize) -> u8 {
         SENSOR_ENTRIES[i].1
     } else if i < AUDIO0 {
         CLOCK_ENTRIES[i - CLOCK0].1
-    } else if i < FIXED {
+    } else if i < BEAT0 {
         AUDIO_ENTRIES[i - AUDIO0].1
+    } else if i < FIXED {
+        BEAT_ENTRIES[i - BEAT0].1
     } else {
         unsafe { (*addr_of!(DYN))[i - FIXED].width }
     }
@@ -293,6 +319,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     let mut clock = false;
     let binds = &mut (*addr_of_mut!(BINDS))[d];
     let mut audio = false;
+    let mut beat = false;
     for i in 0..entries() {
         if n >= MAX_BIND {
             break;
@@ -307,7 +334,8 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
             n += 1;
             sensor |= i < CLOCK0;
             clock |= (CLOCK0..AUDIO0).contains(&i);
-            audio |= (AUDIO0..FIXED).contains(&i);
+            audio |= (AUDIO0..BEAT0).contains(&i);
+            beat |= (BEAT0..FIXED).contains(&i);
         }
     }
     // Topic-bound uniforms (`: topic "imu/quat"`): this fixture's own sensor when one is
@@ -353,6 +381,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
     (*addr_of_mut!(BINDS_AUDIO))[d] = audio;
+    (*addr_of_mut!(BINDS_BEAT))[d] = beat;
     if clock {
         // The first frame sees the current time, not a stale or empty cache.
         clock_ffi::pool_refresh();
@@ -580,6 +609,8 @@ pub(crate) unsafe fn apply_frame() {
     let now = clock_ffi::raw_mono_us();
     let need_audio = (*addr_of!(BINDS_AUDIO)).iter().any(|&b| b);
     let hop = if need_audio { audio_ffi::live_hop() } else { None };
+    let need_beat = (*addr_of!(BINDS_BEAT)).iter().any(|&b| b);
+    let beat = if need_beat { beat_ffi::frame_out() } else { None };
     for d in 0..N_DECKS {
         for b in &(*addr_of!(BINDS))[d][..n[d] as usize] {
             let i = b.entry as usize;
@@ -596,7 +627,15 @@ pub(crate) unsafe fn apply_frame() {
                 fx_set_uniform(d, b.slot as u32, &v[..1]);
                 continue;
             }
-            if (AUDIO0..FIXED).contains(&i) {
+            if (BEAT0..FIXED).contains(&i) {
+                match (i - BEAT0, beat.as_ref()) {
+                    (3, b) => v[0] = b.map_or(0.0, |b| b.conf),
+                    (_, None) => continue,
+                    (0, Some(b)) => v[0] = b.bpm,
+                    (1, Some(b)) => v[0] = b.phase,
+                    (_, Some(b)) => v[0] = b.count as f32,
+                }
+            } else if (AUDIO0..BEAT0).contains(&i) {
                 let Some(h) = hop.as_ref() else { continue };
                 match i - AUDIO0 {
                     0 => v[0] = h.level,
