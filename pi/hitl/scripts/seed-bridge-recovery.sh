@@ -38,7 +38,9 @@ fi
 
 if [ -z "${SSH_KEY:-}" ]; then
   ws="${BUILD_WORKSPACE_DIRECTORY:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel 2>/dev/null || true)}"
-  [ -n "$ws" ] && [ -f "$ws/pi/secrets/deploy_key" ] && SSH_KEY="$ws/pi/secrets/deploy_key"
+  for k in "$ws/pi/secrets/deploy_key" "$ws/pi/secrets/deploy_key.${RIG%%.*}"; do
+    [ -n "$ws" ] && [ -f "$k" ] && SSH_KEY="$k"
+  done
 fi
 OPTS=(-o BatchMode=yes)
 if [ -n "${SSH_KEY:-}" ]; then
