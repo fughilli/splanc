@@ -42,7 +42,9 @@ export const PARTIAL_MAP_TEXT = "Part of this map couldn't be loaded from the la
 export const PARTIAL_MAP_SAVE_TEXT = `${PARTIAL_MAP_TEXT} It isn't saved to your library, so it can't replace the map on a lamp.`;
 
 /** Why a partial map isn't sent to a lamp. */
-export const PARTIAL_MAP_SEND_TEXT = "Part of this map is missing, so it isn't sent: it would replace the full map on the lamp.";
+export const PARTIAL_MAP_SEND_TEXT =
+  "Part of this map is missing, so it isn't sent: it would replace the full map on the lamp. " +
+  "Delete this copy, then save the map from the lamp again.";
 
 /** Why groups made on a partial map aren't sent to a lamp. */
 export const PARTIAL_MAP_GROUPS_TEXT = "Part of this map is missing, so its groups aren't sent: they would replace the lamp's groups.";

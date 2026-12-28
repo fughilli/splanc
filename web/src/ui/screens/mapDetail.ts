@@ -1093,7 +1093,7 @@ export function MapDetailScreen(
     if (isPartialMap(rec.map)) {
       // A lamp's partial copy (saved before the library refused them, or imported): sent,
       // it would replace the full map on the lamp.
-      toast(PARTIAL_MAP_SEND_TEXT, { error: true });
+      toast(PARTIAL_MAP_SEND_TEXT, { error: true, ms: 9000 });
       return;
     }
     try {
