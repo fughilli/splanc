@@ -455,9 +455,10 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
       found.matched.get(dev.id),
       deviceProber.hasProbed(dev.id),
     );
-  // Looked for and not found (not the connected one, not a Bluetooth-only one).
+  // Looked for and not found (not the connected one, not a Bluetooth-only one). A lamp whose
+  // update was interrupted stays in view: its row leads to the way back.
   const inactive = (dev: KnownDevice): boolean =>
-    dev.id !== activeId && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
+    dev.id !== activeId && !dev.unfinishedUpdate && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
 
   // Mesh members sit under their gateway's row, shown (each connects on its own; the field
   // missed them folded away); a group whose gateway is inactive is inactive as a whole.
@@ -601,6 +602,7 @@ function savedDeviceStatus(
   }
   if (reachable) return { state: "reachable", text: "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
+  if (dev.unfinishedUpdate) return { state: "offline", text: "Update not finished" };
   return { state: "offline", text: probed ? "Can't reach it" : "Looking for it…" };
 }
 
@@ -813,6 +815,18 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
             onClick: () => {
               closeSummary();
               location.hash = "#/effects";
+            },
+          }));
+        } else {
+          // Waiting in its updater: the one thing to do with it is to finish the update.
+          connectionActions.append(Button({
+            label: "Finish the update",
+            icon: "chip",
+            variant: "primary",
+            block: true,
+            onClick: () => {
+              closeSummary();
+              void import("./flashSheet").then((m) => m.openFlashSheet());
             },
           }));
         }
