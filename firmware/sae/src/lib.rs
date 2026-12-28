@@ -10,7 +10,9 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod link;
 pub mod p256;
+pub mod rsn;
 
 use p256::{Fe, Limbs, Point};
 
