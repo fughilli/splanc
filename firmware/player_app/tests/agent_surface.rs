@@ -5,7 +5,8 @@
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     lm_agent_manifest, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
-    lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_tls_info,
+    lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info,
+    lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
