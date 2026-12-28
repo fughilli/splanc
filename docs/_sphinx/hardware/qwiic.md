@@ -26,8 +26,9 @@ splanc.touch. In brackets is the tool that the agent uses.
 5. **See the value:** _"Show me the driver's values while I touch the pad."_ (`driver_state`).
    `touch_down` changes from 0 to 1.
 
-A module that isn't in the registry needs a new driver. The agent can write it from the data
-sheet, and then steps 4 and 5 are the same.
+A module that isn't in the registry needs a new driver.
+{ref}`The agent can write it from the datasheet <agent-new-module>`, and then step 5 is the
+same.
 
 ## Use the value
 
