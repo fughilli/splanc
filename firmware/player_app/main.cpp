@@ -2223,17 +2223,46 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   }
 }
 
-// Refill callback for lm_decode_upload_stream: pull the next block straight off
-// the open LittleFS file (ctx is the FILE*). 0 = EOF.
-static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) {
-  return fread(buf, 1, cap, static_cast<FILE *>(ctx));
+// Read up to `n` bytes of `f` (an fs_open stream) into `buf`: a whole block per VFS call.
+// This toolchain's newlib fread is the size-optimized one, with no unbuffered shortcut: on the
+// unbuffered FILEs fs_open makes (_IONBF, no per-file stdio buffer) it refills ONE BYTE at a
+// time, each a VFS + littlefs call: ~65 us per byte on the C6 (a 512-B block 33 ms, a 4 KB read
+// 260 ms, where the partition reads 512 B in 0.1 ms and 4 KB in 0.6 ms; measured on hitl-rig-1).
+// A file reads straight from its fd instead. A queued write's in-memory copy (fs_wq_open: a
+// fopencookie stream, no fd) still goes through fread, whose per-byte refill is a memcpy there.
+// No buffer per open file (RAM). The stream's own position is not used after this: seek with
+// fs_rewind, not fseek.
+static size_t fs_read(FILE *f, void *buf, size_t n) {
+  const int fd = fileno(f);
+  if (fd < 0) return fread(buf, 1, n, f);
+  size_t got = 0;
+  while (got < n) {
+    const ssize_t r = read(fd, static_cast<uint8_t *>(buf) + got, n - got);
+    if (r <= 0) break;
+    got += (size_t)r;
+  }
+  return got;
 }
 
+// Back to the first byte of a stream read with fs_read.
+static void fs_rewind(FILE *f) {
+  const int fd = fileno(f);
+  if (fd < 0) {
+    fseek(f, 0, SEEK_SET);
+  } else {
+    lseek(fd, 0, SEEK_SET);
+  }
+}
+
+// Refill callback for lm_decode_upload_stream: pull the next block straight off
+// the open LittleFS file (ctx is the FILE*). 0 = EOF.
+static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) { return fs_read(static_cast<FILE *>(ctx), buf, cap); }
+
 // Refill for a MAP upload's decode, called with player_mutex held: lets the render go while
-// the block is read off flash. The read is the decode's whole cost (~14 ms per 512-B block on
-// the C6, 0.86 ms per LED: 98 % of the 440 ms a 512-LED map held the lock, measured), and the
-// render takes player_mutex every frame, so holding it across the reads froze the effect for
-// the whole decode. handle_map_upload keeps the current map's LED count, groups, topology and
+// the block is read off flash. The read was the decode's whole cost while it went through
+// fread (~14 ms per 512-B block on the C6, 0.86 ms per LED: 98 % of the 440 ms a 512-LED map
+// held the lock, measured; fs_read: one VFS call per block), and the render takes player_mutex
+// every frame, so holding it across the reads froze the effect for the whole decode. handle_map_upload keeps the current map's LED count, groups, topology and
 // caches until the decode ends and writes each new position in place, so a frame between
 // blocks plays the current map with the LEDs decoded so far already moved (memory stays fixed
 // size: no staging copy, which would need ~12 B per LED). Messages are dispatched one at a
@@ -2242,14 +2271,14 @@ static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) {
 // topology: its decode rebuilds the arena the render reads.
 static size_t upload_refill_map(void *ctx, uint8_t *buf, size_t cap) {
   xSemaphoreGive(player_mutex);
-  const size_t n = fread(buf, 1, cap, static_cast<FILE *>(ctx));
+  const size_t n = fs_read(static_cast<FILE *>(ctx), buf, cap);
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   return n;
 }
 
 // Rewind callback: back to the frame's first byte (a topology decodes in two
 // passes over the file).
-static void upload_rewind(void *ctx) { fseek(static_cast<FILE *>(ctx), 0, SEEK_SET); }
+static void upload_rewind(void *ctx) { fs_rewind(static_cast<FILE *>(ctx)); }
 
 // Replay a persisted frame through the session core on boot — the SAME decode a
 // live upload takes. map/topology can be big, so they stream off flash block by
