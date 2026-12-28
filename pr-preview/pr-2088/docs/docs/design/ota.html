@@ -1126,20 +1126,36 @@ credentials from #311) was never touched.</p></li>
 </ol>
 <p><strong>Who runs it:</strong></p>
 <ul class="simple">
-<li><p>The <strong>web flasher</strong> reads the board’s partition table first. A table without a
-factory <code class="docutils literal notranslate"><span class="pre">loader</span></code> means the legacy layout, and it runs the two phases. Between
-them it waits <code class="docutils literal notranslate"><span class="pre">wait_seconds</span></code>, reconnects to the ROM, and refuses to write the
-app unless the new littlefs superblock exists. If the loader never ran, the
-user’s data is still in the old location.</p></li>
-<li><p>A board that already has the OTA layout takes a plain single-phase write.</p></li>
+<li><p>The <strong>web flasher</strong> (<code class="docutils literal notranslate"><span class="pre">web/src/flash/installSteps.ts</span></code>) looks for the old filesystem
+itself, at 0x310000, whatever the partition table says: an install that was cut
+off may have written the new table already.</p>
+<ul>
+<li><p><strong>Old filesystem there, not copied yet:</strong> the two phases. It clears the new
+storage area first (never between the phases), waits <code class="docutils literal notranslate"><span class="pre">wait_seconds</span></code>, reconnects
+to the ROM, and writes the app only when <code class="docutils literal notranslate"><span class="pre">/lfs/.ota_migrated</span></code> says that every
+file was copied. A formatted filesystem is no proof, because the loader formats
+before it copies.</p></li>
+<li><p><strong>Old filesystem there, already copied</strong> (the app write was cut off): one pass.</p></li>
+<li><p><strong>No old filesystem:</strong> one pass. A storage area without a littlefs superblock,
+left by other firmware, is cleared, because the firmware formats only a blank
+area (#2041). An area with one is left alone, so a reinstall keeps the map.</p></li>
+<li><p><strong>The old area can’t be read, or two reads differ:</strong> nothing is written.</p></li>
+<li><p><strong>ESP32-P4:</strong> only the storage rule (clear foreign bytes, keep a filesystem). Its
+storage never moved, and lies where an old C6 has its own.
+<code class="docutils literal notranslate"><span class="pre">web/tests/installSteps.test.ts</span></code> runs these steps against a simulated lamp, with the
+power cut after every write and a second install after each cut.</p></li>
+</ul>
+</li>
 <li><p>The bundle’s <code class="docutils literal notranslate"><span class="pre">flash.json</span></code> carries an <code class="docutils literal notranslate"><span class="pre">ota</span></code> block (<code class="docutils literal notranslate"><span class="pre">app_offset</span></code>,
 <code class="docutils literal notranslate"><span class="pre">legacy_migration.phase1_below</span></code>, <code class="docutils literal notranslate"><span class="pre">wait_seconds</span></code>, <code class="docutils literal notranslate"><span class="pre">package</span></code>).</p></li>
 <li><p><strong>Release assets:</strong></p>
 <ul>
-<li><p><code class="docutils literal notranslate"><span class="pre">esp32c6-ota-&lt;ver&gt;.tar</span></code> is the new layout. Older web apps don’t match that
-name, so they can’t single-phase it by accident.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">esp32c6-netstack-&lt;ver&gt;.tar</span></code> is still published in the legacy layout. That
-app runs and answers <code class="docutils literal notranslate"><span class="pre">get_ota_status</span></code> with <code class="docutils literal notranslate"><span class="pre">error=legacy_layout</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">esp32c6-ota-&lt;ver&gt;.tar</span></code> is the new layout, and the only one the app installs.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">esp32c6-netstack-&lt;ver&gt;.tar</span></code>, the legacy layout, was published up to 1.19.x
+(#2031). A board that still has it answers <code class="docutils literal notranslate"><span class="pre">get_ota_status</span></code> with
+<code class="docutils literal notranslate"><span class="pre">error=legacy_layout</span></code>, and the app asks for one install over USB.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">esp32c6-netstack-&lt;ver&gt;.ota</span></code> is <strong>not</strong> the old layout: it is the Wi-Fi update.
+Installed agents and bridges download it by that name, so the name stays.</p></li>
 </ul>
 </li>
 </ul>
