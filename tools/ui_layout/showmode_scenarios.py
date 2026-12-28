@@ -106,11 +106,11 @@ SCENARIOS = [
         ],
         expect=".k-confirm",
     ),
-    # Effects as tiles, the highlighted one with its cue buttons.
+    # Effects as tiles in the little room Adjust leaves them, the highlighted one with its cue buttons.
     Scenario(
         "showmode-tiles",
         "#/show",
-        seed={"splanc.library-view.show": "tiles"},
+        seed={"splanc.library-view.show": "tiles", "splanc.show-adjust": "true"},
         steps=[
             ("wait_for", ".show-tile:nth-child(3)", 20000),
             ("click", ".show-tile:nth-child(3)"),
