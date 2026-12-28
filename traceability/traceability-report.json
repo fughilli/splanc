@@ -20,9 +20,9 @@
     "risks_mitigated": 7,
     "mitigations": 16,
     "mitigations_verified": 7,
-    "test_cases": 6260,
+    "test_cases": 6261,
     "test_cases_owned": 1112,
-    "test_cases_unowned": 5148,
+    "test_cases_unowned": 5149,
     "test_cases_quarantined": 0,
     "gaps": 176
   },
@@ -1395,6 +1395,14 @@
         "ran": true
       },
       "//firmware/player_app:frame_path_pinned_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:frame_path_refs_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -11806,6 +11814,16 @@
     {
       "case": "//firmware/player_app:frame_path_pinned_test#[target]",
       "target": "//firmware/player_app:frame_path_pinned_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:frame_path_refs_test#[target]",
+      "target": "//firmware/player_app:frame_path_refs_test",
       "path": "[target]",
       "owner": null,
       "via": null,
