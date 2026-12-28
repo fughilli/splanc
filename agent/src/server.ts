@@ -1453,6 +1453,19 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
 
   // -- Board power (splanc.mini: hardware/splanc.mini/bringup/notes.md) ------------------
   server.registerTool(
+    "read_device_log",
+    {
+      description:
+        "Read the tail of a player's retained device log (its console log lines), over the network. " +
+        "A player that keeps its log as deferred records (feature device_log_records) has them formatted here, with " +
+        "its image's strings from $SPLANC_LOG_STRINGS (.logstrings files or directories), the release, or the player. " +
+        "max_bytes: how much of the end to read (default 16384).",
+      inputSchema: { max_bytes: z.number().int().positive().optional(), players },
+    },
+    ({ max_bytes, players: sel }) =>
+      guard(async () => ok(await fan(sel, (s) => s.readDeviceLog(max_bytes ?? 16384)))),
+  );
+  server.registerTool(
     "get_board_power",
     {
       description:

@@ -252,6 +252,7 @@ jobs:
             --//firmware/player_app:agent_bundle_sha256="${AGENT_BUNDLE_SHA256}" \
             //firmware/player_app:esp32c6_netstack_flashbundle \
             //firmware/player_app:esp32c6_ota_flashbundle \
+            //firmware/player_app:esp32c6_netstack.logstrings \
             //firmware/ota:ota_sign
 
       # Rename to a versioned, variant-tagged asset name the webapp's release source
@@ -261,6 +262,10 @@ jobs:
           VER="${GITHUB_REF_NAME#firmware-v}"
           mkdir -p _assets
           cp bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar "_assets/esp32c6-netstack-${VER}.tar"
+          # The image's log strings (tools/log_strings.bzl), named by its build id: hosts
+          # format its deferred log records with them (agent/src/logStrings.ts).
+          LS=bazel-bin/firmware/player_app/esp32c6_netstack.logstrings
+          cp "$LS" "_assets/logstrings-$(python3 tools/logstrings.py id "$LS" | tr : -).bin"
           cp "bazel-bin/agent/splanc-agent-${VER}.tgz" "bazel-bin/agent/splanc-agent-${VER}.tgz.sha256" _assets/
           # The mesh HITL image carries the dev-only site key (owner desk #67): never published.
           if ls _assets | grep -qi meshdev; then echo "refusing to publish a meshdev image" >&2; exit 1; fi
@@ -341,6 +346,7 @@ jobs:
             _assets/*.tar
             _assets/*.ota
             _assets/key-epoch.bin
+            _assets/logstrings-*.bin
             _assets/*.tgz
             _assets/*.tgz.sha256
           generate_release_notes: true
