@@ -505,6 +505,11 @@ static IRAM_ATTR __attribute__((noinline)) esp_err_t suspend_setup(esp_flash_t *
     ctx->auto_waiti_pes = false;
     ctx->flags |= SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_SUSPEND | SPI_FLASH_HOST_CONTEXT_FLAG_AUTO_RESUME;
     esp_err_t err = sus_setup(chip);
+#if defined(LM_FSUS_STRETCH_US)
+    // TEST ONLY (#2012/#2109 forced test): hold the cache-off window of the switch-on open, so
+    // tick interrupts land inside it on every start.
+    esp_rom_delay_us(LM_FSUS_STRETCH_US);
+#endif
     if (err != ESP_OK) {
         ctx->flags = old_flags;
     } else {

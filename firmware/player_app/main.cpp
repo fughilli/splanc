@@ -7226,7 +7226,9 @@ static void tx_atten_begin() {
 // faulted, and so did the flash-resident panic handler, until the interrupt watchdog reset
 // the chip with nothing logged. The bus-shut bits are the cache's actual state.
 void IRAM_ATTR cw::tick_hook() {
+#if !defined(LM_NO_1372)
   if (REG_READ(EXTMEM_L1_CACHE_CTRL_REG) & (EXTMEM_L1_CACHE_SHUT_IBUS | EXTMEM_L1_CACHE_SHUT_DBUS)) return;
+#endif
   if (spi_flash_cache_enabled()) tick();
 }
 #endif
