@@ -459,6 +459,7 @@ export class LiveMux {
         // even before its socket notices.
         connected,
         ...reach,
+        ...(p.trust?.kind === "changed" ? { new_identity: true as const } : {}),
         ...(p.lastSeen > 0 ? { last_seen: p.lastSeen } : {}),
         ...(p.fw || s?.client.welcome?.fwVersion ? { fw: s?.client.welcome?.fwVersion || p.fw } : {}),
         features: feats,
@@ -911,6 +912,17 @@ export class LiveMux {
         };
       case "identify":
         return { results: await this.each(cs, m, (s, _p, key) => s.asLive(key, () => s.identify())) };
+      case "trust": {
+        // Only lamps named one by one: nobody confirms a reset of "all".
+        if (!Array.isArray(m.to) || m.to.length === 0) throw new ToolError("say which fixtures were reset");
+        const players = await this.hub.select(this.sel(m));
+        for (const p of players) {
+          if (this.hub.registry.retrust(p.id)) this.log(`live: ${cs.name} confirmed that ${p.name} was reset; its new certificate is trusted`);
+        }
+        const results = await this.each(cs, m, async () => ({ trusted: true }), false);
+        for (const c of this.conns.values()) this.pushPlayers(c);
+        return { results };
+      }
       case "group_capture":
         return this.groupCapture(cs, m);
       default:

@@ -243,4 +243,18 @@ SCENARIOS = [
         root=".bridge-pair",
         expect=".bridge-pair .k-btn",
     ),
+    # A lamp the bridge won't use until the user says that it was reset.
+    Scenario(
+        "bridge-28-reset",
+        "#/devices",
+        search="?demo=bridgelive-reset",
+        seed=NAMED_SEED,
+        steps=[
+            ("wait_for", ".device-row:has-text('Was it reset?')", 15000),
+            ("click", ".device-row:has-text('Was it reset?')"),
+            ("wait_for", ".device-summary .k-card .k-btn"),
+        ],
+        root=".device-summary",
+        expect=".device-summary .k-card .k-btn",
+    ),
 ]

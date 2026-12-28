@@ -13,7 +13,8 @@
  * paired already (seed `splanc.bridge.v1`).
  *
  * `bridgelive-old`: the same bridge before lamp frames (it needs its update);
- * `bridgelive-off`: one that can't be reached.
+ * `bridgelive-off`: one that can't be reached;
+ * `bridgelive-reset`: Porch Arch was reset, so it has a new certificate.
  */
 
 import type { LiveSocket } from "../net/bridgeLive";
@@ -51,6 +52,7 @@ class DemoBridgeSocket implements LiveSocket {
   private readonly list = players(Date.now());
 
   constructor(private readonly variant: string) {
+    if (variant === "reset") for (const p of this.list) if (p.name === "Porch Arch") p.new_identity = true;
     setTimeout(() => {
       if (variant === "off") {
         this.readyState = 3;

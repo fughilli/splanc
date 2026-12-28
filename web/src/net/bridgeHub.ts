@@ -205,6 +205,14 @@ class BridgeHub {
     };
   }
 
+  /** The user reset this lamp: the bridge may use the certificate it has now. */
+  async trust(p: LivePlayer): Promise<void> {
+    if (!this.client || this.state_ !== "live") throw new Error("The bridge isn't connected.");
+    const r = await this.client.query("trust", {}, [p.id]);
+    const one = r.results?.[0];
+    if (!r.ok || !one?.ok) throw new Error(r.error || one?.error || "The bridge couldn't connect to it.");
+  }
+
   /** Have the bridge look for lamps on its network now, unless it just did: by itself it
    * looks every few minutes, too long for somebody who has just set one up. */
   search(): void {

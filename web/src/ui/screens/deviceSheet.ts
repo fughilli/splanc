@@ -39,6 +39,7 @@ import {
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, normalizeMac, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
+import type { LivePlayer } from "../../net/liveProtocol";
 import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
@@ -689,7 +690,9 @@ function savedDeviceStatus(
       text: w && inLoader(w) ? `${connectedMeta(status)} · firmware updater` : connectedMeta(status),
     };
   }
-  const ofBridge = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl }) !== undefined;
+  const lamp = bridgeHub.lamp({ mac: dev.bleMac, url: dev.wssUrl });
+  const ofBridge = lamp !== undefined;
+  if (lamp?.new_identity) return { state: "error", text: "Was it reset?" };
   if (reachable) return { state: "reachable", text: ofBridge ? "Available" : "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
   return { state: "offline", text: !probed ? "Looking for it…" : ofBridge ? "Not answering" : "Can't reach it" };
@@ -856,6 +859,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
   }
   let record = dev;
   let connectingUrl: string | undefined;
+  let question: HTMLElement | null = null;
   const details = Button({
     label: "Open device details",
     icon: "device",
@@ -880,6 +884,18 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
     renderHeader(findDeviceRecord(record));
     notices.replaceChildren();
     connectionActions.replaceChildren();
+    const lamp = bridgeHub.lamp({ mac: record.bleMac, url: record.wssUrl });
+    if (lamp?.new_identity && status.state !== "connected") {
+      // (One card while the question is open, so that what it says stays.)
+      question ??= resetQuestion(lamp, record, () => {
+        connectingUrl = record.wssUrl;
+        appState.connect(record.wssUrl, record.label);
+      });
+      notices.append(question);
+      if (active || connecting) appendDisconnect(connectionActions);
+      return;
+    }
+    question = null;
     if (active || connecting || (connectingUrl && !appState.client && status.error)) appendConnectionNotices(notices);
     if (active || connecting) {
       if (active && status.state === "connected" && appState.client?.isConnected) {
@@ -926,6 +942,29 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
   }
   sync();
   const subscriptions = [appState, deviceStore, discovery, deviceProber, bridgeHub].map((source) => source.subscribe(sync));
+}
+
+/** The bridge found a lamp with another certificate than it remembers: only the user knows
+ * whether that is a reset. */
+function resetQuestion(lamp: LivePlayer, dev: KnownDevice, connect: () => void): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "k-card";
+  card.style.borderColor = "var(--err)";
+  const p = document.createElement("div");
+  p.style.marginBottom = "var(--sp-2)";
+  p.textContent = `${dev.label} has a new security certificate. That's normal after a reset. If nobody reset it, another device may be answering in its place.`;
+  const btn = Button({
+    label: "I reset it: connect",
+    onClick: () => {
+      btn.disabled = true;
+      bridgeHub.trust(lamp).then(connect).catch((e: unknown) => {
+        p.textContent = `That didn't work: ${(e as Error).message}`;
+        btn.disabled = false;
+      });
+    },
+  });
+  card.append(p, btn);
+  return card;
 }
 
 /** Technical information and controls for one saved fixture. */

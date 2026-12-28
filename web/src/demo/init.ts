@@ -76,7 +76,7 @@
  *   bridgelive — Live via bridge (#/bridge, paired: seed splanc.bridge.v1) against a
  *                scripted bridge: fixtures connected / seen / unreachable / unknown,
  *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts). Also the
- *                bridge in Devices; `bridgelive-lan` (on the same Wi-Fi), `-old`, `-off`.
+ *                bridge in Devices; `bridgelive-lan` (on the same Wi-Fi), `-old`, `-off`, `-reset`.
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
  *   groups     — the "Resting Deer" sample gets nested LED groups and opens on its

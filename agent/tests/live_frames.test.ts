@@ -303,3 +303,49 @@ test("the way to the bridge changes: the lamp stays connected and no answer is l
   await work;
   assert.equal(down, 0);
 });
+
+test("a lamp that was reset: listed as such, unused until the user confirms it", async () => {
+  const pin = { players: {} as Record<string, unknown>, groups: {}, poses: {} };
+  const mac = "8C:FD:49:10:3A:13";
+  const mk = async (identity: 1 | 2, port = 0): Promise<FakePlayer> => {
+    const p = new FakePlayer({ name: "Porch", mac, identity });
+    p.bundle = yFixture();
+    p.features = ["effects", "decks", "crossfade"];
+    await p.start(port);
+    p.serveManifest();
+    return p;
+  };
+  const hubOf = (p: FakePlayer): Hub =>
+    new Hub({ hosts: [p.host], root: HOST_ROOT, mdns: false, config: pin as never, persist: () => undefined, registryDeps: { sweepHosts: () => [] } });
+  let p = await mk(1);
+  const first = hubOf(p);
+  assert.ok((await first.each("all", (s) => s.device())).every((r) => r.ok));
+  first.close();
+  const { port } = p;
+  await p.stop();
+  p = await mk(2, port);
+  const main = mux;
+  const h = hubOf(p);
+  mux = new LiveMux({ hub: h, bridgeId: () => "bridge-test", pollMs: 50 });
+  try {
+    const link = app("reset");
+    await link.connect();
+    // The first attempt to use it finds the new certificate; the app keeps trying.
+    const c = lamp(link, p);
+    void c.connect().catch(() => undefined);
+    await until(() => link.players.some((x) => x.id === mac && x.new_identity === true), "the reset lamp in the list");
+    assert.equal(p.types().length, 0, "nothing was sent to it");
+    // Nobody confirms a reset of every lamp at once.
+    assert.equal((await link.query("trust", {})).ok, false);
+    const r = await link.query("trust", {}, [mac]);
+    assert.equal(r.results?.[0]?.ok, true, JSON.stringify(r));
+    await until(() => link.players.some((x) => x.id === mac && x.connected && !x.new_identity), "the lamp connected");
+    await until(() => c.isConnected, "the app connected through the bridge");
+  } finally {
+    for (const x of apps.splice(0)) x.close();
+    mux.close();
+    mux = main;
+    h.close();
+    await p.stop().catch(() => undefined);
+  }
+});
