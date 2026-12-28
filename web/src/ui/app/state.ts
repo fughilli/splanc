@@ -55,6 +55,7 @@ import { pushPendingOnConnect } from "../../capture/imuCalReconnect";
 import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
+import { ComeBack } from "./comeBack";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
@@ -402,9 +403,8 @@ class AppState {
           this.setStatus({ error: refusedMessage(name()) });
         }
       },
-      // The player handed this (idle) session to another client (#444): it does not
-      // reconnect by itself — that would take it straight back. Say who likely has it
-      // and leave the device one tap from reconnecting.
+      // The player handed this (idle) session to another client (#444). The client doesn't
+      // reconnect by itself (that would take it straight back): comeBack.ts says when.
       onTakenOver: () => {
         if (this.client !== client) return;
         this.clearReconnectWatch();
@@ -423,17 +423,19 @@ class AppState {
         const reconnect = (): void =>
           this.connect(wssUrl, label, { coldRetryLimit: 6, ...(opts?.socketFactory ? { socketFactory: opts.socketFactory } : {}) });
         const lost = client.litPattern;
+        if (lost === null) {
+          this.comeBackTo(dev.id, wssUrl, name(), reconnect);
+          return;
+        }
         deviceStore.setActive(null);
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
         // A capture or an LED test was running (this phone was locked, or left alone): the
         // lamp ended it for the other client. The pill alone doesn't say that.
-        if (lost !== null) {
-          void confirmDialog({ ...lostPatternNotice(name(), lost), confirmLabel: "Reconnect", cancelLabel: "Not now" }).then(
-            (ok) => {
-              if (ok && this.client === null) reconnect();
-            },
-          );
-        }
+        void confirmDialog({ ...lostPatternNotice(name(), lost), confirmLabel: "Reconnect", cancelLabel: "Not now" }).then(
+          (ok) => {
+            if (ok && this.client === null) reconnect();
+          },
+        );
       },
       onConnected: (w) => {
         if (otherLamp(w)) {
@@ -933,7 +935,24 @@ class AppState {
       ...(factory ? { socketFactory: factory, certTrustPossible: false } : { trustedBefore: true }),
       ...(path ? { idleCheck: path.idleCheck } : {}),
     });
-    client.events = { onConnected: changed, onDisconnected: changed };
+    let returning = false;
+    const back = new ComeBack(() => {
+      returning = true;
+      void client.connect().catch(() => undefined);
+    });
+    client.events = {
+      onConnected: () => {
+        returning = false;
+        changed();
+      },
+      onDisconnected: changed,
+      onTakenOver: () => void back.taken(),
+      onAttemptFailed: () => {
+        if (!returning) return;
+        client.close(); // not its endless retries: comeBack.ts says when
+        back.failed();
+      },
+    };
     // This lamp alone, not its mesh.
     client.setMeshTargets([]);
     connectionRegistry.register(client);
@@ -941,11 +960,49 @@ class AppState {
     return {
       client,
       close: () => {
+        back.cancel();
         client.events = {};
         connectionRegistry.unregister(client);
         client.close();
       },
     };
+  }
+
+  /** The lamp another client took last. */
+  private comeBack: { key: string; back: ComeBack } | null = null;
+
+  /** Another client took the connected lamp's session: get it back without a fight. */
+  private comeBackTo(devId: string, wssUrl: string, name: string, reconnect: () => void): void {
+    const show = (trying: boolean): void => {
+      if (!trying) deviceStore.setActive(null);
+      this.setStatus(
+        trying
+          ? { state: "connecting", text: "connecting…", certUrl: null, error: null }
+          : { state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name) },
+      );
+    };
+    const key = `${devId} ${wssUrl}`;
+    if (this.comeBack?.key !== key) {
+      this.comeBack?.back.cancel();
+      const back = new ComeBack(() => {
+        if (this.client !== null || deviceStore.get(devId)?.wssUrl !== wssUrl) return;
+        reconnect();
+        const client = this.client as LedMapperClient | null;
+        if (!client) return;
+        const failed = client.events.onAttemptFailed;
+        client.events.onAttemptFailed = (kind, attempt) => {
+          if (client.everConnected || this.client !== client) {
+            failed?.(kind, attempt);
+            return;
+          }
+          this.detach();
+          show(back.failed());
+        };
+      });
+      this.comeBack = { key, back };
+    }
+    this.comeBack.back.onGivenUp = () => this.client === null && show(false);
+    show(this.comeBack.back.taken());
   }
 
   /** The bridge can't be reached and this browser hasn't used the lamp's own address yet:
@@ -968,6 +1025,7 @@ class AppState {
 
   /** Close the connection and clear the active device; returns the device it freed. */
   private detach(why: AppCloseCause = "closed"): string | null {
+    this.comeBack?.back.cancel();
     this.clearReconnectWatch();
     this.bridgeWatch?.();
     this.bridgeWatch = null;

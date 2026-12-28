@@ -28,7 +28,6 @@ const DEFAULT_TITLE = "Splanc bridge";
 
 /** The connection stays up this long after its last user (going from screen to screen). */
 const LINGER_MS = 20_000;
-const SEARCH_MS = 20_000;
 const RETRY_MS = [1000, 2000, 4000, 8000, 15_000];
 
 // -- the pairing ---------------------------------------------------------------------------
@@ -103,7 +102,6 @@ class BridgeHub {
   private linger: ReturnType<typeof setTimeout> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private retries = 0;
-  private searchedAt = -Infinity;
   private opts: LiveClientOptions | undefined;
   private readonly listeners = new Set<() => void>();
   private hooked = false;
@@ -214,24 +212,6 @@ class BridgeHub {
     if (!r.ok || !one?.ok) throw new Error(r.error || one?.error || "The bridge couldn't connect to it.");
   }
 
-  /** Have the bridge look for lamps on its network now, unless it just did: by itself it
-   * looks every few minutes, too long for somebody who has just set one up. */
-  search(): void {
-    const c = this.client;
-    const now = Date.now();
-    if (!c || this.state_ !== "live" || now - this.searchedAt < SEARCH_MS) return;
-    this.searchedAt = now;
-    // (The answer isn't also pushed as a change.)
-    c.query("players", { refresh: true })
-      .then((r) => {
-        const { players } = (r.data ?? {}) as { players?: LivePlayer[] };
-        if (this.client !== c || !players) return;
-        this.note({ players });
-        this.emit();
-      })
-      .catch(() => undefined);
-  }
-
   /** A socket to one of the bridge's lamps. Keeps the connection up while it is open. */
   socket(playerId: string): SocketLike {
     const release = this.use();
@@ -338,7 +318,6 @@ class BridgeHub {
     // Without a pairing there is still an object to hand to a socket, which it closes.
     const c = new BridgeLiveClient(creds ?? { relay: DEFAULT_RELAY, token: "", clientId: "", name: "" }, this.opts);
     this.client = c;
-    this.searchedAt = -Infinity;
     if (!creds) return;
     this.retries = 0;
     c.events = {
@@ -348,9 +327,10 @@ class BridgeHub {
       onWelcome: (w) => {
         this.retries = 0;
         const version = w.bridge.version;
+        // (Don't ask it to search its network here: that can cost a lamp's idle direct
+        // connection, ours or another phone's. It searches by itself every few minutes.)
         this.note({ frames: (w.frames ?? 0) >= 1, players: w.players, ...(version ? { version } : {}) });
         this.emit();
-        this.search();
       },
       onPlayers: (players) => {
         this.note({ players });
