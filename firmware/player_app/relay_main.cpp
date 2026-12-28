@@ -716,6 +716,8 @@ extern "C" uint32_t lm_clock_zone_get(const uint8_t **rule, uint32_t *rule_len,
 extern "C" uint32_t lm_clock_mesh(int64_t, int64_t, int64_t, int64_t, uint32_t, uint16_t, bool) {
   return 0;
 }
+extern "C" void lm_clock_user_get(uint16_t, uint32_t *out) { out[0] = out[1] = out[2] = out[3] = 0; }
+extern "C" void lm_clock_user_mesh(const uint32_t *, bool, int64_t, int64_t) {}
 extern "C" uint32_t lm_clock_mesh_zone(const uint8_t *, uint32_t, const uint8_t *, uint32_t) {
   return 0;
 }

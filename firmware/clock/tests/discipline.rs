@@ -550,6 +550,28 @@ fn the_first_sample_step_needs_a_clearly_better_sample_soon() {
     assert!(matches!(r, Ok(Applied::Slew { .. })), "{r:?}");
 }
 
+/// A lamp restarted, 0.92 s of it unknown, and joined the mesh again (HITL, 2026-12-28: it stayed
+/// that far off the other lamps for half an hour, slewing).
+#[test]
+fn the_first_good_time_after_a_restart_steps_what_was_carried_over() {
+    for (source, after) in [(Source::Mesh, 10 * S), (Source::Sntp, 4 * S), (Source::App, 5 * MIN)] {
+        let mut wc = WallClock::default();
+        wc.offer(Offer::new(Source::Carry, T0 - 920 * MS, 0, 1025 * MS), S).unwrap();
+        let good = |m| Offer::new(source, T0 + m, m, 27 * MS);
+        assert_eq!(wc.offer(good(after), after), Ok(Applied::Step { delta_us: 920 * MS }));
+        assert_eq!(wc.now_us(after), Some(T0 + after));
+        // Only that once.
+        let m = after + 20 * S;
+        let r = wc.offer(Offer::new(source, T0 + m + 5 * MS, m, 2 * MS), m);
+        assert_eq!(r, Ok(Applied::Slew { delta_us: 5 * MS }));
+    }
+    // One no more certain than what was carried over is no reason to jump.
+    let mut wc = WallClock::default();
+    wc.offer(Offer::new(Source::Carry, T0 - 920 * MS, 0, 1025 * MS), S).unwrap();
+    let r = wc.offer(Offer::new(Source::HwRtc, T0 + 4 * S, 4 * S, S), 4 * S);
+    assert_eq!(r, Ok(Applied::Slew { delta_us: 920 * MS }));
+}
+
 /// The user sets the clock on another lamp, an hour on, two hours back, right again: the mesh's new
 /// time counts at once, also with a larger error than the one held (HITL, 2026-12-28: a lamp
 /// stayed three hours off, for up to `stale_us`).

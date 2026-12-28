@@ -198,7 +198,7 @@ async def member_ntp(url: str, on: bool, pings: int) -> dict:
         if on:
             return st
         off, _ = await sync(c, pings)
-        return await c.call(
+        await c.call(
             {
                 "type": "set_wall_clock",
                 "unix_ms": int(round(time.time() * 1000.0)),
@@ -209,6 +209,10 @@ async def member_ntp(url: str, on: bool, pings: int) -> dict:
             },
             "clock_state",
         )
+        # A MANUAL set is the user's choice and would win over the gateway's clock. Network time
+        # switched on ends it; off again at once (a round starts a second later at the earliest).
+        await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
+        return await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
     finally:
         await c.close()
 
