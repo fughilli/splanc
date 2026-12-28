@@ -1,0 +1,188 @@
+.ELEC: @STD::Import {
+    .project &= "electronics"
+    .org     &= "atopile"
+}
+
+.PAS: @STD::Import { .uri &= "../parts/passives.ato" }
+
+.SH4: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C160404"
+}
+
+.TPS2552: @STD::Import { .uri &= "parts/jlc_c140331/Texas_Instruments_TPS2552DBVR_1.ato" }
+
+.INA226: @STD::Import {
+    .org     &= "jlc"
+    .project &= "C49851"
+}
+
+.Qwiic: @type {
+    /// SparkFun Qwiic / STEMMA QT expansion port: JST SH 1.0 mm 4-pin
+    /// right-angle SMD (SM04B-SRSS-TB, LCSC C160404), the part named by
+    /// upstream enclosure-spec.json handheld.mini.qwiic.
+    /// Pinout (SparkFun): 1 GND, 2 3V3, 3 SDA, 4 SCL. Mouth faces west.
+    /// The connector's SDA/SCL are a dedicated Qwiic I2C bus (IO2/IO3) with
+    /// their own 2k pull-ups on the SWITCHED port rail, so an off port has no
+    /// powered pull-up to back-power an attached board.
+    ///
+    /// Port power is switched and current-limited, then measured:
+    ///   digital 3V3 -> TPS2552-1 (active-low EN, latch-off) -> 50 mR shunt
+    ///   -> connector pin 2,
+    /// with a 4th INA226 across the shunt. Its VBUS is the connector side, so
+    /// it reads the port itself: 0 V when off, sagging in current limit.
+    /// The port is powered from the digital 3V3 rail so external hot-plugged
+    /// loads stay off the ferrite-isolated sensor island.
+    ///
+    /// `en_n` is IO8 (an ESP32-C6 boot strap, held high by its 10k pull-up in
+    /// McuCore): the port is OFF through power-up, reset, ROM boot and serial
+    /// download, and turns on only when firmware drives IO8 low.
+
+    .power:   ELEC::V2::Power::Interface  # digital 3V3, switch input
+    .sda:     ELEC::Electrical            # port-side I2C (connector)
+    .scl:     ELEC::Electrical
+    .ina_sda: ELEC::Electrical            # on-board I2C for the port INA226
+    .ina_scl: ELEC::Electrical
+    .en_n:    ELEC::Electrical            # port enable, active LOW (IO8)
+    .port:    ELEC::Electrical            # switched, measured 3V3 at pin 2
+    .fault_n: ELEC::Electrical            # switch FAULT, open drain, pulled up
+    .alert_n: ELEC::Electrical            # INA226 ALERT, open drain, pulled up
+    .sw_out:  ELEC::Electrical            # switch output, shunt high side
+
+    .conn: SH4::JST_SM04B_SRSS_TB_LF_SN
+    .conn.'1' ~ .power.gnd
+    .conn.'2' ~ .port
+    .conn.'3' ~ .sda
+    .conn.'4' ~ .scl
+
+    # TPS2552DBVR-1 (TI SLVS841G): 2.5-6.5 V current-limited power switch,
+    # EN active LOW, LATCH-OFF (Table 4-1 p.3); same SOT-23 pinout as the
+    # TPS2552 (Table 5-1 p.4, "add -1 for latch-off"). After an overcurrent
+    # outlasting the 7.5 ms FAULT deglitch, or a reverse-voltage event, it
+    # stays off with FAULT asserted until EN is toggled or power is cycled
+    # (8.3.1-8.3.3 p.14-15; 9.1.1 p.18). Firmware retries by driving IO8 high
+    # then low again.
+    # EN threshold 0.66-1.1 V, input current +/-0.5 uA (6.5 EC, p.6): the
+    # IO8 10k pull-up holds it at 3V3 (off) with ~5 mV error.
+    .switch: TPS2552::Texas_Instruments_TPS2552DBVR_1
+    .switch.IN  ~ .power.vcc
+    .switch.GND ~ .power.gnd
+    .switch.EN  ~ .en_n
+    .switch.OUT ~ .sw_out
+    # ILIM: 28.7k 1 % -> IOS 824.7 / 901.5 / 988.7 mA min / nom / max with the
+    # resistor tolerance included; the table covers TPS255x and TPS255x-1
+    # (SLVS841G 9.2.1.2.3 p.20; Table 9-2, p.21, 900 mA row; eq. 8
+    # p.20: IOSmax = 22980 / RILIM^0.94). The guaranteed maximum stays under
+    # the JST SH 1.0 A contact rating. The next E96 value down (28.0k) would
+    # allow 1011.9 mA at its 1 % low bound.
+    .ilim: PAS::R28k7
+    .ilim.p1 ~ .switch.ILIM
+    .ilim.p2 ~ .power.gnd
+    # FAULT (open drain, 7.5 ms deglitch, p.7) to the I/O expander, pulled up
+    # to the always-on 3V3 so a latched fault reads low while the port is off.
+    .switch.FAULT ~ .fault_n
+    .fault_pu: PAS::R10k
+    .fault_pu.p1  ~ .power.vcc
+    .fault_pu.p2  ~ .fault_n
+    # TI asks for >= 0.1 uF from IN to GND at the device (Table 5-1, p.4).
+    .in_dec: PAS::C100n
+    .in_dec.p1 ~ .power.vcc
+    .in_dec.p2 ~ .power.gnd
+
+    # 50 mR shunt: 49.4 mV at the 988.7 mA guaranteed maximum, 60 % of the
+    # INA226's +/-81.92 mV shunt range (SBOS547C 5.5); 2.5 uV LSB = 50 uA.
+    # Dissipation at 988.7 mA: 48.9 mW of the part's 125 mW.
+    .shunt:    PAS::RshuntQwiic
+    .shunt.p1    ~ .sw_out
+    .shunt.p2    ~ .port
+    .port_dec: PAS::C1u
+    .port_dec.p1 ~ .port
+    .port_dec.p2 ~ .power.gnd
+
+    # INA226 on the on-board I2C. A1 = A0 = SCL -> 0x4F (SBOS547C Table 6-2,
+    # p.18): clear of the on-board map (0x20, 0x30, 0x40, 0x41, 0x45, 0x46,
+    # 0x68, expander 0x5A). It sits on the on-board bus, not the Qwiic bus.
+    # VS from the always-on 3V3 (switch input), so it reads 0 V when off.
+    .ina: INA226::Texas_Instruments_INA226AIDGSR
+    .ina.VINpos ~ .sw_out
+    .ina.VINneg ~ .port
+    .ina.VBUS   ~ .port
+    .ina.VSpos  ~ .power.vcc
+    .ina.GND    ~ .power.gnd
+    .ina.SDA    ~ .ina_sda
+    .ina.SCL    ~ .ina_scl
+    .ina.A0     ~ .ina_scl
+    .ina.A1     ~ .ina_scl
+    # ALERT (open drain) to the I/O expander, pulled up to the always-on 3V3.
+    .ina.Alert   ~ .alert_n
+    .alert_pu: PAS::R10k
+    .alert_pu.p1 ~ .power.vcc
+    .alert_pu.p2 ~ .alert_n
+
+    # Qwiic-bus pull-ups on the switched port rail (2k, as on the on-board
+    # bus). Unpowered when the port is off: firmware keeps IO2/IO3 as inputs
+    # without internal pull-ups until it has turned the port on.
+    .sda_pu:  PAS::R2k
+    .sda_pu.p1  ~ .port
+    .sda_pu.p2  ~ .sda
+    .scl_pu:  PAS::R2k
+    .scl_pu.p1  ~ .port
+    .scl_pu.p2  ~ .scl
+    .ina_dec: PAS::C100n
+    .ina_dec.p1 ~ .power.vcc
+    .ina_dec.p2 ~ .power.gnd
+
+    # ---- current terminals for the board power simulation ----
+    # The switch's guaranteed maximum current limit, 988.7 mA (sum-of-maximums
+    # load for the external port), through each copper segment of the port
+    # path. The shunt is a real part between the two switched nets and
+    # carries the current itself; the switch's loss is stated below. Rails
+    # are the port switched on: 3.2 V least on +3V3 less 135 mohm and 50 mohm
+    # at 988.7 mA and the copper. The switched nets carry no power interface of their own;
+    # the simulation needs one to know each net's return.
+    .sim_sw_rail: ELEC::V2::Power::Bus { .voltage &= 2.9V..3.44V }
+    .sim_sw_rail.interface.vcc   ~ .sw_out
+    .sim_sw_rail.interface.gnd   ~ .power.gnd
+    .sim_port_rail: ELEC::V2::Power::Bus { .voltage &= 2.9V..3.44V }
+    .sim_port_rail.interface.vcc ~ .port
+    .sim_port_rail.interface.gnd ~ .power.gnd
+    # The switch input as a power sink (declared in the local part copy,
+    # parts/jlc_c140331, with its 2.5 V minimum): 988.7 mA, the ILIM maximum.
+    .switch.supply.interface ~ .power
+    .switch.supply.current.sink &= 988.7mA
+    .sim_sw_out:  ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [switch.OUT]
+        .role    &= ELEC::PCB::Placement::TerminalRole.SOURCE
+        .current &= 988.7mA
+    }
+    .sim_port_in: ELEC::PCB::Placement::CurrentTerminal {
+        .nodes :=: [conn.'2']
+        .role    &= ELEC::PCB::Placement::TerminalRole.SINK
+        .current &= 988.7mA
+    }
+
+    # ---- port switch heat ----
+    # TPS2552-1 (DBV) SLVS841 p.7: rDS(on) 85 mohm typ at TJ 25 C, 135 mohm
+    # max over -40..125 C, at the 988.7 mA limit the terminals carry.
+    @trait(.sw_heat, .switch): ELEC::V2::has_power_dissipation {
+        .current    &= 988.7mA
+        .resistance &= 85mohm..135mohm
+    }
+    # p.6 Thermal Information, DBV column; p.5: TJ -40..150 C maximum; p.6,
+    # 7.3: -40..125 C operating at IOUT <= 1.2 A.
+    @trait(.sw_theta, .switch):  ELEC::V2::has_thermal_resistance {
+        .theta_ja            &= 182.6KpW
+        .ja_board            &= ELEC::V2::has_thermal_resistance::JABoard.JESD51_7
+        .theta_ja_source     &= "TPS2552 p.6, Thermal Information (DBV)"
+        .theta_jc_top        &= 122.2KpW
+        .theta_jc_top_source &= "TPS2552 p.6, Thermal Information (DBV)"
+        .theta_jb            &= 29.4KpW
+        .theta_jb_source     &= "TPS2552 p.6, Thermal Information (DBV)"
+        .psi_jb              &= 28.9KpW
+        .psi_jb_source       &= "TPS2552 p.6, Thermal Information (DBV)"
+    }
+    @trait(.sw_rating, .switch): ELEC::V2::has_operating_temperature {
+        .junction             &= -40degC..150degC
+        .junction_recommended &= -40degC..125degC
+    }
+}
