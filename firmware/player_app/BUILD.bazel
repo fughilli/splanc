@@ -3731,6 +3731,18 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# ...and how that gate reads the code: a table a pinned function reads fails it, a loop counter
+# objdump mistakes for an address doesn't.
+py_test(
+    name = "frame_path_refs_test",
+    srcs = [
+        "tests/test_frame_path_pinned.py",
+        "tests/test_frame_path_refs.py",
+    ],
+    imports = ["tests"],
+    main = "tests/test_frame_path_refs.py",
+)
+
 # No big, mostly-zero static in the image's .data (flash + RAM) instead of .bss (RAM):
 # a const initializer with a single non-zero byte (an Option::None niche) puts the
 # whole static in flash (~53 KB of them until //firmware/bss).
