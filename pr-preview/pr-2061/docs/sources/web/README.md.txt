@@ -240,6 +240,11 @@ CI publishes the same static site to GitHub Pages off the `gh-pages` branch
   (`//web:deploy_cloudflare`, creds from the `CLOUDFLARE_API_TOKEN` /
   `CLOUDFLARE_ACCOUNT_ID` repo secrets).
 
+Nothing but `gh-pages-publish.yaml` pushes to `gh-pages`: every push starts a Pages build
+of about 10 minutes and cancels the one before. Previews, the main site and the
+traceability report push to `gh-pages-next`, and the publisher moves `gh-pages` to it once
+per build, so a preview is live after 10 to 25 minutes.
+
 Because a Pages project site (and each PR preview) is served from a **subpath**,
 the bundle is built **base-relative** (`vite.config.ts` `base: "./"`): Vite
 rewrites the URLs it owns, `src/assetBase.ts` resolves the wasm-bundle URLs
