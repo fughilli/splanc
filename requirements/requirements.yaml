@@ -1610,6 +1610,29 @@ requirements:
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
 
+  - id: PR-56
+    title: A large map upload keeps the fixture answering, and survives a reset
+    description: >-
+      While a large map (up to 1,024 LEDs, sent as the app sends it) is
+      uploaded and applied, the fixture shall keep answering: no network-loop
+      pass longer than 200 ms, and every control message sent meanwhile
+      answered within 400 ms. The map shall be kept over a restart, and a
+      reset during the upload shall leave exactly the previous map or exactly
+      the new one.
+    satisfies: [UN-7, UN-9]
+    method: hitl
+    modules: [firmware, pi/hitl]
+    verified_by:
+      - {
+          target: //pi/hitl/harness:map_stream_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - target: //pi/hitl/tests:hitl_test
+        cases:
+          - 'pi.hitl.tests.test_map_stream_core.MapStreamTest::*'
+
 # --------------------------------------------------------------------------- #
 # Risks (FUG-88 RISK-1..12)                                                   #
 # --------------------------------------------------------------------------- #

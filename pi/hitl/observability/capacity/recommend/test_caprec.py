@@ -60,7 +60,51 @@ def job(jid, arrival, work, n=1, caps=(), pins=(), owner="t", prio="pr-ci", colo
     }
 
 
+class ShapedJobs(unittest.TestCase):
+    P = "2026-12-24T0{}:00:00+00:00 hitl-rig-4 hitl-reserved[1]: x "
+
+    def lines(self, shape, units):
+        i = "id=12b255d055e5ccd6"
+        return [
+            self.P.format(1)
+            + f'reserve: {i} owner="mesh_invite" class=pr-ci shape={shape} within=rf queued',
+            self.P.format(2)
+            + f"reconcile: {i} class=pr-ci active {units} endpoint=h:2226 (waited 1h0m0s)",
+            self.P.format(3)
+            + f'release: {i} class=pr-ci reason="released by holder" wasActive=true',
+        ]
+
+    def test_a_group_counts_every_board(self):
+        (j,), ids = cr.shaped_jobs(self.lines("3x[type=esp32c6]", "units=[c6-a c6-b c6-c]"))
+        self.assertEqual((j["n"], j["type"], j["pins"], j["coloc"]), (3, "esp32c6", [], "rig"))
+        self.assertEqual((j["work"], j["obs"]["wait"]), (3600.0, 3600.0))
+        self.assertEqual(j["obs"]["units"], ["c6-a", "c6-b", "c6-c"])
+        self.assertEqual(ids, {"12b255d055e5ccd6"})
+
+    def test_named_boards_stay_pins(self):
+        shape = "1x[unit=c6-b]+1x[unit=c6-a]"
+        (j,), _ = cr.shaped_jobs(self.lines(shape, "units=[c6-a c6-b]"))
+        self.assertEqual((j["n"], j["pins"]), (2, ["c6-a", "c6-b"]))
+
+    def test_one_board_shape_and_plain_reservations(self):
+        (j,), _ = cr.shaped_jobs(self.lines("1x[type=esp32c6]", "unit=c6-a"))
+        self.assertEqual((j["n"], j["coloc"], j["obs"]["units"]), (1, "any", ["c6-a"]))
+        plain = [
+            x.replace("shape=1x[type=esp32c6] within=rf", 'unit="" type="esp32c6"')
+            for x in self.lines("1x[type=esp32c6]", "unit=c6-a")
+        ]
+        self.assertEqual(cr.shaped_jobs(plain), ([], set()))
+
+
 class FleetAndCandidates(unittest.TestCase):
+    def test_a_full_rig_says_its_limit_must_go_up(self):
+        host = dict(status("hitl-rig-1", 4), max_concurrent_per_class={"esp32c6": 4})
+        roomy = dict(status("hitl-rig-2", 4), max_concurrent_per_class={"esp32c6": 5})
+        fleet = cr.fleet_from_status([host, roomy], CATALOG)
+        c = {c["id"]: c["describe"] for c in cr.expand_candidates(CATALOG, fleet)}
+        self.assertIn("limit of 4 C6s", c["c6:x1@rig-1"])
+        self.assertNotIn("limit", c["c6:x1@rig-2"])
+
     def setUp(self):
         self.fleet = cr.fleet_from_status(
             [status("hitl-rig-1", 4), status("hitl-rig-2", 5, la=2), status("hitl-rig-3", 3)],

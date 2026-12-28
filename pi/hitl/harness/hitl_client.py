@@ -2129,8 +2129,7 @@ class Reservation:
             "-N",
             "-o",
             "ExitOnForwardFailure=yes",
-            "-L",
-            f"{local_port}:{remote_host}:{remote_port}",
+            *_loopback_forwards(local_port, f"{remote_host}:{remote_port}"),
             f"{self.user}@{self.host}",
         ]
         proc = subprocess.Popen(argv)
@@ -2407,10 +2406,41 @@ def _ap_holder_script(lock_dir: str, hb_timeout: float) -> str:
     )
 
 
+def _have_ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
 def _free_local_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port free on every loopback address. "localhost" resolves to ::1 first: a port
+    free on 127.0.0.1 alone can be another program's on ::1, and the test then talks to
+    that program (a Bazel server answered a device's wss with WRONG_VERSION_NUMBER)."""
+    v6 = _have_ipv6_loopback()
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+            if not v6:
+                return port
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s6:
+                try:
+                    s6.bind(("::1", port))
+                except OSError:
+                    continue
+            return port
+    raise ReserveError("no local port is free on both 127.0.0.1 and ::1")
+
+
+def _loopback_forwards(local_port: int, target: str) -> list[str]:
+    """ssh -L options for local_port on each loopback address by itself. For a plain
+    `-L port:...` ssh is content with one of the two, even with ExitOnForwardFailure;
+    named one by one, a taken address ends ssh and the tunnel fails with an error."""
+    addrs = ["127.0.0.1"] + (["[::1]"] if _have_ipv6_loopback() else [])
+    return [a for addr in addrs for a in ("-L", f"{addr}:{local_port}:{target}")]
 
 
 def _wait_port(host: str, port: int, timeout: float) -> bool:

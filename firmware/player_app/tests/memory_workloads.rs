@@ -240,7 +240,7 @@ fn a_realistic_scan_topology_is_stored_beside_its_map_and_plays() {
     // polyline).
     let mut bundle_bytes: Vec<u8> = Vec::new();
     loop {
-        let g = pb::GetStoredMap { r#offset: bundle_bytes.len() as i32, r#max_len: 1024 };
+        let g = pb::GetStoredMap { r#offset: bundle_bytes.len() as i32, r#max_len: 1024, ..Default::default() };
         let Some(SMsg::StoredMapChunk(c)) = handle(&encode(CMsg::GetStoredMap(g))) else {
             panic!("stored_map_chunk expected");
         };

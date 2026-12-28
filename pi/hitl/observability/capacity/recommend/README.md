@@ -39,7 +39,9 @@ it) and counted as unserved.
    name, or `hitl-harness` for tests that do not set one), requested type, capabilities
    and pins, priority class, request, activation and release times. `trace.py` turns them
    into jobs. A mesh test's n reservations become one job of n boards that must share an
-   RF domain, with the hold time all members were active together. The bank is the last
+   RF domain, with the hold time all members were active together. A shared group
+   reservation (`shape=3x[...]`, since 2026-12-23) is read here (`caprec.shaped_jobs`),
+   because `journal.py` would take it for a single board. The bank is the last
    7 UTC days, one trace per day. `labels` reads the `hitl_tests` CI logs so jobs owned by
    `hitl-harness` get their bazel target name ("which tests benefit").
 2. **Fleet.** Each daemon's `/status` (units, types, capabilities), with one RF colocation
@@ -50,6 +52,8 @@ it) and counted as unserved.
    with a logic analyzer, an analyzer retrofitted to an existing C6, a XIAO pair with a
    programmable attenuator between them (its own RF sub-domain on rig-4, inside rig-4's
    AP domain), P4+C6 boards, a new Pi host rig with N slots (a new AP domain), phones.
+   A C6 that would go over its rig's limit of C6s at a time (`/status`) says so: the replay
+   assumes the limit is raised with it.
    Costs are summed from `parts` (and `labour`, if a rate is set). A candidate that needs
    more boards than the rig has free slots (`hosts.max_duts`) is not offered.
 4. **Replay.** Every candidate's fleet replays every day through the **approved policy**
@@ -67,8 +71,8 @@ it) and counted as unserved.
    of build (a reduction of at least `min_reduction_pct` whose 90% interval excludes
    zero). The **buying order** is greedy: add the best-value item, re-replay with it
    bought, repeat (`bundle_steps` deep, the `bundle_width` best-value candidates each
-   step). The top recommendation and the bundle are also replayed at ×1.5 demand, on the
-   `growth_days` days in the middle by job count: on a busy day ×1.5 never drains.
+   step). The top recommendation and the bundle are also replayed at ×1.2 demand, on the
+   `growth_days` days in the middle by job count: at ×1.5 the queue hardly drains.
 
 ## Output: `recommendations.json`
 

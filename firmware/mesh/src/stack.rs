@@ -39,9 +39,9 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 #[cfg(feature = "open_mode")]
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
-use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, T_INVITE};
+use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, InviteState, Inviting, INVITE_FOR_US, INVITING, T_INVITE};
 use crate::ble_leg::{Why, BLE_BACKHAUL, LINK_LONG_US, ORPHAN_US, PARENT_DELAY_MAX_US, PARENT_HEARD_US, PARENT_RETRY_US, DELIVER_RETRY_US};
-use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
+use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, NONCE_OLD_US, NONCE_RENEW_US, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
 pub const NEARBY_DEVICES: usize = 8;
@@ -316,6 +316,9 @@ pub enum SendError {
     /// Only the admin key's own session may do this (a delegate's may not): switching the
     /// mesh between open and closed (§7.3a).
     AdminOnly,
+    /// An invite names a nonce its lamp may no longer honour: nothing was sent, and the members
+    /// were asked for the lamp's hello of now.
+    StaleNonce,
 }
 
 /// Where a custodian keeps relays its C6-side queue cannot hold: P4 RAM over SDIO, or a Pi's
@@ -463,6 +466,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub invite_rx: InviteRx,
     /// Invites this member carries to lamps it hears (§6.2).
     deliveries: [Option<Delivery>; 2],
+    /// Gateway: the invites it repeats until their lamps have joined.
+    inviting: [Option<Inviting>; INVITING],
     /// A member of this mesh that could be this lamp's BLE parent (its beacon), for
     /// [`MeshStack::plan_ble`] when this lamp is an orphan.
     ble_parent: Option<Orphan>,
@@ -655,6 +660,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(pending_invite, None);
         w!(invite_rx, InviteRx::default());
         w!(deliveries, [None; 2]);
+        w!(inviting, [None; INVITING]);
         w!(ble_parent, None);
         w!(ble_want, None);
         w!(pending_deleg, None);
@@ -889,7 +895,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let peer_dev = peer.and_then(|p| self.nearby.get(p)).copied();
         // Its frames over the link make it a neighbour too: only the air (or IP) counts.
         let peer_elsewhere = peer.is_some_and(|p| peer_dev.is_some_and(|d| d.wifi_heard(now_us, ORPHAN_US)) || self.node.backhaul.reaches_directly(p, now_us));
-        let discovered = peer_dev.is_some_and(|d| d.key_hash.is_some());
+        let discovered = peer_dev.is_some_and(|d| d.key_within(now_us, NONCE_RENEW_US));
+        // An invite for the peer is on its way: over this link, whatever it was made for.
+        let inviting = self.deliveries.iter().flatten().any(|d| Some(d.cmd.target) == peer && d.live(now_us, mesh_s));
         let may_orphan = self.may_orphan(now_us, session);
         if let Some(b) = self.node.backhaul.ble_leg() {
             // Until it may be an orphan at all: a lamp that got its key still joins for some seconds.
@@ -903,8 +911,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if member && !session {
             // 1. Deliver an invite to a target heard only over BLE.
             for d in self.deliveries.iter().flatten().filter(|d| d.wants_link()) {
-                let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
-                let joined = self.neighbour_heard(d.cmd.target, now_us);
+                let live = d.live(now_us, mesh_s);
+                let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && d.heard_since(now_us, n.last_us));
                 let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(d.cmd.target, Why::Deliver, now_us, DELIVER_RETRY_US));
                 if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::WIFI_REACH_US)) {
                     want = Some((x.ble_addr, x.node, x.rssi, Why::Deliver));
@@ -917,15 +925,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_within(parent.map_or(0, |o| o.node), Why::Parent, now_us, PARENT_RETRY_US));
                 want = parent.filter(|_| !tried).map(|o| (o.addr, o.node, o.rssi, Why::Parent));
             }
-            // 3. While the app's Nearby list is open: read a BLE-only device's hello.
+            // 3. While the app's Nearby list is open: read a BLE-only device's hello, and again
+            //    before its nonce is too old to invite with.
             if want.is_none() && asked {
                 let leg = self.node.backhaul.ble_leg();
                 let tried = |n: NodeId| leg.as_ref().is_some_and(|b| b.tried_recently(n, Why::Discover, now_us));
                 want = self
                     .nearby
                     .iter(now_us)
-                    .filter(|x| x.role == LampRole::None && x.key_hash.is_none() && x.linkable && x.ble_addr != [0; 6] && !tried(x.node))
-                    .max_by_key(|x| x.rssi)
+                    .filter(|x| x.role == LampRole::None && !x.key_within(now_us, NONCE_RENEW_US) && x.linkable && x.ble_addr != [0; 6] && !tried(x.node))
+                    .max_by_key(|x| (x.key_hash.is_none(), x.rssi))
                     .map(|x| (x.ble_addr, x.node, x.rssi, Why::Discover));
             }
         }
@@ -947,7 +956,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         };
         let Some(b) = self.node.backhaul.ble_leg() else { return false };
-        b.poll(now_us, peer_elsewhere, discovered);
+        b.poll(now_us, peer_elsewhere, discovered, inviting);
         if let (true, Some((addr, node, _, why))) = (ready, want) {
             if node != me && !b.busy() && b.request(now_us, addr, node, why) {
                 self.ble_want = None;
@@ -968,15 +977,70 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             .or_else(|| self.ble_parent.filter(|o| o.addr == addr).map(|o| o.rssi))
     }
 
-    /// Whether `node` was heard as a mesh neighbour lately (a beacon or a frame).
-    fn neighbour_heard(&self, node: NodeId, now_us: i64) -> bool {
-        self.neighbours.iter().flatten().any(|n| n.id == node && now_us - n.last_us < ORPHAN_US)
-    }
-
     /// Invite a nearby lamp (design §6): the admin's signed command to every member, which
     /// admits the lamp's key and has members that hear it deliver the invite.
+    /// The command goes out again until the lamp is a member ([`MeshStack::keep_inviting`]).
+    /// Refused ([`SendError::StaleNonce`]) if the lamp has given out a newer nonce or this one
+    /// is too old: the lamp could drop it, and would tell nobody (issue #1814).
     pub fn invite(&mut self, now_us: i64, conn: usize, c: InviteCmd) -> Result<usize, SendError> {
-        self.command(now_us, conn, &MemberCommand::Invite(c))
+        // A lamp that isn't listed goes out unchecked, on purpose: a member may still hear it.
+        let known = self.gw_nearby.get(c.target).filter(|l| l.e.has_key);
+        if known.is_some_and(|l| l.e.nonce != c.nonce || !l.invitable_key(now_us)) {
+            // Only for one who may invite: a stranger must not make the members listen.
+            if self.gate.session(conn).is_none() {
+                return Err(SendError::Locked);
+            }
+            self.gw_nearby.ask_now(now_us);
+            return Err(SendError::StaleNonce);
+        }
+        let nonce_s = known.map_or(0, |l| l.nonce_age_s(now_us));
+        let r = self.command(now_us, conn, &MemberCommand::Invite(c))?;
+        let i = Inviting::new(c.target, conn, nonce_s, now_us, self.rng.u32());
+        let slot = (self.inviting.iter())
+            .position(|x| x.is_some_and(|x| x.target == c.target))
+            .or_else(|| self.inviting.iter().position(|x| x.is_none_or(|x| x.state != InviteState::Asking)))
+            .unwrap_or_else(|| (0..self.inviting.len()).max_by_key(|&k| self.inviting[k].map_or(0, |x| x.age_ms(now_us))).unwrap_or(0));
+        self.inviting[slot] = Some(i);
+        Ok(r)
+    }
+
+    /// The invites this gateway sent lately, and how each goes.
+    pub fn invites(&self) -> impl Iterator<Item = &Inviting> {
+        self.inviting.iter().flatten()
+    }
+
+    /// Gateway: send each invite again until its lamp is a member, or it ran out (design §6.2).
+    /// One command per gap ([`INVITE_GAPS_MS`]), never while a lamp control is being repeated.
+    fn keep_inviting(&mut self, now_us: i64) {
+        for k in 0..self.inviting.len() {
+            let Some(mut i) = self.inviting[k].filter(|i| matches!(i.state, InviteState::Asking | InviteState::Expired)) else { continue };
+            let was = i.state;
+            // A member: it answered this session's grant (removing a lamp drops its entry), or
+            // a status it sealed came after the invite went out.
+            let age = i.age_ms(now_us);
+            let joined = self.gateway.as_ref().is_some_and(|g| g.entry(i.target).is_some()) || self.fanout.member(now_us, i.target).is_some_and(|m| now_us - m.seen_us < age as i64 * 1000);
+            let cmd = self.deliveries.iter().flatten().find(|d| d.cmd.target == i.target).map(|d| d.cmd);
+            if joined {
+                i.state = InviteState::Joined;
+            } else if i.state == InviteState::Expired {
+                continue;
+            } else if age as i64 * 1000 > INVITE_FOR_US || self.gate.session(i.conn as usize).is_none() || cmd.is_none() {
+                i.state = InviteState::GaveUp;
+            } else if (i.nonce_s as i64) * 1_000_000 + age as i64 * 1000 >= NONCE_OLD_US {
+                i.state = InviteState::Expired;
+            } else if i.due(now_us) && self.resend.iter().all(|r| r.is_none()) {
+                if let Some(c) = cmd {
+                    if self.command(now_us, i.conn as usize, &MemberCommand::Invite(c)).is_ok() {
+                        self.invite_rx.stats.repeated += 1;
+                        i.sent(now_us, self.rng.u32());
+                    }
+                }
+            }
+            if i.state == InviteState::Expired && was != i.state {
+                self.gw_nearby.ask_now(now_us);
+            }
+            self.inviting[k] = Some(i);
+        }
     }
 
     /// A physical confirmation on this lamp (touch, button, console `MESH CONFIRM`): opens the
@@ -995,11 +1059,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     fn carry(&mut self, now_us: i64, c: &MemberCommand) {
         let MemberCommand::Invite(cmd) = *c else { return };
         self.invite_rx.stats.carried += 1;
-        if self.deliveries.iter().flatten().any(|d| d.cmd.nonce == cmd.nonce && d.cmd.target == cmd.target) {
+        let jitter = (self.rng.u32() % 300_000) as i64;
+        if let Some(d) = self.deliveries.iter_mut().flatten().find(|d| d.cmd.nonce == cmd.nonce && d.cmd.target == cmd.target) {
+            d.repeat(now_us, jitter);
             return;
         }
-        let jitter = (self.rng.u32() % 300_000) as i64;
-        let slot = self.deliveries.iter().position(|d| d.is_none_or(|d| d.done())).unwrap_or(0);
+        // Room: the same lamp's older invite, a free slot, one with its tries used (not one this
+        // gateway still repeats, if there is a choice), else the first.
+        let asking = |t: NodeId| self.inviting.iter().flatten().any(|i| i.target == t && i.state == InviteState::Asking);
+        let slot = (self.deliveries.iter().position(|d| d.is_some_and(|d| d.cmd.target == cmd.target)))
+            .or_else(|| self.deliveries.iter().position(|d| d.is_none()))
+            .or_else(|| self.deliveries.iter().position(|d| d.is_some_and(|d| d.done() && !asking(d.cmd.target))))
+            .or_else(|| self.deliveries.iter().position(|d| d.is_some_and(|d| d.done())))
+            .unwrap_or(0);
         self.deliveries[slot] = Some(Delivery::new(cmd, now_us, jitter));
     }
 
@@ -1014,9 +1086,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // Reachable: its hellos are heard on Wi-Fi, or a BLE link to it is up (a target
             // heard only by its beacon waits for plan_ble's link).
             let heard = linked == Some(d.cmd.target) || self.nearby.get(d.cmd.target).is_some_and(|x| x.wifi_heard(now_us, crate::invite::WIFI_REACH_US));
-            let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
+            let live = d.live(now_us, mesh_s);
             // Expired, or delivered: the target is a member now (a neighbour of this mesh).
-            if !live || self.neighbour_heard(d.cmd.target, now_us) {
+            let joined = self.neighbours.iter().flatten().any(|n| n.id == d.cmd.target && d.heard_since(now_us, n.last_us));
+            if !live || joined {
                 self.deliveries[i] = None;
                 continue;
             }
@@ -1576,6 +1649,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         self.fanout.poll(now_us);
         self.resend_due(now_us);
+        self.keep_inviting(now_us);
         if let Some(read) = self.devlog.poll(now_us) {
             on(Event::DevLogTimeout { read });
         }

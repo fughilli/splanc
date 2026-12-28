@@ -312,3 +312,54 @@ SCENARIOS += [
         expect=".mesh-nearby",
     ),
 ]
+
+# Joining one of them: the row says how the invite goes (asking, joined, or "didn't join yet"
+# with Try again). In the demo the one with the weak signal misses the first invite.
+_INVITED = [
+    *DEVICE_DETAILS,
+    ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+    ("click", '.mesh-nearby-row:has-text("Weak signal") button:has-text("Join")'),
+    ("wait_for", '.mesh-nearby-row button:has-text("Joining")', 10000),
+    ("click", '.mesh-nearby-row:has-text("Strong signal") button:has-text("Join")'),
+]
+SCENARIOS += [
+    Scenario(
+        "mesh-41-nearby-joining",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[*_INVITED, ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"), ("wait", 300)],
+        root=".device-detail",
+        expect='.mesh-nearby-row button:has-text("Joining")',
+    ),
+    Scenario(
+        "mesh-42-nearby-outcomes",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[
+            *_INVITED,
+            ("wait_for", '.mesh-nearby-row button:has-text("Try again")', 20000),
+            ("wait_for", '.mesh-nearby-row:has-text("Joined.")', 20000),
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect='.mesh-nearby-row:has-text("Joined.")',
+    ),
+    # A lamp the mesh has not heard lately enough to invite waits; one whose invite came too late
+    # is checked again (and then asked once more by itself).
+    Scenario(
+        "mesh-43-nearby-checking",
+        "#/maps",
+        search="?demo=device,meshnearby,meshrecheck",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+            ("click", '.mesh-nearby-row:has-text("Strong signal") button:has-text("Join")'),
+            ("wait_for", '.mesh-nearby-row button:has-text("Checking")', 10000),
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 300),
+        ],
+        root=".device-detail",
+        expect='.mesh-nearby-row:has-text("Checking the lamp again")',
+    ),
+]

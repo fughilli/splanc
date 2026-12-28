@@ -2223,17 +2223,46 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   }
 }
 
-// Refill callback for lm_decode_upload_stream: pull the next block straight off
-// the open LittleFS file (ctx is the FILE*). 0 = EOF.
-static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) {
-  return fread(buf, 1, cap, static_cast<FILE *>(ctx));
+// Read up to `n` bytes of `f` (an fs_open stream) into `buf`: a whole block per VFS call.
+// This toolchain's newlib fread is the size-optimized one, with no unbuffered shortcut: on the
+// unbuffered FILEs fs_open makes (_IONBF, no per-file stdio buffer) it refills ONE BYTE at a
+// time, each a VFS + littlefs call: ~65 us per byte on the C6 (a 512-B block 33 ms, a 4 KB read
+// 260 ms, where the partition reads 512 B in 0.1 ms and 4 KB in 0.6 ms; measured on hitl-rig-1).
+// A file reads straight from its fd instead. A queued write's in-memory copy (fs_wq_open: a
+// fopencookie stream, no fd) still goes through fread, whose per-byte refill is a memcpy there.
+// No buffer per open file (RAM). The stream's own position is not used after this: seek with
+// fs_rewind, not fseek.
+static size_t fs_read(FILE *f, void *buf, size_t n) {
+  const int fd = fileno(f);
+  if (fd < 0) return fread(buf, 1, n, f);
+  size_t got = 0;
+  while (got < n) {
+    const ssize_t r = read(fd, static_cast<uint8_t *>(buf) + got, n - got);
+    if (r <= 0) break;
+    got += (size_t)r;
+  }
+  return got;
 }
 
+// Back to the first byte of a stream read with fs_read.
+static void fs_rewind(FILE *f) {
+  const int fd = fileno(f);
+  if (fd < 0) {
+    fseek(f, 0, SEEK_SET);
+  } else {
+    lseek(fd, 0, SEEK_SET);
+  }
+}
+
+// Refill callback for lm_decode_upload_stream: pull the next block straight off
+// the open LittleFS file (ctx is the FILE*). 0 = EOF.
+static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) { return fs_read(static_cast<FILE *>(ctx), buf, cap); }
+
 // Refill for a MAP upload's decode, called with player_mutex held: lets the render go while
-// the block is read off flash. The read is the decode's whole cost (~14 ms per 512-B block on
-// the C6, 0.86 ms per LED: 98 % of the 440 ms a 512-LED map held the lock, measured), and the
-// render takes player_mutex every frame, so holding it across the reads froze the effect for
-// the whole decode. handle_map_upload keeps the current map's LED count, groups, topology and
+// the block is read off flash. The read was the decode's whole cost while it went through
+// fread (~14 ms per 512-B block on the C6, 0.86 ms per LED: 98 % of the 440 ms a 512-LED map
+// held the lock, measured; fs_read: one VFS call per block), and the render takes player_mutex
+// every frame, so holding it across the reads froze the effect for the whole decode. handle_map_upload keeps the current map's LED count, groups, topology and
 // caches until the decode ends and writes each new position in place, so a frame between
 // blocks plays the current map with the LEDs decoded so far already moved (memory stays fixed
 // size: no staging copy, which would need ~12 B per LED). Messages are dispatched one at a
@@ -2242,14 +2271,14 @@ static size_t upload_refill(void *ctx, uint8_t *buf, size_t cap) {
 // topology: its decode rebuilds the arena the render reads.
 static size_t upload_refill_map(void *ctx, uint8_t *buf, size_t cap) {
   xSemaphoreGive(player_mutex);
-  const size_t n = fread(buf, 1, cap, static_cast<FILE *>(ctx));
+  const size_t n = fs_read(static_cast<FILE *>(ctx), buf, cap);
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   return n;
 }
 
 // Rewind callback: back to the frame's first byte (a topology decodes in two
 // passes over the file).
-static void upload_rewind(void *ctx) { fseek(static_cast<FILE *>(ctx), 0, SEEK_SET); }
+static void upload_rewind(void *ctx) { fs_rewind(static_cast<FILE *>(ctx)); }
 
 // Replay a persisted frame through the session core on boot — the SAME decode a
 // live upload takes. map/topology can be big, so they stream off flash block by
@@ -2336,6 +2365,7 @@ static bool kiosk_boot_attract() {
 // Mount the LittleFS store and restore a previously-mapped fixture: the map
 // first (sets the stored id), then its topology (validated against that id).
 // Runs in setup() before the render task starts, so no player_mutex is needed.
+static void stored_files_close();
 static void fs_begin_and_restore() {
   esp_vfs_littlefs_conf_t conf = {};
   conf.base_path = kFsBase;
@@ -2350,6 +2380,10 @@ static void fs_begin_and_restore() {
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
   if (safe_start_active()) {
+    // The map isn't loaded in a safe start, but it is still the lamp's: get_stored_map serves
+    // the stored files (the app must not see "no map" and offer to map it over).
+    lm_stored_files_only(true);  // (reads map.pb's id + LED count once)
+    stored_files_close();
     kiosk_boot_attract();  // a locked kiosk stays locked
     fs_replay(kPosePath);
     safe_start_left_off("effect");
@@ -2659,6 +2693,7 @@ static void poll_held_load() {
 #endif
 
 static int dispatch_plain_(const uint8_t *msg, size_t len);
+static void stored_files_close();
 // Every message the player core handles goes through here: a change to what renders is
 // noted for the telemetry with whoever dispatched it (g_load_ctx).
 static int dispatch_plain(const uint8_t *msg, size_t len) {
@@ -2684,6 +2719,22 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
   }
   const uint32_t tp = (uint32_t)micros();
   fs_prefetch(msg, len);  // keypoint / effect-store files, read before the lock
+  if (lm_envelope_arm(msg, len) == kArmGetStoredMap) {
+    // Out of the stored files, without the lock (their reads would hold the render): every
+    // LED of the map whatever this start's capacity. LM_STORED_RESIDENT: the files aren't
+    // the live map but RAM holds all of it, so the locked dump below answers.
+    const int32_t n = lm_stored_map_file(msg, len, tx, sizeof tx);
+    stored_files_close();
+    if (n != LM_STORED_RESIDENT) {
+      fs_prefetch_drop();
+      const uint32_t t4 = (uint32_t)micros();
+      if (t4 - tp >= (uint32_t)kLoopSlowUs)
+        Log().printf("[loop] slow dispatch arm=%d %lu ms: stored map window from flash\n", (int)kArmGetStoredMap,
+                     (unsigned long)((t4 - tp) / 1000));
+      g_reply_droppable = false;
+      return (int)n;
+    }
+  }
   uint32_t t0 = (uint32_t)micros();
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   uint32_t t1 = (uint32_t)micros();
@@ -8761,6 +8812,64 @@ extern "C" int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap) {
   if (fseek(f, (long)file_off, SEEK_SET) == 0) n = fread(out, 1, cap, f);
   fclose(f);
   return (int32_t)n;
+}
+
+// get_stored_map out of the stored files (ffi.rs lm_stored_map_file): map.pb / topo.pb,
+// each opened at its first read and kept open until the request is answered
+// (stored_files_close). Reads go to the file descriptor, never through stdio: fs_open's
+// streams are unbuffered and newlib's fread then fetches one byte per call. A write still
+// queued for the writer task opens as its queued bytes (fs_wq_open, no descriptor).
+static FILE *g_stored_f[2] = {nullptr, nullptr};
+static long g_stored_size[2] = {-1, -1};
+
+static FILE *stored_file(uint32_t which) {
+  if (which > 1 || !fs_ok) return nullptr;
+  if (g_stored_f[which] == nullptr) {
+    FILE *f = fs_open(which == 0 ? kMapPath : kTopoPath, "rb");
+    if (f == nullptr) return nullptr;
+    long n = -1;
+    if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    if (n < 0) {
+      fclose(f);
+      return nullptr;
+    }
+    g_stored_f[which] = f;
+    g_stored_size[which] = n;
+  }
+  return g_stored_f[which];
+}
+
+static void stored_files_close() {
+  for (int i = 0; i < 2; i++) {
+    if (g_stored_f[i] != nullptr) fclose(g_stored_f[i]);
+    g_stored_f[i] = nullptr;
+    g_stored_size[i] = -1;
+  }
+}
+
+extern "C" int32_t lm_stored_size(uint32_t which) {
+  if (stored_file(which) == nullptr) return -1;
+  return (int32_t)g_stored_size[which];
+}
+
+extern "C" int32_t lm_stored_read(uint32_t which, uint32_t off, uint8_t *out, size_t cap) {
+  FILE *f = stored_file(which);
+  if (f == nullptr) return -1;
+  if ((long)off >= g_stored_size[which]) return 0;
+  const int fd = fileno(f);
+  if (fd < 0) {  // a queued write's bytes (fopencookie)
+    if (fseek(f, (long)off, SEEK_SET) != 0) return -1;
+    return (int32_t)fread(out, 1, cap, f);
+  }
+  if (lseek(fd, (off_t)off, SEEK_SET) < 0) return -1;
+  size_t got = 0;
+  while (got < cap) {
+    const ssize_t r = read(fd, out + got, cap - got);
+    if (r < 0) return -1;
+    if (r == 0) break;
+    got += (size_t)r;
+  }
+  return (int32_t)got;
 }
 
 // LED groups: the group module an effect about to load links to (/lfs/gm/<hash>.fxm), read

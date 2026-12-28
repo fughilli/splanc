@@ -198,15 +198,14 @@ def start_relay(res, ip: str) -> None:
 
 @contextlib.contextmanager
 def tunnel(res, remote_port: int):
-    from hitl_client import _free_local_port, _wait_listen
+    from hitl_client import _free_local_port, _loopback_forwards, _wait_listen
 
     local = _free_local_port()
     argv = res._ssh_base() + [
         "-N",
         "-o",
         "ExitOnForwardFailure=yes",
-        "-L",
-        f"{local}:127.0.0.1:{remote_port}",
+        *_loopback_forwards(local, f"127.0.0.1:{remote_port}"),
         f"{res.user}@{res.host}",
     ]
     proc = subprocess.Popen(argv)

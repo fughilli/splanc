@@ -240,7 +240,7 @@ def test_a_plain_bundle_returns_once_its_steps_are_done(monkeypatch):
 
 def test_the_main_flow_fails_as_rig_trouble_on_the_loader():
     src = _hitl_flash_src()
-    assert "post_flash(a.port, board, att, wait_valid, out=seen)" in src
+    assert "post_flash(a.port, board, att, wait_valid, out=seen, watch_boot=one_boot)" in src
     assert "came up in its update loader after the flash" in src
     assert "sys.exit(4)" in src and "sys.exit(5)" in src
     # the old per-step opens are gone
@@ -447,3 +447,77 @@ def test_the_caller_can_say_what_it_expects(monkeypatch, tmp_path, capsys):
     # --expect loader on a full bundle: the loader serving is accepted
     rc, err, _ = _main(monkeypatch, tmp_path, capsys, _FULL, NO_APP, ["--expect", "loader"])
     assert rc == 0 and "as expected" in err
+
+
+# --- one watched boot instead of two -------------------------------------------------
+# post_flash's own port open already shows a whole boot; hitl-monitor's open after it
+# reset the board only to watch the same boot again (8-12 s on every flash).
+
+BOOT = (
+    "rst:0x15 (USB_UART_HPSYS),boot:0x6c (SPI_FAST_FLASH_BOOT)\n"
+    "[boot] reset_reason=USB (11)\n"
+    '[ble] advertising "Led Widget 53DD5E" as cc:fd:49:10:ff:ce (Improv service)\n'
+    "[heap] boot done: internal free 45028, largest block 27636; PSRAM free 0\n"
+)
+
+
+def test_a_complete_boot_needs_every_line_after_the_last_reset():
+    cb = _toolbox()["complete_boot"]
+    assert cb(BOOT.encode())
+    for i in range(4):
+        assert not cb("".join(BOOT.splitlines(True)[:i]).encode())
+    without_ble = [ln for ln in BOOT.splitlines(True) if "[ble]" not in ln]
+    assert not cb("".join(without_ble).encode())
+    # the ROM's banner lost while the USB re-enumerated (ab run, c6 on 2026-12-27)
+    assert cb("".join(BOOT.splitlines(True)[1:]).encode())
+    # a reset after the evidence: only the new boot counts, whichever line shows it
+    assert not cb((BOOT + BOOT.splitlines(True)[1]).encode())
+    assert not cb((BOOT + BOOT.splitlines(True)[0]).encode())
+    assert cb((BOOT + BOOT).encode())
+    assert not cb((BOOT + "Guru Meditation Error: Core 0 panic'ed\n").encode())
+    assert not cb((BOOT + ROLLED_BACK).encode())
+    assert not cb(b"boot:0x0 (USB_BOOT) wait usb download\n")
+
+
+def test_when_one_boot_is_enough():
+    ok = _toolbox()["one_boot_enough"]
+    assert ok("esp32c6", True, True, {})
+    assert not ok("esp32c6", False, True, {})  # keeps its credentials: the rejoin follows
+    assert not ok("esp32c6", True, False, {})
+    assert not ok("esp32p4", True, True, {})
+    assert not ok("esp32c6", True, True, {"HITL_FLASH_MONITOR": "full"})
+
+
+def _watch(monkeypatch, dut, clock):
+    monkeypatch.setitem(sys.modules, "serial", dut.serial_module())
+    monkeypatch.setitem(sys.modules, "time", clock)
+    seen = [b""]
+    tb = _toolbox()
+    tb["post_flash"]("/dev/ttyACM0", "", 20, False, out=seen, watch_boot=True)
+    return tb["complete_boot"](seen[0])
+
+
+def test_the_watched_boot_ends_soon_after_its_last_line_on_one_open(monkeypatch):
+    clock = _Clock()
+    dut = _Dut(clock)
+    dut.pending_out = BOOT.splitlines(True)
+    t0 = clock.t
+    assert _watch(monkeypatch, dut, clock)
+    assert dut.opens == 1 and dut.resets == 0
+    assert 1.0 <= clock.t - t0 < 5
+
+
+def test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window(monkeypatch):
+    clock = _Clock()
+    dut = _Dut(clock)
+    dut.pending_out = BOOT.splitlines(True)[:3]
+    t0 = clock.t
+    assert not _watch(monkeypatch, dut, clock)
+    assert dut.opens == 1 and 10.0 <= clock.t - t0 < 13
+
+
+def test_tests_about_the_flash_or_the_boot_keep_the_second_boot():
+    for f in ("board_apply", "ota", "safe_start", "stable_identity", "device_cert"):
+        src = _repo_file(f"pi/hitl/harness/hitl_{f}.py")
+        if src is not None:
+            assert "HITL_FLASH_MONITOR=full" in src.read_text(), f
