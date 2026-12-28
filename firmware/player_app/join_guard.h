@@ -204,4 +204,180 @@ class AssocWatch {
   uint32_t tries_ = 0;
 };
 
+// --- An AP that vanishes without a word --------------------------------------------------
+// A router that is unplugged, or whose name comes back under another radio address (a new
+// router, another mesh node), sends no deauth: the link looked up for as long as the board
+// ran. An AP beacons about ten times a second, so none of its frames for kApQuietMs means it
+// is out of reach or our receiver missed them. The board then asks: a null frame, whose ACK
+// is proof enough that the AP is there (a busy channel or a render burst can hide beacons,
+// and dropping a good link is worse than noticing a dead one a few seconds later). Only
+// kApAsks unanswered ones in a row end the link.
+constexpr uint32_t kApQuietMs = 6000;
+constexpr uint32_t kApAskEveryMs = 1000;
+constexpr uint32_t kApAsks = 5;
+constexpr uint32_t kApBlindMs = 1000;  // a pass this late heard nothing because it didn't listen
+
+class ApWatch {
+ public:
+  enum class Action : uint8_t { kWait, kAsk, kLost };
+  // Every loop pass. `up`: the link is up and the radio is on the AP's channel; `heard`: a
+  // frame of the AP arrived since the last pass.
+  Action poll(uint32_t now, bool up, bool heard) {
+    const bool blind = !on_ || now - polled_ > kApBlindMs;
+    on_ = up;
+    polled_ = now;
+    if (!up || heard || blind) {
+      quiet_since_ = now;
+      asks_ = 0;
+      return Action::kWait;
+    }
+    if (!at_or_after(now, quiet_since_ + kApQuietMs + asks_ * kApAskEveryMs)) return Action::kWait;
+    if (asks_ >= kApAsks) {
+      on_ = false;
+      return Action::kLost;
+    }
+    asks_++;
+    return Action::kAsk;
+  }
+  // The AP ACKed the question.
+  void on_answer() {
+    quiet_since_ = polled_;
+    asks_ = 0;
+  }
+  uint32_t quiet_ms(uint32_t now) const { return now - quiet_since_; }
+
+ private:
+  bool on_ = false;
+  uint32_t polled_ = 0;
+  uint32_t quiet_since_ = 0;
+  uint32_t asks_ = 0;
+};
+
+// --- An AP that came back without us -----------------------------------------------------
+// A router that restarts within kApQuietMs, or under the same address, beacons again before
+// ApWatch asks, and its radio ACKs any frame sent to it: neither says that it still knows
+// this station. Most routers answer our next frame with a deauth; some say nothing. Two
+// watches cover those.
+
+// The AP's clock (the timestamp in its beacons) starts over when it restarts. In units of
+// 65.536 ms (timestamp >> 16).
+constexpr uint32_t kTsfBack = 8;       // 0.5 s: more than any jitter
+constexpr uint32_t kTsfConfirm = 160;  // the beacon that confirms follows within 10 s of AP time
+
+class TsfWatch {
+ public:
+  void reset() { have_ = back_ = false; }
+  // A beacon of the AP we are joined to. True once per restart: two different beacons behind
+  // the last good one, the second after the first (a single one can be damaged). Another
+  // address is another clock: it starts over.
+  bool on_beacon(const uint8_t *bssid, uint32_t t) {
+    if (memcmp(ap_, bssid, 6) != 0) reset();
+    memcpy(ap_, bssid, 6);
+    if (!have_ || t + kTsfBack >= last_) {
+      have_ = true;
+      back_ = false;
+      last_ = t;
+      return false;
+    }
+    if (back_ && t > first_ && t - first_ <= kTsfConfirm) {
+      back_ = false;
+      last_ = t;
+      return true;
+    }
+    if (!back_ || t != first_) first_ = t;
+    back_ = true;
+    return false;
+  }
+
+ private:
+  uint8_t ap_[6] = {};
+  bool have_ = false, back_ = false;
+  uint32_t last_ = 0, first_ = 0;
+};
+
+// Proof that the AP still knows us: a frame decrypted with this session's keys (the group key
+// is new after a restart, so group frames count too). Quiet for kProofQuietMs, or the AP restarted: ask the router for its address (a unicast ARP),
+// which only an AP with our keys can pass on. A router that never answered on this link proves
+// nothing by its silence, so the link stays then; only the AP's restart ends it. If joining
+// again changes nothing, silence ends the next links only after growing pauses.
+constexpr uint32_t kProofQuietMs = 20000;
+constexpr uint32_t kProofFirstMs = 3000;   // a new link: learn whether the router answers
+constexpr uint32_t kProofRetryMs = 60000;  // it didn't: try again this much later
+constexpr uint32_t kProofAskEveryMs = 1000;
+constexpr uint32_t kProofAsks = 8;
+constexpr uint32_t kProofRestartAsks = 3;
+constexpr uint32_t kProofGapMs = 300000;  // between two links ended by silence, doubling ...
+constexpr uint32_t kProofGapMaxMs = 3600000;
+
+class LinkProof {
+ public:
+  enum class Action : uint8_t { kWait, kAsk, kLost };
+  // Every loop pass. `link`: associated and leased; `listening`: the radio is on the AP's
+  // channel; `can_ask`: the router's address is known.
+  Action poll(uint32_t now, bool link, bool listening, bool can_ask) {
+    const bool blind = now - polled_ > kApBlindMs;
+    polled_ = now;
+    if (!link) {
+      on_ = false;
+      return Action::kWait;
+    }
+    if (!on_) {
+      on_ = true;
+      answered_ = restarted_ = false;
+      wait_ms_ = kProofFirstMs;
+      proven_at(now);
+      return Action::kWait;
+    }
+    if (!listening || blind) {  // answers may have been missed: count the questions afresh
+      asks_ = 0;
+      return Action::kWait;
+    }
+    if (restarted_ && !(answered_ && can_ask)) return lost();
+    if (!can_ask || (!restarted_ && now - since_ < wait_ms_)) return Action::kWait;
+    if (asks_ > 0 && now - asked_ < kProofAskEveryMs) return Action::kWait;
+    if (asks_ >= (restarted_ ? kProofRestartAsks : kProofAsks)) {
+      if (restarted_) return lost();
+      const uint32_t ago = now - silent_at_;
+      if (answered_ && (gap_ms_ == 0 || ago >= gap_ms_)) {
+        // ... and back to the start after a link that held for longer than the pauses
+        gap_ms_ = gap_ms_ == 0 || ago >= 4 * gap_ms_ ? kProofGapMs : gap_ms_ * 2;
+        if (gap_ms_ > kProofGapMaxMs) gap_ms_ = kProofGapMaxMs;
+        silent_at_ = now;
+        return lost();
+      }
+      wait_ms_ = kProofRetryMs;
+      proven_at(now);
+      return Action::kWait;
+    }
+    asks_++;
+    asked_ = now;
+    return Action::kAsk;
+  }
+  // A frame decrypted with this session's keys.
+  void on_proof(uint32_t now) {
+    restarted_ = false;
+    proven_at(now);
+  }
+  // The router answered our question.
+  void on_router_answer() {
+    answered_ = true;
+    wait_ms_ = kProofQuietMs;
+  }
+  void on_ap_restart() { restarted_ = true; }
+  uint32_t quiet_ms(uint32_t now) const { return now - since_; }
+
+ private:
+  void proven_at(uint32_t now) {
+    since_ = now;
+    asks_ = 0;
+  }
+  Action lost() {
+    on_ = false;
+    return Action::kLost;
+  }
+  bool on_ = false, answered_ = false, restarted_ = false;
+  uint32_t polled_ = 0, since_ = 0, asked_ = 0, asks_ = 0, wait_ms_ = kProofFirstMs;
+  uint32_t silent_at_ = 0, gap_ms_ = 0;  // these outlive the link
+};
+
 }  // namespace lm_join
