@@ -316,6 +316,11 @@ class ConsoleTests(unittest.TestCase):
         with self.assertRaisesRegex(dut_console.NoAnswer, r"(?s)no line matching.*\[fx\] frame"):
             self.res.console("RAM HOLD 512 5", r"console: holding", timeout=1.5)
 
+    def test_a_silent_board_names_the_usual_cause(self) -> None:
+        self.lamp(b"")
+        with self.assertRaisesRegex(dut_console.NoAnswer, "was the board flashed"):
+            self.res.console("RAM HOLD 512 5", r"console: holding", timeout=1.5)
+
     def test_a_paused_recorder_is_an_error_not_silence(self) -> None:
         self.sh(sc.PY_SELECT + sc._logger("stop", self.dir, "paused"))
         with self.assertRaisesRegex(dut_console.NoAnswer, "isn't running"):

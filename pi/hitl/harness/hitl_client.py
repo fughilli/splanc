@@ -1830,7 +1830,7 @@ class Reservation:
                 after = f" after {sent!r}" if sent else ""
                 raise dut_console.NoAnswer(
                     f"console: no line matching {expect!r}{after} within {timeout:g} s. Last lines:\n"
-                    + "\n".join(lines[-20:] or ["(nothing at all)"])
+                    + "\n".join(lines[-20:] or [dut_console.SILENT])
                 )
             time.sleep(0.5)
 

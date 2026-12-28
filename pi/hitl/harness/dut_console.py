@@ -55,6 +55,10 @@ def window_cmd(
     return f"{raw_cmd()}; timeout {seconds:g} cat {TTY} & {mark}sleep {lead:g}; {write}; wait"
 
 
+# A released C6 waits in its ROM loader (dut_park) until a flash or a reset starts the app.
+SILENT = "(nothing at all: was the board flashed or restarted in this reservation?)"
+
+
 class NoAnswer(RuntimeError):
     """The lamp did not confirm a console command. Left alone it ends the test as failed."""
 
