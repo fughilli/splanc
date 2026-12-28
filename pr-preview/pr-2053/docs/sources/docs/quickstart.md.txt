@@ -10,8 +10,8 @@ agent. Each step below links to the full docs, and [Go deeper](#go-deeper) at
 the end points into the technical documentation. The same guide is on the
 website at <https://splanc.io/quickstart>.
 
-Current releases: firmware `firmware-v1.10.0`, app `app-v1.10.0`, Pi bridge
-`pi-bridge-v1.0.1` ([releases](https://github.com/fughilli/splanc/releases)).
+This guide is for the [latest releases](https://github.com/fughilli/splanc/releases) of the
+firmware, the app and the Pi bridge.
 
 ## 1. What you need
 
@@ -56,7 +56,7 @@ Source: [`firmware/player_app/led_config.h`](../firmware/player_app/led_config.h
 2. On the **Set up your device** screen tap the chip icon, **Flash new device
    (USB)**. Later, it's in the device sheet as **Flash firmware (USB)**.
 3. Leave **Firmware source** on **GitHub releases**. The newest release is
-   picked for you (**Heapless netstack — firmware-v1.10.0**).
+   picked for you.
 4. Tap **Connect a board & flash**, pick the board in the browser's port
    chooser, and keep it plugged in until **✓ Flashed successfully**.
 
