@@ -58,6 +58,7 @@ import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../..
 import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
+import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
 import { deviceHasLog } from "../../net/deviceLog";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
@@ -175,6 +176,8 @@ class AppState {
   private setStatus(patch: Partial<ConnStatus>): void {
     const prev = this.status;
     this.status = { ...this.status, ...patch };
+    // No certificate helps while the browser blocks the local network.
+    if (this.status.text === "trust needed" && localNetwork.for(this.client?.url) === "denied") this.status.text = LAN_DENIED_STATUS;
     this.logStatus(prev);
     this.emit();
   }
@@ -196,6 +199,19 @@ class AppState {
     } catch {
       /* logging never breaks the connection state */
     }
+  }
+
+  /** Follow the browser's local network permission (net/localNetwork.ts): the device sheet
+   * shows it, and a connection it held back is made as soon as the user allows it. */
+  private followLocalNetwork(): void {
+    localNetwork.start(() => {
+      const url = this.client?.url;
+      if (url && !this.client?.isConnected && this.status.state !== "connected" && localNetwork.for(url) === "granted") {
+        this.connect(url, undefined, { coldRetryLimit: 6 });
+        return;
+      }
+      this.setStatus({}); // the text depends on it
+    });
   }
 
   /** Connect to a device by wss URL, tearing down any current client. Records
@@ -221,6 +237,7 @@ class AppState {
     },
   ): void {
     this.hookForeground();
+    this.followLocalNetwork();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
