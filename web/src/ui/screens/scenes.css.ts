@@ -106,7 +106,17 @@ const CSS = `
 
 .show-list-tabs { display: inline-flex; gap: var(--sp-1); }
 .show-list-tabs .scn-tab { min-height: 40px; padding: 0 var(--sp-3); }
-.show-scenes { display: flex; flex-direction: column; gap: var(--sp-2); }
+.show-scenes {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  gap: var(--sp-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.show-scenes[hidden] { display: none; }
+.show-scenes > * { flex: none; }
 .show-scene-now {
   padding: var(--sp-3);
   border-radius: var(--r-card);

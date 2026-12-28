@@ -671,6 +671,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     screenshotClick: [
       '.show-row:has-text("Texture map") .show-cue-b',
       '.show-row:has-text("Rainbow sweep") .show-cue-a',
+      '.k-confirm button:has-text("Cue to A")', // the crossfader is on Deck A
       ".show-xfader-grab",
       '.show-fixture:has-text("Tree of Light")', // two in the show, and back to the top
     ],
@@ -700,6 +701,13 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "Each effect in the list shows its preview. To build a set, highlight an effect and tap " +
             "the folder button. The folder tabs above the list then show one folder at a time. " +
             "These are the same folders as in the Effects library, and an effect is in one folder at a time.",
+          "The tiles button switches effects and scenes to a grid of previews. Drag a tile onto the deck you " +
+            "want: on a touch screen, hold it for a moment or pull it sideways first, so that the grid can still " +
+            "scroll. Tapping a tile highlights it and shows its cue buttons. A scene is for every lamp, so " +
+            "it goes to both decks wherever you drop it. Pinch the grid to change the size of the tiles.",
+          "Cueing to a deck that is on the lights asks first, because the lights change right away: " +
+            "that is any deck unless the crossfader is all the way over to the other one. On a MIDI controller, " +
+            "press the same button again to go ahead. **Settings ▸ Ask before cueing live** turns the question off.",
           "The effects list is its own scroll area: it scrolls inside the panel (touch, " +
             "wheel or keys) without moving the rest of the page. Tap it, then use ↑/↓, " +
             "Page Up/Down and Home/End to move the highlight; **Enter** loads the highlighted " +

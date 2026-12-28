@@ -1563,7 +1563,8 @@ body.is-locked {
   .show-list-wrap {
     flex: none;
   }
-  .show-list {
+  .show-list-wrap > :is(.show-list, .show-scenes) {
+    flex: none;
     height: 60vh;
     height: 60dvh;
   }
@@ -1955,9 +1956,14 @@ body.is-locked {
   align-items: center;
   gap: var(--sp-2);
 }
-.show-move-btn {
+.show-list-tools {
+  display: flex;
+  gap: var(--sp-2);
   flex: none;
   margin-inline-start: auto;
+}
+.show-list-tools > [hidden] {
+  display: none;
 }
 /* One line of folder tabs; swipe sideways for more. */
 .show-folders {
@@ -2038,6 +2044,134 @@ body.is-locked {
 .show-thumb {
   width: 48px;
   height: 48px;
+}
+/* Tiles, for effects and scenes: previews only, dragged onto a deck (showTileDrag.ts). */
+.show-list-wrap > .maps-list--tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-size, 5.75rem), 1fr));
+  /* Or a short pane squeezes the rows under the tiles instead of scrolling. */
+  grid-auto-rows: max-content;
+  gap: var(--sp-2);
+  align-content: start;
+}
+.maps-list--tiles > :not(.show-tile) {
+  grid-column: 1 / -1;
+}
+.show-tile {
+  container-type: inline-size;
+  position: relative;
+  align-self: start;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  background: #000;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.show-tile > .show-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.show-tile.show-row--focus {
+  border-color: var(--accent);
+}
+.show-list[data-browse="1"] .show-tile.show-row--focus {
+  border-color: var(--ok);
+}
+.show-tile--held {
+  opacity: 0.35;
+}
+.show-tile--ghost {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-color: var(--accent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+}
+/* The highlighted tile's cue buttons, for tapping instead of dragging. */
+.show-tile-cues {
+  position: absolute;
+  inset: auto 0 0;
+  display: none;
+  gap: var(--sp-2);
+}
+.show-row--focus > .show-tile-cues {
+  display: flex;
+}
+.show-tile-cues .show-cue {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 40px;
+  border-radius: 0;
+  background: rgb(0 0 0 / 65%);
+}
+@container (max-width: 4.5rem) {
+  .show-tile-cues svg {
+    display: none;
+  }
+}
+/* A scene: its lamps' effects side by side, and its name. */
+.show-scene-art {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: center;
+}
+.show-scene-art[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+.show-scene-tile > .show-scene-art > .show-thumb {
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: 0;
+}
+.show-tile-name {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 2px var(--sp-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: var(--f-caption);
+  font-weight: 600;
+  background: rgb(0 0 0 / 60%);
+}
+/* The scene showing now. */
+.show-tile[data-current="true"] > .show-tile-name {
+  color: var(--on-accent, #fff);
+  background: var(--accent);
+}
+/* Where a carried tile can go, and where it would. */
+.show-decks[data-drop] .show-deck {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.show-decks[data-drop] .show-deck[data-deck="1"] {
+  outline-color: var(--ok);
+}
+.show-decks:is([data-drop="0"], [data-drop="all"]) .show-deck[data-deck="0"] {
+  outline-style: solid;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+}
+.show-decks:is([data-drop="1"], [data-drop="all"]) .show-deck[data-deck="1"] {
+  outline-style: solid;
+  background: color-mix(in srgb, var(--ok) 22%, var(--surface));
 }
 .show-row-name {
   flex: 1;
