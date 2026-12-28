@@ -7340,6 +7340,17 @@ void netstack_console_hook(const char *line, size_t len) {
     return;
   }
 #endif
+  // "FLASH STATUS" (#2012): this boot's flash auto-suspend state and what the settle step
+  // found, for a check long after boot (a power-cycle test reads it once the rig is back).
+  if (len >= 12 && strncasecmp(line, "FLASH STATUS", 12) == 0) {
+    const lm_flash_settle_t *st = lm_flash_settle_report();
+    Serial.printf("[flash] status: auto-suspend %s, settle sr1=%02x sr2=%02x before, sr1=%02x sr2=%02x after, "
+                  "%u window(s), magic=%02x id=%06lx, uptime %lld s, reset_reason=%d\n",
+                  lm_flash_auto_suspend_on() ? "on" : "off", st->sr1_before, st->sr2_before, st->sr1_after,
+                  st->sr2_after, (unsigned)st->windows, st->magic, (unsigned long)st->id,
+                  (long long)(esp_timer_get_time() / 1000000), (int)esp_reset_reason());
+    return;
+  }
   // "WIFI TXATTEN [<dB> [temp]]": the TX power cap, persisted (kTxAttenPath), "0" = full
   // power. "temp" applies it until the next reset without touching the persisted value, so
   // a test that lifts a rig's cap can't leave the board at full power if it dies: any reset
