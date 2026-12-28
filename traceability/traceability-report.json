@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6016,
+    "test_cases": 6020,
     "test_cases_owned": 1092,
-    "test_cases_unowned": 4924,
+    "test_cases_unowned": 4928,
     "test_cases_quarantined": 0,
     "gaps": 58
   },
@@ -4117,7 +4117,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1702,
+        "cases": 1706,
         "owned": 192,
         "quarantined": 0,
         "owners": [
@@ -32084,6 +32084,46 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_invite_core::test_nearby_entry",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_signflip_p",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_signflip_p",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_split_windows_and_uplink_exclusion",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_split_windows_and_uplink_exclusion",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_t3_v2_late_shift_stall",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_t3_v2_late_shift_stall",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_invite_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_invite_core::test_t3_v2_null_passes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_invite_core::test_t3_v2_null_passes",
       "owner": null,
       "via": null,
       "status": "passed",
