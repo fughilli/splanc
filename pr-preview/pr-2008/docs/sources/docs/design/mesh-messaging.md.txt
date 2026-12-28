@@ -1,5 +1,7 @@
 # Mesh messaging: topics, neighbours and scenes
 
+> Background for developers. To use this feature, start with [Mesh networking](https://fughilli.github.io/splanc/docs/network/mesh.html).
+
 Status: design (2026-12-24). Part A (topics, neighbours, IMU as the first publisher) is
 implemented in #1543. Parts B (scenes) and C (agent tools) are proposals awaiting the
 owner's review of their shape.
