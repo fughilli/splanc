@@ -775,6 +775,14 @@ int32_t lm_power_cfg_record(uint8_t *out, size_t cap);
 bool lm_power_target(bool *settled);
 void lm_power_note_brightness(void);
 void lm_power_tick(bool wss_open, bool ble_connected);
+// Telemetry pushes (telemetry_ffi.rs): the wss session's subscribe_telemetry. Every loop
+// pass: tick (ends it when wss closes); while active, for each kind 0 sensors / 1 audio /
+// 2 board power / 3 raw audio / 4 beat debug: build under the player mutex (its length, 0 when not due), send outside
+// it best-effort, then report the outcome.
+void lm_telemetry_tick(bool wss_open);
+bool lm_telemetry_active(void);
+int32_t lm_telemetry_build(uint32_t kind, uint32_t now_ms, uint8_t *out, size_t cap);
+void lm_telemetry_sent(uint32_t kind, uint32_t now_ms, bool ok);
 bool lm_power_subscribed(uint32_t src);
 bool lm_power_push_due(void);
 int32_t lm_power_build_push(uint32_t src, uint32_t now_ms, uint8_t *out, size_t cap);

@@ -151,6 +151,13 @@ static mut SNAP: Snap = Snap { r: Renderer::new(), off: 0 };
 /// Render task only: the last snapshot read whole.
 static mut SNAP_LAST: Snap = Snap { r: Renderer::new(), off: 0 };
 
+/// The node's debug view (beat_debug pushes), republished by the owner every
+/// [`DEBUG_EVERY_US`], with the mesh offset it was taken under.
+static DEBUG_SEQ: AtomicU32 = AtomicU32::new(0);
+static mut DEBUG: Option<(splanc_beat::node::DebugView, i64)> = None;
+static mut DEBUG_AT_US: i64 = i64::MIN;
+const DEBUG_EVERY_US: i64 = 100_000;
+
 unsafe fn seq_write<T: Copy>(seq: &AtomicU32, dst: *mut T, v: T) {
     let s = seq.load(Ordering::Relaxed);
     seq.store(s.wrapping_add(1), Ordering::Relaxed);
@@ -351,6 +358,17 @@ unsafe fn run(n: &mut BeatNode, now_local: i64) {
     if s != *addr_of!(SNAP) {
         seq_write(&SNAP_SEQ, addr_of_mut!(SNAP), s);
     }
+    if now_local.saturating_sub(*addr_of!(DEBUG_AT_US)) >= DEBUG_EVERY_US {
+        DEBUG_AT_US = now_local;
+        seq_write(&DEBUG_SEQ, addr_of_mut!(DEBUG), Some((n.0.debug_view(now), m.off)));
+    }
+}
+
+/// The node's latest debug view and the mesh offset (mesh - local µs) it was taken under:
+/// any task, no lock (None with no node yet, or a write in progress on every try).
+pub fn debug_peek() -> Option<(splanc_beat::node::DebugView, i64)> {
+    // SAFETY: DEBUG is only written under DEBUG_SEQ's seqlock; seq_read copies it out.
+    unsafe { seq_read(&DEBUG_SEQ, addr_of!(DEBUG)) }.flatten()
 }
 
 // -- the render task ------------------------------------------------------------------------

@@ -931,6 +931,106 @@ message AudioState {
   uint32 beat_dropped = 35;
 }
 
+// -- Telemetry pushes -------------------------------------------------------------
+// Instead of polling get_sensors / get_audio / get_board_power, a session asks the
+// device to push those replies at set rates over the same socket. Each push is the
+// exact message the matching get_* returns; audio_state pushes carry only the hops
+// since the previous push (since_seq tracked by the device). Pushes are best-effort:
+// one that doesn't fit the send window is skipped, never queued, so they can't delay
+// a reply. The subscription belongs to the session that sent it and ends when that
+// session closes or sends all rates 0. A board without a microphone never pushes
+// audio_state (its granted audio_hz is 0).
+
+message SubscribeTelemetry {
+  // Pushes per second; 0 = off. The device clamps each to its maximum (sensors 30,
+  // audio 20, power 10) and answers with the rates granted.
+  uint32 sensor_hz = 1;
+  uint32 audio_hz = 2;
+  uint32 power_hz = 3;
+  // Also stream the microphone's raw samples (audio_pcm pushes): a measurement and
+  // test-capture aid (record_audio, the app's field capture), ~16 KB/s. Refused (false)
+  // without a mic.
+  bool pcm = 4;
+  // beat_debug pushes per second (the beat-mesh debugger; max 10). 0 without a beat node.
+  uint32 beat_hz = 5;
+}
+
+message TelemetrySubscription {
+  uint32 sensor_hz = 1;
+  uint32 audio_hz = 2;
+  uint32 power_hz = 3;
+  bool pcm = 4;
+  uint32 beat_hz = 5;
+}
+
+// One fixture's beat node, for debugging the leaderless beat across a mesh
+// (docs/design/beat-mesh.md; splanc_beat::node::DebugView). BPMs are 0 when absent.
+message BeatDebug {
+  int64 t_mesh_us = 1;      // mesh time it describes
+  uint32 node = 2;          // this node's mesh id
+  bool mesh = 3;            // on a mesh
+  bool solo = 4;            // hears other music than its neighbours: tracks its own mic
+  bool mic = 5;             // its microphone is feeding the node
+  uint32 live_peers = 6;
+  float consensus_bpm = 7;  // the tempo the group agrees on
+  float coherence = 8;      // how well the inputs agree (0..1)
+  float own_bpm = 9;        // this microphone alone
+  float own_conf = 10;
+  float own_tempo_clarity = 11;
+  float own_phase_clarity = 12;
+  float pool_bpm = 13;      // pooled over own + neighbours' onset streams
+  float pool_conf = 14;
+  uint32 pool_streams = 15;
+  float evidence_bpm = 16;  // what steers the oscillator
+  float evidence_conf = 17;
+  float osc_bpm = 18;       // the beat clock
+  float osc_conf = 19;
+  float out_bpm = 20;       // what effects see (audio_bpm ...)
+  float out_phase = 21;
+  uint32 out_count = 22;
+  float out_conf = 23;
+  int64 mesh_offset_us = 24;  // mesh time - this fixture's local time
+  uint32 hops_dropped = 25;   // onset hops the node's input ring dropped
+  // splanc_beat::node::Stats
+  uint32 tx_onsets = 26;
+  uint32 tx_models = 27;
+  uint32 rx_models = 28;
+  uint32 rx_onsets = 29;
+  uint32 tx_dropped = 30;
+  uint32 counter_jumps = 31;
+  uint32 adoptions = 32;
+  uint32 octave_switches = 33;
+  uint32 clock_steps = 34;
+  repeated BeatPeer peers = 35;
+}
+
+message BeatPeer {
+  uint32 node = 1;
+  uint32 age_ms = 2;        // since its last model
+  float osc_bpm = 3;
+  float osc_conf = 4;
+  float evidence_bpm = 5;
+  float evidence_conf = 6;
+  float phase_diff = 7;     // its beat phase minus ours, beats (-0.5..0.5); 0 = in sync
+  int32 count_diff = 8;     // its beat counter minus ours
+}
+
+// The microphone's raw samples as the analyser sees them: mono, after the front end
+// (DC-blocked, decimated to rate_hz), one byte each in `encoding`. first_sample counts
+// samples since streaming started on the device; a jump between pushes is a gap (samples
+// lost on a full send window or a slow loop), never silently spliced.
+message AudioPcm {
+  uint64 first_sample = 1;
+  uint32 rate_hz = 2;
+  bytes samples = 3;
+  // Mesh time (local without a mesh) of first_sample, ±1 ms: lines up recordings from
+  // several fixtures.
+  int64 t_mesh_us = 5;
+  // 0 = G.711 mu-law (8 bits; ~13-bit resolution near zero, ~38 dB SNR on loud tones):
+  // 16 kHz x 16 bits doesn't fit the device's 2 KB TCP send window at hotspot RTTs.
+  uint32 encoding = 4;
+}
+
 // -- Kiosk mode (docs/design/kiosk-mode.md) -----------------------------------
 // A public, locked-down mode for unattended installs. While the kiosk is
 // enabled and this connection is not owner-unlocked, visitors may only play:
@@ -1673,6 +1773,8 @@ message ClientMessage {
     GetBoardPower get_board_power = 163;
     // The microphone's features (docs/design/audio.md). Reply: audio_state.
     GetAudio get_audio = 164;
+    // Telemetry pushes (sensor_state / audio_state / board_power_state) at set rates.
+    SubscribeTelemetry subscribe_telemetry = 175;
   }
 }
 
@@ -4038,6 +4140,10 @@ message ServerMessage {
     BoardPowerState board_power_state = 78;
     // Reply to get_audio.
     AudioState audio_state = 79;
+    // The rates a subscribe_telemetry was granted.
+    TelemetrySubscription telemetry_subscription = 87;
+    AudioPcm audio_pcm = 88;
+    BeatDebug beat_debug = 89;
   }
 }
 

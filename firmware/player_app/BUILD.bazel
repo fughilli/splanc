@@ -110,6 +110,7 @@ exports_files([
         "audio_ffi.rs",
         "beat_ffi.rs",
         "board_power_ffi.rs",
+        "telemetry_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -204,6 +205,7 @@ rust_library(
         "audio_ffi.rs",
         "beat_ffi.rs",
         "board_power_ffi.rs",
+        "telemetry_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -269,6 +271,7 @@ rust_library(
         "audio_ffi.rs",
         "beat_ffi.rs",
         "board_power_ffi.rs",
+        "telemetry_ffi.rs",
         "clock_ffi.rs",
         "driver_ffi.rs",
         "effect_store.rs",
@@ -319,6 +322,14 @@ rust_library(
         "@crates//:micropb",
         "@pbview",
     ],
+)
+
+# The library's own #[cfg(test)] modules (telemetry_ffi's grants, audio_ffi's mu-law, ...).
+rr_rust_test(
+    name = "player_ffi_unit_test",
+    crate = ":player_ffi_host",
+    env = {"RUST_MIN_STACK": "100663296"},
+    rule = rust_test,
 )
 
 rr_rust_test(
