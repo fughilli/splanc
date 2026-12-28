@@ -120,6 +120,7 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   // (recoverable only over BLE / the console), so it counts as destructive.
   // Board power (splanc.mini): 12 V on the LED rail destroys 5 V strips — destructive.
   get_board_power: read("Read the board's power (LED rail, ports, PD input)"),
+  read_device_log: read("Read the player's device log"),
   set_board_power: write("Change the board's LED supply / port power", true, false),
   get_wifi_policy: read("Read the Wi-Fi rejoin policy"),
   set_wifi_policy: write("Change the Wi-Fi rejoin policy", true, false),
