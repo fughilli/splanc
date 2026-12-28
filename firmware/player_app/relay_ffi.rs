@@ -119,7 +119,7 @@ pub unsafe extern "C" fn lm_relay_local(frame: *const u8, len: usize, out: *mut 
 }
 
 /// The front end's own storage couldn't be read at boot (fs_mount.h): the `storage_info`
-/// {unavailable} it then answers get_storage and reset_storage with, instead of the P4.
+/// {unavailable, link_only} it then answers get_storage and reset_storage with, instead of the P4.
 /// Its length, or -2 when it doesn't fit.
 ///
 /// # Safety
@@ -129,7 +129,10 @@ pub unsafe extern "C" fn lm_relay_storage_lost_info(out: *mut u8, cap: usize) ->
     if out.is_null() {
         return -2;
     }
-    write_arm(out, cap, ARM_STORAGE_INFO, |w| w.uint(4, 1))
+    write_arm(out, cap, ARM_STORAGE_INFO, |w| {
+        w.uint(4, 1); // unavailable
+        w.uint(5, 1); // link_only: not the P4's map and effects
+    })
 }
 
 // -- the mesh gateway (relay_main.cpp: the app's mesh_send into this chip's mesh layer) --

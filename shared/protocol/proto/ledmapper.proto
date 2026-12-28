@@ -706,6 +706,9 @@ message StorageInfo {
   // and runs without it: nothing can be saved (error "storage_unavailable") until a restart
   // reads it again or reset_storage clears it.
   bool unavailable = 4;
+  // With `unavailable`: only the storage of a P4 lamp's radio chip is affected (certificate,
+  // mesh membership). Its map, effects and settings are not, and reset_storage keeps them.
+  bool link_only = 5;
 }
 
 // Clear the device's storage and restart (feature "storage_reset"): its map, effects,

@@ -191,7 +191,7 @@ fn the_agent_surface() {
     assert!(!lm_take_storage_reset());
     // One that couldn't be read at boot: reported, saves refused, a reset accepted once.
     lm_set_storage_lost(true);
-    assert!(matches!(handle(CMsg::GetStorage(pb::GetStorage::default())), Some(SMsg::StorageInfo(s)) if s.r#unavailable));
+    assert!(matches!(handle(CMsg::GetStorage(pb::GetStorage::default())), Some(SMsg::StorageInfo(s)) if s.r#unavailable && !s.r#link_only));
     let map = handle(CMsg::SubmitMap(pb::SubmitMap::default()));
     assert!(matches!(map, Some(SMsg::Error(e)) if e.r#code == "storage_unavailable" && !e.r#message.is_empty()));
     assert!(matches!(reset(), Some(SMsg::StorageInfo(s)) if s.r#unavailable));
