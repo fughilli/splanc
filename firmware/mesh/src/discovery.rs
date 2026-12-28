@@ -41,7 +41,8 @@ pub const SCAN_DUTY_DEFAULT: u16 = 30;
 /// The same for a member that just lost its Bluetooth link and hears no mesh on the air. An
 /// advert (every 200 ms) falls into a 3 % scan once in 7 s for each lamp, so on rig-2 such a lamp
 /// was gone for 45 s; at 20 % it is about once a second. Only for
-/// [`crate::ble_leg::RELINK_US`]: the lamp may be on an AP, and a phone wants to reach it.
+/// [`crate::ble_leg::RELINK_US`], and never on a router's Wi-Fi: there a phone connecting meanwhile
+/// waited for up to 2.2 s (rig-2), because the scan stops only once its connection is up.
 /// (The scheduler's most is 25 %, `scan_tick` in `hci.rs`.)
 pub const SCAN_DUTY_RELINK: u16 = 200;
 
@@ -251,6 +252,8 @@ pub struct Situation {
     pub orphan: bool,
     /// It lost its link to a member a moment ago ([`crate::ble_leg::BleLeg::relinking`]).
     pub relink: bool,
+    /// It is on a router's Wi-Fi: a phone may reach it there at any moment.
+    pub on_router: bool,
     /// The gateway asked for nearby reports (the app's Nearby list is open).
     pub asked: bool,
     /// It accepts an invite now (pairing window open, or it is a member).
@@ -278,7 +281,7 @@ pub fn duties(s: &Situation) -> Duties {
         0
     } else if s.in_mesh && !s.asked && !s.orphan {
         0
-    } else if s.in_mesh && s.orphan && s.relink {
+    } else if s.in_mesh && s.orphan && s.relink && !s.on_router {
         SCAN_DUTY_RELINK
     } else {
         SCAN_DUTY_DEFAULT
@@ -452,6 +455,7 @@ mod tests {
         assert_eq!(duties(&lost).scan_permille, SCAN_DUTY_RELINK);
         assert_eq!(duties(&Situation { session: true, ..lost }).scan_permille, 0);
         assert_eq!(duties(&Situation { orphan: false, ..lost }).scan_permille, 0);
+        assert_eq!(duties(&Situation { on_router: true, ..lost }).scan_permille, SCAN_DUTY_DEFAULT, "a phone may connect");
         // The control-link rule.
         assert_eq!(g(true, true, true, true), Duties { beacon: false, busy: true, hello: false, scan_permille: 0 });
         assert_eq!(g(true, false, true, true).scan_permille, 0, "a gateway never scans");

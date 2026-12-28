@@ -579,10 +579,11 @@ names this mesh) leaves the nearby table and any pending delivery.
 lost its parent and hears no mesh on the air scans at 20 % instead of 3 % (an advert every 200 ms
 falls into a 3 % scan once in 7 s; on rig-2 such a lamp was gone for 45 s). Neither end uses its one
 connection to read a nearby lamp's hello meanwhile; an invite still goes out at once, and the Nearby
-list keeps what it has. The 30 s are a budget, because the lamp may also be on an access point: what
-the reconnect didn't use stays for the next loss, and used time comes back at 1 s per 20 s. A link
-that keeps dropping costs at most 60 s of such scanning in any 10 minutes. A lamp with a control
-session never scans.
+list keeps what it has. A lamp on a router's Wi-Fi stays at 3 %: a phone may connect to it there at
+any moment, and at 20 % that took up to 2.2 s on rig-2. The 30 s are a budget: what the reconnect
+didn't use stays for the next loss, and used time comes back at 1 s per 20 s. A link that keeps
+dropping costs at most 60 s of such scanning in any 10 minutes. A lamp with a control session never
+scans.
 
 **What an attempt costs Wi-Fi.** The lamp hears no Wi-Fi while it listens for the peer's
 advert. A change the app sends has 150 ms to arrive, and mesh repeats come after 400 ms, so what
