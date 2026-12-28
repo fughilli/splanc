@@ -876,7 +876,7 @@ static void ws_drop(uint16_t close_code) {
 // are at the end of this file (out of the code ahead of render_task, whose flash-cache
 // layout is load-bearing: docs/design/flash-auto-suspend.md "Code layout").
 static int fs_wq_open(const char *path, FILE **out);
-static int32_t fs_wq_len(const char *path);
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // With no heap for the writer task, the loop writes the queue one file per pass (answering
@@ -1136,10 +1136,12 @@ extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   g_fx_file_unread = false;
   if (!fs_ok) return 0;
-  if (buf == nullptr) {  // its size: a queued write's length, without copying it (fs_wq_open)
-    int32_t q = fs_wq_len(kEffectPath);
-    if (q >= 0) return (uint32_t)q;
-  }
+  // A write of it still queued: its size and bytes straight from the queue, no copy on the
+  // heap. (Through fs_open each call wanted the whole file again: on c6-86ff9c at 550 LEDs
+  // the mesh asked for 1,991 B 23 times in 0.47 s at ~3 KB free, all refused.)
+  uint32_t qlen = 0;
+  const int32_t q = fs_wq_copy(kEffectPath, buf, buf != nullptr ? cap : 0, &qlen);
+  if (q >= 0) return buf != nullptr ? (uint32_t)q : qlen;
   FILE *f = fs_open(kEffectPath, "rb");
   if (f == nullptr) {
     g_fx_file_unread = errno != ENOENT;
@@ -8868,15 +8870,6 @@ static int fsmem_close(void *c) {
 
 // 1: `path` is pending: *out is a FILE over its data, or nullptr for a pending removal.
 // 0: not pending (read the flash). -1: pending but no heap for the copy.
-// The length of `path`'s pending write (0: a pending removal), or -1 when nothing is pending.
-static int32_t fs_wq_len(const char *path) {
-  if (g_fs_wq_mtx == nullptr) return -1;
-  fs_wq_lock();
-  const fs_wq::Op *op = g_fs_wq.find(path);
-  const int32_t n = op == nullptr ? -1 : op->remove ? 0 : (int32_t)op->len;
-  fs_wq_unlock();
-  return n;
-}
 
 static int fs_wq_open(const char *path, FILE **out) {
   *out = nullptr;
@@ -8925,6 +8918,23 @@ static int fs_wq_open(const char *path, FILE **out) {
     return 1;
   }
   return -1;
+}
+
+// `path` queued: copies up to `cap` of its bytes into `buf` (under the lock, no heap) and
+// returns how many, *len its whole length (0 for a queued removal). -1: not queued.
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len) {
+  *len = 0;
+  if (g_fs_wq_mtx == nullptr) return -1;
+  fs_wq_lock();
+  const fs_wq::Op *op = g_fs_wq.find(path);
+  int32_t got = -1;
+  if (op != nullptr) {
+    *len = op->remove ? 0 : (uint32_t)op->len;
+    got = (int32_t)(*len < cap ? *len : cap);
+    if (got > 0 && buf != nullptr) memcpy(buf, op->data(), (size_t)got);
+  }
+  fs_wq_unlock();
+  return got;
 }
 
 // The writer's (and a drain's) side of the queue: one op onto the flash.
