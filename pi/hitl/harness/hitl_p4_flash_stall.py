@@ -310,6 +310,8 @@ while i < n and time.monotonic() < end - 70:
     print(json.dumps(rec), flush=True)
     i += 1
     no_ack = 0 if rec["ack"] else no_ack + 1
+    if not any(x.strip().startswith("on ") for x in rec["suspend"]):
+        break  # not this image, or auto-suspend off: these restarts don't count
     if no_ack >= 2 or (rec["ack"] and not ok):
         break  # a board that didn't come back is left as it is, for a look
     # the app's console starts about 2 s after its slot line
