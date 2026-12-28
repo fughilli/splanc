@@ -31,7 +31,7 @@ COLD = [
     r"fmt",
     r"Formatter",  # errors
     r"^_Z3Logv$",
-    r"Print6printf",
+    r"(Print|RingLog)6printf",
     r"^lm_perf_",
     r"heap_caps_",
     r"esp_get_.*free_heap",

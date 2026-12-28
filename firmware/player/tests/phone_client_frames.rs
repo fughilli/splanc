@@ -148,6 +148,7 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::GetBoardPower(_)
         | CMsg::GetAudio(_)
         | CMsg::SubscribeTelemetry(_)
+        | CMsg::GetLogStrings(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -278,6 +279,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::GetBoardPower(_) => "get_board_power",
         CMsg::GetAudio(_) => "get_audio",
         CMsg::SubscribeTelemetry(_) => "subscribe_telemetry",
+        CMsg::GetLogStrings(_) => "get_log_strings",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",

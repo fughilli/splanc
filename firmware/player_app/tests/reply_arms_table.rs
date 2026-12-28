@@ -107,6 +107,7 @@ set_board_power board_power_state
 get_board_power board_power_state
 get_audio audio_state
 subscribe_telemetry telemetry_subscription
+get_log_strings error
 ";
 
 /// Replies no request of the table brings, and what writes them.
@@ -129,4 +130,5 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("scene_state", "scene_ffi.rs"),
     ("audio_pcm", "telemetry_ffi.rs pushes it"),
     ("beat_debug", "telemetry_ffi.rs pushes it"),
+    ("log_strings", "main.cpp (devlog.h) answers get_log_strings"),
 ];

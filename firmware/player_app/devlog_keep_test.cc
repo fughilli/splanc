@@ -1,6 +1,7 @@
-// Host tests for the device log's retained stores (devlog_keep.h): the keep ring (wrap,
-// magic / CRC invalidation, the boot marker, sampling of noisy lines) and the session-close
-// store (records, counters, paging, the 12-byte encoding).
+// Host tests for the device log's retained stores (devlog_keep.h): the keep ring of log
+// records (whole-record wrap, magic / CRC / build invalidation, the boot marker, sampling of
+// noisy lines by format string) and the session-close store (records, counters, paging,
+// the 12-byte encoding).
 #include "firmware/player_app/devlog_keep.h"
 
 #include <cassert>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <string>
 
+#include "firmware/player_app/deflog.h"
 #include "rr_case.h"
 
 using namespace lm_devlog;
@@ -15,6 +17,7 @@ using namespace lm_devlog;
 namespace {
 
 constexpr uint32_t kCap = 64;
+constexpr uint32_t kBuild = 0x1234;
 
 struct Retained {
   KeepHeader h;
@@ -29,15 +32,33 @@ struct Device {
   explicit Device(Retained *m) : mem(m) { ring.attach(&m->h, m->buf, kCap); }
 };
 
-std::string all(const KeepRing &r) {
+// The kept records' text, from `pos`.
+std::string text_from(const KeepRing &r, uint64_t pos = 0, size_t max = 1 << 20) {
   uint64_t from = 0;
   const uint8_t *a, *b;
   size_t an, bn;
-  r.read(0, 1 << 20, &from, &a, &an, &b, &bn);
-  return std::string((const char *)a, an) + std::string((const char *)b, bn);
+  r.read(pos, max, &from, &a, &an, &b, &bn);
+  std::string bytes = std::string((const char *)a, an) + std::string((const char *)b, bn);
+  std::string out;
+  for (size_t i = 0; i < bytes.size();) {
+    const size_t n = (uint8_t)bytes[i];
+    assert(n > 0 && i + n <= bytes.size());
+    char t[256];
+    const size_t k = lm_deflog::render((const uint8_t *)bytes.data() + i, n, nullptr, nullptr, t, sizeof t);
+    out.append(t, k);
+    i += n;
+  }
+  return out;
 }
+std::string all(const KeepRing &r) { return text_from(r); }
 
-void tap(KeepRing &r, const char *s, uint32_t now = 0) { r.tap((const uint8_t *)s, strlen(s), now); }
+// A text record (fmt = nullptr), or a record "of" a format string (sampled by it).
+void tap(KeepRing &r, const char *s, uint32_t now = 0, const char *fmt = nullptr) {
+  uint8_t hdr[lm_deflog::kMaxHeader];
+  const size_t hn = lm_deflog::text_header(hdr, now, strlen(s));
+  r.tap(hdr, hn, (const uint8_t *)s, strlen(s), fmt, now);
+}
+void line(KeepRing &r, const char *s, uint32_t now) { tap(r, s, now, s); }
 
 void test_crc32_check_value() {
   // The standard CRC-32 check value.
@@ -48,7 +69,7 @@ void test_power_on_garbage_is_cleared() {
   Retained m;
   memset(&m, 0xa5, sizeof m);
   Device d(&m);
-  assert(!d.ring.boot());
+  assert(!d.ring.boot(kBuild));
   assert(d.ring.boot_count() == 1);
   assert(d.ring.end() == 0 && d.ring.start() == 0 && d.ring.boot_start() == 0);
   assert(all(d.ring).empty());
@@ -59,74 +80,73 @@ void test_reset_keeps_content_and_counts_boots() {
   memset(&m, 0, sizeof m);
   {
     Device d(&m);
-    d.ring.boot();
-    tap(d.ring, "first boot line\n");
+    d.ring.boot(kBuild);
+    tap(d.ring, "first boot\n");  // 3 + 11 bytes
   }
-  Device d2(&m);  // a software reset: same memory
-  assert(d2.ring.boot());
+  Device d2(&m);  // a software reset: same memory, same image
+  assert(d2.ring.boot(kBuild));
   assert(d2.ring.boot_count() == 2);
-  assert(d2.ring.boot_start() == 16);
+  assert(d2.ring.boot_start() == 14);
   char mk[64];
-  const size_t n = boot_marker(mk, sizeof mk, d2.ring.boot_count(), "watchdog");
-  assert(std::string(mk, n) == "--- boot 2 (reset: watchdog) ---\n");
-  d2.ring.append((const uint8_t *)mk, n);
+  const size_t n = boot_marker(mk, sizeof mk, d2.ring.boot_count(), "wdt");
+  assert(std::string(mk, n) == "--- boot 2 (reset: wdt) ---\n");
+  tap(d2.ring, mk);
   tap(d2.ring, "x\n");
-  assert(all(d2.ring) == "first boot line\n--- boot 2 (reset: watchdog) ---\nx\n");
+  assert(all(d2.ring) == "first boot\n--- boot 2 (reset: wdt) ---\nx\n");
+  // Another image: its records name its strings: cleared.
+  Device d3(&m);
+  assert(!d3.ring.boot(kBuild + 1) && all(d3.ring).empty());
 }
 
 void test_corrupt_header_or_magic_invalidates() {
   Retained m;
   memset(&m, 0, sizeof m);
   Device d(&m);
-  d.ring.boot();
+  d.ring.boot(kBuild);
   tap(d.ring, "kept\n");
   assert(d.ring.valid());
   m.h.head ^= 1;  // a torn header: the CRC no longer matches
   Device d2(&m);
-  assert(!d2.ring.boot() && d2.ring.boot_count() == 1 && all(d2.ring).empty());
+  assert(!d2.ring.boot(kBuild) && d2.ring.boot_count() == 1 && all(d2.ring).empty());
   tap(d2.ring, "again\n");
-  m.h.magic = 0x12345678;  // another image's layout
+  m.h.magic = 0x4b4c4744;  // the text layout
   Device d3(&m);
-  assert(!d3.ring.boot() && all(d3.ring).empty());
+  assert(!d3.ring.boot(kBuild) && all(d3.ring).empty());
 }
 
-void test_wrap_keeps_the_newest_bytes() {
+void test_wrap_drops_whole_records() {
   Retained m;
   memset(&m, 0, sizeof m);
   Device d(&m);
-  d.ring.boot();
+  d.ring.boot(kBuild);
   std::string want;
   for (int i = 0; i < 20; i++) {
-    char line[16];
-    snprintf(line, sizeof line, "line %02d\n", i);  // 8 bytes
-    tap(d.ring, line);
-    want += line;
+    char s[16];
+    snprintf(s, sizeof s, "line %02d\n", i);  // a 3 + 8 = 11-byte record
+    tap(d.ring, s);
+    want += s;
   }
-  assert(d.ring.end() == 160);
-  assert(d.ring.start() == 160 - kCap);
-  assert(all(d.ring) == want.substr(want.size() - kCap));
-  // A read from before the start starts at the start; a page in the middle can wrap.
+  // 64 bytes hold 5 whole records.
+  assert(d.ring.end() == 220 && d.ring.start() == 165);
+  assert(all(d.ring) == want.substr(15 * 8));
+  // A read from before the start starts at the start; from inside a record, at the next.
+  assert(text_from(d.ring, 0) == want.substr(15 * 8));
+  assert(text_from(d.ring, 170) == want.substr(16 * 8));
+  // Paging: whole records up to max bytes.
+  assert(text_from(d.ring, 165, 25) == want.substr(15 * 8, 16));
   uint64_t from = 0;
   const uint8_t *a, *b;
   size_t an, bn;
-  size_t n = d.ring.read(150, 100, &from, &a, &an, &b, &bn);
-  assert(from == 150 && n == 10 && std::string((const char *)a, an) + std::string((const char *)b, bn) ==
-                                       want.substr(150));
-  n = d.ring.read(120, 30, &from, &a, &an, &b, &bn);  // 120 % 64 = 56: wraps after 8
-  assert(n == 30 && an == 8 && bn == 22);
-  assert(std::string((const char *)a, an) + std::string((const char *)b, bn) == want.substr(120, 30));
-  n = d.ring.read(500, 30, &from, &a, &an, &b, &bn);
-  assert(n == 0 && from == 160);
-  // One write larger than the ring keeps its tail.
-  std::string big(100, 'z');
-  big += "\n";
-  tap(d.ring, big.c_str());
-  assert(all(d.ring) == big.substr(big.size() - kCap));
+  assert(d.ring.read(500, 30, &from, &a, &an, &b, &bn) == 0 && from == 220);
   // The boot start is clamped to what is still kept.
   assert(d.ring.boot_start() == d.ring.start());
+  // record_at reads one, across the wrap.
+  uint8_t r[64];
+  assert(d.ring.record_at(d.ring.start(), r, sizeof r) == 11 && r[0] == 11);
+  assert(d.ring.record_at(d.ring.end(), r, sizeof r) == 0);
 }
 
-void test_noisy_lines_are_sampled_per_prefix() {
+void test_noisy_lines_are_sampled_per_format() {
   static struct {
     KeepHeader h;
     uint8_t buf[4096];
@@ -134,35 +154,16 @@ void test_noisy_lines_are_sampled_per_prefix() {
   memset(&m, 0, sizeof m);
   KeepRing r;
   r.attach(&m.h, m.buf, sizeof m.buf);
-  r.boot();
-  tap(r, "[net] t=1 a\n", 1000);       // first: kept
-  tap(r, "[net] t=2 b\n", 5000);       // within 60 s: dropped
-  tap(r, "[relay] heap=1\n", 6000);   // another prefix: kept
-  tap(r, "[wss] closing: x\n", 7000);  // an event: always kept
-  tap(r, "[net] t=3 c\n", 61001);      // 60 s after the first: kept
-  tap(r, "[net] other\n", 61002);      // not the prefix "[net] t=": kept
-  tap(r, "[relay] heap=2\n", 30000);   // dropped
-  assert(all(r) == "[net] t=1 a\n[relay] heap=1\n[wss] closing: x\n[net] t=3 c\n[net] other\n");
-}
-
-void test_sampling_works_byte_by_byte_and_across_calls() {
-  static struct {
-    KeepHeader h;
-    uint8_t buf[1024];
-  } m;
-  memset(&m, 0, sizeof m);
-  KeepRing r;
-  r.attach(&m.h, m.buf, sizeof m.buf);
-  r.boot();
-  // Byte at a time (Print::write(uint8_t)), and several lines in one call.
-  const char *s = "[stack] free 1\n[stack] free 2\nhello\n[sta";
-  for (const char *p = s; *p; p++) r.tap((const uint8_t *)p, 1, 100);
-  tap(r, "rt] done\n[st", 200);
-  tap(r, "ack] free 3\n", 300);
-  assert(all(r) == "[stack] free 1\nhello\n[start] done\n");
-  // A short line that is a prefix of a noisy one is kept whole.
-  tap(r, "[mt]\n", 400);
-  assert(all(r) == "[stack] free 1\nhello\n[start] done\n[mt]\n");
+  r.boot(kBuild);
+  line(r, "[net] t=1 a\n", 1000);       // first: kept
+  line(r, "[net] t=2 b\n", 5000);       // within 60 s: dropped
+  line(r, "[relay] heap=1\n", 6000);   // another prefix: kept
+  line(r, "[wss] closing: x\n", 7000);  // an event: always kept
+  line(r, "[net] t=3 c\n", 61001);      // 60 s after the first: kept
+  line(r, "[net] other\n", 61002);      // not the prefix "[net] t=": kept
+  line(r, "[relay] heap=2\n", 30000);   // dropped
+  tap(r, "[net] t=9 text\n", 61003);     // a text record: never sampled
+  assert(all(r) == "[net] t=1 a\n[relay] heap=1\n[wss] closing: x\n[net] t=3 c\n[net] other\n[net] t=9 text\n");
 }
 
 void test_boot_marker_numbers() {
@@ -245,10 +246,8 @@ int main(int argc, char **argv) {
                           {"power_on_garbage_is_cleared", test_power_on_garbage_is_cleared},
                           {"reset_keeps_content_and_counts_boots", test_reset_keeps_content_and_counts_boots},
                           {"corrupt_header_or_magic_invalidates", test_corrupt_header_or_magic_invalidates},
-                          {"wrap_keeps_the_newest_bytes", test_wrap_keeps_the_newest_bytes},
-                          {"noisy_lines_are_sampled_per_prefix", test_noisy_lines_are_sampled_per_prefix},
-                          {"sampling_works_byte_by_byte_and_across_calls",
-                           test_sampling_works_byte_by_byte_and_across_calls},
+                          {"wrap_drops_whole_records", test_wrap_drops_whole_records},
+                          {"noisy_lines_are_sampled_per_format", test_noisy_lines_are_sampled_per_format},
                           {"boot_marker_numbers", test_boot_marker_numbers},
                           {"close_store_survives_reset_and_clears_garbage",
                            test_close_store_survives_reset_and_clears_garbage},

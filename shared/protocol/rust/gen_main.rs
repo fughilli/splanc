@@ -424,6 +424,7 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.ServerMessage.telemetry_subscription",
             ".ledmapper.v1.ServerMessage.audio_pcm",
             ".ledmapper.v1.ServerMessage.beat_debug",
+            ".ledmapper.v1.ServerMessage.log_strings",
         ] {
             g.configure(arm, Config::new().skip(true));
         }
