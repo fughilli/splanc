@@ -37,9 +37,13 @@ SCENARIOS = [
             ("wait_for", ".show-row:nth-child(2)", 20000),
             ("click", ".show-row:nth-child(2) .show-cue-a"),
             ("click", CUE_ANYWAY),
-            ("wait_for", "#show-adjust-0 .kp-head", 15000),
+            # Both decks: on a phone each strip has half the width.
+            ("click", ".show-row:nth-child(3) .show-cue-b"),
+            ("wait_for", "#show-adjust-1 .kp-head", 15000),
+            # It may be below the fold of its pane.
+            ("hover", "#show-adjust-1 .kp-head .k-btn"),
         ],
-        expect="#show-adjust-0 .kp-head",
+        expect="#show-adjust-1 .kp-head .k-btn",
     ),
     # An effect moved to a folder from the list: the folder tabs, with that folder open.
     Scenario(

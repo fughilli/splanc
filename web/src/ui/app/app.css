@@ -1694,6 +1694,14 @@ body.is-locked {
     grid-column: 2;
     max-width: 4.125rem;
   }
+  /* Two narrow columns: the title gets its own line, so Save isn't cut off. */
+  .show-adjust .kp-head {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .show-adjust .kp-title {
+    flex-basis: 100%;
+  }
 }
 /* Only what is above it needs a line between. */
 .show-adjust > [hidden] + .kp-strip {
