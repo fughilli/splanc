@@ -145,7 +145,7 @@ rodata-first: .rodata._ZN12_GLOBAL__N_1L8kSamplesE .rodata._ZN12_GLOBAL__N_1L7kS
 # update, a crash-loop recovery, a rollback). What must survive that is pinned at the start,
 # in name order: .rtc_noinit.lm_kept.0_boot_mark (main.cpp), 1_incident (incident.cpp, the
 # incident ring), 2_safe (safe_start.cpp), 3_clock (main.cpp, the clock carry), 4_closes
-# (devlog.h, the close store): 1,216 B. The retained device log (devlog.h g_keep_store, 3 KB)
+# (devlog.h, the close store), 5_panic (panic_nest.c, the last panic): 1,236 B. The retained device log (devlog.h g_keep_store, 3 KB)
 # does not fit and follows them; across a loader stay it is lost (its crc rejects it).
 # Gate: //firmware/player_app:rtc_keep_test.
 rtc-first: SORT_BY_NAME(.rtc_noinit.lm_kept.*)

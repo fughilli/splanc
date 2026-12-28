@@ -48,6 +48,7 @@
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #include "firmware/player_app/build_info.h"    // generated: LM_GIT_COMMIT / LM_VERSION
 #include "firmware/player_app/improv_codec.h"
+#include "firmware/player_app/panic_nest.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
@@ -1296,6 +1297,14 @@ void setup() {
   };
   Log().printf("[boot] reset_reason=%d relay %s (%s%s)\n", (int)esp_reset_reason(), LM_VERSION,
                LM_GIT_COMMIT_SHORT, LM_GIT_DIRTY ? "-dirty" : "");
+  // The last panic's first exception (panic_nest.c, #2109).
+  if (lm_panic_note.magic == LM_PANIC_NOTE_NESTED || lm_panic_note.magic == LM_PANIC_NOTE_FIRST)
+    Log().printf("[panic] last panic: mcause=%lx mepc=%08lx mtval=%08lx%s nested_mepc=%08lx\n",
+                 (unsigned long)lm_panic_note.mcause, (unsigned long)lm_panic_note.mepc,
+                 (unsigned long)lm_panic_note.mtval,
+                 lm_panic_note.magic == LM_PANIC_NOTE_NESTED ? " (its handler faulted: reset)" : "",
+                 (unsigned long)lm_panic_note.nested_mepc);
+  lm_panic_note.magic = 0;
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   ota_app_boot();
   Log().printf("[flash] auto-suspend %s jedec=%06lx\n", fsus == LM_FLASH_SUSPEND_ON ? "on" : "off",

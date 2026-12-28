@@ -1908,6 +1908,24 @@ cc_library(
     alwayslink = True,
 )
 
+# A panic while the flash can't be read ends in a clean reset, with its first exception kept
+# (panic_nest.c, #2109): the vector's two IRAM stubs, wrapped.
+cc_library(
+    name = "panic_nest",
+    srcs = ["panic_nest.c"],
+    hdrs = ["panic_nest.h"],
+    linkopts = [
+        "-Wl,--wrap=xt_unhandled_exception",
+        "-Wl,--wrap=panicHandler",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 # Stubs for the two references that pull the IDF core-dump writer into the players
 # (coredump_off.c): nothing reads a core dump, and the OTA layout has no partition for one.
 cc_library(
@@ -2033,6 +2051,7 @@ cc_library(
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
             ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
+            ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
             ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
@@ -2154,6 +2173,7 @@ cc_binary(
     deps = [
         ":device_cert",
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
+        ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
         ":mesh_grid",
         ":improv_ble_netstack",
@@ -3636,6 +3656,28 @@ py_test(
     },
     main = "tests/test_rtc_keep.py",
     # Builds the firmware images, like data_bss_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Nothing that may run while the flash can't be read lies in flash (#2012, #2109): the
+# cache-off windows of the flash auto-suspend setup, the panic vector's wrapped stubs, tick
+# hooks and IRAM interrupt handlers, followed call by call on the linked image, so a
+# compiler-flag change or a new hook that reaches flash fails here, not on a lamp.
+py_test(
+    name = "cache_off_iram_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
+    # sandbox.
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
