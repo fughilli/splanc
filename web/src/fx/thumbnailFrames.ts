@@ -1,5 +1,5 @@
 import { isTopologyAware, mayAnimate } from "./effectTopology";
-import type { LiveRender, MixRender, MixSources } from "./liveTiles";
+import type { LiveRender, MixRender, MixSources, ShowSync } from "./liveTiles";
 import { PREVIEW_FPS } from "./previewGrid";
 import { prepareEffectFrames } from "./previewVideo";
 import { blendThumbnailFrame, repeatsThumbnailStart, thumbnailDifference } from "./thumbnailLoop";
@@ -33,6 +33,7 @@ export type ThumbnailRequest =
   | { mix: MixRender }
   | { mixSources: MixSources }
   | { fader: { position: number; mode: number } }
+  | { sync: ShowSync }
   | { freeze: { id: number; on: boolean } }
   | { values: { id: number; values: { slot: number; value: number[] }[] } };
 interface ThumbnailResult {

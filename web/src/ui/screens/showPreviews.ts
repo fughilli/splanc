@@ -2,10 +2,14 @@
  * Show Mode's live previews: for every fixture in the show, what each deck's effect looks
  * like on it, and what comes out through the crossfader. They run the firmware VM in a worker
  * (fx/liveTiles.ts), so cueing and crossfading work the same with no fixture connected.
+ * They share one clock, the connected lamp's when there is one, so they are in step with each
+ * other and with the lights.
  */
 
 import type { FixtureLayout } from "./effectFixturePreview";
 import type { UniformValueFlat } from "../../net/proto";
+import type { RoomPlace } from "../../fx/preview";
+import { wallNow, type ShowSync } from "../../fx/liveTiles";
 import type { ThumbnailReply, ThumbnailRequest } from "../../fx/thumbnailFrames";
 
 type Deck = 0 | 1;
@@ -19,6 +23,8 @@ export interface PreviewDeck {
 export interface PreviewFixture {
   key: string;
   name: string;
+  /** Where it is in the room. */
+  room?: RoomPlace | undefined;
 }
 
 /** Previews at once (two effects each); the rest of a big mesh is counted, not drawn. */
@@ -44,6 +50,8 @@ interface Tile {
 }
 
 interface Row {
+  /** Where the fixture is in the room. */
+  room?: RoomPlace | undefined;
   /** undefined while its map loads; null when none is saved (a sample shape is drawn). */
   layout: FixtureLayout | null | undefined;
   tiles: [Tile, Tile];
@@ -59,6 +67,9 @@ export class ShowPreviews {
   private worker: Worker | null = null;
   private failed = typeof HTMLCanvasElement === "undefined" || !("transferControlToOffscreen" in HTMLCanvasElement.prototype);
   private fader = { position: 0, mode: 0 };
+  /** When the show's time was 0, and when each deck's effect was cued (wallNow ms). */
+  private origin = wallNow();
+  private readonly since: [number, number] = [wallNow(), wallNow()];
   private nextId = 0;
   private disposed = false;
 
@@ -87,9 +98,15 @@ export class ShowPreviews {
       this.rows.delete(key);
       this.close(row);
     }
-    for (const { key } of drawn) {
-      if (this.rows.has(key)) continue;
-      const row: Row = { layout: undefined, tiles: [makeTile(), makeTile()], output: null };
+    for (const { key, room } of drawn) {
+      const known = this.rows.get(key);
+      if (known) {
+        if (JSON.stringify(known.room) === JSON.stringify(room)) continue;
+        known.room = room;
+        this.sync(known);
+        continue;
+      }
+      const row: Row = { room, layout: undefined, tiles: [makeTile(), makeTile()], output: null };
       this.rows.set(key, row);
       void this.loadLayout(key).catch(() => null).then((layout) => {
         if (this.disposed || this.rows.get(key) !== row) return;
@@ -138,7 +155,10 @@ export class ShowPreviews {
 
   setDeck(deck: Deck, next: PreviewDeck | null): void {
     const before = this.playing[deck];
-    if (before?.effectId !== next?.effectId || before?.source !== next?.source) this.values[deck] = [];
+    if (before?.effectId !== next?.effectId || before?.source !== next?.source) {
+      this.values[deck] = [];
+      this.since[deck] = wallNow();
+    }
     this.playing[deck] = next;
     this.decks[deck].classList.toggle("show-deck-previews--paused", !!next && !next.playing);
     for (const row of this.rows.values()) this.sync(row);
@@ -151,6 +171,12 @@ export class ShowPreviews {
     for (const { tiles } of this.rows.values()) {
       for (const job of [tiles[deck].shown, tiles[deck].next]) if (job) this.sendValues(deck, job.id);
     }
+  }
+
+  /** Follow the connected lamp's show clock and `shared state`. */
+  follow(sync: ShowSync): void {
+    this.origin = sync.origin;
+    this.send({ sync });
   }
 
   setFader(position: number, mode: number): void {
@@ -174,7 +200,7 @@ export class ShowPreviews {
         tile.host.replaceChildren();
         continue;
       }
-      const signature = `${this.animate}|${row.layout !== null}|${effect.effectId}|${effect.source}`;
+      const signature = `${this.animate}|${row.layout !== null}|${JSON.stringify(row.room)}|${effect.effectId}|${effect.source}`;
       if ((tile.next ?? tile.shown)?.signature !== signature) this.start(row, deck, effect.source, signature);
       for (const job of [tile.shown, tile.next]) if (job) this.send({ freeze: { id: job.id, on: !effect.playing } });
     }
@@ -196,6 +222,8 @@ export class ShowPreviews {
           // A cue sends the program alone, so the deck starts on its defaults.
           uniforms: undefined,
           assetRoot: new URL(".", document.baseURI).href,
+          show: { deck, since: this.since[deck] },
+          room: layout && row.room,
         },
       } satisfies ThumbnailRequest, [offscreen]);
     } catch {
@@ -244,6 +272,7 @@ export class ShowPreviews {
     worker.onmessage = this.onReply;
     worker.onerror = () => this.fail();
     this.send({ fader: this.fader });
+    this.send({ sync: { origin: this.origin } });
     if (document.hidden) this.send({ pause: true });
     return worker;
   }
