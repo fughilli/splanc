@@ -437,17 +437,18 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     if (other) {
       const alt = document.createElement("div");
       alt.className = "device-trust-other";
+      alt.style.marginTop = "var(--sp-2)";
       const link = document.createElement("a");
       link.href = other;
       link.textContent = new URL(other).host;
       // As tall as a button: a line of text alone is easy to miss with a finger.
       link.style.display = "inline-block";
-      link.style.padding = "12px 4px";
+      link.style.padding = "12px 0";
       link.addEventListener("click", (ev) => {
         ev.preventDefault();
         trustCert(other);
       });
-      alt.append("If that page doesn't open, try ", link, " instead.");
+      alt.append("If that page doesn't open, try this one:", document.createElement("br"), link);
       p.append(alt);
     }
     const btn = Button({
