@@ -183,12 +183,51 @@ test("pinning follows the device: a lamp answering with its MAC but another cert
   assert.equal(deviceStore.list().find((d) => d.bleMac === MAC_A)?.wssUrl, `wss://${OLD}/ws`);
   assert.equal(certPins.get(MAC_A), "aa".repeat(32), "the pin is not replaced by a search");
   assert.ok(impostor.count("get_tls_info") >= 1, "its certificate report was read");
+  assert.equal(appState.status.certChanged?.reported, "bb".repeat(32), "the user is asked, not left with a lamp that is gone");
 
   // The real lamp (the pinned certificate) is adopted.
   impostor.certSha256 = "aa".repeat(32);
   await advance(80_000, 100);
   assert.equal(appState.status.state, "connected");
   assert.equal(deviceStore.active()?.wssUrl, `wss://${NEW}/ws`);
+  assert.equal(appState.status.certChanged, null, "nothing left to ask");
+  certPins.forget(MAC_A);
+});
+
+test("a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it", async () => {
+  savedLamp();
+  certPins.set(MAC_A, "aa".repeat(32));
+  const lamp = lan.add(NEW, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.features = ["tls_info"];
+  lamp.certSha256 = "bb".repeat(32);
+  heard(MAC_A, NEW);
+  appState.connect(`wss://${OLD}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(60_000, 100);
+  assert.ok(appState.status.certChanged);
+  assert.notEqual(appState.status.state, "connected", "not before the user agrees");
+
+  appState.retrustCert();
+  await advance(10_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${NEW}/ws`);
+  assert.equal(certPins.get(MAC_A), "bb".repeat(32));
+  assert.equal(appState.status.certChanged, null);
+  certPins.forget(MAC_A);
+});
+
+test("disconnecting instead drops the certificate question and keeps the old pin", async () => {
+  savedLamp();
+  certPins.set(MAC_A, "aa".repeat(32));
+  const lamp = lan.add(NEW, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.features = ["tls_info"];
+  lamp.certSha256 = "bb".repeat(32);
+  heard(MAC_A, NEW);
+  appState.connect(`wss://${OLD}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(60_000, 100);
+  assert.ok(appState.status.certChanged);
+  appState.disconnect();
+  assert.equal(appState.status.certChanged, null);
+  assert.equal(certPins.get(MAC_A), "aa".repeat(32));
   certPins.forget(MAC_A);
 });
 
