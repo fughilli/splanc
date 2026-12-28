@@ -359,6 +359,11 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Board telemetry", view: "subpage", desktopParent: devicesParent });
       return BoardTelemetryScreen(router);
     })
+    .addLazy("/device/fieldcapture", () => import("../screens/fieldCapture"), ({ FieldCaptureScreen }) => {
+      // Record fixtures' microphones and beat nodes until stopped (net/fieldSession.ts).
+      shell.setChrome({ title: "Field capture", view: "subpage", desktopParent: devicesParent });
+      return FieldCaptureScreen(router);
+    })
     .addLazy("/device/schedule", () => import("../screens/scheduleScreen"), ({ ScheduleScreen }) => {
       // Wall-clock schedules: the rule list + stepped editor (docs/design/schedule.md).
       shell.setChrome({ title: "Schedule", view: "subpage", desktopParent: devicesParent });

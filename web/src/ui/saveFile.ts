@@ -28,8 +28,8 @@ function anchorDownload(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export async function saveFile(data: Uint8Array | string, name: string, mime: string): Promise<void> {
-  const blob = new Blob([data as unknown as BlobPart], { type: mime });
+export async function saveFile(data: Uint8Array | string | Blob, name: string, mime: string): Promise<void> {
+  const blob = data instanceof Blob ? data : new Blob([data as unknown as BlobPart], { type: mime });
   if (isIos() && typeof File !== "undefined" && typeof navigator.share === "function") {
     const file = new File([blob], name, { type: mime });
     if (navigator.canShare?.({ files: [file] }) ?? false) {
