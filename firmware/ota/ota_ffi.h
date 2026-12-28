@@ -145,10 +145,13 @@ typedef struct {
   bool update_incomplete;
   uint8_t handoff;  // OTA_HANDOFF_*
   uint8_t reset;    // 0 power-on, 1 brownout, 2 software, 3 panic, 4 watchdog, 5 other
-  bool retry_spent;
+  uint8_t retries;  // retries of the aborted app already given for this install
 } OtaLoaderInputsC;
 
-// 0 boot the app, 1 retry the aborted app once, 2 recovery (reason + idle timeout set).
+// An aborted app is retried this many times per install (boot.rs MAX_APP_RETRIES).
+#define OTA_MAX_APP_RETRIES 3
+
+// 0 boot the app, 1 retry the aborted app (count it in NVS first), 2 recovery (reason + idle timeout set).
 uint8_t ota_loader_decide(const OtaLoaderInputsC *i, const char **reason,
                           uint32_t *idle_timeout_ms);
 

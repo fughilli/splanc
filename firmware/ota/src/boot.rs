@@ -80,9 +80,17 @@ pub struct LoaderInputs {
     pub update_incomplete: bool,
     pub handoff: Handoff,
     pub reset: Reset,
-    /// The power-loss retry was already spent on the pending image.
-    pub retry_spent: bool,
+    /// How many times this install's aborted app was already given another go
+    /// (NVS, counted before the app is selected, cleared at install).
+    pub retries: u8,
 }
+
+/// An aborted app is booted again up to this many times per install, whatever
+/// reset aborted it: a power cut, a USB reset, a watchdog or a crash of the old
+/// loader all look alike from here, and a lamp must not end up in recovery
+/// because of a reset the app didn't cause. A really broken app aborts every time
+/// and ends in recovery after the last try.
+pub const MAX_APP_RETRIES: u8 = 3;
 
 /// Why the loader stays up (`ota_status.loader_reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,22 +121,28 @@ impl Reason {
     }
 
     /// How long recovery waits with no update session before it gives the app
-    /// another go (None: until an update or an explicit ota_reboot). Only a
-    /// handoff whose client never arrived returns by itself; a failed app
-    /// stays failed.
+    /// another go (None: until an update or an explicit ota_reboot). The loader
+    /// returns only if the slot holds an image that verifies, and never while an
+    /// update session is open. A rolled-back app gets another go too: recovery is
+    /// reachable only over the stored network, so a lamp must not stay there for
+    /// good; if the app is really broken it fails again and comes back here.
     pub fn idle_timeout_ms(self) -> Option<u32> {
         match self {
-            Reason::Update => Some(5 * 60 * 1000),
+            Reason::Update | Reason::RolledBack => Some(RETURN_AFTER_MS),
             _ => None,
         }
     }
 }
 
+/// Recovery with nothing to do returns to a verified app after this long.
+pub const RETURN_AFTER_MS: u32 = 5 * 60 * 1000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoaderAction {
     BootApp,
-    /// Boot the aborted app once more: it was rolled back by a power cut
-    /// during its verify window, not by anything it did.
+    /// Boot the aborted app once more (try `retries + 1` of
+    /// [`MAX_APP_RETRIES`]): a reset in its verify window is not proof that it
+    /// is broken.
     RetryApp,
     Recover(Reason),
 }
@@ -146,7 +160,7 @@ pub fn loader_decide(i: &LoaderInputs) -> LoaderAction {
     match i.app {
         AppState::Missing => LoaderAction::Recover(Reason::NoApp),
         AppState::Invalid => LoaderAction::Recover(Reason::RolledBack),
-        AppState::Aborted if i.reset.is_power_loss() && !i.retry_spent => LoaderAction::RetryApp,
+        AppState::Aborted if i.retries < MAX_APP_RETRIES => LoaderAction::RetryApp,
         AppState::Aborted => LoaderAction::Recover(Reason::RolledBack),
         AppState::Bootable => LoaderAction::BootApp,
     }
