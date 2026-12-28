@@ -34,7 +34,9 @@ function blendHsv(a: Uint8ClampedArray, i: number, b: Uint8ClampedArray, j: numb
   if (d > 0.5) d -= 1;
   else if (d < -0.5) d += 1;
   const h6 = fract(ha + t * d) * 6;
-  const s = sa + t * (sb - sa), v = va + t * (vb - va);
+  // By brightness too: a dark deck has no saturation of its own to wash the other out with.
+  const wa = (1 - t) * va * va, wb = t * vb * vb;
+  const s = wa + wb > 0 ? (wa * sa + wb * sb) / (wa + wb) : 0, v = va + t * (vb - va);
   const sector = Math.floor(h6), f = h6 - sector;
   const p = v * (1 - s), q = v * (1 - s * f), u = v * (1 - s * (1 - f));
   out[o] = sector === 1 ? q : sector === 2 || sector === 3 ? p : sector === 4 ? u : v;
