@@ -38,7 +38,9 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # eb59a70 (hitl-reserve main: #49 an AP grant whose client went silent is not
+    # #52 (a reservation's container only reaches its own boards, --dut-net-filter, set in
+    # nix/hitl-dutnet.nix; on d0080ab: #51 aborted analyzer captures say so; on
+    # eb59a70: #49 an AP grant whose client went silent is not
     # demand: a cancelled CI job's unprovisioned DUTs no longer take a healthy AP
     # down; on 8df5993: #46 a reservation is bound to each board's USB
     # serial, re-checked every second; a different board on its tty cuts the
@@ -57,7 +59,7 @@
     # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/eb59a700f4a02021817b5b4dc975eef372069233";
+      url = "github:fughilli/hitl-reserve/b15d2c90026b3d3a8e19c4ec2acf3219037de26b";
       flake = false;
     };
   };

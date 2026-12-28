@@ -369,6 +369,7 @@ in
     concurrencyOptions
     ./hitl-planner.nix
     ./hitl-dev-yield.nix
+    ./hitl-dutnet.nix
     ./build-profile.nix
     # Automatic, fleet-coordinated AP channel selection (apChannel above is its boot
     # default); see nix/hitl-autochan.nix.
@@ -1090,6 +1091,10 @@ in
           "--wifi-iface ${apIface}"
           "--wifi-leases /var/lib/NetworkManager/dnsmasq-${apIface}.leases"
           "--iw ${pkgs.iw}/bin/iw"
+          # Each reservation's container only reaches its own boards (nix/hitl-dutnet.nix).
+          "--dut-net-filter ${config.hitl.dutNetFilter}"
+          "--dut-net-unknown ${config.hitl.dutNetUnknown}"
+          "--nft ${pkgs.nftables}/bin/nft"
           # Reservation containers reach the daemon's shared-resource brokers (e.g.
           # the logic analyzer at POST /shared/logic-analyzer) over the podman host
           # gateway; keep the port in sync with --addr above ($HITL_BROKER_URL).
