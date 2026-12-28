@@ -45,16 +45,6 @@ export function littlefsPartition(entries: PartitionEntry[]): PartitionEntry | u
   return entries.find((e) => e.type === 1 && e.subtype === 0x82);
 }
 
-/** A formatted littlefs shows its superblock name in one of its first two blocks. */
-export function hasLittlefsSuperblock(head: Uint8Array): boolean {
-  const needle = [0x6c, 0x69, 0x74, 0x74, 0x6c, 0x65, 0x66, 0x73]; // "littlefs"
-  outer: for (let i = 0; i + needle.length <= head.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (head[i + j] !== needle[j]) continue outer;
-    return true;
-  }
-  return false;
-}
-
 /** A littlefs block: each of the storage area's first two holds a superblock copy. */
 export const LITTLEFS_BLOCK = 4096;
 /** Where a superblock copy carries its name: after the revision count and the first tag. */

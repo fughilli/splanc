@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  hasLittlefsSuperblock,
   hasOtaLayout,
   littlefsPartition,
   parsePartitionTable,
@@ -64,13 +63,6 @@ test("the legacy huge_app table is told apart from the OTA layout", () => {
   assert.deepEqual(littlefsPartition(ota), { label: "spiffs", type: 1, subtype: 0x82, offset: 0x160000, size: 0x60000 });
   // A blank (erased) table has no partitions at all.
   assert.deepEqual(parsePartitionTable(new Uint8Array(0xc00).fill(0xff)), []);
-});
-
-test("a formatted littlefs is recognised by its superblock name", () => {
-  const head = new Uint8Array(8192).fill(0xff);
-  assert.equal(hasLittlefsSuperblock(head), false);
-  head.set(new TextEncoder().encode("littlefs"), 4096 + 20);
-  assert.equal(hasLittlefsSuperblock(head), true);
 });
 
 test("an install clears a storage area without a file system and keeps one that has it", () => {
