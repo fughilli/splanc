@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Multi-fixture relative localization" href="multi-fixture-localization.html"><link rel="prev" title="Wall-clock schedules" href="schedule.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Wall clock (software RTC, time zone, time from the app and the bridge) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -421,7 +421,7 @@ rule keeps DST right for years with no network.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Soft-reset carry-over</p></td>
 <td><p>the <code class="docutils literal notranslate"><span class="pre">CarryRecord</span></code> in RTC no-init RAM, rewritten at 20 Hz, restored after SW / panic / watchdog resets</p></td>
-<td><p>the carried error + 1 s</p></td>
+<td><p>the carried error + 1 s; the first offer at least twice as certain steps it, from any source</p></td>
 </tr>
 <tr class="row-even"><td><p>Hardware RTC (PR-5)</p></td>
 <td><p>a DS3231 / PCF8563 / RV-3028 on the sensor I2C bus, read at boot and hourly</p></td>
@@ -453,7 +453,9 @@ the rest and answers <code class="docutils literal notranslate"><span class="pre
 mesh, until the next choice. The app’s own sync (<code class="docutils literal notranslate"><span class="pre">APP</span></code>), SNTP and an RTC chip leave a picked zone
 alone, and a picked time that is more than 60 s from theirs; closer than that it is the same time,
 and they keep it right. Network time switched on ends a picked time and zone, <code class="docutils literal notranslate"><span class="pre">sync_now</span></code>
-(with network time on) a picked time; a lamp’s clock then runs on until an automatic time comes. Choices are
+(with network time on) a picked time; a lamp’s clock then runs on until an automatic time comes. The
+mesh hears of such a time with an error of 2^31 us or more: it moves no other lamp’s clock, and
+any automatic time replaces it. Choices are
 ordered by a count, one more than the highest known on that lamp, then by the lamp’s mesh id; no
 clock is involved, since the user may just have set it back. So a choice made on a lamp that hasn’t
 heard of the earlier ones yet can lose to them. The zone and the choices are stored; a picked time
