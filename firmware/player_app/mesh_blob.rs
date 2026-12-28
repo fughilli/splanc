@@ -729,6 +729,17 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         m.bs.group_scene = m.blobs.held(&msg.blobs[0].0).filter(|&i| client_arm(m.blobs.s[i].bytes()).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT)).map(|_| (((now_us / 1000) as u32).max(1), msg.apply_at));
     }
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
+    if catch_up && keeps_group_look(m, msg) {
+        m.bs.group_scene = None;
+        m.bs.applied += 1;
+        m.bs.catchups_kept += 1;
+        let known = m.bs.group.at_s;
+        m.log(format_args!("[mesh] scene apply op={:x} catch_up=1 kept the group's look (change_s={}, known {known})", msg.op_id, msg.apply_at));
+        if msg.want_reply() {
+            reply(m, origin, msg.op_id, Status::Ok, 0, arm::SUBMIT_EFFECT as u8);
+        }
+        return;
+    }
     if catch_up && keeps_local_look(m, msg.apply_at) {
         // This fixture's own effect is newer than the gateway's look (loaded here at or
         // after that change): the catch-up leaves it, its uniforms and decks, showing.
@@ -1348,6 +1359,30 @@ fn keeps_local_look(m: &mut Mesh, change_s: u32) -> bool {
     let mut gen = 0u32;
     let current = (unsafe { lm_mesh_fx_gen(&mut gen) } != 0 && m.bs.look_gen == Some(gen)).then_some(m.bs.look).flatten().map(|r| r.hash);
     LocalLook::keeps(m.bs.look, current, change_s)
+}
+
+/// A catch-up of the group's look must not undo a later change this lamp knows: the gateway
+/// missed that one ([`splanc_mesh::look`], the other way round). Nor does one stamped later
+/// than now count: its gateway is on another mesh time, as two parts of a mesh are for some
+/// seconds after they meet. Once they share one, the announcements settle who missed what.
+#[inline(never)]
+fn keeps_group_look(m: &Mesh, msg: &SceneMsg) -> bool {
+    use splanc_mesh::look::SAME_S;
+    let g = m.bs.group;
+    if msg.flags & SceneMsg::GROUP == 0 || !g.known() {
+        return false;
+    }
+    let now = look_now_s(m, m.blobs.now_us);
+    if now != 0 && msg.apply_at > now.saturating_add(SAME_S) {
+        return true;
+    }
+    let same = |h: &Hash| {
+        m.blobs.held(h).is_some_and(|i| {
+            let b = m.blobs.s[i].bytes();
+            g.id == if client_arm(b).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) { GroupLook::id_of(b) } else { scene_id(b) }
+        })
+    };
+    msg.apply_at.saturating_add(SAME_S) < g.at_s && !msg.blobs().iter().any(|(h, _)| same(h))
 }
 
 /// The render task applied our staged frame: it is a plain held blob again.
@@ -2194,6 +2229,37 @@ mod tests {
             b.shared(&e1, Targets::nodes(&[me]).unwrap(), SceneMsg::CATCH_UP | extra, 101, 1_000_000);
             assert_eq!(b.m().bs.group, want);
             assert_eq!(b.m().bs.look.map(|r| r.local), Some(false));
+        }
+    }
+
+    /// Two parts of a mesh met, each with a gateway that sends catch-ups (HITL, 2026-12-28): one
+    /// was 300 s ahead, so its older change was stamped later than the other's newer one, and it
+    /// went out before the two times were one. Nor may a gateway that missed a change undo it.
+    #[test]
+    fn a_catch_up_never_undoes_a_later_change_of_the_group() {
+        for (at, extra, kept) in [
+            (943, SceneMsg::GROUP, true),  // from another mesh time
+            (644, SceneMsg::GROUP, true),  // older than the change known here
+            (666, SceneMsg::GROUP, false), // a rounded second apart: the gateway's
+            (672, SceneMsg::GROUP, false), // newer
+            (644, 0, false),               // firmware that doesn't say whose look it is: as ever
+        ] {
+            reset_fx();
+            let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+            let mut b = Member::boot();
+            test_fx::MESH_S.with(|c| c.set(Some(667)));
+            b.shared(&e2, Targets::All, 0, 0, 1_000_000);
+            let g = GroupLook { id: GroupLook::id_of(&e2), at_s: 667 };
+            assert_eq!(b.m().bs.group, g);
+            test_fx::MESH_S.with(|c| c.set(Some(678)));
+            b.catch_up(&e1, at, 0x72);
+            b.m().bs.work.scene.as_mut().unwrap().1.flags |= extra;
+            b.tick(12_000_000);
+            assert_eq!(b.outcome().1, u32::from(kept), "{at} {extra}");
+            assert_eq!(b.outcome().0, u8::from(!kept), "{at} {extra}: loaded or not");
+            if kept {
+                assert_eq!(b.m().bs.group, g, "{at}: still the later change");
+            }
         }
     }
 

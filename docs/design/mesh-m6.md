@@ -169,6 +169,10 @@ it arrives and keeps nothing per lamp:
   (`apply_at`, unused without `APPLY` until now), and every lamp stores that. A cue or a
   relayed control is stamped by each lamp when it arrives; changes at most 2 s apart
   can't be ordered, and the gateway's wins.
+- **Nor the other way round.** A lamp doesn't take a catch-up of a change older than the one it
+  knows (its gateway missed that), nor one stamped later than now: that gateway is on another
+  mesh time still, as two parts of a mesh are for some seconds after they meet. Once they share
+  one time, the stored times move along and the announcements settle it.
 - **Repeats.** Not within 10 s of a change; then at once, and again after 1, 2 and every
   10 minutes for as long as the lamp says it is behind. The next change starts afresh.
 - **The power went on every lamp.** Mesh time starts near 0 again, and the stored times are
