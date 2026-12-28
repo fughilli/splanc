@@ -123,6 +123,7 @@ py_test(
         "examples/*.py",
     ]) + ["//fx_compiler:fx_compile"],
     env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},
+    legacy_create_init = False,  # no generated __init__.py among the examples
 )
 
 # Preview the built site over HTTP.
