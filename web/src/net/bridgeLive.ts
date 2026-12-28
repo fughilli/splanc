@@ -73,6 +73,8 @@ export interface BridgeCreds {
   clientId: string;
   /** Shown to other performers ("Kevin's iPhone"). */
   name: string;
+  /** The user's name for the bridge ("Home bridge"), in this app only. */
+  title?: string;
   /** Direct LAN endpoint + ticket, learned over the relay. */
   lan?: LanInfo;
   lanToken?: string;

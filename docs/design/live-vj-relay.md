@@ -89,7 +89,7 @@ No `ledmapper.proto` change, so no field-number collisions with other branches.
 | --- | --- |
 | `hello {v, client_id, name}` | first; `client_id` is stable per install (lock ownership) |
 | `c {to, deck?, u?, commit?, xf?, bri?, kb?}` | continuous controls, fire-and-forget, last value wins |
-| `q {id, op, to?, …}` | `players`, `effect`, `deploy`, `set_effect`, `keypoints`, `align`, `lock`, `probe`, `identify` → one `r` |
+| `q {id, op, to?, …}` | `players`, `effect`, `deploy`, `set_effect`, `keypoints`, `align`, `lock`, `probe`, `identify`, `trust` (the user reset these lamps: accept their new certificates) → one `r` |
 | `ping {id}` | → `pong` (app ⇄ bridge round trip) |
 | `open {ch, to}` / `shut {ch}` | a lamp channel (below), when the welcome says `frames` |
 | `f {f: [{c, d, r?}]}` | lamp frames of every channel, one message per tick |
