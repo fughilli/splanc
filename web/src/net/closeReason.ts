@@ -22,6 +22,8 @@ export type CloseBy = "app" | "peer";
  *   the lamp never answered `hello` with a welcome in time;
  * - `request_timeout`: a request with a deadline got no answer, the stalled socket was
  *   recycled; `liveness_check`: the foreground / back-online ping got no answer;
+ *   `idle_check`: the app was open and idle, and the lamp left a ping unanswered (client.ts
+ *   IDLE_CHECK_SILENCE_MS);
  * - `reply_watchdog`: while the app was in use, frames that expect an answer got none and
  *   nothing else came in either, and a confirming ping went unanswered (client.ts
  *   REPLY_WATCHDOG_SILENCE_MS); the detail says how many frames over how long;
@@ -42,6 +44,7 @@ export type CloseCause =
   | "hello_timeout"
   | "request_timeout"
   | "liveness_check"
+  | "idle_check"
   | "reply_watchdog"
   | "expect_restart"
   | "taken_over"
@@ -126,6 +129,7 @@ export function timeoutOf(cause: CloseCause): CloseTimeout | null {
     case "request_timeout":
       return "request";
     case "liveness_check":
+    case "idle_check":
       return "liveness";
     case "reply_watchdog":
       return "reply_watchdog";
@@ -170,6 +174,8 @@ export function closeTitle(info: Pick<SocketCloseInfo, "cause" | "phase">): stri
       return "The lamp stopped answering (a request timed out)";
     case "liveness_check":
       return "The link was dead when the app came back";
+    case "idle_check":
+      return "The lamp stopped answering";
     case "reply_watchdog":
       return "The lamp stopped answering while in use";
     case "expect_restart":
