@@ -7,7 +7,7 @@ Status: implemented (supersedes PR #82, FUG-110). Builds on the effects runtime
 
 - **Two decks.** The player runs two effects at once, deck A (0) and deck B (1).
   An output **crossfader** blends their per-LED colours, in linear RGB or HSV
-  (shortest hue path). Show Mode (`/show` in the app) drives both, and every
+  (shortest hue path; a dark pixel doesn't wash out the other deck's colour). Show Mode (`/show` in the app) drives both, and every
   control can be MIDI-mapped.
 - **Keypoints.** A keypoint is a named set of uniform values for one effect: a
   known-good position in that effect's parameter space ("dawn", "storm"). Keypoints

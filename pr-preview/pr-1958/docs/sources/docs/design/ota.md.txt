@@ -544,19 +544,32 @@ anything could copy them. The migration runs in **two phases**:
 
 **Who runs it:**
 
-- The **web flasher** reads the board's partition table first. A table without a
-  factory `loader` means the legacy layout, and it runs the two phases. Between
-  them it waits `wait_seconds`, reconnects to the ROM, and refuses to write the
-  app unless the new littlefs superblock exists. If the loader never ran, the
-  user's data is still in the old location.
-- A board that already has the OTA layout takes a plain single-phase write.
+- The **web flasher** (`web/src/flash/installSteps.ts`) looks for the old filesystem
+  itself, at 0x310000, whatever the partition table says: an install that was cut
+  off may have written the new table already.
+  - **Old filesystem there, not copied yet:** the two phases. It clears the new
+    storage area first (never between the phases), waits `wait_seconds`, reconnects
+    to the ROM, and writes the app only when `/lfs/.ota_migrated` says that every
+    file was copied. A formatted filesystem is no proof, because the loader formats
+    before it copies.
+  - **Old filesystem there, already copied** (the app write was cut off): one pass.
+  - **No old filesystem:** one pass. A storage area without a littlefs superblock,
+    left by other firmware, is cleared, because the firmware formats only a blank
+    area (#2041). An area with one is left alone, so a reinstall keeps the map.
+  - **The old area can't be read, or two reads differ:** nothing is written.
+  - **ESP32-P4:** only the storage rule (clear foreign bytes, keep a filesystem). Its
+    storage never moved, and lies where an old C6 has its own.
+  `web/tests/installSteps.test.ts` runs these steps against a simulated lamp, with the
+  power cut after every write and a second install after each cut.
 - The bundle's `flash.json` carries an `ota` block (`app_offset`,
   `legacy_migration.phase1_below`, `wait_seconds`, `package`).
 - **Release assets:**
-  - `esp32c6-ota-<ver>.tar` is the new layout. Older web apps don't match that
-    name, so they can't single-phase it by accident.
-  - `esp32c6-netstack-<ver>.tar` is still published in the legacy layout. That
-    app runs and answers `get_ota_status` with `error=legacy_layout`.
+  - `esp32c6-ota-<ver>.tar` is the new layout, and the only one the app installs.
+  - `esp32c6-netstack-<ver>.tar`, the legacy layout, was published up to 1.19.x
+    (#2031). A board that still has it answers `get_ota_status` with
+    `error=legacy_layout`, and the app asks for one install over USB.
+  - `esp32c6-netstack-<ver>.ota` is **not** the old layout: it is the Wi-Fi update.
+    Installed agents and bridges download it by that name, so the name stays.
 
 ## Testing
 

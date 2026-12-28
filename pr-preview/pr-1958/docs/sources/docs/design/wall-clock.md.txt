@@ -1,5 +1,7 @@
 # Wall clock (software RTC, time zone, time from the app and the bridge)
 
+> Background for developers. To use this feature, start with [Time sync](https://fughilli.github.io/splanc/docs/network/time.html).
+
 Status: PR-2 of the real-time effects plan (desk D-559), plus the `clock*` effect
 uniforms (PR-3), network time (SNTP, D-561) and PR-5: the hardware RTC and the
 module time-source surface (below). The clock is set from the app, the bridge, SNTP
