@@ -2758,17 +2758,26 @@ static void poll_held_load() {
 }
 #endif
 
-static int dispatch_plain_(const uint8_t *msg, size_t len);
+__attribute__((noinline)) static int dispatch_plain_(const uint8_t *msg, size_t len);
+#if LM_DRIVER_AGAIN_ON
+static bool g_drv_again = false;  // dispatch_plain_ answered a driver with no_memory (driver_again.h)
+#endif
 static void stored_files_close();
 // Every message the player core handles goes through here: a change to what renders is
 // noted for the telemetry with whoever dispatched it (g_load_ctx).
 static int dispatch_plain(const uint8_t *msg, size_t len) {
   const uint32_t g0 = lm_fx_render_gen();
-  const int n = dispatch_plain_(msg, len);
+  int n = dispatch_plain_(msg, len);
+#if LM_DRIVER_AGAIN_ON
+  if (g_drv_again) {  // here, not in dispatch_plain_: its frame is off the stack (driver_again.h)
+    g_drv_again = false;
+    if ((n = driver_again(msg, len, n)) > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  }
+#endif
   g_tm.note_load(g_load_ctx, g0, lm_fx_render_gen(), esp_timer_get_time(), g_load_apply_at);
   return n;
 }
-static int dispatch_plain_(const uint8_t *msg, size_t len) {
+__attribute__((noinline)) static int dispatch_plain_(const uint8_t *msg, size_t len) {
   int64_t now = (int64_t)millis();
 #if defined(LM_NETSTACK)
   if (lm_fx_is_hold(msg, len)) return dispatch_hold(msg, len);
@@ -2821,7 +2830,13 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
     if (lm_last_was_live_control()) g_tr_cur->flags |= 1;
   }
 #endif
-  if ((n = LM_DRIVER_AGAIN(msg, len, n)) > 0) persist_if_upload(msg, len, tx, (size_t)n);
+#if LM_DRIVER_AGAIN_ON
+  if (driver_again_wanted(msg, len, n))
+    g_drv_again = true;  // dispatch_plain tries again and persists
+  else
+#endif
+      if (n > 0)
+    persist_if_upload(msg, len, tx, (size_t)n);
   const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
   {
@@ -9397,9 +9412,10 @@ extern "C" uint32_t lm_heap_refused() {
 // dispatch_plain's answer to a driver refused for want of memory (driver_again.h): the same
 // frame once more after the pending writes. Without the player mutex while it waits, so the
 // lights run on.
+static bool driver_again_wanted(const uint8_t *msg, size_t len, int32_t n) {
+  return n > 0 && lm_envelope_arm(msg, len) == kArmSubmitDriver && memmem(tx, (size_t)n, "no_memory", 9) != nullptr;
+}
 __attribute__((noinline)) static int32_t driver_again(const uint8_t *msg, size_t len, int32_t n) {
-  if (n <= 0 || lm_envelope_arm(msg, len) != kArmSubmitDriver || memmem(tx, (size_t)n, "no_memory", 9) == nullptr)
-    return n;
   const uint32_t ms = lm_driver_again::settle(
       [] {
         if (g_fs_wq_mtx == nullptr) return true;

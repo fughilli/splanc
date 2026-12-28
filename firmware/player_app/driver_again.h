@@ -47,9 +47,13 @@ Out second_try(Load load, Old old_back) {
 
 }  // namespace lm_driver_again
 
+// dispatch_plain_ only notes the refusal (driver_again_wanted); dispatch_plain makes the second
+// try once dispatch_plain_'s frame is off the stack: the try reaches lm_player_replay, and
+// under dispatch_plain_ that path was loopTask's deepest (stack_bound_test).
 #if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+#define LM_DRIVER_AGAIN_ON 1
+static bool driver_again_wanted(const uint8_t *msg, size_t len, int32_t n);
 static int32_t driver_again(const uint8_t *msg, size_t len, int32_t n);
-#define LM_DRIVER_AGAIN(msg, len, n) driver_again(msg, len, n)
 #else
-#define LM_DRIVER_AGAIN(msg, len, n) (n)
+#define LM_DRIVER_AGAIN_ON 0
 #endif
