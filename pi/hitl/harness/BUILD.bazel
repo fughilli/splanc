@@ -728,6 +728,40 @@ py_test(
     ],
 )
 
+# get_stored_map hands back the whole stored map on a start with less capacity than the map
+# has LEDs (an unconfigured lamp's 512): a 1,024-LED map + topology round-trips bit for bit,
+# saved back and after raising the capacity; a map replaced mid-pull ends it (map_changed);
+# loop gap within the 200 ms rule during every pull.
+py_test(
+    name = "stored_map_whole_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_map_upload.py",
+        "hitl_stored_map_whole.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_stored_map_whole.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Connection-churn resilience against the heapless esp32c6_netstack drop-in. The netstack
 # TLS server is SINGLE-connection (one TcpConn / one ~6 KB mbedTLS session), so it serves
 # one and sheds the rest — excess SYNs are never accepted, so there is no multi-session heap

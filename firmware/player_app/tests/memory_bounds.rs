@@ -162,7 +162,7 @@ fn topology_frame(map_id: &str, segs: i32, pts: usize, n_leds: u32) -> Vec<u8> {
 }
 
 fn get_stored_map_head() -> pb::StoredMapChunk {
-    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64 };
+    let g = pb::GetStoredMap { r#offset: 0, r#max_len: 64, ..Default::default() };
     match handle(&encode(CMsg::GetStoredMap(g))) {
         Some(SMsg::StoredMapChunk(c)) => c,
         other => panic!("stored_map_chunk expected, got {other:?}"),

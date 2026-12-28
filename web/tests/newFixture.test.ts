@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  fixtureHasNoMap,
   MAX_NAME_BYTES,
   PENDING_TTL_MS,
   normalizeFixtureName,
@@ -99,4 +100,25 @@ test("LED counts clamp to the board's per-output limit", () => {
 
 test("Improv Identify packet: command 0x02, no data, checksum", () => {
   assert.deepEqual([...buildIdentify()], [0x02, 0x00, 0x02]);
+});
+
+test("a lamp in a safe start is never taken for a new fixture", async () => {
+  const noMap = () => Promise.reject(Object.assign(new Error("no stored map to dump"), { code: "no_map" }));
+  const fake = (welcome: unknown, peek: () => Promise<{ totalLen: number }>) =>
+    ({ welcome, peekStoredMap: peek }) as unknown as Parameters<typeof fixtureHasNoMap>[0];
+  // A normal start that answers no_map: a new fixture.
+  assert.equal(await fixtureHasNoMap(fake({ type: "welcome" }, noMap)), true);
+  // A safe start: it doesn't load its map, so whatever it answers, don't guess (no setup offer).
+  const safe = { type: "welcome", safeStart: { reason: "CRASH_LOOP", off: ["leds"], failedStarts: 3 } };
+  assert.equal(await fixtureHasNoMap(fake(safe, noMap)), null);
+  let asked = false;
+  await fixtureHasNoMap(
+    fake(safe, () => {
+      asked = true;
+      return Promise.resolve({ totalLen: 0 });
+    }),
+  );
+  assert.equal(asked, false);
+  // A stored map: not new.
+  assert.equal(await fixtureHasNoMap(fake({ type: "welcome" }, () => Promise.resolve({ totalLen: 900 }))), false);
 });

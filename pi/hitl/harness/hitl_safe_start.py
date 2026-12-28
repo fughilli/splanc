@@ -252,6 +252,12 @@ class Gate:
         w = self.welcome()
         for why in core.judge_safe(w, kind, NAME, LEDS):
             self.check(False, f"{name}: {why}")
+        # The map isn't loaded in a safe start, but the app must still get the whole stored
+        # map (never "no_map", never only the LEDs a safe start drives: #1964).
+        try:
+            self.same_map(want_map, f"{name}: the whole stored map in the safe start")
+        except Exception as e:  # an error reply (no_map / map_unreadable) raises in the rpc
+            self.check(False, f"{name}: the stored map in the safe start ({e})")
         # It is remembered once it has proved itself: a minute after a crash (kStableMs).
         self.check(
             self.con.ask("SAFE", r"safe starts until a setting changes", 90, since=t0) is not None,
@@ -272,7 +278,7 @@ class Gate:
             w = self.welcome()
             self.check(not w["safe"], f"{name}: the app is told nothing any more")
         self.con.ask("SAFE FAULT 0", r"\[safe\] active=0 fault=0", 30)
-        # The lamp only returns the map of the LEDs it drives: compare with all of them back.
+        # And with all LEDs driven again, after a normal start.
         self.ble_led_count(LEDS)
         time.sleep(3)
         self.restart()
