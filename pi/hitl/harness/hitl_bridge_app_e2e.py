@@ -717,7 +717,16 @@ def run(args: argparse.Namespace) -> int:
                 init = mcp.start()
                 s["server"] = (init.get("result") or {}).get("serverInfo")
                 # The players this bridge may touch: discovery may not have seen them yet.
-                s["add_player"] = {d.label: mcp.call("add_player", {"host": d.ip}) for d in duts}
+                s["add_player"] = {}
+                for d in duts:
+                    got = mcp.call("add_player", {"host": d.ip})
+                    # This run erased the board, so its certificate is new; the bridge may
+                    # remember the one from an earlier run.
+                    new = re.search(r'trust_player \{player: "([0-9A-Fa-f:]{17})"', str(got))
+                    if new:
+                        mcp.call("trust_player", {"player": new[1]})
+                        got = mcp.call("add_player", {"host": d.ip})
+                    s["add_player"][d.label] = got
                 r = mcp.call(
                     "mesh_send", {"message": {"type": "set_brightness", "brightness": 0.5}}
                 )

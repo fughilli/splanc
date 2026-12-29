@@ -95,11 +95,12 @@ def sse_json(body: str) -> list[dict]:
 
 
 def send_ok(r: dict, want_members: int) -> tuple[bool, str]:
-    """A mesh_send result: no error, at least `want_members` member answers, all OK."""
+    """A mesh_send result: no error, at least `want_members` member answers, all OK (an
+    answer without a status is OK, as the agent reads it: agent/src/meshDeploy.ts)."""
     if r.get("error"):
         return False, f"error {r['error']!r}"
     members = r.get("members") or []
-    bad = [m for m in members if m.get("status") not in MEMBER_OK]
+    bad = [m for m in members if m.get("status", "MESH_MEMBER_OK") not in MEMBER_OK]
     if len(members) < want_members:
         return False, f"{len(members)} member answers, want {want_members}: {members}"
     if bad:
