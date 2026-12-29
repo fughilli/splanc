@@ -327,6 +327,8 @@ message PlaybackParams {
 message Hello {
   string client = 1;
   string app_version = 2;
+  // Ask for Welcome.address. Only on a direct Wi-Fi connection, never through a bridge.
+  bool want_address = 3;
 }
 
 message TimeSyncPing {
@@ -2526,6 +2528,10 @@ message Welcome {
   // Set while the lamp runs with safe settings instead of its saved ones (docs/design/
   // safe-start.md): it failed to start several times in a row. Absent = a normal start.
   SafeStart safe_start = 19;
+  // The device's current Wi-Fi address, packed like EthernetConfig.ip, for a client that has
+  // to find it again when its .local name doesn't resolve. Only over a direct Wi-Fi
+  // connection whose hello set want_address; 0 = not told (every other path, older firmware).
+  fixed32 address = 20;
 }
 
 // Why and how a lamp started safely. Its saved settings are kept; changing one of those that

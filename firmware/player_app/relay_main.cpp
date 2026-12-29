@@ -62,6 +62,7 @@
 #include "frontend_link.h"
 #include "improv_ble.h"
 #include "netstack_transport.h"
+#include "firmware/player_app/welcome_address.h"
 #include "tls_region.h"
 
 // relay_ffi.rs
@@ -1162,6 +1163,11 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   // member's device-log reply (L3: handle() sets the flag; the read times out and backs off).
   g_reply_droppable = g_reply_droppable || (n > 0 && lm_live_move(in, len));
   return n;
+}
+
+// The transport's greeting hook (netstack_transport.h): a hello that came in over Wi-Fi.
+int lm_ws_greeting(const uint8_t *in, size_t len, const uint8_t *reply, int n, const uint8_t ip[4]) {
+  return reply == tx && hello_wants_address(in, len) ? welcome_add_address(tx, n, sizeof tx, ip) : n;
 }
 
 // Everything else is the P4's or a must-deliver of ours: never dropped on a full window.

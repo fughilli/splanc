@@ -111,6 +111,12 @@ extern void (*g_ns_reply_hook)(int outcome);
 // length (>0), 0 (no reply), or <0 (drop the connection).
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 
+// PROVIDED BY the app (not by the OTA loader: weak). The reply (`n` bytes) to a message of the
+// Wi-Fi WebSocket, before it is sent: adds our address `ip` to a greeting that asks for it
+// (welcome_address.h). Never called for Bluetooth, the mesh or the front-end link.
+int lm_ws_greeting(const uint8_t *in, size_t len, const uint8_t *reply, int n, const uint8_t ip[4])
+    __attribute__((weak));
+
 // Whether the reply lm_ws_dispatch just returned is a best-effort live-control reply
 // (a ControlAck, or a legacy set_uniforms' playback_state) that the transport may drop
 // when its send window can't take it, instead of blocking RX behind a full window.

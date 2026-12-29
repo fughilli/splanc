@@ -2125,6 +2125,7 @@ cc_library(
         ":color_correction",
         ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
         ":improv_ble_netstack",
@@ -2273,6 +2274,7 @@ cc_binary(
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
@@ -2841,6 +2843,7 @@ P4_PLAYER_MODULES = select({
         ":net_arena",
         ":player_ffi",
         ":restart_eth_p4",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
@@ -3059,6 +3062,7 @@ cc_binary(
         ":osc_bench_fxb_res",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3160,6 +3164,7 @@ cc_binary(
         ":mesh_grid",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3428,6 +3433,20 @@ cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
     deps = [":safe_start_core"],
+)
+
+cc_library(
+    name = "welcome_address",
+    hdrs = ["welcome_address.h"],
+)
+
+cc_test(
+    name = "welcome_address_test",
+    srcs = ["welcome_address_test.cc"],
+    deps = [
+        ":welcome_address",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_library(
