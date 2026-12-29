@@ -69,6 +69,7 @@ def test_the_ancestor_check_on_a_real_shallow_checkout(tmp_path, monkeypatch):
     git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
     git(tmp_path, "clone", "-q", "--depth=1", "-b", "main", f"file://{origin}", str(ci))
     monkeypatch.chdir(ci)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert b.fetched_is_ancestor(shas[1], shas[3])
     assert not b.fetched_is_ancestor(other, shas[3])
     assert not b.fetched_is_ancestor("0" * 40, shas[3])
@@ -78,3 +79,10 @@ def test_the_ancestor_check_on_a_real_shallow_checkout(tmp_path, monkeypatch):
     monkeypatch.chdir(full)
     assert b.fetched_is_ancestor(shas[1], shas[3])
     assert git(full, "rev-parse", "--is-shallow-repository") == "false"
+    # Nor does it cut a developer's clone that counts as shallow because of one other branch.
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    git(full, "fetch", "-q", "--depth=1", "origin", other)
+    assert git(full, "rev-parse", "--is-shallow-repository") == "true"
+    monkeypatch.setattr(b, "DEPTH", 1)
+    b.fetch(shas[3])
+    assert git(full, "rev-list", "--count", "origin/main") == "4"

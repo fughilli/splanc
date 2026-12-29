@@ -240,10 +240,16 @@ def test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout():
     assert re.search(r"export HITL_DEADLINE=", text), "HITL_DEADLINE is never computed"
     tm = re.search(r"(?m)^\s*timeout-minutes:\s*(\d+)\s*$", text)
     assert tm and int(tm.group(1)) <= 360, "the HITL job has no explicit timeout-minutes ceiling"
-    budget = re.search(r"(?m)^\s*HITL_QUEUE_BUDGET_MIN:\s*'?(\d+)'?\s*$", text)
-    assert budget and int(budget.group(1)) < int(
-        tm.group(1)
-    ), "queue budget must leave time for the body"
+    # ... an hour longer for the scheduled full run, the only one that runs every test.
+    budget = re.search(
+        r"(?m)^\s*HITL_QUEUE_BUDGET_MIN: \$\{\{ github\.event_name == 'workflow_dispatch'"
+        r" && '(\d+)' \|\| '(\d+)' \}\}$",
+        text,
+    )
+    assert budget, "no queue budget"
+    full, other = map(int, budget.groups())
+    assert other < full <= int(tm.group(1)) - 60, "the queue budget must leave an hour for the body"
+    assert eternal >= (full + 60) * 60, f"eternal test timeout {eternal}s cuts a test that waited"
     # ... and a hung test body still can't hold a board for longer than an hour.
     hold = re.search(r"(?m)^\s*HITL_HOLD_MAX:\s*'?(\d+)'?\s*$", text)
     assert hold and 0 < int(hold.group(1)) <= 3600, "raising the Bazel timeout needs HITL_HOLD_MAX"
@@ -298,6 +304,21 @@ def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main
     # The body is untrusted text: it reaches the script through the environment only.
     script = step.split("run: |")[1]
     assert "PR_BODY: ${{ github.event.pull_request.body }}" in step and "${{" not in script
+
+
+def test_a_push_to_main_selects_against_what_the_trains_tested():
+    text = _text()
+    job = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text)[1]
+    assert "base: ${{ steps.gate.outputs.base }}" in job
+    step = re.search(r"(?ms)^      - name: Changed files\n(.*?)(?=^      # Free)", text)[1]
+    assert "TESTED_BASE: ${{ needs.train_gate.outputs.base }}" in step
+    assert re.search(r"push\) base=\"\$TESTED_BASE\"", step)
+    # No base (the gate found none, or broke) = no changed-file list = every test runs. The commit
+    # before the push must not stand in for it: that one may be untested too.
+    assert "github.event.before" not in text
+    # Only the scheduled and manual runs are full whatever changed.
+    force = re.search(r'(?ms)^          force=""\n(.*?)^          esac', text)[1]
+    assert re.findall(r"(?m)^ +(\w+)\) force=", force) == ["workflow_dispatch"]
 
 
 def test_mains_own_run_still_gates_main():
