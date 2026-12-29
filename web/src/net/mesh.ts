@@ -531,6 +531,14 @@ const SEND_ERROR_NUM = [
   "MESH_SEND_NO_MEMBERS",
 ];
 
+/** A new mesh command's number: 28 bits, the clock's low 16 and a counter, never 0. Firmware
+ * 1.16 to 1.19 keeps the result of a number 0x0c...... to itself (its own catch-ups had them),
+ * so those move to 0x1c....... */
+export function meshOpId(nowMs: number, n: number): number {
+  const id = (((nowMs & 0xffff) << 12) | (n & 0xfff)) >>> 0 || 1;
+  return id >>> 24 === 0x0c ? id + 0x10000000 : id;
+}
+
 /** A result's gateway-level error as its `MeshSendError` name, or null when it went out. */
 export function meshResultCode(r: MeshResultInfo | undefined): string | null {
   if (!r || r.error === undefined || r.error === 0 || r.error === "MESH_SEND_OK") return null;
