@@ -43,16 +43,30 @@ class Verdict(unittest.TestCase):
 
     def test_replacement_refused(self):
         c = [core.cycle_row(1, GOOD, ON, None)]
-        r = run(c, replace={"big": {"ok": False, "error": "no_memory: not enough heap for the driver VM"}})
-        self.assertEqual(core.problems(r), ["driver big refused: no_memory: not enough heap for the driver VM"])
+        r = run(
+            c,
+            replace={"big": {"ok": False, "error": "no_memory: not enough heap for the driver VM"}},
+        )
+        self.assertEqual(
+            core.problems(r), ["driver big refused: no_memory: not enough heap for the driver VM"]
+        )
 
     def test_driver_in_main_heap(self):
         c = [core.cycle_row(1, GOOD, ON, None)]
-        r = run(c, drv_main=["30000 [drv] main heap: 2752 B held (1 allocations went there; low-power RAM had no room)"])
+        r = run(
+            c,
+            drv_main=[
+                "30000 [drv] main heap: 2752 B held (1 allocations went there; low-power RAM had no room)"
+            ],
+        )
         self.assertEqual(core.verdict(r), "FAIL")
 
     def test_mesh_on_failed_and_no_frames(self):
-        c = [core.cycle_row(1, [], "[mesh] fail on no 54260-byte block", {"ok": False, "error": "no reply"})]
+        c = [
+            core.cycle_row(
+                1, [], "[mesh] fail on no 54260-byte block", {"ok": False, "error": "no reply"}
+            )
+        ]
         p = core.problems(run(c))
         self.assertTrue(any("MESH ON failed" in x for x in p))
         self.assertTrue(any("Bluetooth request" in x for x in p))

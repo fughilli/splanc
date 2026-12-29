@@ -15,7 +15,8 @@ test combined these, so it reached main unnoticed. This one does, in a few minut
 
 Passes iff (mesh_driver_ram_core): every replacement accepted and running, every MESH ON ok,
 every Bluetooth request answered, no `[heap] alloc FAILED` and no restart in the whole run,
-frames in every cycle, and no `[drv] main heap:` line (the driver belongs in low-power RAM).
+frames in every cycle, and no `[drv] main heap:` line during the cycles (the driver belongs in
+low-power RAM; the padded replacement is meant to outgrow it, and is reported while it runs).
 The pre-fix image fails in the first cycle (rig 4: failures within 7 s of every MESH ON).
 
     bazel run //pi/hitl/harness:mesh_driver_ram_netstack -- --server http://hitl-rig-4:8087
@@ -88,7 +89,15 @@ class Lamp:
             raise SystemExit("no BLE advertising address in the boot log")
         self.ble = m.group(1).lower()
         res.scp_to(
-            [os.path.join(_HERE, x) for x in ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")]
+            [
+                os.path.join(_HERE, x)
+                for x in (
+                    "mesh_serial_bridge.py",
+                    "hitl_ble_player.py",
+                    "hitl_improv.py",
+                    "improv.py",
+                )
+            ]
         )
         self.d = MeshDut(res, "a", out)
         self.d.start(3600)
@@ -131,9 +140,24 @@ async def _ws(url: str, *msgs, leds: int = 0, effect: bytes = b"", driver: bytes
         if leds:
             await T._submit_map(s, leds)
         if effect:
-            await T._rpc(s, {"type": "submit_effect", "effect_id": "__ram", "fxb": b64(effect), "activate": True}, "result_ready")
+            await T._rpc(
+                s,
+                {
+                    "type": "submit_effect",
+                    "effect_id": "__ram",
+                    "fxb": b64(effect),
+                    "activate": True,
+                },
+                "result_ready",
+            )
         if driver:
-            r.append(await T._rpc(s, {"type": "submit_driver", "fxb": b64(driver), "poll_interval_ms": 10}, "driver_state"))
+            r.append(
+                await T._rpc(
+                    s,
+                    {"type": "submit_driver", "fxb": b64(driver), "poll_interval_ms": 10},
+                    "driver_state",
+                )
+            )
     return r
 
 
@@ -162,7 +186,9 @@ def run(args: argparse.Namespace) -> dict:
         storm = f.read()
     tool = Tool(_runfile(args.admin_tool))
     kb = lambda k: b64(bytes.fromhex(tool.new[k]))  # noqa: E731
-    join = admin_msg("provision", mesh_id=tool.mesh_id, site_secret=kb("site_secret"), admin_key=kb("admin_key"))
+    join = admin_msg(
+        "provision", mesh_id=tool.mesh_id, site_secret=kb("site_secret"), admin_key=kb("admin_key")
+    )
     result: dict = {"want_cycles": args.cycles, "leds": f"{args.leds}+{args.leds}"}
     with ExitStack() as st:
         res = Reservation(server=args.server, owner=args.owner, sku="esp32c6", device=args.unit)
@@ -184,7 +210,12 @@ def run(args: argparse.Namespace) -> dict:
         _log(f"mesh join: {admin_error(r[0])}")
         asyncio.run(_ws(url, driver=drv))  # the driver first, at the default count
         for ch in (0, 1):
-            msg = {"type": "set_hardware_config", "channel": ch, "led_count": args.leds, "commit": True}
+            msg = {
+                "type": "set_hardware_config",
+                "channel": ch,
+                "led_count": args.leds,
+                "commit": True,
+            }
             asyncio.run(_ws(url, (msg, "hardware_config_state")))
         time.sleep(5)
         m = lamp.restart()
@@ -202,6 +233,7 @@ def run(args: argparse.Namespace) -> dict:
             replace[name] = r
             _log(f"replace with {name}: {json.dumps(r)}")
         result["replace"] = replace
+        kc = d.mark()  # the original driver is back: from here it must hold no main heap
         cycles = []
         for i in range(1, args.cycles + 1):
             m = d.mark()
@@ -222,8 +254,15 @@ def run(args: argparse.Namespace) -> dict:
         result["cycles"] = cycles
         lines = d.since(k0)
         result["alloc_failed"] = core.alloc_failures(lines)
-        result["drv_main"] = [x.strip() for x in lines if core.DRV_MAIN in x][:3]
-        hm = [int(g.group(1)) for x in lines for g in [re.search(r"\[player-netstack\].* min=(\d+) ", x)] if g]
+        # Only while the cycles run: the padded driver is meant to outgrow low-power RAM, and
+        # the lamp rightly reports its main-heap bytes until the original replaces it.
+        result["drv_main"] = [x.strip() for x in d.since(kc) if core.DRV_MAIN in x][:3]
+        hm = [
+            int(g.group(1))
+            for x in lines
+            for g in [re.search(r"\[player-netstack\].* min=(\d+) ", x)]
+            if g
+        ]
         result["heap_min"] = hm[-1] if hm else None
     return result
 
@@ -233,7 +272,9 @@ def main() -> int:
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "mesh_driver_ram"))
     ap.add_argument("--unit", default=os.environ.get("HITL_DEVICE"))
-    ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_driver_ram"))
+    ap.add_argument(
+        "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_driver_ram")
+    )
     ap.add_argument("--leds", type=int, default=580, help="LEDs per channel (two channels)")
     ap.add_argument("--cycles", type=int, default=3)
     ap.add_argument("--bundle", default=os.environ.get("HITL_BUNDLE_RUNFILE", ""))

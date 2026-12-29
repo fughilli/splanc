@@ -10,8 +10,10 @@ The run passes iff:
   - every MESH ON succeeds and every Bluetooth request made while the mesh starts is answered;
   - no allocation fails anywhere in the run (`[heap] alloc FAILED`) and nothing restarts;
   - frames keep coming (fps > 0 in every cycle);
-  - the lamp never reports driver memory in the main heap (`[drv] main heap:`): the driver
-    belongs in low-power RAM, which the radios can't use.
+  - during the MESH OFF/ON cycles, with the original driver back, the lamp reports no driver
+    memory in the main heap (`[drv] main heap:`): the driver belongs in low-power RAM, which
+    the radios can't use. (The padded replacement before them is meant to outgrow it, and the
+    lamp reports it while it runs: 2,752 B on rig-4, gone once the original is back.)
 """
 
 from __future__ import annotations
@@ -63,7 +65,9 @@ def problems(run: dict) -> list[str]:
             out.append(f"cycle {c['i']}: MESH ON failed: {c['on_line'] or 'no answer'}")
         b = c.get("ble")
         if b is not None and not b.get("ok"):
-            out.append(f"cycle {c['i']}: Bluetooth request during MESH ON failed: {b.get('error', '')[:120]}")
+            out.append(
+                f"cycle {c['i']}: Bluetooth request during MESH ON failed: {b.get('error', '')[:120]}"
+            )
         if c["reset"]:
             out.append(f"cycle {c['i']}: the lamp restarted")
         if not c["fps_min"]:
