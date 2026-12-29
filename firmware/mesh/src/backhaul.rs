@@ -67,7 +67,7 @@ pub enum TxClass {
 pub struct TxStamp {
     pub armed_us: i64,
     pub done_us: i64,
-    pub err_us: i64,
+    pub err_us: i32,
     /// The frame's time on air, if receivers stamp its start ([`RxMeta::air_us`]); else 0.
     pub air_us: u16,
 }

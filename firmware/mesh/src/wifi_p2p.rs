@@ -883,7 +883,7 @@ impl WifiP2p {
         if outcome.is_some() {
             let done = c.poll_us + (t - c.poll_us).max(0) / 2;
             let air_us = self.txq.get(self.tx_head).map_or(0, |s| airtime_us(c.rate, s.len as usize).min(u16::MAX as u32) as u16);
-            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: (t - c.poll_us).max(0) / 2, air_us };
+            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: ((t - c.poll_us) / 2).clamp(0, i32::MAX as i64) as i32, air_us };
             self.last_tx = st;
             self.stats.hold_max_us = self.stats.hold_max_us.max((t - c.armed_us).clamp(0, u32::MAX as i64) as u32);
             self.stats.bracket_max_us = self.stats.bracket_max_us.max((t - c.poll_us).clamp(0, u32::MAX as i64) as u32);

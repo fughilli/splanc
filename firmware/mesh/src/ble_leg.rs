@@ -724,7 +724,7 @@ impl BleLeg {
         self.stats.confirmed[k] += 1;
         let central = self.link.is_some_and(|l| l.role == LinkRole::Central);
         if k == 2 || k == 1 && central {
-            st.err_us = late;
+            st.err_us = late.clamp(0, i32::MAX as i64) as i32;
         }
     }
 
@@ -973,7 +973,7 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
             b.tokens -= len as u32;
             if time {
                 let (done_us, err_us) = tx.departs_us().unwrap_or((now_us, i64::MAX / 4));
-                b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us, air_us: 0 });
+                b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us: err_us.clamp(0, i32::MAX as i64) as i32, air_us: 0 });
                 b.stamp_waits = false;
                 if let Some(iv) = tx.confirms() {
                     b.slot_us = iv as u32;
@@ -1436,7 +1436,7 @@ mod tests {
                 assert_eq!(a.stats.confirmed[k], 1, "{late} us late at {slot}");
                 let err = a.take_stamp().unwrap().err_us;
                 let used = k == 0 || k == 1 && role == LinkRole::Peripheral;
-                assert_eq!(err <= crate::meshtime::MAX_STAMP_ERR_US, used, "{role:?}, {late} us late at {slot}: {err}");
+                assert_eq!(i64::from(err) <= crate::meshtime::MAX_STAMP_ERR_US, used, "{role:?}, {late} us late at {slot}: {err}");
             }
         }
         let mut a = lamp(A).ble;

@@ -788,7 +788,7 @@ fn clocks_stay_together_with_any_number_of_neighbours() {
     for n in 2..=9usize {
         for epoch in [false, true] {
             let mut w = room(n, 90 + n as u64);
-            w.air.0.borrow_mut().m.rate = Rate::Dsss1; // what the lamps send beacons at
+            as_on_boards(&w);
             let all: Vec<usize> = (0..n).collect();
             let c = creds(&w);
             form(&mut w, &all, &c, 150, 30_000);
@@ -824,6 +824,55 @@ fn clocks_stay_together_with_any_number_of_neighbours() {
         }
     }
     assert!(bad.is_empty(), "(lamps, epoch, µs apart, µs measured error, µs delay): {bad:?}");
+}
+
+/// The lamps' beacons over Wi-Fi: sent at 1 Mb/s, and stamped 0.11 ms into the frame, so that a
+/// link's delay with the time on air in it is what boards measured (0.93 ms with one neighbour).
+fn as_on_boards(w: &World) {
+    w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+    for n in &w.nodes {
+        w.air.stamps_late(n.index, 110);
+    }
+}
+
+/// Two lamps away from the others for a minute come back on their own time and are soon with them
+/// again, however many there are. On boards with the fault of #2221 they were not: with one
+/// neighbour a lamp is sure of its time (+-40 us), with three it counted each of them as +-1 ms and
+/// still itself as +-40 us, so it followed nobody and ended up 0.3 to 0.7 ms off.
+#[test]
+fn two_lamps_back_from_a_split_are_soon_in_time() {
+    let mut bad = Vec::new();
+    for n in [3usize, 4, 6, 9] {
+        for ppm in [-10.0, 10.0] {
+            let mut w = room(n, 60 + n as u64);
+            as_on_boards(&w);
+            for i in 0..n {
+                let at = w.nodes[i].index;
+                w.air.0.borrow_mut().st[at].place.clock_ppm = if i >= n - 2 { ppm } else { i as f64 * 0.5 };
+            }
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(30_000);
+            let link = |w: &World, l| (0..n - 2).for_each(|i| (n - 2..n).for_each(|j| w.air.link(i, j, l)));
+            link(&w, None);
+            w.run_ms(60_000);
+            let away = skew_us(&w, n - 1);
+            link(&w, Some(0.0));
+            w.run_ms(15_000);
+            let mut apart = 0;
+            for _ in 0..120 {
+                w.run_ms(500);
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            }
+            println!("{n} lamps, {ppm} ppm: {away} us off after the minute, then at most {apart} us apart");
+            if apart >= 150 {
+                bad.push((n, ppm, away, apart));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, ppm, us off after the split, us apart later): {bad:?}");
 }
 
 /// One direction that is really late is still no measure of time, over Wi-Fi too: the lamps with
