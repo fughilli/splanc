@@ -48,7 +48,7 @@ import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
-import { inLoader } from "../../net/otaUpdate";
+import { canStartInstalled, inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
 import { MeshSection, meshListenNoteEl } from "./meshSection";
@@ -1042,9 +1042,9 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
             },
           }));
         } else {
-          // Waiting in its updater: the one thing to do with it is to finish the update.
+          // Waiting in its updater: finish the update there, or start its firmware again.
           connectionActions.append(Button({
-            label: "Finish the update",
+            label: canStartInstalled(welcome) ? "Get it running again" : "Finish the update",
             icon: "chip",
             variant: "primary",
             block: true,

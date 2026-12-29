@@ -2062,7 +2062,7 @@ body.is-locked {
   gap: var(--sp-2);
   align-content: start;
 }
-.maps-list--tiles > :not(.show-tile) {
+.show-list-wrap > .maps-list--tiles > :not(.show-tile) {
   grid-column: 1 / -1;
 }
 .show-tile {

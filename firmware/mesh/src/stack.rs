@@ -28,6 +28,7 @@ use crate::blob::{BlobDone, BlobStore, Blobs, Fetch, Hash, NoBlobs, SceneMsg};
 use crate::crypto::{key_hash, DeviceKey, Entropy, KeyHash};
 use crate::devlog::{self, Ask, InFlight, MemberLimit};
 use crate::envelope::{Header, MicLen};
+use crate::look::{LookMsg, Verdict};
 use crate::gateway::{self, CapsMsg, Fanout, ReplyMsg, StatusMsg, CAPS_EVERY_US, STATUS_EVERY_US, T_CAPS, T_STATUS};
 use crate::topo::{self, Link, PoseKnown, Topo, TopoLocal, TopoMsg, T_TOPO};
 #[cfg(feature = "open_mode")]
@@ -228,6 +229,26 @@ impl Default for StackConfig {
     }
 }
 
+/// Members with a catch-up tried for a missed change, at most (more: tried sooner again).
+const HEALS: usize = 4;
+/// The gap before the next try for the same lamp and change: never given up.
+const HEAL_WAIT_S: [u32; 4] = [0, 60, 120, 600];
+/// A change this fresh may still be on its way (fetch, switch, its first announcement).
+pub const HEAL_QUIET_S: u32 = 10;
+
+#[derive(Clone, Copy, Default)]
+struct Heal {
+    node: NodeId,
+    tries: u8,
+    /// The group look's id (its first bytes) that was sent.
+    id: u32,
+    at_s: u32,
+}
+
+pub fn hash_tag(h: &Hash) -> u32 {
+    u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+}
+
 /// What happened, for the device (dispatch, persist, tell the app).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
@@ -396,7 +417,8 @@ const APPLY_AGAIN_US: [i64; 3] = [80_000, 160_000, 600_000];
 pub struct Distribution {
     pub conn: usize,
     pub op_id: u32,
-    /// Second phase: the time sent (`None`: at once), in the first phase unused.
+    /// The time this phase's message carries: when the group's look changes (first phase, 0:
+    /// none), when to apply (second, unused with `now`).
     pub apply_at: u32,
     pub targets: Targets,
     pub blob: (Hash, u16),
@@ -538,6 +560,21 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     caps_local: Option<CapsMsg>,
     caps_sent: Option<CapsMsg>,
     next_caps_us: OptUs,
+    /// The group's last change this device knows ([`LookMsg`]): goes out behind its
+    /// capabilities, and what other lamps announce is held against it.
+    pub look: LookMsg,
+    look_sent: LookMsg,
+    /// Mesh time jumped by this many seconds since the firmware last took it: its stored change
+    /// times move along.
+    pub look_jump_s: i32,
+    /// The change time a share's first phase carried: (its blob hash's first bytes, that).
+    pub share_at: (u32, u32),
+    /// Members sent a catch-up for having missed a change: the next one waits longer.
+    heals: [Heal; HEALS],
+    /// Another lamp knows a newer change of the group than this one (its node, that change):
+    /// nothing is done about it here (its word is not signed by an admin), the app is told.
+    pub behind: Option<(NodeId, LookMsg)>,
+    pub healed: u32,
     /// This device's room pose and when its topology goes out ([`crate::topo`]), and the hops
     /// of the application packet being delivered.
     pub topo: TopoLocal,
@@ -714,6 +751,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(caps_local, None);
         w!(caps_sent, None);
         w!(next_caps_us, OptUs::NONE);
+        w!(look, LookMsg::default());
+        w!(look_sent, LookMsg::default());
+        w!(share_at, (0, 0));
+        w!(heals, [Heal::default(); HEALS]);
+        w!(behind, None);
+        w!(look_jump_s, 0);
+        w!(healed, 0);
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
         w!(epochs_refused, 0);
@@ -1472,9 +1516,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if jump != 0 {
                 // The rest that is kept in mesh time was made in the old one.
                 self.wall.rebase(jump);
-                if self.scene_s != 0 {
-                    self.scene_s = (i64::from(self.scene_s) + jump / 1_000_000).clamp(1, i64::from(u32::MAX)) as u32;
+                let s = (jump / 1_000_000).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                self.scene_s = LookMsg::moved(self.scene_s, s);
+                self.share_at.1 = LookMsg::moved(self.share_at.1, s);
+                self.look.rebase(s);
+                if let Some((_, l)) = self.behind.as_mut() {
+                    l.rebase(s);
                 }
+                self.look_jump_s = self.look_jump_s.saturating_add(s);
             }
             let mut body = [0u8; BEACON_MAX];
             let sent = match b.encode(&mut body) {
@@ -1682,11 +1731,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // same pass as the others.
         if !sent_status && self.membership.is_member() && self.node.net.mesh.can_send() {
             if let Some(c) = self.caps_local {
-                if self.next_caps_us.is_none_or(|t| now_us >= t) || self.caps_sent != Some(c) {
-                    let mut b = [0u8; CapsMsg::MAX_LEN];
-                    if let Some(n) = c.encode(&mut b) {
+                if self.next_caps_us.is_none_or(|t| now_us >= t) || self.caps_sent != Some(c) || self.look_sent != self.look {
+                    let mut b = [0u8; CapsMsg::MAX_LEN + LookMsg::LEN];
+                    if let Some(mut n) = c.encode(&mut b) {
+                        if self.look.known() {
+                            self.look.encode(&mut b[n..]);
+                            n += LookMsg::LEN;
+                        }
                         if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
                             self.caps_sent = Some(c);
+                            self.look_sent = self.look;
                             let jitter = (self.rng.u32() as i64).rem_euclid(CAPS_EVERY_US / 4);
                             self.next_caps_us = OptUs::some(now_us + CAPS_EVERY_US - jitter);
                         }
@@ -1815,7 +1869,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// [`MeshStack::distribute_apply`] tells every target to apply it then, so all switch on
     /// one frame. A member that had no blob by then applies it as soon as it does (late).
     pub fn distribute(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, blob: (Hash, u16), fetch_timeout_us: i64) -> Result<usize, SendError> {
-        let d = Distribution { conn, op_id, apply_at: 0, targets, blob, fetched: false, applying: false, now: false, again: 0 };
+        // When the group's look changes, on this gateway's clock: without APPLY this field was
+        // unused (0; older members ignore it). Every lamp then stores the same time.
+        let whole = matches!(targets, Targets::All);
+        let at = if whole { self.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1)) } else { 0 };
+        let d = Distribution { conn, op_id, apply_at: at, targets, blob, fetched: false, applying: false, now: false, again: 0 };
         let n = self.share(now_us, conn, &d.msg().ok_or(SendError::TooBig)?, fetch_timeout_us)?;
         self.dist = Some(d);
         if matches!(targets, Targets::All) {
@@ -1892,6 +1950,55 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// which other nodes can't compare against).
     pub fn synced_mesh_s(&self, now_us: i64) -> Option<u32> {
         self.time.synced().then(|| (self.time.mesh_us(now_us).max(0) / 1_000_000) as u32)
+    }
+
+    /// The change time the first phase of the share of `hash` carried (0: none).
+    pub fn share_time(&self, hash: &Hash) -> u32 {
+        if self.share_at.0 == hash_tag(hash) { self.share_at.1 } else { 0 }
+    }
+
+    /// Another lamp announced the group's last change it knows (docs/design/mesh-m6.md "A
+    /// lamp that missed a change").
+    fn on_look(&mut self, now_us: i64, node: NodeId, l: &LookMsg) {
+        match self.look.against(l) {
+            Verdict::Leave => {
+                if self.behind.is_some_and(|(n, _)| n == node) {
+                    self.behind = None;
+                }
+                if l.id == self.look.id && self.look.known() {
+                    // It has it: the next miss is a new one.
+                    for h in self.heals.iter_mut().filter(|h| h.node == node) {
+                        *h = Heal::default();
+                    }
+                }
+            }
+            Verdict::Behind => self.behind = Some((node, *l)),
+            Verdict::Missed => {
+                // Only with an admin's session, and not into a share, a fetch or its wake.
+                let quiet = self.synced_mesh_s(now_us).is_some_and(|s| s >= self.look.at_s.saturating_add(HEAL_QUIET_S));
+                if !quiet || self.dist.is_some() || self.scene_pending().is_some() || self.signing_conn().is_none() {
+                    return;
+                }
+                let now_s = (now_us / 1_000_000) as u32;
+                let id = u32::from_le_bytes([self.look.id[0], self.look.id[1], self.look.id[2], self.look.id[3]]);
+                let i = self.heals.iter().position(|h| h.node == node && h.tries > 0).unwrap_or_else(|| {
+                    // A free entry, else the one tried longest ago.
+                    (0..HEALS).min_by_key(|&i| if self.heals[i].tries == 0 { 0 } else { self.heals[i].at_s.saturating_add(1) }).unwrap_or(0)
+                });
+                let h = &mut self.heals[i];
+                if h.node != node || h.id != id {
+                    *h = Heal { node, id, tries: 0, at_s: 0 };
+                }
+                let wait = HEAL_WAIT_S[usize::from(h.tries).min(HEAL_WAIT_S.len() - 1)];
+                if h.tries > 0 && now_s.wrapping_sub(h.at_s) < wait {
+                    return;
+                }
+                h.tries = h.tries.saturating_add(1);
+                h.at_s = now_s;
+                self.healed += 1;
+                self.queue_catch_up(node);
+            }
+        }
     }
 
     /// Gateway: send `node` a catch-up (a member that missed a change: it failed or was away).
@@ -2163,6 +2270,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
                 if let Some(msg) = msg {
                     if msg.targets.includes(self.me(), &self.membership.groups()) {
+                        if msg.flags & SceneMsg::APPLY == 0 && msg.apply_at != 0 && msg.n > 0 {
+                            // (Noted now: a slow fetch is still going when the second phase
+                            // replaces this one.)
+                            self.share_at = (hash_tag(&msg.blobs[0].0), msg.apply_at);
+                        }
                         self.scenes_in += 1;
                         self.scene = Some(PendingScene { origin, msg, done: false });
                     }
@@ -2274,6 +2386,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Status if body.first() == Some(&T_CAPS) => {
                 if let Some(c) = CapsMsg::decode(body) {
                     self.fanout.on_caps(now_us, origin, c);
+                    if let Some(l) = body.get(CapsMsg::MAX_LEN..).and_then(LookMsg::decode) {
+                        self.on_look(now_us, origin, &l);
+                    }
                 }
             }
             Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {

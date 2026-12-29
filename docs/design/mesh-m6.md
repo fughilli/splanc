@@ -150,6 +150,42 @@ effect) applies as before but teaches a member nothing about the group. For the 
 is one flash write per change, as before, except on a gateway that the app loaded itself
 (`skip_gateway`): one more.
 
+### A lamp that missed a change (`splanc_mesh::look`)
+
+A lamp out of reach for a change, with its session intact, neither reboots nor rejoins, so the
+catch-up above never comes. Each lamp therefore announces the group's last change it knows
+(id, mesh second; and since when it shows an effect of its own) behind its capabilities: on
+a change, and once a minute. 16 bytes; older gateways ignore them. The gateway compares when
+it arrives and keeps nothing per lamp:
+
+| The other lamp | The gateway |
+|---|---|
+| knows an older change (or one whose time is unknown) | sends it a catch-up |
+| shows its own effect, chosen after the group's last change | leaves it; the group's next change is for it too |
+| knows a newer change than the gateway | sends nothing; `MeshState.newer_look` tells the app |
+| announces nothing (older firmware), or the gateway's own time is unknown | does nothing |
+
+- **One time for a change.** The first phase of a share carries the gateway's mesh second
+  (`apply_at`, unused without `APPLY` until now), and every lamp stores that. A cue or a
+  relayed control is stamped by each lamp when it arrives; changes at most 2 s apart
+  can't be ordered, and the gateway's wins.
+- **Nor the other way round.** A lamp doesn't take a catch-up of a change older than the one it
+  knows (its gateway missed that), nor one stamped later than now: that gateway is on another
+  mesh time still, as two parts of a mesh are for some seconds after they meet. Once they share
+  one time, the stored times move along and the announcements settle it.
+- **Repeats.** Not within 10 s of a change; then at once, and again after 1, 2 and every
+  10 minutes for as long as the lamp says it is behind. The next change starts afresh.
+- **The power went on every lamp.** Mesh time starts near 0 again, and the stored times are
+  from before. At the first sync after a boot, a stored time later than mesh time becomes
+  unknown, so any change from then on is newer. An effect picked before that sync gets its
+  time at the sync. Left open: a lamp that was away during the cut, and comes back once mesh
+  time has passed its old time, looks newer; the app is told, nothing is overwritten.
+- **Scenes** are compared by the scene cued and when, never by the entry a lamp shows.
+- **A member's word is not an admin's.** A lamp that is behind takes the change only from a
+  gateway with an admin's session. With the phone on the lamp that is behind, the app has to
+  send the change again; `newer_look` says which: it can compute an effect's id half from its
+  `effect_id`.
+
 ### Firmware (firmware/player_app/mesh_blob.rs)
 
 - **Store**: three slots (receiving, complete, staged), heap buffers only while a blob is in
