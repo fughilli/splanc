@@ -6,6 +6,7 @@ the player's bundle carries the front end alone."""
 
 import hashlib
 import os
+import re
 import struct
 import unittest
 import zlib
@@ -103,6 +104,21 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(self.parts["app0"][2], "ota_0")
         # No test slot: the bootloader's fallback order must end at the flasher.
         self.assertFalse(any(r[2] == "test" for r in self.parts.values()))
+
+    def test_wipe_ranges_are_the_table_s(self):
+        with open(rf("WIPE_H")) as f:
+            src = f.read()
+
+        def ranges(name):
+            body = src.split(name + "[] = {", 1)[1].split("};", 1)[0]
+            rows = re.findall(r'\{"(\w+)", (0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\}', body)
+            return {n: (int(o, 16), int(size, 16)) for n, o, size in rows}
+
+        keep, erase = ranges("kC6WipeKeep"), ranges("kC6WipeErase")
+        self.assertEqual(keep.pop("bootloader"), (0, 0x8000))
+        self.assertEqual(keep.pop("table"), (0x8000, 0x1000))
+        self.assertEqual(keep, {"flasher": self.slot("flasher")})
+        self.assertEqual(erase, {n: self.slot(n) for n in self.parts if n != "flasher"})
 
     def test_front_end_fits_with_headroom(self):
         _, size = self.slot("app0")
