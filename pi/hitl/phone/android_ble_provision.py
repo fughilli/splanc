@@ -90,6 +90,14 @@ def parse_nodes(xml: str) -> list[Node]:
     return out
 
 
+def update_screen_later(nodes: list[Node]) -> Node | None:
+    """The "Later" button of Android's own "Please restart now" screen, which can come up
+    over any app once a system update is ready; None on every other screen."""
+    if not any(n.text.strip().lower() == "restart now" for n in nodes):
+        return None
+    return next((n for n in nodes if n.text.strip().lower() == "later"), None)
+
+
 def find_chooser_row(nodes: list[Node], name_match: str) -> Node | None:
     """The OS Bluetooth chooser row for our DUT: a node whose text/desc contains the
     disambiguating name fragment (case-insensitive), preferring a clickable one."""
@@ -347,15 +355,23 @@ class AndroidBleProvisioner:
         return self._adb("shell", *args, **kw)  # type: ignore[arg-type]
 
     def dump(self) -> list[Node]:
-        """Fetch + parse the current view tree (retry: dump can transiently fail)."""
+        """Fetch + parse the current view tree (retry: dump can transiently fail). A system
+        update's restart screen is put off first: it isn't what the caller looks for, and
+        a restart would end the run."""
+        nodes: list[Node] = []
         for _ in range(4):
             self._shell("uiautomator", "dump", "/sdcard/ui.xml", timeout=20)
             xml = self._shell("cat", "/sdcard/ui.xml", capture=True, timeout=20)
             nodes = parse_nodes(xml)
+            later = update_screen_later(nodes)
+            if later:
+                print("[android] system update screen: tapping Later", flush=True)
+                self.tap(*later.center)
+                continue
             if nodes:
                 return nodes
             time.sleep(0.5)
-        return []
+        return nodes
 
     def tap(self, x: int, y: int) -> None:
         self._shell("input", "tap", str(x), str(y))
