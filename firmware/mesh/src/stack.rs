@@ -170,6 +170,20 @@ impl OptUs {
     }
 }
 
+/// A control nobody answers goes out once more after this, while lamps may be looking around: a
+/// look ([`crate::camp::SWEEP_DWELL_US`]) that began just before it is over by then.
+pub const AGAIN_AFTER_US: i64 = 1_300_000;
+
+/// The control to say again: the sealed bytes, so a lamp that has it refuses the copy.
+struct Again {
+    due_us: OptUs,
+    /// This lamp has just moved with the group: not before the last one followed (the finder,
+    /// [`crate::camp::TELL_US`]).
+    after_us: i64,
+    len: u16,
+    buf: [u8; RESEND_BYTES],
+}
+
 #[derive(Clone, Copy)]
 struct Resend {
     conn: usize,
@@ -599,6 +613,11 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub on_router: bool,
     /// Don't look around now (the firmware's: an app is connected, a timed change is close).
     pub stay: bool,
+    /// The last control, effect or visitor's play heard over the mesh ([`crate::camp::DRIVEN_US`]).
+    driven_us: OptUs,
+    /// Gateway: the last control nobody answers, to say once more ([`MeshStack::keep_again`]).
+    again: Again,
+    pub said_again: u32,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -762,6 +781,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(camp, crate::camp::Camp::default());
         w!(on_router, false);
         w!(stay, false);
+        w!(driven_us, OptUs::NONE);
+        w!(again, Again { due_us: OptUs::NONE, after_us: i64::MIN, len: 0, buf: [0; RESEND_BYTES] });
+        w!(said_again, 0);
         w!(search, false);
         Ok(())
     }
@@ -1324,7 +1346,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             rank += u8::from(n.id < me);
         }
         let clock_us = if self.time.synced() { self.time.mesh_us(now_us) } else { now_us };
-        crate::camp::Turn { clock_us, rank, of, hold: self.stay || self.on_router }
+        crate::camp::Turn { clock_us, rank, of, hold: self.stay || self.on_router, driven: self.driven_us.get().is_some_and(|t| now_us - t < crate::camp::DRIVEN_US) }
     }
 
     /// Mesh-only members (design §18), and lamps with no AP for now ([`MeshStack::search`]):
@@ -1375,6 +1397,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let step = looked.unwrap_or_else(|| self.camp.step(now_us, self.me(), s.channel, heard, announced, listening));
         if let Some(h) = step.home {
             self.set_channel(h);
+            self.again.after_us = now_us + crate::camp::TELL_US + 500_000;
+            if let Some(t) = self.again.due_us.get() {
+                self.again.due_us = OptUs::some(t.max(self.again.after_us));
+            }
         }
         Some(step)
     }
@@ -1527,7 +1553,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let epoch = self.node.guard.epoch().unwrap_or(0);
             let diameter = self.diameter(now_us);
             let on = self.membership.state.map_or(0, |s| self.camp.sweep_channel(s.channel).unwrap_or(s.channel));
-            let contact = self.camp.contact_age(now_us, self.on_router);
+            // Sweeping, it knows of no router here: what it heard was on the channel it left. A
+            // group would follow a younger contact to a channel where nobody stays.
+            let contact = if self.camp.sweeping() { crate::camp::NO_CONTACT } else { self.camp.contact_age(now_us, self.on_router) };
             if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, on, contact, &mut self.plain_tx) {
                 self.send_plain_buf(n);
             }
@@ -1776,6 +1804,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         self.fanout.poll(now_us);
         self.resend_due(now_us);
+        self.say_again(now_us);
         self.keep_inviting(now_us);
         if let Some(read) = self.devlog.poll(now_us) {
             on(Event::DevLogTimeout { read });
@@ -2239,6 +2268,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // restarts its discovery with fresh nonces, and an invite naming an old one is stale.
         self.nearby.forget(origin);
         self.gw_nearby.forget(origin);
+        if matches!(port, Port::Control | Port::Scene | Port::Visitor) {
+            self.driven_us = OptUs::some(now_us);
+        }
         match port {
             Port::Freshness => return self.on_freshness(now_us, origin, body, on),
             Port::Bulk => {
@@ -2712,6 +2744,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if packets == 1 && n <= per && len <= RESEND_BYTES {
                 if let Some((conn, op_id)) = self.keep_for {
                     self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                } else if port == Port::Control {
+                    self.keep_again(now_us, &buf[..len]);
                 }
             }
         }
@@ -2722,6 +2756,29 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         Ok(packets)
+    }
+
+    /// Keep a control nobody answers (a slider's move, an agent's stream) to say once more, if
+    /// this group is out of touch with its router: a lamp on a look has missed it. The newest one
+    /// wins: it goes out again once nothing newer came for [`AGAIN_AFTER_US`]. The same bytes, so
+    /// only a lamp that has neither it nor a newer one takes it.
+    fn keep_again(&mut self, now_us: i64, bytes: &[u8]) {
+        let looking = !self.on_router && self.membership.state.is_some_and(|s| s.knows_router) && self.camp.contact_age(now_us, false) == crate::camp::NO_CONTACT;
+        if looking || now_us < self.again.after_us {
+            self.again.due_us = OptUs::some(self.again.after_us.max(now_us + AGAIN_AFTER_US));
+            self.again.len = bytes.len() as u16;
+            self.again.buf[..bytes.len()].copy_from_slice(bytes);
+        }
+    }
+
+    fn say_again(&mut self, now_us: i64) {
+        if self.again.due_us.get().is_some_and(|t| now_us >= t) && !self.camp.looking() {
+            // (No room in the outbox: the next pass tries again.)
+            if self.node.net.send(BROADCAST, Port::Control as u8, &self.again.buf[..self.again.len as usize], false).is_some() {
+                self.again.due_us = OptUs::NONE;
+                self.said_again += 1;
+            }
+        }
     }
 
     /// Keep an awaited command to send again ([`RESEND_US`]): a free slot, else the oldest.

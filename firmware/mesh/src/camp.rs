@@ -77,6 +77,14 @@ pub const AGAIN_US: i64 = 600_000_000;
 /// and four more, since the next lamp may be away on its own look for the first ones.
 pub const TELL_US: i64 = 4_000_000;
 
+/// The group counts as driven this long after a control, an effect or a visitor's play came over
+/// the mesh (topics don't count): with the router away the user drives it through one lamp.
+pub const DRIVEN_US: i64 = 20_000_000;
+/// How much later the search starts in a driven group. After that, and in the short searches later,
+/// a lamp looks whatever comes over the mesh, or a program that sends for hours would keep the
+/// group off the router. A control sent meanwhile comes again (`MeshStack::keep_again`).
+pub const DRIVEN_MAX_US: i64 = 120_000_000;
+
 /// The newest advert of the mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Near {
@@ -94,8 +102,11 @@ pub struct Turn {
     /// This lamp's place among the lamps that hear each other, and how many they are.
     pub rank: u8,
     pub of: u8,
-    /// Not now: an app is connected here, a timed change is close, or the radio is busy.
+    /// Not now: an app is connected here, or a timed change is close.
     pub hold: bool,
+    /// Someone drives the group through another lamp ([`DRIVEN_US`]): the first looks wait, but no
+    /// longer than [`DRIVEN_MAX_US`].
+    pub driven: bool,
 }
 
 /// A lamp in contact answers one that says it has none with its next advert at once: it may be
@@ -106,8 +117,9 @@ pub fn answer(mine: u8, theirs: u8, next_in_us: i64) -> bool {
 }
 
 /// Whether to look around, `t` after the last contact.
-fn in_burst(t: i64) -> bool {
-    (STALE_US..STALE_US + FIRST_US).contains(&t) || t >= AGAIN_US && t % AGAIN_US < PASS_US
+fn in_burst(t: i64, driven: bool) -> bool {
+    let from = STALE_US + if driven { DRIVEN_MAX_US } else { 0 };
+    (from..from + FIRST_US).contains(&t) || t >= AGAIN_US && t % AGAIN_US < PASS_US
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -266,9 +278,8 @@ impl Camp {
                     return Some(CampStep { channel: home, home: Some(to) });
                 }
             }
-            if !listening && !turn.hold {
-                self.leg_us = now_us.min(self.leg_us + SLOT_US - SWEEP_DWELL_US);
-            }
+            // By the clock, deaf or not (its own Bluetooth connect, a router sweep): one that waits
+            // for the radio would still be away in the next lamp's turn. The next look makes up.
             if !turn.hold && now_us - self.leg_us < SWEEP_DWELL_US {
                 return Some(CampStep { channel: ch, home: None });
             }
@@ -278,7 +289,7 @@ impl Camp {
             return None;
         }
         let t = now_us - self.contact_us;
-        if !(in_burst(t) && listening && turn.of >= 2 && near.is_some_and(|n| now_us - n.at_us < CAMP_LOST_US / 2)) {
+        if !(in_burst(t, turn.driven) && listening && turn.of >= 2 && near.is_some_and(|n| now_us - n.at_us < CAMP_LOST_US / 2)) {
             return None;
         }
         let of = i64::from(turn.of).max(MIN_CYCLE);
@@ -579,7 +590,7 @@ mod tests {
     }
 
     fn turn(clock_us: i64, rank: u8, of: u8) -> Turn {
-        Turn { clock_us, rank, of, hold: false }
+        Turn { clock_us, rank, of, hold: false, driven: false }
     }
 
     fn near(at_us: i64, channel: u8, contact: u8) -> Option<Near> {
@@ -695,6 +706,33 @@ mod tests {
         assert!(c.scout(first + 60_000, 6, None, true, Turn { hold: true, ..turn(first + 60_000, 0, 2) }).is_none());
     }
 
+    /// Driven all the time, a group looks two minutes later, as often as any, and again every ten
+    /// minutes. Driven now and then, it does not miss its search.
+    #[test]
+    fn a_driven_group_looks_all_the_same() {
+        let run = |driven: fn(i64) -> bool| {
+            let mut c = Camp::default();
+            c.contact(1, 0);
+            let (mut v, mut out, mut now) = (Vec::new(), false, 1);
+            while now < 3_600_000_000 {
+                now += 20_000;
+                let t = Turn { driven: driven(now), ..turn(now, 0, 2) };
+                let s = c.scout(now, 6, near(now - 500_000, 6, NO_CONTACT).filter(|_| !out), true, t).is_some();
+                if s && !out {
+                    v.push(now);
+                }
+                out = s;
+            }
+            v
+        };
+        let (free, always) = (run(|_| false), run(|_| true));
+        assert!((STALE_US + DRIVEN_MAX_US..STALE_US + DRIVEN_MAX_US + 13_000_000).contains(&always[0]), "first look after {} us", always[0]);
+        assert!(always.len().abs_diff(free.len()) <= 4, "{} looks, {} undriven", always.len(), free.len());
+        assert!(always.windows(2).all(|w| w[1] - w[0] < AGAIN_US));
+        let on_and_off = run(|t| t % 90_000_000 < 45_000_000);
+        assert!(on_and_off.iter().filter(|&&t| t < STALE_US + DRIVEN_MAX_US + FIRST_US).count() >= 13, "{on_and_off:?}");
+    }
+
     /// The finder comes home and announces the channel before it goes there itself.
     #[test]
     fn the_finder_tells_the_others_first() {
@@ -712,6 +750,32 @@ mod tests {
         assert_eq!(c.scout(now + 1_000_000, ch, None, true, turn(now, 0, 2)), Some(CampStep { channel: 6, home: None }));
         assert_eq!(c.scout(now + 100_000 + TELL_US, ch, None, true, turn(now, 0, 2)), None);
         assert!(!c.telling());
+    }
+
+    /// Its radio deaf for 5 s in the middle of a look (#2342 review): the look ends on time all the
+    /// same, before the next lamp's turn, and the lamp looks again later.
+    #[test]
+    fn a_deaf_radio_does_not_make_a_look_longer() {
+        for deaf_after in [0, 100_000, 600_000, 1_000_000] {
+            let mut c = Camp::default();
+            c.contact(1, 0);
+            let (mut now, mut began, mut first, mut looks) = (1, None, None, 0);
+            while now < 200_000_000 {
+                now += 20_000;
+                let deaf = first.is_some_and(|f| (f + deaf_after..f + 5_000_000).contains(&now));
+                let out = c.scout(now, 6, near(now - 500_000, 6, NO_CONTACT).filter(|_| began.is_none()), !deaf, turn(now, 0, 2)).is_some();
+                match (out, began) {
+                    (true, None) => {
+                        began = Some(now);
+                        first = first.or(Some(now));
+                        looks += 1;
+                    }
+                    (true, Some(b)) => assert!(now - b < SWEEP_DWELL_US, "away for {} us, deaf after {deaf_after}", now - b),
+                    (false, _) => began = None,
+                }
+            }
+            assert!(looks > 5, "{looks} looks");
+        }
     }
 
     /// Alone it is lost, not out of touch: the sweep's business.
