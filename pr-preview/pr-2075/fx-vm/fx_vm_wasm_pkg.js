@@ -102,6 +102,14 @@ export class FxPreview {
         return this;
     }
     /**
+     * Put the effect clock at `ticks` (Q16.16 seconds, wrapping), so a preview that joins a
+     * running show has the show's [`Frame::ticks`] and a `phase_sync()` phase lands in step.
+     * @param {number} ticks
+     */
+    seek(ticks) {
+        wasm.fxpreview_seek(this.__wbg_ptr, ticks);
+    }
+    /**
      * Restore an arena from [`Self::arena`] (rebound on the next update()).
      * @param {Uint8Array} bytes
      */
@@ -126,6 +134,24 @@ export class FxPreview {
         const ptr2 = passArray32ToWasm0(seg_b, wasm.__wbindgen_malloc);
         const len2 = WASM_VECTOR_LEN;
         wasm.fxpreview_set_graph(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+    }
+    /**
+     * Where the fixture is in the room, as the device works it out from its FixturePose
+     * (fx_rebuild_room): `pose` is translation xyz, rotation quaternion xyzw and scale (0 =
+     * 1), or empty for an unposed fixture; `bounds` is the room's box, min xyz then max xyz,
+     * or empty for the fixture's own. `positions` is flat xyz, as for shade_all.
+     * @param {Float32Array} positions
+     * @param {Float32Array} pose
+     * @param {Float32Array} bounds
+     */
+    set_room(positions, pose, bounds) {
+        const ptr0 = passArrayF32ToWasm0(positions, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArrayF32ToWasm0(pose, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArrayF32ToWasm0(bounds, wasm.__wbindgen_malloc);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.fxpreview_set_room(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
     }
     /**
      * Restore [`Self::state`]'s words.
@@ -640,8 +666,8 @@ async function __wbg_init(module_or_path) {
         }
     }
 
-    {
-        module_or_path = new URL('../../shared/files/9ae81dfffa22ad80917d.wasm', import.meta.url);
+    if (module_or_path === undefined) {
+        module_or_path = new URL('fx_vm_wasm_pkg_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
