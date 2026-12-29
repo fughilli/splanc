@@ -221,6 +221,9 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.Welcome.features", Config::new().skip(true));
         // Spliced in too (Player::encode_reply), ready-made: a healthy lamp has none.
         g.configure(".ledmapper.v1.Welcome.safe_start", Config::new().skip(true));
+        // Added by the Wi-Fi transport alone (player_app/welcome_address.h).
+        g.configure(".ledmapper.v1.Welcome.address", Config::new().skip(true));
+        g.configure(".ledmapper.v1.Hello.want_address", Config::new().skip(true));
     } else {
         // Host only (the firmware profile skips it): room for the ~35 features a full
         // netstack image advertises today, with headroom.

@@ -327,11 +327,15 @@ impl TimeBeacon {
 }
 
 /// A least-squares line through a neighbour's samples (its clock - ours - L, against our
-/// clock): offset and drift.
+/// clock): offset and drift. The samples are kept as differences to one full sample, in 4 bytes
+/// each: eight neighbours' fits are a good part of the mesh block. A difference reaches 35
+/// minutes; a sample further away starts the fit over, it never wraps.
 #[derive(Clone, Copy, Debug)]
 pub struct Fit {
-    t: [i64; FIT_N],
-    y: [i64; FIT_N],
+    t0: i64,
+    y0: i64,
+    dt: [i32; FIT_N],
+    dy: [i32; FIT_N],
     n: u8,
     head: u8,
 }
@@ -350,7 +354,7 @@ pub struct Predict {
 
 impl Default for Fit {
     fn default() -> Fit {
-        Fit { t: [0; FIT_N], y: [0; FIT_N], n: 0, head: 0 }
+        Fit { t0: 0, y0: 0, dt: [0; FIT_N], dy: [0; FIT_N], n: 0, head: 0 }
     }
 }
 
@@ -365,34 +369,69 @@ impl Fit {
         self.n = 0;
         self.head = 0;
     }
+    #[inline]
+    fn t(&self, i: usize) -> i64 {
+        self.t0 + self.dt[i] as i64
+    }
+    #[inline]
+    fn y(&self, i: usize) -> i64 {
+        self.y0 + self.dy[i] as i64
+    }
+    /// (t, y) as differences to the base; None beyond their range.
+    fn delta(&self, t: i64, y: i64) -> Option<(i32, i32)> {
+        Some((t.checked_sub(self.t0)?.try_into().ok()?, y.checked_sub(self.y0)?.try_into().ok()?))
+    }
+    /// Make the oldest sample the base. False when a sample is out of its reach.
+    fn rebase(&mut self) -> bool {
+        let old = *self;
+        (self.t0, self.y0) = (old.t(old.head as usize), old.y(old.head as usize));
+        for k in 0..old.n as usize {
+            let i = (old.head as usize + k) % FIT_N;
+            let Some(d) = self.delta(old.t(i), old.y(i)) else { return false };
+            (self.dt[i], self.dy[i]) = d;
+        }
+        true
+    }
     pub fn push(&mut self, t: i64, y: i64) {
         if self.n > 0 {
             let last = (self.head as usize + self.n as usize - 1) % FIT_N;
-            if (y - self.y[last]).abs() > OTHER_CLOCK_US {
+            // (Saturating: a neighbour's stamp comes from the air, it may be anything.)
+            if y.saturating_sub(self.y(last)).saturating_abs() > OTHER_CLOCK_US {
                 self.clear();
             }
         }
-        let i = (self.head as usize + self.n as usize) % FIT_N;
-        self.t[i] = t;
-        self.y[i] = y;
-        if (self.n as usize) < FIT_N {
-            self.n += 1;
-        } else {
-            self.head = ((self.head as usize + 1) % FIT_N) as u8;
+        if self.n as usize == FIT_N {
+            // The oldest makes room.
+            self.head = (self.head + 1) % FIT_N as u8;
+            self.n -= 1;
         }
+        let d = match self.delta(t, y) {
+            Some(d) if self.n > 0 => d,
+            _ => match (self.n > 0 && self.rebase()).then(|| self.delta(t, y)).flatten() {
+                Some(d) => d,
+                None => {
+                    self.clear();
+                    (self.t0, self.y0) = (t, y);
+                    (0, 0)
+                }
+            },
+        };
+        let i = (self.head as usize + self.n as usize) % FIT_N;
+        (self.dt[i], self.dy[i]) = d;
+        self.n += 1;
     }
 
     /// Least squares over the kept samples, x in ms from `at` (i64 throughout: no 128-bit
     /// arithmetic on the C6): (n, sxx, sxy, mean x, mean y).
     fn line(&self, keep: &[bool; FIT_N], at: i64) -> Option<(i64, i64, i64, i64, i64)> {
         let (mut n, mut sx, mut sy) = (0i64, 0i64, 0i64);
-        let y0 = self.y[self.head as usize];
+        let y0 = self.y(self.head as usize);
         for k in 0..self.n as usize {
             if keep[k] {
                 let i = (self.head as usize + k) % FIT_N;
                 n += 1;
-                sx += (self.t[i] - at) / 1000;
-                sy += self.y[i] - y0;
+                sx += (self.t(i) - at) / 1000;
+                sy += self.y(i) - y0;
             }
         }
         if n == 0 {
@@ -403,9 +442,9 @@ impl Fit {
         for k in 0..self.n as usize {
             if keep[k] {
                 let i = (self.head as usize + k) % FIT_N;
-                let dx = (self.t[i] - at) / 1000 - mx;
+                let dx = (self.t(i) - at) / 1000 - mx;
                 sxx += dx * dx;
-                sxy += dx * (self.y[i] - my);
+                sxy += dx * (self.y(i) - my);
             }
         }
         let steepest = sxx * MAX_DRIFT_PPM / 1000; // (sxy / sxx is in µs per ms)
@@ -432,9 +471,9 @@ impl Fit {
         let resid = |y0: i64, sxx: i64, sxy: i64, keep: &[bool; FIT_N], out: &mut [i64; FIT_N]| {
             for k in 0..m {
                 let i = (self.head as usize + k) % FIT_N;
-                let dx = (self.t[i] - at) / 1000;
+                let dx = (self.t(i) - at) / 1000;
                 let fit = y0 + if sxx > 0 { sxy * dx / sxx } else { 0 };
-                out[k] = if keep[k] { self.y[i] - fit } else { 0 };
+                out[k] = if keep[k] { self.y(i) - fit } else { 0 };
             }
         };
         let (y0, sxx, sxy, _) = eval(&keep)?;
@@ -1514,6 +1553,100 @@ mod tests {
                 assert!((949_000..=1_001_000).contains(&p.y), "late {late:03b}, {ahead} us ahead: {p:?}");
                 assert!(p.drift_ppb.abs() <= MAX_DRIFT_PPM * 1_000, "{p:?}");
             }
+        }
+    }
+
+    /// The fit as it was, with full 8-byte samples.
+    struct Wide(Vec<(i64, i64)>);
+    impl Wide {
+        fn push(&mut self, t: i64, y: i64) {
+            if self.0.last().is_some_and(|l| (y - l.1).abs() > OTHER_CLOCK_US) {
+                self.0.clear();
+            }
+            if self.0.len() == FIT_N {
+                self.0.remove(0);
+            }
+            self.0.push((t, y));
+        }
+        fn same(&self, f: &Fit) -> bool {
+            let i = |k: usize| (f.head as usize + k) % FIT_N;
+            self.0.len() == f.n as usize && self.0.iter().enumerate().all(|(k, s)| *s == (f.t(i(k)), f.y(i(k))))
+        }
+    }
+
+    /// The samples read back are exactly those that went in, over days of uptime (the base moves
+    /// on every 35 minutes), with drift, noise, gaps and restarts: every fit is what it was.
+    #[test]
+    fn small_samples_are_exact_for_days() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = |n: i64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as i64
+        };
+        for (start, ppm) in [(0i64, 80i64), (30 * 86_400_000_000, -80), (400 * 86_400_000_000, 100)] {
+            let (mut f, mut w) = (Fit::default(), Wide(Vec::new()));
+            let (mut t, mut off) = (start, -start / 3);
+            for _ in 0..1_000_000 {
+                t += match rnd(1000) {
+                    0 => rnd(150_000_000), // out of reach for a while
+                    _ => 400_000 + rnd(200_000),
+                };
+                if rnd(20_000) == 0 {
+                    off = rnd(1 << 45) - (1 << 44); // it restarted
+                }
+                let y = off + (t - start) * ppm / 1_000_000 + rnd(40) - 20;
+                f.push(t, y);
+                w.push(t, y);
+                assert!(w.same(&f), "at {t}");
+            }
+            assert!(t - start > 5 * 86_400_000_000, "days of it");
+        }
+    }
+
+    /// At the 4-byte limit the samples stay, one past it the fit starts over: times and values,
+    /// both directions, freshly booted and after days.
+    #[test]
+    fn a_sample_out_of_range_starts_the_fit_over() {
+        const MAX: i64 = i32::MAX as i64;
+        const MIN: i64 = i32::MIN as i64;
+        for (t, y) in [(0, 0), (50 * 86_400_000_000, -(1i64 << 50)), (1i64 << 55, 1i64 << 55)] {
+            for (gap, n) in [(MAX, 3), (MAX + 1, 1), (MIN, 3), (MIN - 1, 1)] {
+                let mut f = Fit::default();
+                f.push(t, y);
+                f.push(t, y + 1);
+                f.push(t + gap, y + 2);
+                assert_eq!(f.len(), n, "time {gap}");
+                let last = (f.head as usize + f.n as usize - 1) % FIT_N;
+                assert_eq!((f.t(last), f.y(last)), (t + gap, y + 2));
+                assert_eq!(f.predict(t + gap).unwrap().used, n);
+            }
+            // A value drifts to the limit in small steps (a bigger one is a restart, below): past
+            // it the base moves on, and the samples stay what they were.
+            for (dir, limit) in [(1, MAX), (-1, MIN)] {
+                for (past, moved) in [(0, false), (dir, true)] {
+                    let near = y + limit - dir * 5;
+                    let mut f = Fit { t0: t, y0: y, n: 1, ..Default::default() };
+                    f.dy[0] = (near - y) as i32;
+                    f.push(t, y + limit + past);
+                    assert_eq!((f.len(), f.y(0), f.y(1)), (2, near, y + limit + past));
+                    assert_eq!(f.y0 != y, moved);
+                }
+            }
+            for jump in [MAX, MAX + 1, MIN, MIN - 1, 1i64 << 40, -(1i64 << 40)] {
+                let mut f = Fit::default();
+                f.push(t, y);
+                f.push(t + 500_000, y);
+                f.push(t + 1_000_000, y + jump);
+                assert_eq!((f.len(), f.predict(t + 1_000_000).unwrap().y), (1, y + jump), "value {jump}");
+            }
+        }
+        // Whatever a neighbour sends, nothing overflows.
+        let mut f = Fit::default();
+        for y in [i64::MIN, i64::MAX, 0, i64::MIN + 1, -1] {
+            f.push(1_000, y);
+            assert_eq!((f.len(), f.y(f.head as usize)), (1, y));
         }
     }
 

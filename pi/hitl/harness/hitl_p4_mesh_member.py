@@ -40,6 +40,7 @@ import time
 
 import hitl_p4_release_gate as rg
 from hitl_client import Reservation
+from log_time import stamped
 from mesh_join_admin_core import admin_error
 from p4_eth_runtime_core import ble_address
 from provision import _BLE_MAC_RE as BLE_MAC_RE
@@ -128,15 +129,16 @@ WAITED_RE = re.compile(
 
 
 # Rendering on the P4 member: its frame-timing line (fps) and effect line, timestamped by the capture.
-FT_RE = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z \[ft\] .*?fps=(\d+)", re.M)
+FT_RE = re.compile(r"^\[ft\] .*?fps=(\d+)")
 
 
 def render_gaps(text: str) -> tuple[int, float, int]:
     """(frame-timing lines, the longest gap between them in s, the lowest fps) in `text`."""
     ts, low = [], 1 << 30
-    for h, mi, se, ms, fps in FT_RE.findall(text):
-        ts.append(int(h) * 3600 + int(mi) * 60 + int(se) + int(ms) / 1000)
-        low = min(low, int(fps))
+    for t, line in stamped(text):
+        if m := FT_RE.match(line):
+            ts.append(t)
+            low = min(low, int(m.group(1)))
     gap = max((b - a for a, b in zip(ts, ts[1:])), default=0.0)
     return len(ts), gap, (low if ts else 0)
 

@@ -173,7 +173,7 @@ export function outcomeSummary(
 ): { ok: boolean; line: string; members: { node: number; name: string; ok: boolean; text: string }[] } {
   if (!outcome) return { ok: true, line: `${verb} on this lamp`, members: [] };
   const rows: MemberOutcome[] = outcome.rows();
-  const members = rows.map((r) => ({ node: r.node, name: lampName(r.node), ok: r.ok, text: r.ok ? verb : r.text }));
+  const members = rows.map((r) => ({ node: r.node, name: r.name ?? lampName(r.node), ok: r.ok, text: r.ok ? verb : r.text }));
   if (outcome.error) return { ok: false, line: `The mesh didn't take it: ${outcome.error}`, members };
   const good = rows.filter((r) => r.ok).length;
   if (rows.length === 0) return { ok: false, line: "No lamp answered", members };

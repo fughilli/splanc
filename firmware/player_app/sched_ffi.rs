@@ -219,6 +219,19 @@ unsafe fn engine() -> &'static mut Engine {
     &mut *addr_of_mut!(ENGINE)
 }
 
+/// Row `i` of the member records' RULES (member_record.rs); past them, None and `i` counts on
+/// after them. Loop task.
+pub unsafe fn member_rules(i: &mut usize) -> Option<[u8; super::member_record::SIZE]> {
+    use super::member_record as mr;
+    let s = engine().slots();
+    let rows = s.len().div_ceil(mr::RULES).max(1);
+    if *i >= rows {
+        *i -= rows;
+        return None;
+    }
+    Some(mr::rules(s.len(), s.iter().skip(*i * mr::RULES).map(|s| (s.id, s.sum))))
+}
+
 // -- location -------------------------------------------------------------------
 
 pub(crate) unsafe fn location() -> Option<Location> {

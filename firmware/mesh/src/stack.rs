@@ -2545,6 +2545,36 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.resend[i] = Some(r);
     }
 
+    /// Keep an awaited control nobody could get yet (an empty roster): sealed for no recipient,
+    /// so [`MeshStack::resend_due`] sends it whole once waiting members are in the roster. One
+    /// too big to keep is not sent at all: its operation reports the members missing.
+    fn keep_unsent(&mut self, now_us: i64, conn: usize, h: &ControlHeader, inner: &[u8]) -> Result<(), SendError> {
+        let session = self.gate.session(conn).ok_or(SendError::Locked)?;
+        let mut b = [0u8; 256];
+        let n = h.encode(inner, &mut b).ok_or(SendError::TooBig)?;
+        let mut buf = [0u8; RESEND_BYTES];
+        if let Some(len) = admin::seal_command(self.node.guard.mesh_id, session, 0, Port::Control as u8, &b[..n], &[], &mut buf) {
+            self.keep_resend(now_us, conn, h.op_id, Port::Control as u8, &buf[..len]);
+        }
+        Ok(())
+    }
+
+    /// Send a control kept by [`MeshStack::keep_unsent`] to the members it waits for that are in
+    /// the roster now, sealed as a first send (any number of them); from then on it is kept as
+    /// any other. False: none is there yet, or there is no room; try again shortly.
+    fn send_unsent(&mut self, now_us: i64, r: &Resend) -> bool {
+        let Some(cmd) = admin::Command::parse(&r.buf[..r.len as usize]) else { return false };
+        let mut wait = [0 as NodeId; R];
+        let nw = self.fanout.waiting_nodes(r.conn, r.op_id, &mut wait);
+        self.keep_for = Some((r.conn, r.op_id));
+        let sent = self.send_admin(now_us, r.conn, Port::Control, cmd.body, Some(&wait[..nw]));
+        self.keep_for = None;
+        if sent.is_err() {
+            self.prompt_grant(now_us);
+        }
+        sent.is_ok()
+    }
+
     /// Send the kept commands that are due again while their operation still waits for a
     /// member; forget those whose operation finished, ran out of tries or of time.
     fn resend_due(&mut self, now_us: i64) {
@@ -2567,6 +2597,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 continue;
             }
             let r = *r;
+            if admin::Command::parse(&r.buf[..r.len as usize]).is_some_and(|c| c.recipients().next().is_none()) {
+                // Sent: kept anew by the send, or (more than one packet) not kept at all.
+                self.resend[i] = None;
+                if !self.send_unsent(now_us, &r) {
+                    self.resend[i] = Some(Resend { due_us: now_us + RESEND_US / 8, ..r });
+                }
+                continue;
+            }
             let (sent, late) = self.resend_copies(now_us, &r);
             let Some(slot) = self.resend[i].as_mut() else { continue };
             if let Some((seq, ids, n)) = late {
@@ -2746,7 +2784,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.keep_for = Some((conn, op_id));
         let sent = self.send_control_with(now_us, conn, h, inner);
         self.keep_for = None;
-        sent?;
+        match sent {
+            // The session's roster is empty: it was unlocked moments ago and no member has
+            // answered its grant yet (or there is no other member). The members listed get the
+            // command once they are in the roster (resend_due), and the caller gets its answer
+            // either way: at once if nobody is listed.
+            Err(SendError::NoRecipients) => self.keep_unsent(now_us, conn, &h, inner)?,
+            sent => {
+                sent?;
+            }
+        }
         let me = self.me();
         let n = self.fanout.begin(now_us, conn, op_id, arm, &targets, timeout_us, me);
         // A member it waits for that the roster lacks (listed before its session handshake) got

@@ -13,10 +13,11 @@
 //!               name length u8, name [23]
 //! PUBLISHER  4: kind, flags (bit 0 mesh scope, bit 1 synthetic IMU), hz u16, sent u32,
 //!               refused u32, prefix length u8, prefix [11], 16 pad
+//! RULES      5: kind, rules in this row, rules in all, pad, 7 x (id u8, fingerprint u32), pad
 //! ```
 //!
-//! The order is IDENT, VERSION, the programs, the subscriptions, then (with the mesh on) the
-//! PUBLISHER row, what it publishes and what it heard. A reader skips kinds it doesn't know.
+//! The order is IDENT, VERSION, the programs, the schedule's RULES (one row at least, so an
+//! empty schedule reads as empty), the subscriptions, then (with the mesh on) the PUBLISHER row, what it publishes and what it heard. A reader skips kinds it doesn't know.
 //! Shared by the player (ffi.rs) and the mesh (mesh_topic.rs) crates: plain bytes, no deps.
 
 /// The record layout (`DeviceLog.layout`).
@@ -29,6 +30,7 @@ pub const K_VERSION: u8 = 1;
 pub const K_PROGRAM: u8 = 2;
 pub const K_TOPIC: u8 = 3;
 pub const K_PUBLISHER: u8 = 4;
+pub const K_RULES: u8 = 5;
 
 /// IDENT caps bits.
 pub const CAP_IMU: u8 = 1;
@@ -50,6 +52,8 @@ pub const ROLE_SUBSCRIBED: u8 = 2;
 pub const TOPIC_NAME: usize = 23;
 /// Prefix bytes a PUBLISHER row holds.
 pub const PREFIX: usize = 11;
+/// Rules a RULES row holds.
+pub const RULES: usize = 7;
 
 fn put(r: &mut [u8; SIZE], at: usize, b: &[u8], cap: usize) -> usize {
     let n = b.len().min(cap);
@@ -130,6 +134,20 @@ pub fn publisher(hz: u16, mesh_scope: bool, fake: bool, sent: u32, refused: u32,
     r
 }
 
+/// RULES: up to [`RULES`] schedule rules (id, fingerprint) of `total`. A rule's fingerprint is
+/// the same on two lamps when the rule is; nothing else about it is told.
+pub fn rules(total: usize, rules: impl Iterator<Item = (u8, u32)>) -> [u8; SIZE] {
+    let mut r = [0u8; SIZE];
+    r[0] = K_RULES;
+    r[2] = total as u8;
+    for (e, (id, sum)) in r[4..].chunks_exact_mut(5).zip(rules) {
+        e[0] = id;
+        e[1..].copy_from_slice(&sum.to_le_bytes());
+    }
+    r[1] = r[4..].chunks_exact(5).filter(|e| e[0] != 0).count() as u8;
+    r
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -168,6 +186,11 @@ mod tests {
         let pb = publisher(20, false, true, 7, 1, b"rock/");
         assert_eq!(&pb[..13], &[K_PUBLISHER, 2, 20, 0, 7, 0, 0, 0, 1, 0, 0, 0, 5]);
         assert_eq!(&pb[13..18], b"rock/");
+        let ru = rules(9, [(3u8, 0x0102_0304u32), (255, 7)].into_iter());
+        assert_eq!(&ru[..14], &[K_RULES, 2, 9, 0, 3, 4, 3, 2, 1, 255, 7, 0, 0, 0]);
+        assert_eq!(&rules(0, core::iter::empty())[..5], &[K_RULES, 0, 0, 0, 0]);
+        // More than a row holds: cut, never overruns.
+        assert_eq!(rules(24, (1..=24).map(|i| (i, u32::MAX)))[1], RULES as u8);
     }
 
     /// The same records, byte for byte, as web/tests/meshMember.test.ts decodes them (GOLDEN

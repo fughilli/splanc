@@ -37,6 +37,7 @@ from __future__ import annotations
 import re
 
 import no_reboot_no_park_core as nrnp
+from log_time import wrapped_diff
 
 ALL_PHASES = ("adv", "conn", "long", "final", "improv")
 # Errors that mean the rig's BLE/central side never got going. They FAIL like any other
@@ -85,11 +86,6 @@ def _sod(m: re.Match) -> float:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
 
 
-def _since(later: float, earlier: float) -> float:
-    """later - earlier in seconds of day, across a midnight wrap."""
-    return round((later - earlier + 43200) % 86400 - 43200, 3)
-
-
 def fw_latency(p: dict | None, log: str, after_disconnect: bool = False) -> dict | None:
     """Firmware-clocked latency for a name phase: from the firmware's `[ble] renamed
     advertisement to "<want>"` line (or, with a central connected, the first
@@ -121,8 +117,8 @@ def fw_latency(p: dict | None, log: str, after_disconnect: bool = False) -> dict
     if seen is None:
         return None
     start = w.get("scan_start_wall")
-    bracketed = start is not None and _since(t_trig, float(start) % 86400) >= 0
-    return {"fw_s": _since(float(seen[3]) % 86400, t_trig), "bracketed": bracketed}
+    bracketed = start is not None and wrapped_diff(t_trig, float(start)) >= 0
+    return {"fw_s": wrapped_diff(float(seen[3]), t_trig), "bracketed": bracketed}
 
 
 def grade_name_phase(p: dict | None, budget: float) -> tuple[str, str]:
