@@ -522,6 +522,8 @@ bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
 // The P4's batched shade (docs/design/p4-pie-simd.md): LEDs idx0..idx0+n (n <= 16)
 // at xyz[3*j..], colours to rgb[3*j..]; returns the mask of LEDs that produced a
 // colour (bit j, same meaning as lm_fx_shade's return). Bit-exact with lm_fx_shade.
+// Bits 16-20 = LEDs at the end not shaded: it ends after the first one the step limit stopped.
+// Bit 31 = there was one, on some deck (the other deck may still have given it a colour).
 uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
 // Lane executor switch: on = 1/0, < 0 report only; status line to out.
 size_t lm_fx_lanes(int32_t on, char *out, size_t cap);

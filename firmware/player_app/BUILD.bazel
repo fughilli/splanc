@@ -1484,6 +1484,15 @@ cc_test(
     deps = [":incident_ring"],
 )
 
+# How long a frame holds the player lock (long_frame.h).
+cc_test(
+    name = "long_frame_test",
+    srcs = [
+        "long_frame.h",
+        "long_frame_test.cc",
+    ],
+)
+
 # A capture allocates nothing (malloc / new counted on the host).
 cc_test(
     name = "incident_noalloc_test",
@@ -2114,6 +2123,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
+        "long_frame.h",
         "main.cpp",
         "safe_start.cpp",
         "safe_start.h",
@@ -2837,6 +2847,7 @@ P4_PLAYER_MODULES = select({
         "led_config.h",
         "link_stubs.cpp",
         "link_transport.cpp",
+        "long_frame.h",
         "main.cpp",
         "mini_board.cpp",
         "mini_board.h",
@@ -3093,6 +3104,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3195,6 +3207,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
