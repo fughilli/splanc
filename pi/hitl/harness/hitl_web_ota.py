@@ -22,6 +22,9 @@ Phases (one reservation, a C6):
      console (same as the OTA gate);
   2. load the app with the DUT as the active device; wait for "connected";
   3. Flash sheet -> "Update <name> over Wi-Fi" with the B package (test-signed);
+     (--start-app: first the DUT is sent into its updater, and "Start without updating"
+     brings its firmware back; --unsteady: the DUT goes silent for 8 s while the sheet
+     looks at the Wi-Fi: it must say so, and "Update anyway" goes on);
   4. watch the sheet until it reports "Updated" or "Update failed" (or the journey's
      own deadline), recording every status change with its time, the client's console
      and the relay's connection log; then check the device runs B over the Python
@@ -247,6 +250,19 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
     raise TimeoutError(f"no welcome: {last}")
 
 
+async def _to_updater(port: int) -> None:
+    import ota_core as oc
+    from hitl_ota import _session
+
+    link, _ = await _session(port)
+    try:
+        ask = oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_LOADER)
+        st = await oc.rpc(link, oc.client(ota_reboot=ask))
+        assert st.state == oc.REBOOTING, st
+    finally:
+        await link.close()
+
+
 # -- the browser journey ------------------------------------------------------------------
 
 
@@ -270,10 +286,12 @@ def _open_flash_sheet(page) -> str:
 class Blackouts:
     """Field-network emulation through the relay (see lan_relay.py): the DUT is "off
     the network" for `restart_s` after each restart (the handoff into the updater and
-    the boot into the new firmware: a slow Wi-Fi rejoin), and for `stall_s` once
-    mid-transfer (a Wi-Fi stall the TCP connection survives)."""
+    the boot into the new firmware: a slow Wi-Fi rejoin), for `stall_s` once
+    mid-transfer (a Wi-Fi stall the TCP connection survives), and for `check_s` while
+    the app looks at the Wi-Fi before the update."""
 
-    def __init__(self, res, restart_s: float, stall_s: float, mark) -> None:
+    def __init__(self, res, restart_s: float, stall_s: float, mark, check_s: float = 0) -> None:
+        self.check_s = check_s
         self.res, self.restart_s, self.stall_s, self.mark = res, restart_s, stall_s, mark
         self.done: set[str] = set()
 
@@ -292,7 +310,9 @@ class Blackouts:
 
     def on_status(self, status: str | None) -> None:
         st = status or ""
-        if "Restarting into the updater" in st:
+        if "Checking the Wi-Fi" in st:
+            self._fire("check", self.check_s, 5)
+        elif "Restarting into the updater" in st:
             # After the REBOOTING reply is on the wire (the app restarts 0.4 s later).
             self._fire("handoff", self.restart_s, 1)
         elif "Starting the new firmware" in st:
@@ -347,6 +367,7 @@ def run_browser(
     deadline_s: float,
     headless: bool = True,
     blackouts: Blackouts | None = None,
+    start_app: bool = False,
 ) -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 
@@ -407,6 +428,28 @@ def run_browser(
         mark("connected", **page.evaluate(SNAPSHOT_JS))
         result["entry"] = _open_flash_sheet(page)
         mark("flash-sheet", entry=result["entry"])
+
+        def shot(name: str) -> None:
+            with contextlib.suppress(Exception):
+                page.screenshot(path=os.path.join(out, f"{name}.png"))
+
+        if start_app:
+            start = page.get_by_role("button", name="Start without updating", exact=True)
+            start.wait_for(timeout=60_000)
+            shot("updater")
+            start.click()
+            t_press = time.monotonic()
+            page.wait_for_selector(".flash-status--ok, .flash-status--err", timeout=240_000)
+            snap = page.evaluate(SNAPSHOT_JS)
+            shot("started")
+            result["started"] = "flash-status--ok" in (snap["statusClass"] or "")
+            mark("started", status=snap["status"], seconds=round(time.monotonic() - t_press, 1))
+            if not result["started"]:
+                result["outcome"], result["final"] = "failed", snap
+                browser.close()
+                return result
+            page.get_by_role("button", name="Done", exact=True).click()
+            _open_flash_sheet(page)
         # "Update <name> over Wi-Fi" (not a Devices row's "Connect over Wi-Fi (...)").
         btn = page.get_by_role("button", name=re.compile(r"^Update .+ over Wi-Fi$"))
         btn.first.wait_for(timeout=60_000)
@@ -429,6 +472,14 @@ def run_browser(
                 if new:
                     mark("log", text=new)
             last = snap
+            if (snap.get("status") or "").startswith("The Wi-Fi isn't steady"):
+                result["unsteady_seen"] = True
+                shot("unsteady")
+                page.get_by_role("button", name="Update anyway", exact=True).click()
+                continue
+            if "stopped" not in result and "It continues by itself" in page.inner_text("body"):
+                result["stopped"] = True
+                shot("stopped")
             cls = snap.get("statusClass") or ""
             if "flash-status--ok" in cls:
                 outcome = "ok"
@@ -487,6 +538,12 @@ def run(args) -> int:
             before = asyncio.run(_welcome(ws_port))
             report["before"] = {"fw_version": before.fw_version, "mac": before.mac}
             _log(f"[device] before: {report['before']}")
+            if args.start_app:
+                asyncio.run(_to_updater(ws_port))
+                time.sleep(3)
+                assert oc.in_loader(
+                    asyncio.run(_welcome(ws_port, 120))
+                ), "the DUT is not in its updater"
             t_start = time.monotonic()
             web = run_browser(
                 site_port,
@@ -494,8 +551,17 @@ def run(args) -> int:
                 args.out,
                 args.deadline,
                 not args.headed,
-                Blackouts(res, args.restart_blackout, args.stall, None),
+                Blackouts(res, args.restart_blackout, args.stall, None, 8 if args.unsteady else 0),
+                args.start_app,
             )
+            if args.start_app:
+                checks.append(oc.Check("web.started_without_update", bool(web.get("started")), ""))
+            if args.unsteady:
+                checks.append(
+                    oc.Check("web.unsteady_wifi_named", bool(web.get("unsteady_seen")), "")
+                )
+            if args.stall >= 60:
+                checks.append(oc.Check("web.stop_explained", bool(web.get("stopped")), ""))
             report["web"] = {k: v for k, v in web.items() if k != "console_tail"}
             report["web_seconds"] = round(time.monotonic() - t_start, 1)
             checks.append(
@@ -588,6 +654,16 @@ def main() -> None:
         type=float,
         default=0.0,
         help="emulate a mid-transfer Wi-Fi stall of this many seconds (at 30%%)",
+    )
+    ap.add_argument(
+        "--start-app",
+        action="store_true",
+        help='first: from the updater, "Start without updating" brings the firmware back',
+    )
+    ap.add_argument(
+        "--unsteady",
+        action="store_true",
+        help="the DUT goes silent while the app looks at the Wi-Fi before the update",
     )
     for k, env in RUNFILES.items():
         ap.add_argument("--" + k.replace("_", "-"), default=_runfile(env))

@@ -36,6 +36,7 @@ use splanc_mesh::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass,
 use splanc_mesh::ble_leg::{BleTx, LegHost, LinkMem, LinkRole, Order, WithBle};
 use splanc_mesh::crypto::DeviceKey;
 use splanc_mesh::host_keys::{AdminSigner, HostKey, TestRng};
+use splanc_mesh::look::LookMsg;
 use splanc_mesh::membership::{Credentials, MeshState, ProvisionSource};
 use splanc_mesh::msg::{Class, PendingJoin};
 use splanc_mesh::blob::{id_of, sha256, BlobDone, BlobId, BlobStore, Hash, SceneMsg};
@@ -974,6 +975,18 @@ pub struct SimNode {
     pub radio_ch: u8,
     /// As a lamp of 1.19.5 or older for the search (§18.5): no contact told, never looks around.
     pub old: bool,
+    /// It announces the group's last change (firmware from "a lamp that missed a change").
+    pub looks: bool,
+    /// Its player can't show what it is sent (every scene fails): it stays behind.
+    pub stuck: bool,
+}
+
+/// A group effect's id in the simulator.
+pub fn look_id(h: &Hash) -> [u8; 8] {
+    let mut id = [0u8; 8];
+    id.copy_from_slice(&h[..8]);
+    id[7] &= 0x7f;
+    id
 }
 
 impl SimNode {
@@ -1367,6 +1380,8 @@ impl World {
             modules: Vec::new(),
             radio_ch: 0,
             old: false,
+            looks: false,
+            stuck: false,
         });
         index
     }
@@ -1541,6 +1556,13 @@ impl World {
                     if n.blobs.get(&msg.blobs()[0].0).is_none() {
                         status = Status::Failed;
                     }
+                    if n.stuck {
+                        status = Status::Failed;
+                    } else if n.looks {
+                        let h = msg.blobs()[0].0;
+                        let at_s = if msg.flags & SceneMsg::CATCH_UP != 0 { msg.apply_at } else { n.stack.share_time(&h) };
+                        n.stack.look = LookMsg { id: look_id(&h), at_s, own_s: 0 };
+                    }
                     n.showing = Some(msg.blobs()[0].0);
                     n.applied.push(Applied { at: now, mesh_ms: at_ms, late: late && msg.flags & SceneMsg::NOW == 0, blobs: msg.blobs().iter().map(|b| b.0).collect(), skipped, op_id: msg.op_id });
                 }
@@ -1557,6 +1579,9 @@ impl World {
                 if let Ok(msg) = n.stack.distribute_apply(local, Some(at), 3_000_000) {
                     let h = msg.blobs()[0].0;
                     n.showing = Some(h);
+                    if n.looks {
+                        n.stack.look = LookMsg { id: look_id(&h), at_s: n.stack.scene_s, own_s: 0 };
+                    }
                     n.applied.push(Applied { at: now, mesh_ms: i64::from(at), late: false, blobs: vec![h], skipped: 0, op_id: *op_id });
                 }
             }
@@ -1583,7 +1608,7 @@ impl World {
                 }
                 let Some(t) = Targets::nodes(&[*node]) else { return };
                 let flags = SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY;
-                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, 0, t, &n.scene) {
+                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, if n.looks { n.stack.look.at_s } else { 0 }, t, &n.scene) {
                     let _ = n.stack.share(local, 0, &msg, 15_000_000);
                 }
             }
