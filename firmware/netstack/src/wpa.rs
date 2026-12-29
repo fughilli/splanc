@@ -346,6 +346,19 @@ pub enum Step {
     Ignored,
 }
 
+/// A group key and the key id (0..=3) the AP sends group frames under. `id` is
+/// [`GroupKey::NONE`] while the slot is empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupKey {
+    pub key: [u8; 16],
+    pub id: u8,
+}
+
+impl GroupKey {
+    pub const NONE: u8 = 0xff;
+    const EMPTY: GroupKey = GroupKey { key: [0; 16], id: GroupKey::NONE };
+}
+
 /// WPA2-PSK supplicant instance (one association).
 pub struct Supplicant {
     pub state: HsState,
@@ -354,8 +367,11 @@ pub struct Supplicant {
     sa: [u8; 6],
     snonce: Nonce,
     ptk: Ptk,
-    gtk: [u8; 32],
-    gtk_len: usize,
+    // The group keys: [0] the newest, [1] the one before it. An AP that changes its group
+    // key installs the new one under the other key id and may keep sending under the old
+    // one until every station has the new one (or switch at once, before we have it), so
+    // both stay usable until the next change.
+    groups: [GroupKey; 2],
     replay: [u8; 8], // last received replay counter, echoed in our reply
 }
 
@@ -368,8 +384,7 @@ impl Supplicant {
             sa: sta,
             snonce,
             ptk: Ptk::default(),
-            gtk: [0; 32],
-            gtk_len: 0,
+            groups: [GroupKey::EMPTY; 2],
             replay: [0; 8],
         }
     }
@@ -377,8 +392,38 @@ impl Supplicant {
     pub fn ptk(&self) -> &Ptk {
         &self.ptk
     }
+    /// The newest group key (empty before the handshake gave one).
     pub fn gtk(&self) -> &[u8] {
-        &self.gtk[..self.gtk_len]
+        if self.groups[0].id == GroupKey::NONE {
+            &[]
+        } else {
+            &self.groups[0].key
+        }
+    }
+
+    /// The group key the AP sends under key id `id`, if we hold it.
+    pub fn group_key(&self, id: u8) -> Option<&[u8; 16]> {
+        self.groups.iter().find(|g| g.id == id).map(|g| &g.key)
+    }
+
+    /// Install the group key `key` for key id `id` (message 3 and the group key handshake).
+    /// A new id moves the newest key to the second slot (the AP may still send under it);
+    /// a new key under the newest id replaces it; the same key again changes nothing. A
+    /// key shorter than CCMP's 16 bytes is refused.
+    pub(crate) fn set_gtk(&mut self, id: u8, key: &[u8]) {
+        if key.len() < 16 {
+            return;
+        }
+        let mut k = [0u8; 16];
+        k.copy_from_slice(&key[..16]);
+        let g = GroupKey { key: k, id: id & 0x03 };
+        if self.groups[0] == g {
+            return;
+        }
+        if self.groups[0].id != g.id {
+            self.groups[1] = self.groups[0];
+        }
+        self.groups[0] = g;
     }
 
     /// Feed a received EAPOL-Key frame. On M1 derives the PTK and emits M2; on M3
@@ -424,9 +469,8 @@ impl Supplicant {
             // the GTK KDE (OUI 00-0f-ac, data type 1) rather than assuming a lone KDE.
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
+                if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
+                    self.set_gtk(id, gtk);
                 }
             }
             let empty = [0u8; 32]; // M4 carries no nonce and no key data
@@ -465,9 +509,8 @@ impl Supplicant {
             }
             let mut kd_buf = [0u8; 128];
             if let Ok(n) = unwrap.aes_unwrap(&self.ptk.kek, k.key_data, &mut kd_buf) {
-                if let Some(gtk) = find_gtk_kde(&kd_buf[..n]) {
-                    self.gtk_len = core::cmp::min(gtk.len(), 32);
-                    self.gtk[..self.gtk_len].copy_from_slice(&gtk[..self.gtk_len]);
+                if let Some((id, gtk)) = find_gtk_kde(&kd_buf[..n]) {
+                    self.set_gtk(id, gtk);
                 }
             }
             let empty = [0u8; 32]; // group M2 carries no nonce and no key data
@@ -583,7 +626,7 @@ pub fn build_eapol_key<const N: usize>(
 /// Walk the KDE list in M3's decrypted key data and return the GTK bytes from the
 /// GTK KDE (0xdd, OUI 00-0f-ac, data type 1). Skips the IGTK KDE and 0xdd/0x00
 /// padding. KDE layout: dd | len | OUI(3) | type(1) | [keyid(1) rsv(1) GTK..].
-fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
+fn find_gtk_kde(kd: &[u8]) -> Option<(u8, &[u8])> {
     // The (decrypted) M3 key data is a sequence of elements, NOT just KDEs: a real
     // authenticator prepends its RSN IE (EID 0x30) and may append an IGTK KDE and
     // AES-key-wrap padding, e.g.  [30 .. RSN IE][dd .. GTK KDE][dd .. IGTK KDE][dd 00..].
@@ -604,7 +647,7 @@ fn find_gtk_kde(kd: &[u8]) -> Option<&[u8]> {
         if id == 0xdd && l >= 4 {
             let body = &kd[i + 2..i + 2 + l];
             if body[0..3] == [0x00, 0x0f, 0xac] && body[3] == 0x01 && body.len() > 6 {
-                return Some(&body[6..]); // OUI(3) type(1) keyid(1) rsv(1) then GTK
+                return Some((body[4] & 0x03, &body[6..])); // OUI(3) type(1) keyid(1) rsv(1) then GTK
             }
         }
         i += 2 + l; // skip this element (RSN IE, IGTK KDE, or other) and continue
@@ -666,7 +709,7 @@ mod tests {
         kd.extend_from_slice(&[0xdd, 0x1c, 0x00, 0x0f, 0xac, 0x09, 0x00, 0x00]); // IGTK KDE (skip it)
         kd.extend_from_slice(&[0u8; 24]);
         kd.extend_from_slice(&[0xdd, 0x00]); // key-wrap padding
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((1, &gtk[..])));
     }
 
     #[test]
@@ -675,7 +718,7 @@ mod tests {
         let mut kd = vec![0xdd, 0x16, 0x00, 0x0f, 0xac, 0x01, 0x02, 0x00];
         let gtk = [0x11u8; 16];
         kd.extend_from_slice(&gtk);
-        assert_eq!(find_gtk_kde(&kd), Some(&gtk[..]));
+        assert_eq!(find_gtk_kde(&kd), Some((2, &gtk[..])));
     }
 
     #[test]
