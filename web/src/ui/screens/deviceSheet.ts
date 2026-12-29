@@ -26,6 +26,7 @@ import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
+import { CHIP_UPDATING_TEXT, chipUpdates } from "../../net/chipUpdate";
 import { bridgeHub } from "../../net/bridgeHub";
 import { bridgeDevices, isReachable } from "../app/lampList";
 import { bridgeStatus, liveViaBridgeButton, openBridgeSheet } from "./bridgeSheet";
@@ -179,6 +180,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
   const unsubDev = deviceStore.subscribe(refresh);
   const unsubApp = appState.subscribe(refresh);
   const unsubProbe = deviceProber.subscribe(refresh);
+  const unsubChip = chipUpdates.subscribe(refresh);
   void deviceProber.probeAllNow();
   const unsubFound = discovery.subscribe(refresh);
   const unsubBridge = bridgeHub.subscribe(refresh);
@@ -206,6 +208,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
       unsubDev();
       unsubApp();
       unsubProbe();
+      unsubChip();
       unsubFound();
       unsubBridge();
       unsubMesh();
@@ -633,9 +636,10 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
       hasLooked(dev),
     );
   // Looked for and not found (not the connected one, not a Bluetooth-only one). A lamp whose
-  // update was interrupted stays in view: its row leads to the way back.
+  // update was interrupted stays in view: its row leads to the way back. So does one that is
+  // back in a minute or two.
   const inactive = (dev: KnownDevice): boolean =>
-    dev.id !== activeId && !dev.unfinishedUpdate && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
+    dev.id !== activeId && !dev.unfinishedUpdate && !chipUpdates.updating(dev.bleMac) && !reachable(dev.id) && !isBleUrl(dev.wssUrl) && deviceProber.hasProbed(dev.id);
 
   // Mesh members sit under their gateway's row, shown (each connects on its own; the field
   // missed them folded away); a group whose gateway is inactive is inactive as a whole.
@@ -808,6 +812,7 @@ function savedDeviceStatus(
 ): { state: string; text: string } {
   if (isActive) {
     const w = appState.client?.welcome;
+    if (status.state === "connecting" && chipUpdates.updating(dev.bleMac)) return { state: "connecting", text: CHIP_UPDATING_TEXT };
     return {
       state: status.state,
       text: w && inLoader(w) ? `${connectedMeta(status)} · firmware updater` : connectedMeta(status),
@@ -818,6 +823,7 @@ function savedDeviceStatus(
   if (lamp?.new_identity) return { state: "error", text: "Was it reset?" };
   if (reachable) return { state: "reachable", text: ofBridge ? "Available" : "on this network" };
   if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
+  if (chipUpdates.updating(dev.bleMac)) return { state: "connecting", text: CHIP_UPDATING_TEXT };
   if (dev.unfinishedUpdate) return { state: "offline", text: "Update not finished" };
   return { state: "offline", text: !probed ? "Looking for it…" : ofBridge ? "Not answering" : "Can't reach it" };
 }
@@ -1102,7 +1108,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
     if (open) connectionActions.append(open);
   }
   sync();
-  const subscriptions = [appState, deviceStore, discovery, deviceProber, bridgeHub].map((source) => source.subscribe(sync));
+  const subscriptions = [appState, deviceStore, discovery, deviceProber, chipUpdates, bridgeHub].map((source) => source.subscribe(sync));
 }
 
 /** The bridge found a lamp with another certificate than it remembers: only the user knows
@@ -1382,6 +1388,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     deviceStore.subscribe(() => { renderRecord(); sync(); }),
     discovery.subscribe(sync),
     deviceProber.subscribe(sync),
+    chipUpdates.subscribe(sync),
     bridgeHub.subscribe(sync),
   ];
 }
