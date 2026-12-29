@@ -641,3 +641,36 @@ fn a_playlists_step_comes_after_the_choice() {
     run(20_010, 26_000);
     assert_eq!(shown(), "the scene", "entry 1 at its time");
 }
+
+/// Two cues in a row (#2287): the second replaces the first and shows at its own time.
+#[test]
+fn a_second_cue_shows_at_its_own_time() {
+    let _t = lamp();
+    assert!(matches!(handle_frame(&effect("scene2", SHARE, true), 1000), Some(SMsg::ResultReady(_))));
+    let night = scene_body("night", &[entry(3, &[], "scene2", 500, 0.0)]);
+    assert_eq!(scene_msg(&store(&night), 1000).r#result, pb::SceneResult::SceneOk);
+    cue_scene(2500, 5000);
+    run(2510, 2990);
+    assert_eq!(scene_msg(&cue("night", T0_MS + 9000 - 1000, 0), 3000).r#result, pb::SceneResult::SceneOk);
+    run(3010, 8900);
+    assert_eq!(shown(), "the effect before", "not at the first cue's time");
+    run(8910, 11_000);
+    assert_eq!(shown(), "the share", "the second scene's effect");
+}
+
+/// A cue whose time has come has shown: a later one does not undo it.
+#[test]
+fn a_second_cue_after_the_first_showed_follows_it() {
+    let _t = lamp();
+    assert!(matches!(handle_frame(&effect("scene2", SHARE, true), 1000), Some(SMsg::ResultReady(_))));
+    let night = scene_body("night", &[entry(3, &[], "scene2", 500, 0.0)]);
+    assert_eq!(scene_msg(&store(&night), 1000).r#result, pb::SceneResult::SceneOk);
+    cue_scene(2500, 4000);
+    run(2510, 5990);
+    assert_eq!(shown(), "the scene");
+    assert_eq!(scene_msg(&cue("night", T0_MS + 9000 - 1000, 0), 6000).r#result, pb::SceneResult::SceneOk);
+    run(6010, 8900);
+    assert_eq!(shown(), "the scene");
+    run(8910, 11_000);
+    assert_eq!(shown(), "the share", "the second scene's effect");
+}

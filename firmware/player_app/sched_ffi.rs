@@ -54,7 +54,7 @@ const SRV_SCHEDULE_STATE: u32 = 62;
 /// The first byte of an internal scheduled frame (never a ClientMessage: field
 /// 31 with wire type 7 is invalid protobuf).
 pub const INTERNAL: u8 = 0xff;
-/// A frame that does nothing any more (a cancelled cue).
+/// A frame that does nothing any more (a replaced cue).
 const K_NONE: u8 = 0;
 const K_POWER: u8 = 1;
 const K_BRIGHT: u8 = 2;
@@ -161,14 +161,13 @@ pub(crate) unsafe fn stage_scene(id: &[u8], due_ms: i64, fade_ms: u32, level: f3
     // A cue is the user's choice of what shows (it glides from one deck to the other), from
     // when it reached this lamp: an older mesh share doesn't replace it.
     let at = clock_ffi::raw_mono_us();
-    if cue_overtaken() {
-        // The earlier cue stays cancelled: its queued glide must not count as this one's.
-        (*addr_of_mut!(super::SCHED)).each_mut(|f| {
-            if f[0] == INTERNAL && matches!(f[1], K_XFADE | K_BRIGHT) && f[2] == SCENE_ID {
-                f[1] = K_NONE;
-            }
-        });
-    }
+    // This cue replaces one still waiting: its queued glide would bring this one's effect in
+    // at the earlier cue's time (#2287).
+    (*addr_of_mut!(super::SCHED)).each_mut(|f| {
+        if f[0] == INTERNAL && matches!(f[1], K_XFADE | K_BRIGHT) && f[2] == SCENE_ID {
+            f[1] = K_NONE;
+        }
+    });
     CUE_SINCE_US = at;
     super::note_user_load_at(DECK_A_IDX, true, at);
     super::note_user_load_at(DECK_B_IDX, true, at);
