@@ -73,6 +73,9 @@ export interface Env {
    * triage CLI). Unset = POST /feedback answers 503 not_configured
    * (docs/design/agent-feedback.md). */
   FEEDBACK_ADMIN_TOKEN?: string;
+  /** Worker secret: the operator's token for POST /bridge/erase (deleting a bridge's
+   * data on request). Unset = that route answers 503 not_configured. */
+  BRIDGE_ADMIN_TOKEN?: string;
   /** Days a feedback report is kept (default 90). */
   FEEDBACK_RETENTION_DAYS?: string;
   /** Splanc AI credits (billing/, docs/design/ai-billing.md): "sandbox" (Stripe

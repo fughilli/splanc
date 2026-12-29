@@ -10,6 +10,8 @@
  *   /pair                        pairing code -> personal bearer token, by hand
  *   /bridge/register             a bridge registers its Ed25519 key -> bridge id
  *   /bridge/connect?id=          the bridge's outbound WebSocket (signed)
+ *   /bridge/erase                the operator (BRIDGE_ADMIN_TOKEN) deletes everything
+ *                                stored for one bridge, on its owner's request
  *   /live                        an app's live (VJ) WebSocket, passed through to
  *                                the bridge (docs/design/live-vj-relay.md)
  *   /bugs                        an agent files a bug on the Splanc repo with the
@@ -32,7 +34,7 @@ import { billingEndpoint, isBillingPath } from "./billing/endpoint";
 import { eventSink } from "./billing/metrics";
 import { bugsEndpoint } from "./bugs";
 import { RECEIPT_HEADER, feedbackEndpoint } from "./feedback";
-import { BRIDGE_ID_RE, ed25519Verify, normalizePairingCode, randomBridgeId } from "./crypto";
+import { BRIDGE_ID_RE, ed25519Verify, normalizePairingCode, randomBridgeId, safeEqual } from "./crypto";
 import { Directory } from "./directory";
 import { SCOPES_SUPPORTED, checkClientSecret, dir, redirectAllowed, register, resolveClient, type OAuthClient } from "./oauth";
 import { consent, landing, oauthErrorPage, pairForm, tokenPage } from "./pages";
@@ -181,6 +183,8 @@ export default {
           return pair(req, env, origin);
         case "/bridge/register":
           return registerBridge(req, env, origin);
+        case "/bridge/erase":
+          return eraseBridge(req, env, origin);
         case "/bridge/connect": {
           const bid = url.searchParams.get("id") ?? "";
           if (!BRIDGE_ID_RE.test(bid)) return json({ error: "bad bridge id" }, 400);
@@ -435,6 +439,26 @@ async function pair(req: Request, env: Env, origin: string): Promise<Response> {
 }
 
 // -- bridges -------------------------------------------------------------------------------
+
+/**
+ * POST /bridge/erase {bridge_id, pairing_code?, confirm?}: delete everything stored
+ * for one bridge (docs/design/cloud-relay.md, "Erasing a bridge"). Without
+ * `confirm: true` it only counts. A pairing code, when given, must be the one the
+ * bridge shows right now: that proves the person asking has the bridge.
+ */
+async function eraseBridge(req: Request, env: Env, origin: string): Promise<Response> {
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  if (!env.BRIDGE_ADMIN_TOKEN) return json({ error: "not_configured" }, 503);
+  const h = req.headers.get("authorization") ?? "";
+  if (!h.startsWith("Bearer ") || !safeEqual(h.slice(7), env.BRIDGE_ADMIN_TOKEN)) return json({ error: "unauthorized" }, 401);
+  const b = (await req.json().catch(() => null)) as { bridge_id?: unknown; pairing_code?: unknown; confirm?: unknown } | null;
+  const bid = String(b?.bridge_id ?? "");
+  if (!BRIDGE_ID_RE.test(bid)) return json({ error: "bad bridge id" }, 400);
+  const code = b?.pairing_code === undefined ? undefined : normalizePairingCode(String(b.pairing_code));
+  if (code === null || code === "") return json({ error: "bad pairing code" }, 400);
+  const r = await toBridge(env, bid, origin, "/erase", { method: "POST", body: JSON.stringify({ code, confirm: b?.confirm === true }) });
+  return json(await r.json(), r.status);
+}
 
 async function registerBridge(req: Request, env: Env, origin: string): Promise<Response> {
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
