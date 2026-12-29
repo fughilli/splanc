@@ -1848,7 +1848,9 @@ mod tests {
                     (h ^ h >> 33).wrapping_mul(0xC4CE_B9FE_1A85_EC53) >> 40 > (lost << 24) / 100 || lost == 0
                 };
                 let mut b = Bench::new(&[0, 37_000_000, -5_000_000, 11_000_000][..n], &[0, 25, -15, 10][..n]);
-                let (first, g0) = (run % n, 40_000_000);
+                // (Every third run early: its beacons number from 1 again, so just below its last
+                // ones they look late at first.)
+                let (first, g0) = (run % n, if run % 3 == 2 { 14_000_000 } else { 40_000_000 });
                 let second = (n > 2 && run % 2 == 1).then_some((first + 1) % n);
                 b.run(0, g0, &hears);
                 let stays: Vec<usize> = (0..n).filter(|&i| i != first && Some(i) != second).collect();
@@ -1903,6 +1905,25 @@ mod tests {
         b.run(33_000_000, 40_000_000, &|_, _, _| true);
         assert!(b.skew(0, 1, 40_000_000).abs() < 150);
         assert_eq!(of(&b).2, was.2, "no reset");
+    }
+
+    /// Beacons with another offset and no stamp: after [`RESET_AFTER`] the fit is empty, and the
+    /// neighbour gives no time at all until a stamp makes a new pair.
+    #[test]
+    fn a_neighbour_without_a_fit_gives_no_time() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 25]);
+        b.run(0, 30_000_000, &|_, _, _| true);
+        let r = b.local(0, 30_100_000);
+        let was = b.t[0].mesh_us(r);
+        let now = b.local(1, 30_100_000);
+        let last = b.t[1].beacon(now);
+        for k in 1..=RESET_AFTER as u16 {
+            let theta = |b: &Bench| b.t[0].peers.iter().flatten().next().unwrap().theta_min(r, 1);
+            assert!(theta(&b).is_some(), "the old pair stands, beacon {k}");
+            b.t[0].on_beacon(r, 11, r, &TimeBeacon { seq: last.seq.wrapping_add(500 + k), offset_us: last.offset_us - 250_000_000, prev: None, ..last });
+            assert!((b.t[0].mesh_us(r) - was).abs() < 4_200, "beacon {k}");
+            assert_eq!(theta(&b).is_none(), k == RESET_AFTER as u16, "beacon {k}");
+        }
     }
 
     /// Lamps that take the time on air out of their stamps and lamps that don't (up to 1.19.5)
