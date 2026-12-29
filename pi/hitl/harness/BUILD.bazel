@@ -1807,6 +1807,38 @@ py_binary(
     ],
 )
 
+# #1925 visit: P4 flash auto-suspend against the image without it on one rig-4 board (SFDP
+# read first; the app's writers, 20 updates, resets inside erases, slot checksums).
+#   bazel run //pi/hitl/harness:p4_flash_stall -- --before-bundle ... --before-ota ... \
+#       --after-bundle ... --after-ota ... --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_flash_stall",
+    srcs = [
+        "fx_bench.py",
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_flash_stall.py",
+        "hitl_p4_frontend_area.py",
+    ],
+    data = [
+        "plasmaHueFixed.fxb",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_flash_stall.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Ethernet stays on, and its DDP frames keep going out, at the LED counts lamps use
 # (hitl_p4_eth_ddp.py): 343 + 1277 over DDP, 810+810 and 1024+1024 on the strips. Seeded
 # esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_eth_ddp_core.py.
