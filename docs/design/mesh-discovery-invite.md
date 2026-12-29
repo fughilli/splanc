@@ -287,6 +287,16 @@ connected to although it answered everything else. With no gap near 1 s, the fir
 always falls between two windows. The controller only knows fixed intervals, so the host
 restarts the scan for each window; the interval it is given (2 s) is only the fallback.
 
+**A window opens between two beacons of the lamp's access point** (`BEACON_CLEAR` in `hci.rs`).
+The access point sends broadcast and multicast frames right after a beacon, once each, without
+an acknowledgement. One that met a window was lost: with the scan on, a lamp missed 4.4 % of
+single lookups of `.local` names, without it 1.3 % (#2213, one C6, 2026-12-29). So once a window
+is due, it opens at the earliest 12 ms after a beacon and at the latest 52 ms before the next
+one. The beacons' times are reckoned from the last one heard and the interval it states: usually
+102 ms, but a Mac that shares its network sends one every 307 ms. The wait comes off the next
+gap, so there are as many windows as before. With no beacon for 3 s, or after waiting 350 ms, it
+opens anyway.
+
 **Measured (T7, rig-2, 2026-12-20).** Two members both scanning at 3 % ACKed 82–86 % of mesh
 unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
 95–96 % at every level. A frame that lands in a 30 ms scan window loses every retry, so the

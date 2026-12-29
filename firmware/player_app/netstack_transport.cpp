@@ -84,6 +84,7 @@ uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_
                         uint32_t stalled);  // esp_timer task only
 bool ns_mac_ap_heard(void);  // the shed met a frame of our AP since the last call
 uint32_t ns_mac_ap_tsf(void);  // its last beacon's timestamp >> 16, once (0: none)
+uint32_t ns_mac_rx_shed_beacon();
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
 void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken,
@@ -534,8 +535,20 @@ void bgscan_tune(uint8_t ch) {
   if (n) ns_mac_send(f, (uint32_t)n, 0);
 }
 
-// A frame from the RX drain: while a sweep runs, note a beacon / probe response for our SSID.
+// When our access point's last beacon was heard (millis) and the interval it states (1024 us;
+// 0: none heard): the mesh's Bluetooth scan keeps clear of the group frames that follow a
+// beacon (hci.rs BEACON_CLEAR). Written by the RX drain and by the task that sheds the ring.
+volatile uint32_t g_ap_beacon_ms = 0;
+volatile uint16_t g_ap_beacon_tu = 0;
+void ap_beacon(uint32_t tu) {
+  g_ap_beacon_ms = millis();
+  g_ap_beacon_tu = (uint16_t)tu;
+}
+
+// A frame from the RX drain: note our access point's beacon and, while a sweep runs, a beacon /
+// probe response for our SSID.
 void bgscan_on_frame(const uint8_t *rx, uint32_t n) {
+  if (n >= 34 && rx[0] == 0x80 && memcmp(rx + 16, g_bssid, 6) == 0) ap_beacon(rx[32] | rx[33] << 8);
   if (!g_hop.active() || n < 36 || (rx[0] != 0x80 && rx[0] != 0x50)) return;
   if (g_scan_blind) return;  // HITL: simulate a sweep that can't hear the AP (coex, range)
   uint8_t bssid[6], ch = 0;
@@ -2733,6 +2746,11 @@ void netstack_restore_credentials(const char *ssid, const char *pass) {
 // External linkage (g_rekey_serviced lives in the anonymous namespace above but is visible
 // in this TU): count of AP group-key rekeys serviced, surfaced in the status line.
 uint32_t netstack_rekey_count() { return g_rekey_serviced; }
+// Our access point's last beacon (improv_ble_netstack.cpp).
+extern "C" uint32_t netstack_ap_beacon(uint32_t *tu) {
+  *tu = g_ap_beacon_tu;
+  return g_ap_beacon_ms;
+}
 
 // Longest gap between two netstack_loop() passes (us) since the last status line: while
 // loopTask is away (render holding the CPU, a long TLS write spin, a flash write) nothing
@@ -3124,6 +3142,7 @@ static void coex_timer_cb(void *) {
     const bool stalled = (uint32_t)esp_timer_get_time() - g_rx_service_us > kRxStallUs;
     // A member keeps AP beacons (mesh time's reference); a listener (discovery only) doesn't.
     ns_mac_rx_shed(OUR_MAC, g_bssid, g_mesh != nullptr && !lm_mesh::g_listen_only, stalled);
+    if (const uint32_t tu = ns_mac_rx_shed_beacon()) ap_beacon(tu);
   }
   // Offline at runtime: the MAC was released to sleep (netstack_set_wifi_policy) — keep
   // it there (no force-awake), BLE has the radio.

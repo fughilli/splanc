@@ -25,6 +25,7 @@ static mut RX: RxRing<RX_SLOTS> = RxRing::new();
 static RX_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Frames freed by `ns_mac_rx_shed` (read + reset by `ns_mac_rx_shed_count`).
 static mut RX_SHED: u32 = 0;
+static mut RX_SHED_BEACON: u16 = 0;
 /// Kept frames moved off the ring's head while loopTask was stalled (`ns_mac_rx_shed`), so
 /// the ring keeps draining behind them in arrival order; always served before the ring.
 /// Whole reaped buffers (RX vector included): ~3 full-size frames or dozens of small ones.
@@ -697,7 +698,11 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
                 }
                 AP_HEARD.store(true, core::sync::atomic::Ordering::Release);
             }
-            ledmapper_netstack::mac::is_junk(f, own, bssid, keep_ap_beacons != 0)
+            let j = ledmapper_netstack::mac::is_junk(f, own, bssid, keep_ap_beacons != 0);
+            if j && f.len() >= 34 && f[0] == 0x80 && &f[16..22] == bssid {
+                RX_SHED_BEACON = u16::from_le_bytes([f[32], f[33]]);
+            }
+            j
         };
         let mut n = RX.shed_head(junk) as u32;
         // loopTask stalled, or falling behind (the ring half full: a reply burst services RX
@@ -777,6 +782,13 @@ pub extern "C" fn ns_mac_ap_tsf() -> u32 {
         AP_TSF.store(0, core::sync::atomic::Ordering::Relaxed);
     }
     tsf
+}
+
+/// The interval (1024 us) stated by a beacon of our AP that [`ns_mac_rx_shed`] freed since the last
+/// call; 0: none. Same task only.
+#[no_mangle]
+pub extern "C" fn ns_mac_rx_shed_beacon() -> u32 {
+    unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(RX_SHED_BEACON)) as u32 }
 }
 
 /// Frames freed by [`ns_mac_rx_shed`] since the last call (then reset); `side` (if

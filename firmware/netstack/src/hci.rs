@@ -87,6 +87,26 @@ const fn scan_gap_ms(rnd: u32) -> u32 {
 const GAP_SPAN: u32 = 231;
 /// Between the two bands (ms): no window opens this long after the last one.
 const GAP_BAR: (u32, u32) = (900, 1120);
+/// The access point sends its group frames (name lookups, ARP) right after a beacon, once each: one
+/// that meets a scan window is lost. So a window opens this long (ms) after our access point's
+/// beacon at the earliest, and this long before the next one at the latest.
+const BEACON_CLEAR: (u32, u32) = (12, 52);
+/// When the next beacons come is reckoned from one at most this old (ms). Weak Wi-Fi, no
+/// connection: the windows don't wait.
+const BEACON_LOST_MS: u32 = 3_000;
+/// A window waits this long (ms) for its place at most, whatever the beacons do.
+const BEACON_WAIT_MS: u32 = 350;
+/// Whether a window that opens now keeps clear of the group frames after a beacon; `age_ms` ago one
+/// was heard that states `interval` (1024 us). None: no telling, don't wait.
+fn clear_of_beacons(age_ms: u32, interval: u16) -> Option<bool> {
+    let every = interval as u32 * 1024;
+    if age_ms >= BEACON_LOST_MS || every <= (BEACON_CLEAR.0 + BEACON_CLEAR.1) * 1000 {
+        return None;
+    }
+    let at = age_ms * 1000 % every;
+    Some(at >= BEACON_CLEAR.0 * 1000 && at + BEACON_CLEAR.1 * 1000 <= every)
+}
+
 /// How a connection attempt listens for the peer's advert, (window, interval) in 0.625 ms
 /// units. The lamp hears no Wi-Fi in a window. Full: all the time. The link is up soonest
 /// (0.54 s at most in 58 attempts on rig-4, -24 to -73 dBm), for a lamp that hears no mesh on Wi-Fi
@@ -177,6 +197,8 @@ pub struct BleHost {
     scan_at: u32,
     scan_gap: u32,
     scan_again: bool,
+    /// The next window waits for its place between two beacons ([`BEACON_CLEAR`]).
+    scan_hold: bool,
     /// Link-layer data length of the current link (LE Data Length Change: max TX / RX
     /// octets per LL PDU; 27 until DLE is negotiated, 0 when not connected). Telemetry.
     dle_tx: u16,
@@ -227,6 +249,7 @@ impl BleHost {
             scan_now: 0,
             scan_at: 0,
             scan_gap: 0,
+            scan_hold: false,
             scan_again: false,
             dle_tx: 0,
             dle_rx: 0,
@@ -328,10 +351,13 @@ impl BleHost {
     }
 
     /// Open the next scan window when its time has come: call often, before `poll_cmd`, with a
-    /// random word. A duty with windows too close for a gap (over 25 %) is left to the controller.
-    pub fn scan_tick(&mut self, now_ms: u32, rnd: u32) {
+    /// random word and our access point's last beacon: when it was heard, and the interval it
+    /// states (in 1024 us; 0: none heard). A duty with windows too close for a gap (over 25 %)
+    /// is left to the controller.
+    pub fn scan_tick(&mut self, now_ms: u32, rnd: u32, beacon: (u32, u16)) {
         self.scan_now = now_ms;
-        if !self.scan_on || self.scan_inflight || self.scan_want < 4 * SCAN_WINDOW {
+        if self.scan_want < 4 * SCAN_WINDOW {
+            self.scan_hold = false;
             return;
         }
         // The gaps are for a mean of 1 s; other duties scale them.
@@ -339,10 +365,33 @@ impl BleHost {
         let open = now_ms.wrapping_sub(self.scan_at);
         // A busy loop comes late: never into the second it must stay clear of.
         let barred = open > scaled(GAP_BAR.0) && open < scaled(GAP_BAR.1);
-        if open >= self.scan_gap && !barred {
-            self.scan_gap = scaled(scan_gap_ms(rnd));
+        let clear = clear_of_beacons(now_ms.wrapping_sub(beacon.0), beacon.1);
+        let mut late = 0;
+        if self.scan_hold {
+            // Scanning is stopped; its next window waits for its place. What it waits from this
+            // pass on, the first that could open it, comes off the next gap.
+            if self.scan_gap == 0 {
+                self.scan_gap = open;
+            }
+            late = open.saturating_sub(self.scan_gap);
+            if clear.is_some_and(|c| !c || barred) && late < BEACON_WAIT_MS {
+                return;
+            }
+            self.scan_hold = false;
+        } else if !self.scan_on || self.scan_inflight || open < self.scan_gap || barred {
+            return;
+        } else {
             self.scan_again = true;
+            if clear.is_some() {
+                self.scan_hold = true;
+                self.scan_gap = 0;
+                return;
+            }
         }
+        // Shortened into the second to stay clear of: to the nearer side, or it'd always get longer.
+        let gap = scaled(scan_gap_ms(rnd)).saturating_sub(late.min(BEACON_WAIT_MS));
+        let (lo, hi) = (scaled(650 + GAP_SPAN - 1), scaled(GAP_BAR.1));
+        self.scan_gap = if gap <= lo || gap >= hi { gap } else if gap - lo < hi - gap { lo } else { hi };
     }
 
     /// Connect to `addr` (an advertiser's static random address, as its reports carry it) as
@@ -519,7 +568,7 @@ impl BleHost {
             self.scan_on = false;
             return cmd(OP_LE_SET_SCAN_ENABLE, &[0x00, 0x00], out);
         }
-        if want == 0 || (self.scan_params == want && self.scan_on) {
+        if want == 0 || self.scan_hold || (self.scan_params == want && self.scan_on) {
             return 0;
         }
         self.scan_inflight = true;
@@ -1302,8 +1351,9 @@ mod tests {
     }
 
     /// The lamp's scan as the controller runs it, driven by a loop of `pass(rng)` ms: when each
-    /// window opened over `ms`.
-    fn scan_windows(seed: u32, ms: u32, pass: impl Fn(u32) -> u32) -> Vec<u32> {
+    /// window opened over `ms`. `beacon(t)`: when the last beacon before `t` was heard, if any, and
+    /// the interval it states.
+    fn scan_windows(seed: u32, ms: u32, pass: impl Fn(u32) -> u32, beacon: impl Fn(u32) -> Option<(u32, u16)>) -> Vec<u32> {
         let mut h = BleHost::new();
         bring_up(&mut h);
         h.set_scan(30);
@@ -1311,7 +1361,8 @@ mod tests {
         let t0 = t;
         while t.wrapping_sub(t0) < ms {
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            h.scan_tick(t, rng >> 8);
+            let heard = beacon(t.wrapping_sub(t0)).map_or((0, 0), |(b, tu)| (t0.wrapping_add(b), tu));
+            h.scan_tick(t, rng >> 8, heard);
             if h.poll_cmd(&mut out) > 0 {
                 let op = opcode(&out);
                 if op == OP_LE_SET_SCAN_ENABLE && out.as_slice()[4] == 1 {
@@ -1324,14 +1375,38 @@ mod tests {
         at
     }
 
+    /// A loop of ordinary passes, and one a TLS handshake or a flash write holds up to 300 ms.
+    const LOOPS: [(&str, u32); 2] = [("loop", 0), ("stalls", 8)];
+    fn pass(stall: u32) -> impl Fn(u32) -> u32 {
+        move |r| if stall > 0 && r % 40 < stall { 22 + r % 280 } else { 5 + r % 20 }
+    }
+
+    /// Access points: the beacon interval (1024 us), and which beacons the lamp hears (every nth).
+    /// 100 is what nearly all send; a Mac that shares its network sends 300 (#2213).
+    const APS: [(u16, u32); 3] = [(100, 1), (300, 1), (100, 3)];
+
+    /// The access point's beacons: heard up to 10 ms late, and one in 16 not at all.
+    fn beacons((tu, nth): (u16, u32)) -> impl Fn(u32) -> Option<(u32, u16)> {
+        let ms = move |b: u32| (b as u64 * tu as u64 * 1024 / 1000) as u32;
+        move |t| {
+            let n = (t as u64 * 1000 / 1024 / tu as u64) as u32;
+            (0..=n).rev().filter(|b| b % nth == 0 && b.wrapping_mul(2_654_435_761) >> 28 != 0).find_map(|b| {
+                let at = ms(b) + (b.wrapping_mul(2_246_822_519) >> 16) % 11;
+                (at <= t).then_some((at, tu))
+            })
+        }
+    }
+    fn mean_gap(at: &[u32]) -> u32 {
+        (at[at.len() - 1] - at[0]) / (at.len() as u32 - 1)
+    }
+
     /// A client whose request fell into a scan window, and that asks again on whole seconds
     /// (1 s later first, as every common TCP does), used to meet a window every time: the lamp
     /// answered everything else and could not be connected to. Now its first retry gets through.
     #[test]
     fn a_client_locked_to_the_scan_connects_on_its_first_retry() {
-        // An ordinary loop, and one a TLS handshake or a flash write holds for up to 300 ms.
-        for (what, stall) in [("loop", 0), ("stalls", 8)] {
-            let at = scan_windows(7, 2_000_000, |r| if stall > 0 && r % 40 < stall { 22 + r % 280 } else { 5 + r % 20 });
+        for ((what, stall), heard) in LOOPS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let at = scan_windows(7, 2_000_000, pass(stall), |t| if heard { beacons(APS[0])(t) } else { None });
             let (mut late, mut missed) = (0, 0);
             for (i, w) in at.iter().enumerate().take(at.len() - 12) {
                 let deaf = |t: u32| at[i..i + 12].iter().any(|&o| t >= o && t < o + 30);
@@ -1346,10 +1421,94 @@ mod tests {
                 }
             }
             // A stall inside the restart itself (between its two commands) can still be late.
-            assert!(if stall == 0 { late == 0 } else { late * 100 < missed }, "{what}: {late} of {missed}");
+            assert!(if stall == 0 { late == 0 } else { late * 100 < missed }, "{what}, beacons {heard}: {late} of {missed}");
             // It listens as much as before: one window a second.
-            let mean = (at[at.len() - 1] - at[0]) / (at.len() as u32 - 1);
-            assert!((950..=1150).contains(&mean), "{what}: a window every {mean} ms");
+            // (Eight runs: one alone is up to 1 % off.)
+            let ap = |t| if heard { beacons(APS[0])(t) } else { None };
+            let mean = (1..=8).map(|s| mean_gap(&scan_windows(s * 7919, 2_000_000, pass(stall), ap))).sum::<u32>() / 8;
+            assert!((950..=1150).contains(&mean), "{what}, beacons {heard}: a window every {mean} ms");
+        }
+    }
+
+    /// The access point sends a group frame once, right after a beacon (#2213: 3 % of the lookups of
+    /// a lamp's name fell into a scan window). With the beacons heard, the windows miss them.
+    #[test]
+    fn scan_windows_keep_clear_of_the_group_frames_after_a_beacon() {
+        for ((what, stall), ap) in LOOPS.into_iter().flat_map(|l| APS.map(|a| (l, a))) {
+            let lost = |at: &[u32]| {
+                let (mut i, mut lost, mut all) = (0, 0, 0);
+                for b in 0..1_900_000 / ap.0 as u32 {
+                    for ms in [1, 4, 8] {
+                        let t = (b as u64 * ap.0 as u64 * 1024 / 1000) as u32 + ms;
+                        while i + 1 < at.len() && at[i + 1] <= t {
+                            i += 1;
+                        }
+                        all += 1;
+                        lost += (at[i] <= t && t < at[i] + 30) as u32;
+                    }
+                }
+                lost as f32 * 100.0 / all as f32
+            };
+            let before = scan_windows(7, 2_000_000, pass(stall), |_| None);
+            let after = scan_windows(7, 2_000_000, pass(stall), beacons(ap));
+            let (b, a) = (lost(&before), lost(&after));
+            println!("{what}, beacons {ap:?}: group frames lost {b:.2} % -> {a:.2} %, a window every {} -> {} ms", mean_gap(&before), mean_gap(&after));
+            assert!(b > 2.0 && a < if stall == 0 { 0.1 } else { b / 3.0 }, "{what}, {ap:?}: {b} % -> {a} %");
+        }
+    }
+
+    /// The search for other lamps is as good as without waiting for a beacon: as many windows, and a
+    /// neighbour's advert (every 100 ms or 1 s, up to 10 ms jitter) is heard as soon.
+    #[test]
+    fn waiting_for_a_beacon_costs_the_search_nothing() {
+        for ((what, stall), ap) in LOOPS.into_iter().flat_map(|l| APS.map(|a| (l, a))) {
+            let before = scan_windows(11, 4_000_000, pass(stall), |_| None);
+            let after = scan_windows(11, 4_000_000, pass(stall), beacons(ap));
+            let (n, m) = (before.len() as i32, after.len() as i32);
+            assert!((n - m).abs() * 50 <= n, "{what}: {n} windows -> {m}");
+            for every in [100u32, 1000] {
+                let wait = |at: &[u32]| {
+                    let (mut heard, mut t, mut rng) = (Vec::new(), 0u32, 1u32);
+                    let mut i = 0;
+                    while t < 3_900_000 {
+                        rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        t += every + (rng >> 16) % 11;
+                        while i + 1 < at.len() && at[i + 1] <= t {
+                            i += 1;
+                        }
+                        if at[i] <= t && t < at[i] + 30 {
+                            heard.push(t);
+                        }
+                    }
+                    let mut gaps: Vec<u32> = heard.windows(2).map(|w| w[1] - w[0]).collect();
+                    gaps.sort_unstable();
+                    (gaps.iter().sum::<u32>() / gaps.len() as u32, gaps[gaps.len() * 95 / 100])
+                };
+                let (b, a) = (wait(&before), wait(&after));
+                println!("{what}, beacons {ap:?}, advert every {every} ms: heard every {} -> {} ms (95 %: {} -> {}), {n} -> {m} windows", b.0, a.0, b.1, a.1);
+                assert!(a.0 <= b.0 * 110 / 100 && a.1 <= b.1 * 110 / 100, "{what}, {every}: {b:?} -> {a:?}");
+            }
+        }
+    }
+
+    /// No beacon heard (weak Wi-Fi, no connection), beacons that stop, come at odd times or are
+    /// always seen too late: the search goes on, a window at least every 1.8 s.
+    #[test]
+    fn the_scan_never_stops_for_a_missing_beacon() {
+        let cases: [(&str, fn(u32) -> Option<(u32, u16)>); 8] = [
+            ("none", |_| None),
+            ("they stop", |t| beacons(APS[0])(t.min(300_000))),
+            ("one now and then", |t| Some((t - t % 3_500, 100))),
+            ("at odd times", |t| Some((t - t % 97, 100))),
+            ("always too late", |t| Some((t.saturating_sub(60 + t % 40), 100))),
+            ("all the time", |t| Some((t, 100))),
+            ("no interval", |t| Some((t, 0))),
+            ("a tiny and a huge one", |t| Some((t - t % 2_999, if t < 300_000 { 1 } else { u16::MAX }))),
+        ];
+        for (what, heard) in cases {
+            let at = scan_windows(3, 600_000, pass(0), heard);
+            let worst = at.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+            assert!(at[0] < 2_000 && at[at.len() - 1] > 598_000 && worst < 1_800, "{what}: {} windows, {worst} ms apart at most", at.len());
         }
     }
 
