@@ -82,6 +82,8 @@ uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
 uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_ap_beacons,
                         uint32_t stalled);  // esp_timer task only
+bool ns_mac_ap_heard(void);  // the shed met a frame of our AP since the last call
+uint32_t ns_mac_ap_tsf(void);  // its last beacon's timestamp >> 16, once (0: none)
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
 void ns_mac_tx_unsticks(uint32_t *out);  // hung TX queue recoveries: [TX-timeout bit, arm never taken,
@@ -227,6 +229,12 @@ uint8_t OUR_MAC[6];
 // Rejoin with a stable MAC after a reset (join_guard.h): the unanswered-auth and
 // association watches, the MAC ladder (factory -> alternate -> random) and the goodbye.
 lm_join::AuthWatch g_authw;
+lm_join::ApWatch g_apw;      // an AP that vanishes without a deauth
+lm_join::ReturnWatch g_apback;  // ... and is heard again while we look for it
+bool g_ap_frame = false;     // the RX path saw a frame of our AP since g_apw's last poll
+lm_join::TsfWatch g_tsfw;    // an AP that restarted ...
+lm_join::LinkProof g_proof;  // ... or forgot us without saying so
+bool g_prov_check = false;   // a wired PROV for the network we are on waits for its verdict
 lm_join::AssocWatch g_assocw;
 lm_join::MacStep g_mac_step = lm_join::MacStep::kFactory;
 uint8_t g_factory_mac[6];
@@ -1441,6 +1449,10 @@ void handle_arp(const uint8_t *pt, int pl) {
                     memcmp(arp + 8, g_bssid, 6) == 0 ? "same" : "differs");
     memcpy(g_router_mac, arp + 8, 6);
     g_router_mac_ok = true;
+    if (oper == 2 && memcmp(arp + 18, OUR_MAC, 6) == 0) {
+      g_proof.on_router_answer();
+      Console().println("  ARP: the router answered");
+    }
   }
   if (oper != 1 || memcmp(arp + 24, g_offer_ip, 4) != 0) return; // not a request for our IP
   Console().println("  ARP -> replying");
@@ -1512,9 +1524,9 @@ static void reclaim_rst() {
   }
 }
 
-// ARP who-has `tpa` (broadcast). The caller gates it like the gratuitous ARP: only while no
-// wss is up and group TX isn't held quiet.
-void send_arp_request(const uint8_t *tpa) {
+// ARP who-has `tpa`: broadcast, or to `to` alone. The caller gates a broadcast like the
+// gratuitous ARP: only while no wss is up and group TX isn't held quiet.
+void send_arp_request(const uint8_t *tpa, const uint8_t *to = nullptr) {
   uint8_t payload[8 + 28];
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x06};
   memcpy(payload, llc, 8);
@@ -1530,7 +1542,7 @@ void send_arp_request(const uint8_t *tpa) {
   const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
   uint8_t hdr[24];
   hdr[0] = 0x08; hdr[1] = 0x41; hdr[2] = 0; hdr[3] = 0;
-  memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, bcast, 6);
+  memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, to ? to : bcast, 6);
   put_seq(hdr);
   tx_l2(hdr, payload, 8 + 28, "ARP who-has router");
 }
@@ -2313,6 +2325,9 @@ static void tcp_tick_all() {
   ns_tcp_select((uint32_t)sess_index(g_s));
 }
 
+// A data frame from the AP was decrypted: it still uses this session's keys.
+static void note_link_proof() { g_proof.on_proof((uint32_t)millis()); }
+
 static void pump_link_once() {
   if (!g_rx_draining) g_rx_service_us = (uint32_t)esp_timer_get_time();
   uint32_t n = g_rx_draining ? 0 : link_recv(g_rxf, sizeof(g_rxf));
@@ -2324,7 +2339,7 @@ static void pump_link_once() {
     uint32_t pl = 0;
     for (uint32_t trim = 0; trim <= 4 && pl == 0; trim++)
       if (n > trim + 32) pl = ns_sta_decrypt(g_rxf, n - trim, g_rx_pt, sizeof(g_rx_pt));
-    if (pl) { note_rx_sa(g_rxf); handle_l3(g_rx_pt, pl); }
+    if (pl) { note_link_proof(); note_rx_sa(g_rxf); handle_l3(g_rx_pt, pl); }
   }
   // ALWAYS try to stream the send window out — whether or not a frame arrived. During a
   // TLS write-stall (snd_buf full) the only way it drains is ACKs freeing space + the RTO's
@@ -3970,6 +3985,12 @@ void netstack_loop() {
   g_rx_service_us = (uint32_t)esp_timer_get_time();
   while (g_radio_up && drained++ < 32 && (n = link_recv(rx, kRxFrameCap)) > 0) {
   NS_TRACE(g_ns_rx_stamps.reap_us = ns_now_us());
+  if (n >= 16 && memcmp(rx + 10, g_bssid, 6) == 0) {
+    g_ap_frame = true;
+    if (rx[0] == 0x80 && n >= 32 && st == DONE &&
+        g_tsfw.on_beacon(g_bssid, rx[26] | (rx[27] << 8) | (rx[28] << 16) | ((uint32_t)rx[29] << 24)))
+      g_proof.on_ap_restart();
+  }
   bgscan_on_frame(rx, n);  // a background sweep listens to every BSS (wifi_scan.h)
   // Broad DONE-state RX trace: what frames actually reach our ring post-link?
   static uint32_t allf = 0;
@@ -4172,6 +4193,7 @@ void netstack_loop() {
       if (pf++ < 8)
         Console().printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
                       rx[0], rx[1], n, rx[24], rx[25], rx[26], rx[27], pl);
+      if (pl) note_link_proof();
       note_rx_sa(rx);
       handle_l3(pt, pl);
     } else if ((rx[0] & 0x0c) == 0x08 && !(rx[1] & 0x40) && st == DONE && g_hwkey && n > 32) {
@@ -4180,6 +4202,7 @@ void netstack_loop() {
       static uint32_t hwf = 0;
       if (hwf++ < 6) Console().printf("  HW-DECRYPTED fc=%02x%02x len=%u llc=[%02x %02x .. %02x %02x]\n",
                                    rx[0], rx[1], n, rx[24], rx[25], rx[30], rx[31]);
+      note_link_proof();
       note_rx_sa(rx);
       handle_l3(rx + 24, n - 24);
     }
@@ -4231,12 +4254,18 @@ void netstack_loop() {
           lm_wifi::Provision pa = lm_wifi::on_provision(g_creds_ready, g_leased, g_ssid, g_pass,
                                                         nssid, npass);
           if (pa == lm_wifi::Provision::kKeepJoined) {
-            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, link kept; "
-                          "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)millis(),
-                          nssid, g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+            // ... unless the link is dead and that is why they were sent: LinkProof answers
+            // below, within milliseconds on a live one.
+            g_proof.check((uint32_t)millis());
+            g_prov_check = true;
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, checking the link\n",
+                          (unsigned long)millis(), nssid);
           } else if (pa == lm_wifi::Provision::kKeepJoining) {
             Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
                           "network, join continues\n", (unsigned long)millis(), nssid);
+            // Looking for it less and less often by now: look at once.
+            if (st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active())
+              g_scan_sched.hurry((uint32_t)millis());
           } else {
             strncpy(g_ssid, nssid, sizeof g_ssid - 1);
             strncpy(g_pass, npass, sizeof g_pass - 1);
@@ -4600,8 +4629,8 @@ void netstack_loop() {
       if (g_scan_blind) g_scan_blind--;
       if (!g_sweep_forced) {
         g_scan_sched.on_scan_done(
-            now_ms, lm_wifi_scan::policy_delay_ms(g_policy, g_scan_sched.attempt() + 1, unseen_s(),
-                                                  &g_scan_decayed));
+            now_ms, g_apback.scan_gap(lm_wifi_scan::policy_delay_ms(
+                        g_policy, g_scan_sched.attempt() + 1, unseen_s(), &g_scan_decayed)));
       }
       if (g_hop.found()) {
         const uint8_t *b = g_hop.found_bssid();
@@ -4769,6 +4798,68 @@ void netstack_loop() {
     st = AUTH;
     inited = false;
     t = 0;
+  }
+  // An AP that vanished without a deauth (join_guard.h ApWatch): ask it, then look for the
+  // network again as for one the last scan didn't see, whatever address it comes back with.
+  {
+    const uint32_t now_ms = (uint32_t)millis();
+    const bool heard = ns_mac_ap_heard() || g_ap_frame;
+    g_ap_frame = false;
+    const lm_join::ApWatch::Action wa =
+        g_apw.poll(now_ms, st == DONE && g_radio_up && !g_silent && !g_hop.active(), heard);
+    if (wa == lm_join::ApWatch::Action::kAsk) {
+      memset(f, 0, 24);
+      f[0] = 0x48;  // Null (no data), ToDS
+      f[1] = 0x01;
+      memcpy(f + 4, g_bssid, 6);
+      memcpy(f + 10, OUR_MAC, 6);
+      memcpy(f + 16, g_bssid, 6);
+      if (mgmt_send_acked(f, 24, 1)) g_apw.on_answer();
+    } else if (wa == lm_join::ApWatch::Action::kLost) {
+      Console().printf("[t=%lu] *** WiFi SILENT: nothing from the AP for %lu ms — looking for \"%s\" ***\n",
+                       (unsigned long)now_ms, (unsigned long)g_apw.quiet_ms(now_ms), g_ssid);
+      if (lm_incident_capture) lm_incident_capture(lm_incident::kWifiLost, "silent", 0, 0);
+      st = AUTH;
+      inited = false;
+      t = 0;
+      g_scan_matched = false;
+      drop_link_for_new_network();
+      g_apback.on_lost(now_ms);
+    }
+    if (g_apback.poll(now_ms, st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active(),
+                      st == DONE, heard)) {
+      Console().printf("[t=%lu] [wifi] the lost AP is heard again: scanning now\n", (unsigned long)now_ms);
+      g_scan_sched.hurry(now_ms);
+    }
+    // An AP that is there but may have forgotten us (LinkProof): ask the router through it,
+    // then join again, at the address it still beacons with.
+    const uint32_t tsf = ns_mac_ap_tsf();
+    if (st != DONE) {
+      g_tsfw.reset();
+    } else if (tsf && g_tsfw.on_beacon(g_bssid, tsf)) {
+      g_proof.on_ap_restart();
+    }
+    const lm_join::LinkProof::Action pa =
+        g_proof.poll(now_ms, st == DONE && g_leased, g_radio_up && !g_silent && !g_hop.active(),
+                     g_router_known && g_router_mac_ok);
+    if (pa == lm_join::LinkProof::Action::kAsk) {
+      send_arp_request(g_router_ip, g_router_mac);
+    } else if (pa == lm_join::LinkProof::Action::kLost) {
+      Console().printf("[t=%lu] *** WiFi STALE: the AP no longer passes our frames on (%lu ms) — re-joining ***\n",
+                       (unsigned long)now_ms, (unsigned long)g_proof.quiet_ms(now_ms));
+      if (lm_incident_capture) lm_incident_capture(lm_incident::kWifiLost, "stale", 0, 0);
+      st = AUTH;
+      inited = false;
+      t = 0;
+      drop_link_for_new_network();
+    }
+    if (g_prov_check && !g_proof.checking()) {
+      g_prov_check = false;
+      if (st == DONE && g_leased)
+        Console().printf("[t=%lu] [wire] PROV (ssid=%s) — the link works, kept; "
+                      "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)now_ms, g_ssid,
+                      g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+    }
   }
   // Stream out any send-window segments the just-processed ACKs now allow (the send
   // window pipelines many segments in flight rather than one-per-RTT).
