@@ -4334,6 +4334,9 @@ body.is-locked {
 .recover-steps > li > p {
   margin: 0 0 var(--sp-3, 12px);
 }
+.recover-steps > li > .recover-network + p {
+  margin-top: var(--sp-3, 12px);
+}
 .recover-row {
   display: flex;
   flex-wrap: wrap;
