@@ -54,6 +54,7 @@ import { secondsLabel } from "../../net/schedule";
 import { normalizeStoredEffects, storeErrorText, type StoredEffects } from "../../net/effectStore";
 import type { StoredEffectListMessage } from "../../net/proto";
 import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient, type MemberOutcome } from "../../net/groupWrite";
+import { noteMissed } from "./missedWrites";
 import type { MeshResultInfo } from "../../net/mesh";
 import type { ClientMessage } from "@ledmapper/protocol";
 import { installPowerStyles } from "./power.css";
@@ -865,9 +866,10 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
       await storeMissing(o);
       await writeLoop(o);
       if (andPlay) await play(o);
+      const shown = await noteMissed(c as Partial<GroupClient>, o, { item: "loop", itemId: draft.id, name: draft.name });
       busy = false;
-      if (o) {
-        outcome = o;
+      if (shown) {
+        outcome = shown;
         go("result");
       } else {
         opts.onDone(draft);
@@ -911,12 +913,14 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
     busy = true;
     render();
     try {
-      if (isGroup()) await sendToGroup(c as GroupClient, { type: "delete_loop", id: draft.id } as unknown as ClientMessage, new GroupOutcome());
+      const o = isGroup() ? new GroupOutcome() : null;
+      if (o) await sendToGroup(c as GroupClient, { type: "delete_loop", id: draft.id } as unknown as ClientMessage, o);
       else {
         const st = await c.deleteLoop({ id: draft.id });
         const why = loopResultError(st.result);
         if (why && st.result !== "not_found") throw new Error(why);
       }
+      await noteMissed(c as Partial<GroupClient>, o, { item: "loop", itemId: draft.id, name: draft.name, deleted: true });
       busy = false;
       opts.onDone(null);
     } catch (e) {
@@ -985,7 +989,7 @@ export function memberList(rows: MemberOutcome[], name: (node: number) => string
     row.dataset["ok"] = String(r.ok);
     const n = document.createElement("span");
     n.className = "pw-tile-name";
-    n.textContent = name(r.node);
+    n.textContent = r.name ?? name(r.node);
     const t = document.createElement("span");
     t.className = "pw-tile-hint";
     t.textContent = r.text;

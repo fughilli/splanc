@@ -13,6 +13,8 @@
  * And scenes (net/scenes.ts): one saved, cued or deleted from this phone, with each mesh
  * lamp's answer, so a lamp that refused a cue can be looked up later (owner rule: device
  * events, not toasts).
+ * And a schedule, loop or scene for the whole mesh that this lamp missed (#2178), until a
+ * later save reaches it.
  * The record is open for more kinds (a failed join, an OTA, a crash dump): add
  * a kind, its `abnormal` rule and its sheet line.
  *
@@ -30,7 +32,7 @@ import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/cl
 import type { IncidentRecord } from "../net/deviceLogRecords";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart" | "connection" | "address" | "incident" | "scene";
+export type DeviceEventKind = "restart" | "connection" | "address" | "incident" | "scene" | "missed";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -120,7 +122,19 @@ export interface SceneEvent extends DeviceEventBase {
   members?: { node: number; name: string; ok: boolean; text: string }[];
 }
 
-export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent;
+export type MissedItem = "schedule" | "loop" | "scene";
+
+/** This lamp didn't get a change saved for its whole mesh (it was off or out of reach). */
+export interface MissedEvent extends DeviceEventBase {
+  kind: "missed";
+  item: MissedItem;
+  /** Its name ("" when it has none). */
+  name: string;
+  /** The change was a deletion. */
+  deleted: boolean;
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent | MissedEvent;
 
 /** Repeats of the same close this close together are one entry (sliding). */
 export const COALESCE_MS = 2 * 60_000;
@@ -140,6 +154,7 @@ export function isAbnormal(e: DeviceEvent): boolean {
     case "incident":
       return e.abnormal;
     case "address":
+    case "missed":
       return false;
     case "scene":
       return !e.ok;
@@ -164,6 +179,29 @@ export function sceneEvent(
     ok: o.ok,
     line: o.line,
     ...(o.members?.length ? { members: o.members.map((m) => ({ ...m })) } : {}),
+  };
+}
+
+/** One entry per lamp and item: the newest change it missed. */
+export function missedEventId(deviceId: string, w: { item: MissedItem; itemId: string | number }): string {
+  return `${deviceId}:missed:${w.item}:${w.itemId}`;
+}
+
+/** The Events entry for a lamp that missed a change for its whole mesh. */
+export function missedEvent(
+  deviceId: string,
+  w: { item: MissedItem; itemId: string | number; name: string; deleted?: boolean },
+  nowMs: number,
+): MissedEvent {
+  return {
+    id: missedEventId(deviceId, w),
+    deviceId,
+    kind: "missed",
+    at: nowMs,
+    seenAt: nowMs,
+    item: w.item,
+    name: w.name,
+    deleted: w.deleted ?? false,
   };
 }
 
@@ -223,7 +261,8 @@ export function mergeEvent(
   list: readonly DeviceEvent[],
   e: DeviceEvent,
 ): { events: DeviceEvent[]; added: boolean; changed?: boolean } {
-  const events = list.map((x) => ({ ...x }));
+  // A newer change to the same item takes the place of the one missed before.
+  const events = list.filter((x) => e.kind !== "missed" || x.id !== e.id).map((x) => ({ ...x }));
   if (e.kind === "restart") {
     // A member's restarts and the lamp's own are separate histories.
     const restarts = events.filter((x): x is RestartEvent => x.kind === "restart" && x.member?.node === e.member?.node);
@@ -387,6 +426,23 @@ export class DeviceEventStore {
         return true;
       })
       .catch(() => false);
+    this.chains.set(deviceId, next);
+    return next;
+  }
+
+  /** Take one event out (a missed change that has reached the lamp since). */
+  drop(deviceId: string, id: string): Promise<void> {
+    const prev = this.chains.get(deviceId) ?? Promise.resolve();
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        const list = await this.backend.get(deviceId);
+        const left = list.filter((x) => x.id !== id);
+        if (left.length === list.length) return;
+        await this.backend.put(deviceId, left);
+        for (const l of this.listeners) l(deviceId);
+      })
+      .catch(() => undefined);
     this.chains.set(deviceId, next);
     return next;
   }
