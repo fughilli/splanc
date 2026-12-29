@@ -4,6 +4,8 @@ to mesh" flow on the bridge DUT, judged from what the app showed and what the br
 from __future__ import annotations
 
 import json
+import time
+from contextlib import ExitStack
 
 # The join's stages, in order (web/src/net/bridgeMeshJoin.ts JOIN_STAGES / TITLES).
 STAGES = ("ask", "heard", "admit", "member", "delegate")
@@ -15,6 +17,36 @@ STAGE_TITLES = (
     "Can send to the whole mesh",
 )
 MEMBER_OK = {"MESH_MEMBER_OK", "OK", 0, "0"}
+
+
+def hold_together(
+    stack: ExitStack,
+    lamps,
+    bridge,
+    busy,
+    log=print,
+    rounds: int = 20,
+    pause_s=60.0,
+    sleep=time.sleep,
+):
+    """Hold the lamps and the bridge only while all of them are there. The lamps come first (a
+    set takes long to get); `bridge(held)` then waits briefly. While it raises `busy`, the
+    lamps go back for others to use and it all starts over after `pause_s`. Returns (lamps,
+    bridge), released when `stack` unwinds."""
+    for i in range(1, rounds + 1):
+        with ExitStack() as held:
+            got = lamps(held)
+            try:
+                rb = bridge(held)
+            except busy as e:
+                why = e
+            else:
+                stack.push(held.pop_all())
+                return got, rb
+        log(f"the bridge is busy (round {i} of {rounds}): the lamps are released ({why})")
+        if i < rounds:
+            sleep(pause_s)
+    raise busy(f"the bridge stayed busy for {rounds} rounds")
 
 
 def mesh_id_int(v) -> int:

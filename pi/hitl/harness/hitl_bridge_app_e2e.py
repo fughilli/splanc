@@ -65,6 +65,7 @@ from pathlib import Path
 import bridge_recovery
 from bridge_app_e2e_core import (
     early_answer,
+    hold_together,
     lost_and_back,
     mcp_result,
     mesh_id_int,
@@ -73,7 +74,7 @@ from bridge_app_e2e_core import (
     verdict,
 )
 from hitl_bridge_mesh_join import KEY, TOKEN, Bridge
-from hitl_client import Reservation
+from hitl_client import Reservation, ReserveError
 from hitl_mesh_app_e2e import DESKTOP, TOPO_ROWS_JS, App, _chromium, _layout
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc, lease_all
 from hitl_mesh_gateway import _dec, _enc, mesh_send
@@ -282,6 +283,23 @@ class Mcp:
         return mcp_result(self.rpc("tools/call", {"name": tool, "arguments": args}, timeout))
 
 
+# How long the lamps wait for the bridge before they are let go (hold_together).
+BRIDGE_WAIT_S = 90.0
+
+
+@contextmanager
+def _env(name: str, value: str):
+    old = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = old
+
+
 def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     shots = Path(args.shots or os.path.join(args.out, "shots"))
@@ -326,11 +344,22 @@ def run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"stopped: {name} failed")
 
     with ExitStack() as stack:
+        # -- every board, held only once all are there ------------------------------------
+        units = args.units or [None] * len(LABELS)
+
+        def lamps(held: ExitStack) -> list[Reservation]:
+            return acquire_gang(held, units, args.server, args.owner)
+
+        def bridge(held: ExitStack) -> Reservation:
+            rb = Reservation(
+                server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge"
+            )
+            with _env("HITL_ACTIVATE_MAX", str(BRIDGE_WAIT_S)):
+                return held.enter_context(rb)
+
+        gang, rb = hold_together(stack, lamps, bridge, ReserveError, _log)
+
         # -- the bridge: precheck, SSH -----------------------------------------------------
-        rb = Reservation(
-            server=args.server, owner=args.owner, device=args.bridge_unit, sku="pi-bridge"
-        )
-        stack.enter_context(rb)
         addr = rb.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
@@ -347,8 +376,7 @@ def run(args: argparse.Namespace) -> int:
             )
 
         # -- the C6s: one rig's, flashed, on the AP, an effect running ---------------------
-        units = args.units or [None] * len(LABELS)
-        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
+        for i, r in enumerate(gang):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""

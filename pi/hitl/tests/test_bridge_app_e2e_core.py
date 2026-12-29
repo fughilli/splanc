@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import copy
 import json
+from contextlib import ExitStack
 
 import bridge_app_e2e_core as core
+import pytest
 
 
 def stages(state: str = "ok") -> list[dict]:
@@ -128,3 +130,51 @@ def test_lost_and_back() -> None:
     lines.append((22.2, "[wss] closed: tcp fin (0) session 1 ws=0 tls=0 (counted)"))
     back = [*lines, (22.6, "*** WS UPGRADED - LED Mapper protocol over heapless TLS ***")]
     assert core.lost_and_back(back) == {"held_s": 1.024, "back_s": 2.6}
+
+
+class _Board:
+    def __init__(self, name, log):
+        self.name, self.log = name, log
+
+    def __enter__(self):
+        self.log.append(f"+{self.name}")
+        return self
+
+    def __exit__(self, *_):
+        self.log.append(f"-{self.name}")
+
+
+def test_hold_together_never_keeps_the_lamps_while_the_bridge_is_busy():
+    log, busy = [], [True, False]
+
+    def bridge(held):
+        if busy.pop(0):
+            raise TimeoutError("busy")
+        return held.enter_context(_Board("bridge", log))
+
+    with ExitStack() as stack:
+        got, rb = core.hold_together(
+            stack,
+            lambda held: [held.enter_context(_Board("lamps", log))],
+            bridge,
+            TimeoutError,
+            log=lambda _m: None,
+            sleep=lambda s: log.append(f"wait {s:.0f}"),
+        )
+        assert (got[0].name, rb.name) == ("lamps", "bridge")
+        assert log == ["+lamps", "-lamps", "wait 60", "+lamps", "+bridge"]
+    assert log[-2:] == ["-bridge", "-lamps"]
+
+
+def test_hold_together_gives_up_after_its_rounds():
+    log = []
+
+    def bridge(_held):
+        raise TimeoutError("busy")
+
+    with ExitStack() as stack, pytest.raises(TimeoutError):
+        core.hold_together(
+            stack, lambda held: held.enter_context(_Board("lamps", log)), bridge, TimeoutError,
+            log=lambda _m: None, rounds=3, sleep=lambda _s: None,
+        )  # fmt: skip
+    assert log == ["+lamps", "-lamps"] * 3
