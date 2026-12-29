@@ -22,7 +22,9 @@ private func wlog(_ s: String) {
 ///
 /// Trust model: the `open` event carries the SHA-256 of the certificate the server proved it
 /// holds (`certSha256`), and JS compares it with the one remembered for the lamp
-/// (net/lampCert.ts). Scoped to this plugin's own
+/// (net/lampCert.ts). That is for servers on the user's
+/// own networks (LocalAddress.swift); any other needs a certificate iOS accepts, and its
+/// `open` event says `verified` instead. Scoped to this plugin's own
 /// URLSessions (the WebView's normal traffic is unaffected).
 @objc(WssBridge)
 public class WssBridge: CAPPlugin, CAPBridgedPlugin {
@@ -161,8 +163,8 @@ public class WssBridge: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// Trusts a server-presented self-signed cert for the URLSessions this plugin
-/// opens — the native counterpart of the browser's one-time "accept self-signed
+/// Trusts a local server's self-signed cert for the URLSessions this plugin opens —
+/// the native counterpart of the browser's one-time "accept self-signed
 /// cert" step, scoped to this plugin's own sessions (the WebView's normal traffic
 /// is unaffected). Shared by the HTTP path and (inline) the WebSocket path.
 private final class CertTrustingDelegate: NSObject, URLSessionDelegate {
@@ -172,6 +174,10 @@ private final class CertTrustingDelegate: NSObject, URLSessionDelegate {
                                                   URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard LocalAddress.isLocal(host: challenge.protectionSpace.host) else {
             completionHandler(.performDefaultHandling, nil)
             return
         }
@@ -185,6 +191,8 @@ private final class CertTrustingDelegate: NSObject, URLSessionDelegate {
 /// sessions, so theirs always ask.)
 private final class MetCerts {
     static let shared = MetCerts()
+    /// In place of a hash: iOS checked the certificate itself.
+    static let verified = "verified"
     private let lock = NSLock()
     private var byHost: [String: Set<String>] = [:]
 
@@ -265,7 +273,7 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
                 // "Socket is not connected" — swallow it, we already emitted close.
                 if self.closed { return }
                 wlog("receive error \(self.id): \(error.localizedDescription)")
-                self.emit(["id": self.id, "type": "error", "message": error.localizedDescription])
+                self.emitError(error)
                 self.emitClose(code: 1006, reason: error.localizedDescription)
             case .success(let message):
                 switch message {
@@ -282,6 +290,17 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    /// `certRejected`: a server outside the user's networks whose certificate iOS refused.
+    private func emitError(_ error: Error) {
+        let e = error as NSError
+        let rejected = e.domain == NSURLErrorDomain && [
+            NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
+            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+            NSURLErrorSecureConnectionFailed,
+        ].contains(e.code) && presented == MetCerts.verified
+        emit(["id": id, "type": "error", "message": error.localizedDescription, "certRejected": rejected])
+    }
+
     private func emitClose(code: Int, reason: String) {
         if closedEmitted { return }
         closedEmitted = true
@@ -295,7 +314,9 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
                            didOpenWithProtocol protocol: String?) {
         // The handshake is complete here: the certificate presented below is proven.
         // "": no certificate is known for this connection.
-        emit(["id": id, "type": "open", "certSha256": presented ?? MetCerts.shared.only(hostKey)])
+        let cert = presented ?? MetCerts.shared.only(hostKey)
+        let verified = cert == MetCerts.verified
+        emit(["id": id, "type": "open", "certSha256": verified ? "" : cert, "verified": verified])
     }
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
@@ -308,7 +329,7 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
     public func urlSession(_ session: URLSession, task: URLSessionTask,
                            didCompleteWithError error: Error?) {
         if !closed, let error = error {
-            emit(["id": id, "type": "error", "message": error.localizedDescription])
+            emitError(error)
         }
         emitClose(code: 1006, reason: error?.localizedDescription ?? "completed")
     }
@@ -324,6 +345,12 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
         let method = challenge.protectionSpace.authenticationMethod
         guard method == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard LocalAddress.isLocal(host: challenge.protectionSpace.host) else {
+            presented = MetCerts.verified  // the connection opens only if iOS accepts it
+            MetCerts.shared.add(hostKey, MetCerts.verified)
             completionHandler(.performDefaultHandling, nil)
             return
         }

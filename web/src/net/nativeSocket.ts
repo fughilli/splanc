@@ -28,6 +28,10 @@ export interface WssEvent {
   message?: string;
   /** With "open": SHA-256 of the certificate the server proved, "" if unknown. */
   certSha256?: string;
+  /** With "open": a server outside the user's networks, whose certificate iOS accepted. */
+  verified?: boolean;
+  /** With "error": such a server's certificate was refused by iOS. */
+  certRejected?: boolean;
 }
 
 export interface WssBridgePlugin {
@@ -120,9 +124,12 @@ class NativeSocket implements SocketLike {
   }
 
   certSha256 = "";
+  certRejected = false;
+  private verified = false;
 
   refuses(w: WelcomeMessage): CertRefusal | null {
-    return /^wss:/i.test(this.url) ? vetLampCert(this.url, this.certSha256, w) : null;
+    // Verified: the certificate belongs to the server's name, not to the lamp.
+    return /^wss:/i.test(this.url) && !this.verified ? vetLampCert(this.url, this.certSha256, w) : null;
   }
 
   constructor(private readonly url: string) {
@@ -159,12 +166,14 @@ class NativeSocket implements SocketLike {
       case "open":
         this.readyState = SOCK_OPEN;
         this.certSha256 = e.certSha256 ?? "";
+        this.verified = e.verified === true;
         this.onopen?.({});
         break;
       case "message":
         this.onmessage?.({ data: e.binary ? b64ToBytes(e.data ?? "") : (e.data ?? "") });
         break;
       case "error":
+        if (e.certRejected) this.certRejected = true;
         this.onerror?.({ message: e.message });
         break;
       case "close":

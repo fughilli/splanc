@@ -38,6 +38,11 @@ let lan: FakeLan;
 /** host -> the certificate the handshake there proves ("" = the plugin couldn't tell). */
 const proves = new Map<string, string>();
 
+/** Hosts outside the user's networks, whose certificate iOS checked itself. */
+const verified = new Set<string>();
+/** ... and those whose certificate it refused. */
+const rejected = new Set<string>();
+
 type Ev = Record<string, unknown>;
 const listeners = new Set<(e: Ev) => void>();
 const open = new Map<string, FakeWebSocket>();
@@ -50,9 +55,12 @@ const bridge = {
     const id = `s${nextId++}`;
     const ws = new FakeWebSocket(url, lan);
     const emit = (e: Ev): void => listeners.forEach((l) => l({ id, ...e }));
-    ws.onopen = () => emit({ type: "open", certSha256: proves.get(ws.host) ?? "" });
+    ws.onopen = () => emit(verified.has(ws.host) ? { type: "open", certSha256: "", verified: true } : { type: "open", certSha256: proves.get(ws.host) ?? "" });
     ws.onmessage = (m) => emit({ type: "message", binary: true, data: Buffer.from(m.data as Uint8Array).toString("base64") });
-    ws.onclose = () => emit({ type: "close", code: 1006 });
+    ws.onclose = () => {
+      if (rejected.has(ws.host)) emit({ type: "error", message: "The certificate is invalid.", certRejected: true });
+      emit({ type: "close", code: 1006 });
+    };
     open.set(id, ws);
     return { id };
   },
@@ -96,6 +104,8 @@ beforeEach(() => {
   localStorage.clear();
   discovery.reset();
   proves.clear();
+  verified.clear();
+  rejected.clear();
   adverts = [];
   lan = new FakeLan();
   (globalThis as Record<string, unknown>).Capacitor = {
@@ -307,6 +317,28 @@ test("a known lamp through a bridge: the bridge's own certificate plays no part"
   assert.equal(appState.status.state, "connected");
   assert.equal(appState.status.certChanged ?? null, null);
   assert.equal(certPins.get(MAC_A), CERT_A);
+});
+
+test("a known lamp behind a public server whose certificate iOS accepted connects without a question", async () => {
+  await knownLamp();
+  lampAt("lamp.example.com", MAC_A, "Desk Lamp", CERT_A);
+  verified.add("lamp.example.com");
+  appState.connect("wss://lamp.example.com/ws");
+  await advance(1_000);
+  assert.equal(appState.status.state, "connected");
+  assert.equal(appState.status.certChanged ?? null, null);
+  assert.equal(certPins.get(MAC_A), CERT_A);
+});
+
+test("a lamp at a public address without a valid certificate: the app says what to do", async () => {
+  lampAt("lamp.example.com", MAC_A, "Desk Lamp", CERT_A).mode = "refuse"; // iOS ends the handshake
+  rejected.add("lamp.example.com");
+  appState.connect("wss://lamp.example.com/ws");
+  await advance(20_000, 250);
+  assert.notEqual(appState.status.state, "connected");
+  assert.match(appState.status.error ?? "", /lamp\.example\.com is a public internet address/);
+  assert.match(appState.status.error ?? "", /own Wi-Fi network/);
+  assert.equal(appState.status.certUrl, null);
 });
 
 test("firmware that reports no certificate is used as before and not remembered", async () => {

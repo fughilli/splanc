@@ -174,6 +174,11 @@ at another address and tries again every 15 s. A lamp not met before that answer
 saved lamp's address is asked about in the same way. Updates and the updater keep a lamp's
 certificate, so neither leads to the question.
 
+That is for servers on the user's own networks: private, link-local and shared
+(100.64.0.0/10) addresses, their IPv6 counterparts, `.local` names, and names that point
+only to such addresses (`LocalAddress.swift`). Any other server needs a certificate iOS
+accepts.
+
 **Upgrades from shared-cert firmware.** The first boot of the new image finds no
 `/lfs/tls_id.bin` (the old image never wrote one) and generates. A client whose pin
 for that id is the legacy shared hash
