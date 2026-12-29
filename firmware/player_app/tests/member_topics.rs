@@ -13,6 +13,7 @@ use std::alloc::{alloc_zeroed, dealloc, Layout};
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::clock_ffi::lm_clock_test_set_mono_us;
 use ledmapper_player_ffi::member_record as mr;
+use ledmapper_player_ffi::sched_ffi::lm_sched_boot;
 use ledmapper_player_ffi::{
     lm_drv_set_host, lm_fx_shade, lm_fx_update, lm_member_row, lm_player_handle, lm_player_init, lm_topic_pub,
     LmDrvHost,
@@ -197,7 +198,7 @@ fn set_topic_and_the_member_records() {
     assert!((read(5_500_000)[0] - 0.75).abs() < 0.01, "kept across the driver load");
 
     let r = rows();
-    assert_eq!(r.len(), 5, "ident, version, deck A, driver, one subscription");
+    assert_eq!(r.len(), 6, "ident, version, deck A, driver, the (empty) schedule, one subscription");
     // IDENT: the C++'s caps (mesh) plus the player's (driver, decks, topics); no IMU here.
     assert_eq!(r[0][0], mr::K_IDENT);
     assert_eq!(r[0][1], mr::CAP_MESH | mr::CAP_DRIVER | mr::CAP_DECKS | mr::CAP_TOPICS);
@@ -213,9 +214,23 @@ fn set_topic_and_the_member_records() {
     assert_eq!(u32::from_le_bytes([r[3][4], r[3][5], r[3][6], r[3][7]]), fnv(&drv));
     assert_eq!(text(&r[3][8..]), "rock-spin");
     // The subscription: deck A binds it (bit 4), set by a control (origin 0xffff), 0.5 s old.
-    let s = &r[4];
+    assert_eq!(&r[4][..5], &[mr::K_RULES, 0, 0, 0, 0], "an empty schedule says so");
+    let s = &r[5];
     assert_eq!(&s[..4], &[mr::K_TOPIC, mr::ROLE_SUBSCRIBED, 1, 0x10]);
     assert_eq!(u16::from_le_bytes([s[4], s[5]]), 0xffff);
     assert_eq!(u32::from_le_bytes([s[8], s[9], s[10], s[11]]), 500);
     assert_eq!((s[16], &s[17..27]), (10, &b"show/level"[..]));
+
+    // Nine rules: two rows of (id, fingerprint), in between; the rest stays as it was.
+    let sub = r[5];
+    let file: Vec<u8> = (1..=9u8).flat_map(|id| [&[0x0a, 4, 0x08, id, 0x28, 60][..]].concat()).collect();
+    assert_eq!(unsafe { lm_sched_boot(file.as_ptr(), file.len(), core::ptr::null(), 0) }, 9);
+    let r = rows();
+    assert_eq!(r.len(), 7);
+    assert_eq!((&r[4][..5], &r[5][..5]), (&[mr::K_RULES, 7, 9, 0, 1][..], &[mr::K_RULES, 2, 9, 0, 8][..]));
+    let sums: Vec<u32> =
+        r[4..6].iter().flat_map(|r| r[4..].chunks_exact(5)).filter(|e| e[0] != 0).map(|e| u32::from_le_bytes([e[1], e[2], e[3], e[4]])).collect();
+    assert_eq!(sums.len(), 9);
+    assert_eq!(sums[2], fnv(&[0x08, 3, 0x28, 60]), "the rule message's FNV-1a");
+    assert_eq!(r[6], sub);
 }

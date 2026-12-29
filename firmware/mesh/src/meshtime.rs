@@ -324,11 +324,15 @@ impl TimeBeacon {
 }
 
 /// A least-squares line through a neighbour's samples (its clock - ours - L, against our
-/// clock): offset and drift.
+/// clock): offset and drift. The samples are kept as differences to one full sample, in 4 bytes
+/// each: eight neighbours' fits are a good part of the mesh block. A difference reaches 35
+/// minutes; a sample further away starts the fit over, it never wraps.
 #[derive(Clone, Copy, Debug)]
 pub struct Fit {
-    t: [i64; FIT_N],
-    y: [i64; FIT_N],
+    t0: i64,
+    y0: i64,
+    dt: [i32; FIT_N],
+    dy: [i32; FIT_N],
     n: u8,
     head: u8,
 }
@@ -347,7 +351,7 @@ pub struct Predict {
 
 impl Default for Fit {
     fn default() -> Fit {
-        Fit { t: [0; FIT_N], y: [0; FIT_N], n: 0, head: 0 }
+        Fit { t0: 0, y0: 0, dt: [0; FIT_N], dy: [0; FIT_N], n: 0, head: 0 }
     }
 }
 
@@ -362,34 +366,69 @@ impl Fit {
         self.n = 0;
         self.head = 0;
     }
+    #[inline]
+    fn t(&self, i: usize) -> i64 {
+        self.t0 + self.dt[i] as i64
+    }
+    #[inline]
+    fn y(&self, i: usize) -> i64 {
+        self.y0 + self.dy[i] as i64
+    }
+    /// (t, y) as differences to the base; None beyond their range.
+    fn delta(&self, t: i64, y: i64) -> Option<(i32, i32)> {
+        Some((t.checked_sub(self.t0)?.try_into().ok()?, y.checked_sub(self.y0)?.try_into().ok()?))
+    }
+    /// Make the oldest sample the base. False when a sample is out of its reach.
+    fn rebase(&mut self) -> bool {
+        let old = *self;
+        (self.t0, self.y0) = (old.t(old.head as usize), old.y(old.head as usize));
+        for k in 0..old.n as usize {
+            let i = (old.head as usize + k) % FIT_N;
+            let Some(d) = self.delta(old.t(i), old.y(i)) else { return false };
+            (self.dt[i], self.dy[i]) = d;
+        }
+        true
+    }
     pub fn push(&mut self, t: i64, y: i64) {
         if self.n > 0 {
             let last = (self.head as usize + self.n as usize - 1) % FIT_N;
-            if (y - self.y[last]).abs() > OTHER_CLOCK_US {
+            // (Saturating: a neighbour's stamp comes from the air, it may be anything.)
+            if y.saturating_sub(self.y(last)).saturating_abs() > OTHER_CLOCK_US {
                 self.clear();
             }
         }
-        let i = (self.head as usize + self.n as usize) % FIT_N;
-        self.t[i] = t;
-        self.y[i] = y;
-        if (self.n as usize) < FIT_N {
-            self.n += 1;
-        } else {
-            self.head = ((self.head as usize + 1) % FIT_N) as u8;
+        if self.n as usize == FIT_N {
+            // The oldest makes room.
+            self.head = (self.head + 1) % FIT_N as u8;
+            self.n -= 1;
         }
+        let d = match self.delta(t, y) {
+            Some(d) if self.n > 0 => d,
+            _ => match (self.n > 0 && self.rebase()).then(|| self.delta(t, y)).flatten() {
+                Some(d) => d,
+                None => {
+                    self.clear();
+                    (self.t0, self.y0) = (t, y);
+                    (0, 0)
+                }
+            },
+        };
+        let i = (self.head as usize + self.n as usize) % FIT_N;
+        (self.dt[i], self.dy[i]) = d;
+        self.n += 1;
     }
 
     /// Least squares over the kept samples, x in ms from `at` (i64 throughout: no 128-bit
     /// arithmetic on the C6): (n, sxx, sxy, mean x, mean y).
     fn line(&self, keep: &[bool; FIT_N], at: i64) -> Option<(i64, i64, i64, i64, i64)> {
         let (mut n, mut sx, mut sy) = (0i64, 0i64, 0i64);
-        let y0 = self.y[self.head as usize];
+        let y0 = self.y(self.head as usize);
         for k in 0..self.n as usize {
             if keep[k] {
                 let i = (self.head as usize + k) % FIT_N;
                 n += 1;
-                sx += (self.t[i] - at) / 1000;
-                sy += self.y[i] - y0;
+                sx += (self.t(i) - at) / 1000;
+                sy += self.y(i) - y0;
             }
         }
         if n == 0 {
@@ -400,9 +439,9 @@ impl Fit {
         for k in 0..self.n as usize {
             if keep[k] {
                 let i = (self.head as usize + k) % FIT_N;
-                let dx = (self.t[i] - at) / 1000 - mx;
+                let dx = (self.t(i) - at) / 1000 - mx;
                 sxx += dx * dx;
-                sxy += dx * (self.y[i] - my);
+                sxy += dx * (self.y(i) - my);
             }
         }
         let steepest = sxx * MAX_DRIFT_PPM / 1000; // (sxy / sxx is in µs per ms)
@@ -429,9 +468,9 @@ impl Fit {
         let resid = |y0: i64, sxx: i64, sxy: i64, keep: &[bool; FIT_N], out: &mut [i64; FIT_N]| {
             for k in 0..m {
                 let i = (self.head as usize + k) % FIT_N;
-                let dx = (self.t[i] - at) / 1000;
+                let dx = (self.t(i) - at) / 1000;
                 let fit = y0 + if sxx > 0 { sxy * dx / sxx } else { 0 };
-                out[k] = if keep[k] { self.y[i] - fit } else { 0 };
+                out[k] = if keep[k] { self.y(i) - fit } else { 0 };
             }
         };
         let (y0, sxx, sxy, _) = eval(&keep)?;
@@ -588,6 +627,10 @@ pub struct MeshTime {
     pub last_adjust: Adjust,
     /// Against its peers only, at the last update ([`TimeQuality`]).
     pub quality: TimeQuality,
+    /// The largest `L` ([`MeshTime::clean_lat_us`]) `quality` was measured with.
+    quality_lat_us: u16,
+    /// How far off its peers it was after the last update's correction (µs): still to be slewed.
+    to_go_us: i64,
     /// The last update with a quorum (or the start of forming): [`SyncReport::Degraded`].
     quorum_us: i64,
     /// The last step: (mesh time just after it, its size in µs). None: never stepped.
@@ -641,6 +684,8 @@ impl MeshTime {
             last_est: None,
             last_adjust: Adjust::Hold,
             quality: TimeQuality { sources: 0, agree: 0, quorum: false, offset_us: 0, err_us: 0, spread_us: 0 },
+            quality_lat_us: 0,
+            to_go_us: 0,
             quorum_us: 0,
             last_step: None,
             followed: false,
@@ -667,8 +712,11 @@ impl MeshTime {
         f!((*dst).started_us).write(None);
         f!((*dst).err_us).write(i64::from(u32::MAX));
         f!((*dst).seq).write(0);
+        f!((*dst).slot_us).write(0);
         f!((*dst).pending).write(None);
         f!((*dst).stamp).write(None);
+        f!((*dst).link_pending).write(None);
+        f!((*dst).link_stamp).write(None);
         for i in 0..PEERS {
             f!((*dst).peers[i]).write(None);
         }
@@ -681,6 +729,8 @@ impl MeshTime {
         f!((*dst).last_est).write(None);
         f!((*dst).last_adjust).write(Adjust::Hold);
         f!((*dst).quality).write(TimeQuality::default());
+        f!((*dst).quality_lat_us).write(0);
+        f!((*dst).to_go_us).write(0);
         f!((*dst).quorum_us).write(0);
         f!((*dst).last_step).write(None);
         f!((*dst).followed).write(false);
@@ -923,7 +973,10 @@ impl MeshTime {
         match self.state {
             SyncState::Unsynced => SyncReport::Unsynced,
             SyncState::Forming => SyncReport::Forming,
-            SyncState::Synced if self.uncompared(now_us) => SyncReport::Forming,
+            SyncState::Synced if self.uncompared() => {
+                let heard = self.peers.iter().flatten().any(|p| now_us - p.heard_us <= PEER_STALE_US);
+                if heard { SyncReport::Forming } else { SyncReport::Degraded }
+            }
             SyncState::Synced if self.peers.iter().any(|p| p.is_some()) && now_us - self.quorum_us > DEGRADE_US => SyncReport::Degraded,
             SyncState::Synced => SyncReport::Synced,
         }
@@ -941,19 +994,28 @@ impl MeshTime {
 
     /// The error to report (µs): [`TimeQuality::err_us`] when there were peers to measure
     /// against, else the algorithm's own (a lone or unsynced node has nothing better). `L` is
-    /// added: the two directions of a link may differ by that much. Unknown (`u32::MAX`, as while
-    /// unsynced) for a lamp that hears others but could not compare its time with theirs yet.
+    /// added: the two directions of a link may differ by that much. Not less than the `L` it was
+    /// measured with: a late packet's share leaves `L` with every beacon, but the offset only
+    /// with the next measurement. Unknown (`u32::MAX`, as while
+    /// unsynced) for a lamp that heard others but has not compared its time with theirs yet.
     pub fn report_err_us(&self) -> i64 {
-        if self.uncompared(self.last_update_us.unwrap_or(0)) {
+        if self.quality.sources == 0 && self.uncompared() {
             return i64::from(u32::MAX);
         }
-        let l = self.peers.iter().flatten().filter_map(|p| p.lat_us).map(|l| i64::from(l).abs()).filter(|&l| l <= LAT_CLEAN_US).max();
-        let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us } + l.unwrap_or(0);
+        let l = self.clean_lat_us().max(self.quality_lat_us);
+        let e = if self.quality.sources > 0 { i64::from(self.quality.err_us) } else { self.err_us } + i64::from(l);
         if self.unconfirmed() {
             e.max(self.unconfirmed_err_us())
         } else {
             e
         }
+    }
+
+    /// The largest `L` of its links, of those not in their samples' error already
+    /// ([`Peer::theta_min`]).
+    fn clean_lat_us(&self) -> u16 {
+        let l = self.peers.iter().flatten().filter_map(|p| p.lat_us).map(|l| i64::from(l).abs());
+        l.filter(|&l| l <= LAT_CLEAN_US).max().unwrap_or(0) as u16
     }
 
     /// Two times in one mesh (it formed in parts, or a lamp ran alone) and no majority to settle
@@ -1022,13 +1084,14 @@ impl MeshTime {
         core::mem::take(&mut self.yielded_us)
     }
 
-    /// It runs on a time of its own and hears another lamp, but has too few usable readings of its
-    /// clock to compare: how far apart they are is not known.
-    fn uncompared(&self, now_us: i64) -> bool {
+    /// It runs on a time of its own and heard another lamp, but had too few usable readings of its
+    /// clock to compare, or too coarse ones ([`CONFIRM_US`]): that they are in step is not known.
+    /// That one going quiet does not change it.
+    fn uncompared(&self) -> bool {
         !self.met
             && !self.followed
-            && self.quality.sources == 0
-            && self.peers.iter().flatten().any(|p| now_us - p.heard_us <= PEER_STALE_US)
+            && (self.quality.sources == 0 || i64::from(self.quality.err_us) > CONFIRM_US)
+            && self.peers.iter().any(|p| p.is_some())
     }
 
     /// The least error a time not confirmed yet has: a packet over the link may be one connection
@@ -1040,6 +1103,17 @@ impl MeshTime {
     /// Its time came from peers and is not confirmed yet ([`CONFIRM_US`]).
     pub fn unconfirmed(&self) -> bool {
         self.followed && !self.confirmed
+    }
+
+    /// The error a beacon states (µs): the estimate's, and how far off its peers the lamp still is
+    /// (1 ms takes 2 s to slew); more while the time is not confirmed.
+    pub fn stated_err_us(&self) -> i64 {
+        let e = self.err_us + self.to_go_us;
+        if self.unconfirmed() {
+            e.max(self.unconfirmed_err_us())
+        } else {
+            e
+        }
     }
 
     /// Confirm a time taken from peers, once, by the last measurement against them.
@@ -1075,7 +1149,12 @@ impl MeshTime {
         } else {
             s[..n].iter().map(|x| x.err_us).min().unwrap_or(0).max(spread / 2)
         };
+        // Once their beacons are overdue, theirs is a clock read ahead, ever less sure.
+        let heard_us = self.peers.iter().flatten().filter(|p| p.state >= SyncState::Forming).map(|p| p.heard_us).max().unwrap_or(now_us);
+        let half = half + (now_us - heard_us - BEACON_US).max(0) * HOLDOVER_PPM / 1_000_000;
         let offset = e.offset_us - before_us;
+        self.to_go_us = (e.offset_us - self.clock.offset_us).abs();
+        self.quality_lat_us = self.clean_lat_us();
         self.quality = TimeQuality {
             sources: n as u8,
             agree: e.agree.min(255) as u8,
@@ -1172,7 +1251,8 @@ impl MeshTime {
                         let shared = self.met || self.followed;
                         if n > 0 && e.confidence == Confidence::High {
                             self.quorum_us = now_us;
-                            self.met = true;
+                            // (Anything agrees with a reading that may be 0.3 s off.)
+                            self.met |= s[..n].iter().any(|x| x.err_us <= CONFIRM_US);
                         }
                         if self.state == SyncState::Synced {
                             if let Some(y) = self.yields_to(now_us, &s[..n]) {
@@ -1256,7 +1336,7 @@ impl MeshTime {
             state: self.state,
             prev: self.stamp.take(),
             offset_us: self.clock.offset_us,
-            err_us: if self.unconfirmed() { self.err_us.max(self.unconfirmed_err_us()) } else { self.err_us }.clamp(0, u32::MAX as i64) as u32,
+            err_us: self.stated_err_us().clamp(0, u32::MAX as i64) as u32,
             epoch: self.epoch,
             rev,
             n_rev: n as u8,
@@ -1378,8 +1458,9 @@ mod tests {
         }
     }
 
-    /// A lamp on its own time that hears another it can't compare with yet doesn't say it is
-    /// synced, nor how far off it is. Nobody there: its own time is all there is.
+    /// A lamp on its own time that heard another it couldn't compare with yet doesn't say it is
+    /// synced, nor how far off it is, also once that one is gone. Nobody ever there: its own time
+    /// is all there is.
     #[test]
     fn a_lamp_that_could_not_compare_yet_is_not_synced() {
         let mut t = MeshTime::new(1);
@@ -1391,7 +1472,32 @@ mod tests {
         t.update(20_500_000);
         assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Forming, i64::from(u32::MAX)));
         t.update(24_000_000);
-        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, 40), "gone again");
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, i64::from(u32::MAX)), "gone again");
+        // Readings a quarter of a second apart agree with any time: no comparison either.
+        let mut t = MeshTime::new(1);
+        (t.state, t.err_us) = (SyncState::Synced, 40);
+        let p = t.peer_mut(20_000_000, 2);
+        for (at, y) in [(17_000_000, 0), (18_000_000, 261_000), (19_000_000, -200_000), (19_500_000, 250_000)] {
+            p.fit.push(at, y);
+        }
+        t.update(20_000_000);
+        assert!(t.quality.sources == 0 || t.quality.err_us > CONFIRM_US as u32, "{:?}", t.quality);
+        assert_eq!(t.report_last(), SyncReport::Forming);
+        t.update(24_000_000);
+        assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Degraded, i64::from(u32::MAX)), "gone");
+    }
+
+    /// Its neighbour is not heard any more but still counts as a source: what it states grows
+    /// (what it reads ahead was up to 8 us further off than stated).
+    #[test]
+    fn the_stated_error_grows_as_soon_as_beacons_are_overdue() {
+        let mut b = Bench::new(&[0, 37_000_000], &[0, 25]);
+        b.run(0, 20_000_000, &|_, _, _| true);
+        let fresh = b.t[0].report_err_us();
+        b.run(20_000_000, 22_500_000, &|_, _, _| false);
+        let t = &b.t[0];
+        assert_eq!(t.quality.sources, 1, "it still counts");
+        assert!(t.report_err_us() >= fresh + 100, "{fresh} us, then {} us", t.report_err_us());
     }
 
     /// The link's own delay is part of the stated error: its two directions may differ by it.
@@ -1403,6 +1509,11 @@ mod tests {
         assert_eq!(t.report_err_us(), 740, "the others are gone");
         t.quality = TimeQuality { sources: 1, err_us: 90, ..Default::default() };
         assert_eq!(t.report_err_us(), 790);
+        // A late packet's share of it goes with the next beacons; what was measured with it doesn't.
+        t.quality_lat_us = 980;
+        assert_eq!(t.report_err_us(), 1070);
+        t.peer_mut(0, 2).lat_us = Some(995);
+        assert_eq!(t.report_err_us(), 1085);
     }
 
     #[test]
@@ -1417,6 +1528,100 @@ mod tests {
                 assert!((949_000..=1_001_000).contains(&p.y), "late {late:03b}, {ahead} us ahead: {p:?}");
                 assert!(p.drift_ppb.abs() <= MAX_DRIFT_PPM * 1_000, "{p:?}");
             }
+        }
+    }
+
+    /// The fit as it was, with full 8-byte samples.
+    struct Wide(Vec<(i64, i64)>);
+    impl Wide {
+        fn push(&mut self, t: i64, y: i64) {
+            if self.0.last().is_some_and(|l| (y - l.1).abs() > OTHER_CLOCK_US) {
+                self.0.clear();
+            }
+            if self.0.len() == FIT_N {
+                self.0.remove(0);
+            }
+            self.0.push((t, y));
+        }
+        fn same(&self, f: &Fit) -> bool {
+            let i = |k: usize| (f.head as usize + k) % FIT_N;
+            self.0.len() == f.n as usize && self.0.iter().enumerate().all(|(k, s)| *s == (f.t(i(k)), f.y(i(k))))
+        }
+    }
+
+    /// The samples read back are exactly those that went in, over days of uptime (the base moves
+    /// on every 35 minutes), with drift, noise, gaps and restarts: every fit is what it was.
+    #[test]
+    fn small_samples_are_exact_for_days() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = |n: i64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as i64
+        };
+        for (start, ppm) in [(0i64, 80i64), (30 * 86_400_000_000, -80), (400 * 86_400_000_000, 100)] {
+            let (mut f, mut w) = (Fit::default(), Wide(Vec::new()));
+            let (mut t, mut off) = (start, -start / 3);
+            for _ in 0..1_000_000 {
+                t += match rnd(1000) {
+                    0 => rnd(150_000_000), // out of reach for a while
+                    _ => 400_000 + rnd(200_000),
+                };
+                if rnd(20_000) == 0 {
+                    off = rnd(1 << 45) - (1 << 44); // it restarted
+                }
+                let y = off + (t - start) * ppm / 1_000_000 + rnd(40) - 20;
+                f.push(t, y);
+                w.push(t, y);
+                assert!(w.same(&f), "at {t}");
+            }
+            assert!(t - start > 5 * 86_400_000_000, "days of it");
+        }
+    }
+
+    /// At the 4-byte limit the samples stay, one past it the fit starts over: times and values,
+    /// both directions, freshly booted and after days.
+    #[test]
+    fn a_sample_out_of_range_starts_the_fit_over() {
+        const MAX: i64 = i32::MAX as i64;
+        const MIN: i64 = i32::MIN as i64;
+        for (t, y) in [(0, 0), (50 * 86_400_000_000, -(1i64 << 50)), (1i64 << 55, 1i64 << 55)] {
+            for (gap, n) in [(MAX, 3), (MAX + 1, 1), (MIN, 3), (MIN - 1, 1)] {
+                let mut f = Fit::default();
+                f.push(t, y);
+                f.push(t, y + 1);
+                f.push(t + gap, y + 2);
+                assert_eq!(f.len(), n, "time {gap}");
+                let last = (f.head as usize + f.n as usize - 1) % FIT_N;
+                assert_eq!((f.t(last), f.y(last)), (t + gap, y + 2));
+                assert_eq!(f.predict(t + gap).unwrap().used, n);
+            }
+            // A value drifts to the limit in small steps (a bigger one is a restart, below): past
+            // it the base moves on, and the samples stay what they were.
+            for (dir, limit) in [(1, MAX), (-1, MIN)] {
+                for (past, moved) in [(0, false), (dir, true)] {
+                    let near = y + limit - dir * 5;
+                    let mut f = Fit { t0: t, y0: y, n: 1, ..Default::default() };
+                    f.dy[0] = (near - y) as i32;
+                    f.push(t, y + limit + past);
+                    assert_eq!((f.len(), f.y(0), f.y(1)), (2, near, y + limit + past));
+                    assert_eq!(f.y0 != y, moved);
+                }
+            }
+            for jump in [MAX, MAX + 1, MIN, MIN - 1, 1i64 << 40, -(1i64 << 40)] {
+                let mut f = Fit::default();
+                f.push(t, y);
+                f.push(t + 500_000, y);
+                f.push(t + 1_000_000, y + jump);
+                assert_eq!((f.len(), f.predict(t + 1_000_000).unwrap().y), (1, y + jump), "value {jump}");
+            }
+        }
+        // Whatever a neighbour sends, nothing overflows.
+        let mut f = Fit::default();
+        for y in [i64::MIN, i64::MAX, 0, i64::MIN + 1, -1] {
+            f.push(1_000, y);
+            assert_eq!((f.len(), f.y(f.head as usize)), (1, y));
         }
     }
 
@@ -1614,6 +1819,29 @@ mod tests {
             assert!(i64::from(q.err_us) + 60 >= truth, "k {k}: err {} vs true skew {truth} ({q:?})", q.err_us);
         }
         assert!(b.t[2].quality.err_us > 500, "{:?}", b.t[2].quality);
+    }
+
+    /// A restarted lamp joins two others that do not hear it yet, so it takes their time without
+    /// the way there; then they do, and it slews the rest. Its beacons never state less than it
+    /// is off meanwhile (boards, 2026-12-28: 0.67 ms off, 85 us stated).
+    #[test]
+    fn a_beacon_states_what_is_still_to_be_slewed() {
+        let mut b = Bench::new(&[0, 37_000_000, -5_000_000], &[0, 25, -15]);
+        b.next[2] = 20_000_000;
+        b.run(0, 20_000_000, &|_, i, j| i != 2 && j != 2);
+        let mut worst = 0;
+        for k in 0..200i64 {
+            let g = 20_000_000 + k * 100_000;
+            b.run(g, g + 100_000, &|_, i, _| i != 2 || k >= 40);
+            if b.t[2].state == SyncState::Unsynced {
+                continue;
+            }
+            let (off, says) = (b.skew(2, 0, g + 100_000).abs(), b.t[2].stated_err_us());
+            assert!(off <= says, "{} ms on: {off} us off, states {says} us", k * 100);
+            worst = worst.max(off);
+        }
+        assert!(worst > 400, "it was off to begin with: {worst} us");
+        assert!(b.t[2].stated_err_us() < 150, "and is not in the end: {} us", b.t[2].stated_err_us());
     }
 
     /// #1424 M1: `Synced` is no longer a latch in the report. A node that stops hearing its

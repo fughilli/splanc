@@ -308,6 +308,8 @@ pub struct Writer<'a> {
     pub full: bool,
     /// Only count the bytes (sizing a nested message).
     count: bool,
+    /// FNV-1a of the bytes, instead of storing them ([`Rule::sum`]).
+    sum: Option<u32>,
 }
 
 impl<'a> Writer<'a> {
@@ -317,6 +319,7 @@ impl<'a> Writer<'a> {
             n: 0,
             full: false,
             count: false,
+            sum: None,
         }
     }
 
@@ -327,11 +330,14 @@ impl<'a> Writer<'a> {
             n: 0,
             full: false,
             count: true,
+            sum: None,
         }
     }
 
     fn byte(&mut self, b: u8) {
-        if self.count {
+        if let Some(h) = self.sum.as_mut() {
+            *h = (*h ^ b as u32).wrapping_mul(0x0100_0193);
+        } else if self.count {
             self.n += 1;
         } else if self.n < self.buf.len() {
             self.buf[self.n] = b;
@@ -469,6 +475,15 @@ impl Rule {
     }
 
     /// Writes the `ScheduleRule` message body.
+    /// A fingerprint of the whole rule (its message's FNV-1a), to tell whether two lamps
+    /// hold the same version of it.
+    pub fn sum(&self) -> u32 {
+        let mut w = Writer::counter();
+        w.sum = Some(0x811c_9dc5);
+        self.encode(&mut w);
+        w.sum.unwrap_or(0)
+    }
+
     pub fn encode(&self, w: &mut Writer) {
         w.uint(1, self.id as u64);
         w.uint(2, (!self.enabled) as u64);

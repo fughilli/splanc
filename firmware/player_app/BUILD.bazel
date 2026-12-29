@@ -841,6 +841,20 @@ rust_test(
     ],
 )
 
+# #1946: a group share pauses a running loop at its switch, as on a lamp alone. Own binary.
+rust_test(
+    name = "share_vs_loop_step_test",
+    srcs = ["tests/share_vs_loop_step.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(
@@ -1379,6 +1393,16 @@ cc_test(
     srcs = [
         "restart_quiesce.h",
         "restart_quiesce_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# The P4's auto-suspend policy (#1925): exact-id allow-list + SFDP suspend fields.
+cc_test(
+    name = "lm_sfdp_test",
+    srcs = [
+        "flash_suspend/lm_sfdp.h",
+        "flash_suspend/lm_sfdp_test.cc",
     ],
     copts = ["-UNDEBUG"],
 )
@@ -1951,19 +1975,67 @@ rust_test(
 # ESP-IDF v5.5.4's spi_flash_os_func_app.c with the SPI1 lock mode chosen at run time,
 # linked ahead of the prebuilt libspi_flash.a member (--allow-multiple-definition takes the
 # first). The prebuilt SDK is built without CONFIG_SPI_FLASH_AUTO_SUSPEND, so a littlefs
-# erase disabled the cache and stalled every task for tens of ms.
+# erase disabled the cache and stalled every task for tens of ms. The P4 too (#1925): an
+# update's 64 KB erases stalled the render 110-160 ms each; there only for an allow-listed
+# flash whose SFDP table shows suspend support (flash_suspend/lm_sfdp.h).
 cc_library(
     name = "flash_suspend",
     srcs = ["flash_suspend/spi_flash_os_func_app.c"],
-    hdrs = ["flash_suspend/lm_flash_suspend.h"],
+    hdrs = [
+        "flash_suspend/lm_flash_suspend.h",
+        "flash_suspend/lm_sfdp.h",
+    ],
     defines = ["LM_FLASH_SUSPEND"],
     includes = ["flash_suspend"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = ["@embedded//libs/board:arduino_core"],
     alwayslink = True,
+)
+
+# Vendor Wi-Fi code the player never runs (supplicant, access point, FTM), left out at link
+# time (#2021 step A; wifi_trim.cpp). Players only: the OTA loader keeps the vendor's.
+cc_library(
+    name = "wifi_trim",
+    srcs = [
+        "console_watch.h",
+        "devlog_keep.h",
+        "serial_log.h",
+        "wifi_trim.cpp",
+    ],
+    copts = ["-fno-rtti"],
+    linkopts = [
+        # The guard that refuses access point mode.
+        "-Wl,--wrap=esp_wifi_set_mode",
+        # No __wrap_ definition on purpose: a call to one of these fails the link.
+        "-Wl,--wrap=esp_wifi_set_config",
+        "-Wl,--wrap=esp_netif_create_default_wifi_ap",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":wifi_trim_mode",
+        "@embedded//libs/board:arduino_core",
+        "@embedded//libs/vendor:wifi",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "wifi_trim_mode",
+    hdrs = ["wifi_trim_mode.h"],
+)
+
+cc_test(
+    name = "wifi_trim_mode_test",
+    srcs = ["wifi_trim_mode_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":wifi_trim_mode"],
 )
 
 # A panic while the flash can't be read ends in a clean reset, with its first exception kept
@@ -2095,6 +2167,7 @@ cc_library(
         ":color_correction",
         ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
         ":improv_ble_netstack",
@@ -2120,6 +2193,7 @@ cc_library(
             ":mesh_ffi",
             ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
             ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
+            ":wifi_trim",  # vendor Wi-Fi code that never runs (#2021)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
         "//conditions:default": [],
@@ -2243,6 +2317,7 @@ cc_binary(
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
@@ -2802,6 +2877,7 @@ P4_PLAYER_MODULES = select({
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":flash_suspend",  # the SPI1 lock: an update's erases don't stall the render (#1925)
         ":fs_mount",
         ":identify_blink",
         ":improv_codec",
@@ -2810,6 +2886,7 @@ P4_PLAYER_MODULES = select({
         ":net_arena",
         ":player_ffi",
         ":restart_eth_p4",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
@@ -3028,6 +3105,7 @@ cc_binary(
         ":osc_bench_fxb_res",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3129,6 +3207,7 @@ cc_binary(
         ":mesh_grid",
         ":ota_app",
         ":player_ffi",
+        ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3397,6 +3476,20 @@ cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
     deps = [":safe_start_core"],
+)
+
+cc_library(
+    name = "welcome_address",
+    hdrs = ["welcome_address.h"],
+)
+
+cc_test(
+    name = "welcome_address_test",
+    srcs = ["welcome_address_test.cc"],
+    deps = [
+        ":welcome_address",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_library(
@@ -3719,6 +3812,25 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The images without the vendor's access point code (:wifi_trim): nobody asks for it.
+py_test(
+    name = "wifi_trim_test",
+    srcs = ["tests/test_wifi_trim.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELFS": "$(rlocationpath :esp32c6_netstack_elf) $(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_wifi_trim.py",
+    # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The app's RTC no-init records (boot mark, incident ring, crash counter, clock carry, close
 # store) lie inside the prefix the OTA loader keeps out of its heap (boot_mark.h kKeepBytes):
 # the incident ring at offset 3336 lost every record across a loader stay.
@@ -3759,6 +3871,25 @@ py_test(
     main = "tests/test_cache_off_iram.py",
     # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
     # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The same check on the P4 player (#2082): the auto-suspend setup's windows, esp_timer and
+# the P4's suspend-done counter (suspend_isr, ESP_INTR_FLAG_IRAM), on the P4 memory map.
+py_test(
+    name = "cache_off_iram_p4_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "CHIP": "esp32p4",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
@@ -3843,6 +3974,30 @@ py_test(
     },
     main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# MESH ON's one piece of heap on the C6 against mesh_ffi.rs BLOCK_PIECE: prints the bytes
+# left (the build itself fails above it).
+py_test(
+    name = "mesh_block_budget_test",
+    size = "small",
+    srcs = ["tests/test_mesh_block_budget.py"],
+    data = [
+        "mesh_block_class.h",
+        "mesh_ffi.rs",
+        "mesh_glue.h",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MESH_BLOCK_CLASS_H": "$(rlocationpath mesh_block_class.h)",
+        "MESH_FFI_RS": "$(rlocationpath mesh_ffi.rs)",
+        "MESH_GLUE_H": "$(rlocationpath mesh_glue.h)",
+    },
+    main = "tests/test_mesh_block_budget.py",
+    # Builds the firmware image, like boot_heap_budget_test (Linux CI).
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )

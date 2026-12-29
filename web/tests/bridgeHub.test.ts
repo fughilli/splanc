@@ -100,19 +100,16 @@ test("what the bridge said is there before the next connection, and gone after u
   release();
 });
 
-test("the bridge looks for new lamps when the app comes, and its answer is listed", async () => {
+// The bridge's search opens a connection to every lamp it isn't using, and a lamp gives up a
+// session idle for 15 s to any newcomer: this app's own direct connection, or another phone's.
+test("the app never asks the bridge to search; a new lamp the bridge finds is listed", async () => {
   pair("t4");
   const release = bridgeHub.use();
   const s = FakeSock.all[0]!;
   s.welcome([player(1)]);
   await tick();
-  const asked = s.sent.map((d) => JSON.parse(d) as Record<string, unknown>).filter((m) => m["op"] === "players");
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0]!["refresh"], true);
-  bridgeHub.search();
-  assert.equal(s.sent.filter((d) => d.includes('"players"')).length, 1, "not again right away");
-  s.recv({ t: "r", id: asked[0]!["id"], ok: true, data: { players: [player(1), player(2)], rooms: {} } });
-  await tick();
+  assert.deepEqual(s.sent.filter((d) => d.includes("refresh")), []);
+  s.recv({ t: "players", players: [player(1), player(2)], rooms: {} });
   assert.deepEqual(bridgeHub.players.map((p) => p.name), ["Lamp 1", "Lamp 2"]);
   release();
 });

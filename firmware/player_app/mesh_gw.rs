@@ -870,7 +870,10 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     Err(err::NO_MEMBERS) if !module && !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
                         m.gw.stats.sends += 1;
                         m.gw.note_local(op, 0, None);
-                        m.stack.scene_changed(now_us);
+                        if matches!(s.targets(), Targets::All) {
+                            m.stack.scene_changed(now_us);
+                            crate::mesh_blob::lone_share(m, s.inner);
+                        }
                         *inner = s.inner.as_ptr();
                         *inner_len = s.inner.len() as u32;
                         m.gw_local_op = op;
@@ -1516,8 +1519,14 @@ fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -
             r.map_err(send_err)?;
         }
     }
-    // The look changed through this session: members that sync from now on catch up (M6).
-    m.stack.scene_changed(now_us);
+    // The group's look changed through this session: members that sync from now on catch up
+    // (M6). A change for some fixtures only is theirs, not the group's.
+    if matches!(targets, Targets::All) {
+        m.stack.scene_changed(now_us);
+        if !s.skip_gateway {
+            crate::mesh_blob::note_group_control(m, a, now_us);
+        }
+    }
     Ok((resched, apply_at))
 }
 
@@ -2009,7 +2018,7 @@ pub unsafe extern "C" fn ns_mesh_telemetry(m: *mut Mesh, now_us: i64, sample_loc
         agree: q.agree,
         look: flags,
         q_offset_us: q.offset_us,
-        q_err_us: if q.sources > 0 { q.err_us } else { t.err_us.clamp(0, u32::MAX as i64) as u32 },
+        q_err_us: if q.sources > 0 { q.err_us } else { t.report_err_us().clamp(0, u32::MAX as i64) as u32 },
         spread_us: q.spread_us,
         quorum_age_ds: t.quorum_age_us(now_us).map_or(u16::MAX, |a| sat16(a / 100_000)),
         steps: sat16(t.stats.steps.into()),

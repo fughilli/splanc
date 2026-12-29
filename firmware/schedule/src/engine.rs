@@ -31,7 +31,7 @@ pub const CAPACITY: usize = 24;
 /// A forward clock step at least this long reconciles instead of firing what it skipped, s.
 pub const STEP_RECONCILE_S: i64 = 600;
 
-/// The compact per-rule state (~28 bytes): everything but the label and names.
+/// The compact per-rule state (~32 bytes): everything but the label and names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
     pub id: u8,
@@ -51,6 +51,8 @@ pub struct Slot {
     pub last_fired_s: u32,
     /// The next fire (UTC s): 0 = not computed yet, u32::MAX = none within a week.
     pub next_s: u32,
+    /// [`Rule::sum`]: two lamps hold the same rule when id and sum are the same.
+    pub sum: u32,
 }
 
 const NONE_YET: u32 = 0;
@@ -81,6 +83,7 @@ impl Slot {
             ms,
             last_fired_s: 0,
             next_s: NONE_YET,
+            sum: rule.sum(),
         }
     }
 
@@ -154,6 +157,7 @@ impl Engine {
             ms: 0,
             last_fired_s: 0,
             next_s: NONE_YET,
+            sum: 0,
         };
         Engine {
             slots: [EMPTY; CAPACITY],

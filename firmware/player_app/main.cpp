@@ -64,6 +64,7 @@
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
 // LM_NETSTACK gates below and netstack_transport.cpp.
 #include "netstack_transport.h"
+#include "firmware/player_app/welcome_address.h"
 #include "tls_region.h"  // TLS region high-waters on the status line
 #include "device_cert.h"  // per-device TLS key + cert, generated on first boot
 #else
@@ -108,7 +109,9 @@
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
-#include "firmware/player_app/panic_nest.h"
+#endif
+#if defined(LM_FLASH_SUSPEND) && CONFIG_IDF_TARGET_ESP32C6
+#include "firmware/player_app/panic_nest.h"  // the C6's panic note (#2109)
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
@@ -3538,6 +3541,11 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   // mesh_send that wants its result) stay must-deliver.
   if (n > 0 && !g_reply_droppable && lm_live_move(in, len)) g_reply_droppable = true;
   return n;
+}
+
+// The transport's greeting hook (netstack_transport.h): a hello that came in over Wi-Fi.
+int lm_ws_greeting(const uint8_t *in, size_t len, const uint8_t *reply, int n, const uint8_t ip[4]) {
+  return reply == tx && hello_wants_address(in, len) ? welcome_add_address(tx, n, sizeof tx, ip) : n;
 }
 
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
@@ -7740,13 +7748,16 @@ void setup() {
     const int fs = lm_flash_auto_suspend_enable(&jedec);
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
-    Log().printf("[flash] auto-suspend %s jedec=%06lx\n",
+    uint8_t trs_us = 0;
+    const int sfdp = lm_flash_sfdp_verdict(&trs_us);  // the P4's SFDP check (#1925); 0xFF elsewhere
+    Log().printf("[flash] auto-suspend %s jedec=%06lx sfdp=%d trs_us=%u\n",
                  fs == LM_FLASH_SUSPEND_ON                  ? "on"
                  : fs == LM_FLASH_SUSPEND_UNSUPPORTED_FLASH ? "off (flash not supported)"
-                 : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip < v0.2)"
+                 : fs == LM_FLASH_SUSPEND_OLD_CHIP          ? "off (chip too old)"
+                 : fs == LM_FLASH_SUSPEND_NO_SFDP           ? "off (SFDP shows no suspend)"
                  : fs == LM_FLASH_SUSPEND_SETUP_FAILED      ? "off (setup failed)"
                                                             : "off (no flash driver)",
-                 (unsigned long)jedec);
+                 (unsigned long)jedec, sfdp == 0xFF ? -1 : sfdp, (unsigned)trs_us);
   }
 #endif
   // Self-report WHY we last reset, first thing each boot. A clean power-on/USB reset is
@@ -7768,7 +7779,7 @@ void setup() {
                                               : "OTHER";
     Log().printf("[boot] reset_reason=%s (%d)\n", n, (int)rr);
   }
-#if defined(LM_FLASH_SUSPEND)
+#if defined(LM_FLASH_SUSPEND) && CONFIG_IDF_TARGET_ESP32C6
   // The last panic's first exception (panic_nest.c, #2109). NESTED: its handler faulted (the
   // flash unreadable) and panic_nest reset the chip; the stock panic print never happened.
   if (lm_panic_note.magic == LM_PANIC_NOTE_NESTED || lm_panic_note.magic == LM_PANIC_NOTE_FIRST) {

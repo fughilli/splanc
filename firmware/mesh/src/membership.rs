@@ -229,6 +229,14 @@ pub fn join_proof(site_secret: &[u8; SITE_SECRET_LEN], mesh_id: u32, advert_nonc
     p
 }
 
+fn note_changed(changed: bool) -> Note {
+    if changed {
+        Note::StateChanged
+    } else {
+        Note::None
+    }
+}
+
 /// Locked mode's allow-list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AllowList {
@@ -1069,8 +1077,11 @@ impl Membership {
     }
 
     /// An authenticated admin command (the `MEMBERSHIP` port, tag checked by the router).
+    /// [`Note::StateChanged`] (the transport then writes the state to flash) only if something
+    /// that is stored changed: a gateway repeats an invite about 12 times.
     pub fn on_command(&mut self, now_us: i64, c: &Command) -> Note {
         let Some(s) = self.state.as_mut() else { return Note::None };
+        let allowed = s.allow.n;
         match *c {
             Command::Admit { node: _, key_hash } | Command::Invite(crate::invite::InviteCmd { key_hash, .. }) => {
                 if s.mode == Mode::Locked {
@@ -1093,14 +1104,15 @@ impl Membership {
                         *p = None;
                     }
                 });
-                Note::StateChanged
+                note_changed(s.allow.n != allowed)
             }
             Command::AssignGroups { node, groups } => {
                 if node != self.me {
                     return Note::None;
                 }
+                let changed = s.groups != groups;
                 s.groups = groups;
-                Note::StateChanged
+                note_changed(changed)
             }
             Command::SetMode { mode, generation } => {
                 if generation <= s.generation {
@@ -1120,7 +1132,7 @@ impl Membership {
                 for h in &hashes[..n as usize] {
                     s.allow.add(*h);
                 }
-                Note::StateChanged
+                note_changed(s.allow.n != allowed)
             }
             // The stack acts on an eject for this device (it knows its own key).
             Command::Eject { .. } => Note::None,
@@ -1418,7 +1430,7 @@ mod tests {
             assert_eq!(m.poll(SEARCH_US + 4), None, "once per 10 s");
             // The gateway lists it; the admin admits; the joiner's next request is accepted.
             assert_eq!(m.m.on_pending(&pj), Note::Pending(pj));
-            assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::StateChanged);
+            assert_eq!(m.m.on_command(SEARCH_US + 5, &Command::Admit { node: pj.node, key_hash: pj.key_hash }), Note::None, "nothing to store");
             assert!(m.m.gateway_pending.iter().all(|p| p.is_none()));
             let adv = m.advert();
             j.hear(SEARCH_US + 6, 1, &adv);
@@ -1728,6 +1740,31 @@ mod tests {
         let (o, note) = m.hear(SEARCH_US + 1, 3, &req);
         assert_eq!(o, None);
         assert!(matches!(note, Note::Pending(_)));
+    }
+
+    /// A gateway repeats its commands. Each copy wrote the 820 B of mesh.bin again (HITL: 160
+    /// times in 10 minutes of invites): only one that changes what is stored may.
+    #[test]
+    fn a_repeated_command_is_not_stored_again() {
+        let mut d = Dev::new(5);
+        d.m.provision(&creds(true), ProvisionSource::Factory, 0);
+        let lamp = |b: u8| Command::Admit { node: 7, key_hash: [b; 8] };
+        let stored = d.m.state.unwrap().encode();
+        for k in 0..12 {
+            assert_eq!(d.m.on_command(k, &lamp(1)), Note::None);
+        }
+        assert!(d.m.admitted.iter().flatten().any(|(k, _)| *k == [1; 8]), "admitted all the same");
+        assert!(d.m.state.unwrap().encode() == stored, "nothing to store");
+        let groups = Command::AssignGroups { node: 5, groups: Groups::from_slice(&[1, 2]) };
+        assert_eq!((d.m.on_command(20, &groups), d.m.on_command(21, &groups)), (Note::StateChanged, Note::None));
+        // Locked: a lamp let in is on the stored list, once.
+        let g = d.m.state.unwrap().generation;
+        d.m.on_command(22, &Command::SetMode { mode: Mode::Locked, generation: g + 1 });
+        assert_eq!((d.m.on_command(23, &lamp(1)), d.m.on_command(24, &lamp(1))), (Note::StateChanged, Note::None));
+        let mut hashes = [[0u8; 8]; Command::ALLOW_BATCH];
+        (hashes[0], hashes[1]) = ([1; 8], [2; 8]);
+        let list = Command::AllowListAdd { hashes, n: 2 };
+        assert_eq!((d.m.on_command(25, &list), d.m.on_command(26, &list)), (Note::StateChanged, Note::None));
     }
 
     #[test]
