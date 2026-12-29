@@ -21,7 +21,7 @@ import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
 import { LampPath, type LampPathName } from "../../net/lampPath";
-import { deviceStore, type KnownDevice } from "../../store/deviceStore";
+import { deviceStore, isLocalName, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
@@ -59,7 +59,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, mdnsHostName, probeIdentity, type RedialResult } from "../../net/redial";
+import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
 import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
@@ -127,9 +127,15 @@ class AppState {
    * answering with a certificate this browser doesn't trust yet (the trust prompt then
    * points there, so the trust survives later address changes). */
   private readonly redialTrust = new Map<string, string>();
+  /** Lamps saved under their own name where something refused at once at their last address:
+   * most likely the lamp, with a certificate not trusted there yet. */
+  private readonly lastAddrAnswers = new Set<string>();
   /** Lamps whose saved address refused the last attempt, instead of not answering: something
    * is there, so most likely the lamp itself with a certificate not trusted yet. */
   private readonly savedRefused = new Set<string>();
+  /** Lamps not reached by their own name on this phone or tablet since they last answered: it
+   * may have lost the name while the lamp was off (#2168, {@link nameLost}). */
+  private readonly nameMissed = new Set<string>();
   /** The changed certificate was met under the lamp's own name (see {@link retrustCert}). */
   private certChangedAtName = false;
   /** When a lamp's link went, by device id; until it is connected again. */
@@ -332,7 +338,11 @@ class AppState {
     // Attempts keep failing with no sign of a certificate problem: the lamp is "not
     // reachable" (reset on welcome), not "trust needed": most often it is just off.
     let unreachable = false;
+    let attemptAt = 0;
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
+    // Saved under its own name: whether that is found is up to this phone and network, so its
+    // last address is tried beside the name, not after it.
+    const lastAddr = redialable ? deviceStore.get(dev.id)?.lastAddr : undefined;
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
@@ -372,19 +382,24 @@ class AppState {
       wasLagging = s.lagging;
     });
     client.events = {
-      onConnecting: (attempt) =>
+      onConnecting: (attempt) => {
+        attemptAt = Date.now();
         this.setStatus({
           state: "connecting",
           text: unreachable ? this.unreachableText(dev.id) : attempt <= 1 ? "connecting…" : `connecting (${attempt})…`,
           // Keep a standing reason (not answering / refused) visible across retries.
           error: attempt <= 1 ? null : this.status.error,
-        }),
+        });
+      },
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
-        if (kind === "failed") this.savedRefused.add(dev.id);
-        else if (kind === "timeout") this.savedRefused.delete(dev.id);
-        if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
+        // (An address nobody has fails too, only later.)
+        if (kind === "failed" && Date.now() - attemptAt < REFUSED_AT_ONCE_MS) this.savedRefused.add(dev.id);
+        else this.savedRefused.delete(dev.id);
+        if (redialable && isLocalName(wssUrl) && nameOnTapOnly()) this.nameMissed.add(dev.id);
+        if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
+        else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
         if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
@@ -445,6 +460,8 @@ class AppState {
         unreachable = false;
         this.lostAt.delete(dev.id);
         this.redialTrust.delete(dev.id);
+        this.lastAddrAnswers.delete(dev.id);
+        this.nameMissed.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
         // the device sheet shows it, and every boot seen goes into the lamp's events
@@ -524,7 +541,7 @@ class AppState {
           text: warm ? this.unreachableText(dev.id, true) : "trust needed",
           ...(moved
             ? this.movedTrust(dev.id)
-            : { certUrl: certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
+            : { certUrl: this.lastAddrPage(dev.id) ?? certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
           error: null,
         });
         if (warm && redialable) {
@@ -533,6 +550,7 @@ class AppState {
         }
       },
     };
+    if (lastAddr) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
     void (async () => {
       try {
         await client.connect();
@@ -762,7 +780,8 @@ class AppState {
     const dev = deviceStore.get(devId);
     if (!dev?.bleMac || isBleUrl(dev.wssUrl)) return false;
     const now = Date.now();
-    if (now - (this.redialAt.get(devId) ?? -Infinity) < REDIAL_COOLDOWN_MS) return false;
+    const every = dev.lastAddr ? NAME_FALLBACK_EVERY_MS : REDIAL_COOLDOWN_MS;
+    if (now - (this.redialAt.get(devId) ?? -Infinity) < every) return false;
     this.redialAt.set(devId, now);
     void this.redial(devId, client, why, beside);
     return true;
@@ -786,18 +805,25 @@ class AppState {
     const factory = nativeSocketFactory();
     let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null, certChanged: null };
     try {
-      const found = await discoverySnapshot();
+      // Not waited for before the saved address is dialed.
+      const found = discoverySnapshot();
       result = await findDevice(dev, {
-        probe: (url) => probeIdentity(url, factory ? { socketFactory: factory } : {}),
+        probe: (url, signal) => probeIdentity(url, { ...(factory ? { socketFactory: factory } : {}), ...(signal ? { signal } : {}) }),
         found: () => found,
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
         nameConfirmed,
-        onAttempt: (a) =>
+        nameOnTap: nameOnTapOnly(),
+        onAttempt: (a) => {
+          if (a.source === "last_addr") {
+            if (a.outcome === "failed" && a.ms < REFUSED_AT_ONCE_MS) this.lastAddrAnswers.add(devId);
+            else this.lastAddrAnswers.delete(devId);
+          }
           logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
             device: opaque,
             ...(a.mac ? { answered: a.mac } : {}),
-          }),
+          });
+        },
       });
     } catch {
       /* not found */
@@ -806,6 +832,7 @@ class AppState {
     }
     // The user connected elsewhere or disconnected meanwhile.
     if (this.client !== client || deviceStore.activeId() !== devId) return;
+    if (beside && client?.isConnected) return; // its own retries got there first
     if (result.kind === "found") {
       this.redialTrust.delete(devId);
       let url = dev.wssUrl;
@@ -823,6 +850,7 @@ class AppState {
       else this.connect(url, undefined, { coldRetryLimit: 6, ...(factory ? {} : { trustedBefore: true }) });
       return;
     }
+    if (nameConfirmed && nameOnTapOnly()) this.nameMissed.add(devId);
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
     // It is there, with another certificate than before: ask, or the lamp just looks gone.
@@ -833,6 +861,8 @@ class AppState {
     if (beside) {
       ask();
       if (result.certChanged && client && !client.isConnected) this.setStatus({ text: "trust needed" });
+      const page = this.lastAddrPage(devId);
+      if (page && client && !client.isConnected && this.status.certUrl) this.setStatus({ certUrl: page });
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
         this.setStatus({ text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
@@ -870,6 +900,15 @@ class AppState {
     return { certUrl: url, trustKind: "moved" };
   }
 
+  /** The page to offer first for a lamp saved under its name that isn't reached by it: at
+   * its last address, when something answers there. A name that worked before is more
+   * likely not found (many phones) than its certificate forgotten, and its page then
+   * doesn't open. Null: the name's own page. */
+  private lastAddrPage(devId: string): string | null {
+    const last = deviceStore.get(devId)?.lastAddr;
+    return last && this.lastAddrAnswers.has(devId) ? certApprovalUrl(last) : null;
+  }
+
   /** The other page the active lamp's certificate can be trusted at, while a trust prompt
    * stands: its saved address or its own name. A browser can't tell a name this network
    * doesn't look up (many phones) from an untrusted certificate, so neither page is sure
@@ -877,10 +916,17 @@ class AppState {
   trustAlternative(): string | null {
     const dev = deviceStore.active();
     const shown = this.status.certUrl;
-    const named = dev && this.redialTrust.get(dev.id);
+    const named = dev && (this.redialTrust.get(dev.id) ?? (dev.lastAddr ? certApprovalUrl(dev.lastAddr) : null));
     if (!dev || !shown || !named) return null;
     const other = shown === named ? certApprovalUrl(dev.wssUrl) : named;
     return other === shown ? null : other;
+  }
+
+  /** The active lamp was looked for by its name on this phone and not found: reconnecting the
+   * phone's Wi-Fi may be what helps. */
+  nameLost(): boolean {
+    const id = deviceStore.activeId();
+    return id !== null && this.nameMissed.has(id);
   }
 
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
@@ -1028,7 +1074,7 @@ class AppState {
     if (!hit && sel.url && !isBleUrl(sel.url)) {
       // Its record was lost with the uncommitted device list (chosen for the first time
       // right before the kill): the selection itself says where the lamp was.
-      const dev = deviceStore.upsert(sel.url, sel.label || undefined);
+      const dev = deviceStore.rebuild(sel);
       hit = { dev, by: "id" };
     }
     if (!hit) {
@@ -1168,6 +1214,13 @@ function hostOf(url: string): string {
 export const REDIAL_AFTER_TIMEOUTS = 2;
 /** A lamp is looked for at most this often (ms) while it stays unreachable. */
 export const REDIAL_COOLDOWN_MS = 60_000;
+/** For a lamp saved under its name: what the name gets before its last address is tried
+ * beside it, and how often (ms) that is tried again while the name doesn't answer. */
+const NAME_FALLBACK_AFTER_MS = 3_000;
+const NAME_FALLBACK_EVERY_MS = 15_000;
+/** A browser refuses an untrusted certificate well within this; an address nobody has fails
+ * after about 3 s at the earliest. */
+const REFUSED_AT_ONCE_MS = 2_000;
 /** How long discovery (a paired bridge, the iOS app's Bonjour browse) gets to report. */
 const DISCOVERY_SETTLE_MS = 3_000;
 
