@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6425,
+    "test_cases": 6426,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5294,
+    "test_cases_unowned": 5295,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -1647,6 +1647,14 @@
         "ran": true
       },
       "//firmware/player_app:loop_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:mdns_schedule_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -13019,6 +13027,16 @@
     {
       "case": "//firmware/player_app:loop_test#[target]",
       "target": "//firmware/player_app:loop_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:mdns_schedule_test#[target]",
+      "target": "//firmware/player_app:mdns_schedule_test",
       "path": "[target]",
       "owner": null,
       "via": null,
