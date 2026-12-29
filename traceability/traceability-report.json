@@ -20,11 +20,11 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6541,
-    "test_cases_owned": 1158,
-    "test_cases_unowned": 5383,
+    "test_cases": 6561,
+    "test_cases_owned": 1159,
+    "test_cases_unowned": 5402,
     "test_cases_quarantined": 0,
-    "gaps": 255
+    "gaps": 256
   },
   "attribution": {
     "mode": "model",
@@ -5474,6 +5474,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:clockSection_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:clockUniforms_test": {
         "cases": 3,
         "owned": 0,
@@ -6100,7 +6108,7 @@
         "ran": true
       },
       "//web:frontEnd_test": {
-        "cases": 4,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6772,6 +6780,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:meshNewerLook_test": {
+        "cases": 11,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:meshNoGateway_test": {
         "cases": 8,
         "owned": 0,
@@ -6983,8 +6999,8 @@
         "ran": true
       },
       "//web:otaUpdate_test": {
-        "cases": 37,
-        "owned": 37,
+        "cases": 38,
+        "owned": 38,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -9562,6 +9578,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
         "entities": [
@@ -9661,7 +9686,7 @@
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 840,
+      "owned_by_pattern": 841,
       "owned_by_whole": 55,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -54097,6 +54122,66 @@
       "file": "web/dist-test/tests/clockOffset.test.js"
     },
     {
+      "case": "//web:clockSection_test#clockSection::a wrong server is shown, confirmed and removed, the phone's time first",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::a wrong server is shown, confirmed and removed, the phone's time first",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
+      "case": "//web:clockSection_test#clockSection::an older lamp has neither the lines nor the button",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::an older lamp has neither the lines nor the button",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
+      "case": "//web:clockSection_test#clockSection::on a kiosk only the owner sees them",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::on a kiosk only the owner sees them",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
+      "case": "//web:clockSection_test#clockSection::the lines name what is stored and what is automatic",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::the lines name what is stored and what is automatic",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
+      "case": "//web:clockSection_test#clockSection::the reset survives the wire: an empty list, on, chip automatic, location untouched",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::the reset survives the wire: an empty list, on, chip automatic, location untouched",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
+      "case": "//web:clockSection_test#clockSection::when the lamp doesn't answer, the card keeps what it knows and can be tried again",
+      "target": "//web:clockSection_test",
+      "path": "clockSection::when the lamp doesn't answer, the card keeps what it knows and can be tried again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/clockSection.test.js"
+    },
+    {
       "case": "//web:clockUniforms_test#clockUniforms::a picked preview time runs on from the picked minute",
       "target": "//web:clockUniforms_test",
       "path": "clockUniforms::a picked preview time runs on from the picked minute",
@@ -61611,6 +61696,16 @@
       "file": "web/dist-test/tests/frontEnd.test.js"
     },
     {
+      "case": "//web:frontEnd_test#frontEnd::a front end the lamp is about to update is not called out of date",
+      "target": "//web:frontEnd_test",
+      "path": "frontEnd::a front end the lamp is about to update is not called out of date",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/frontEnd.test.js"
+    },
+    {
       "case": "//web:frontEnd_test#frontEnd::a stale 1.19-era front end without mesh_gw still can't be the gateway",
       "target": "//web:frontEnd_test",
       "path": "frontEnd::a stale 1.19-era front end without mesh_gw still can't be the gateway",
@@ -61634,6 +61729,16 @@
       "case": "//web:frontEnd_test#frontEnd::lamps without a front end (a C6 player, older firmware) report none",
       "target": "//web:frontEnd_test",
       "path": "frontEnd::lamps without a front end (a C6 player, older firmware) report none",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/frontEnd.test.js"
+    },
+    {
+      "case": "//web:frontEnd_test#frontEnd::the notice matches what the lamp can do about it",
+      "target": "//web:frontEnd_test",
+      "path": "frontEnd::the notice matches what the lamp can do about it",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -67669,6 +67774,116 @@
       "file": "web/dist-test/tests/meshMember.test.js"
     },
     {
+      "case": "//web:meshNewerLook_test#meshNewerLook::a lamp that never sends it on isn't asked for ever; a newer change is",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::a lamp that never sends it on isn't asked for ever; a newer change is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::a lamp that shows an effect of its own isn't asked",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::a lamp that shows an effect of its own isn't asked",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::a mesh this app doesn't administer is left alone",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::a mesh this app doesn't administer is left alone",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::after a failed try, the other lamp's earlier time is no new change; a later one is",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::after a failed try, the other lamp's earlier time is no new change; a later one is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::it doesn't arrive: the connection is given back, Events say so, tried again later",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::it doesn't arrive: the connection is given back, Events say so, tried again later",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::left alone until it has lasted; then the lamp that has the look passes it on",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::left alone until it has lasted; then the lamp that has the look passes it on",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::the lamp was disconnected meanwhile: the other connection is given back at once",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::the lamp was disconnected meanwhile: the other connection is given back at once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::the other lamp is not reachable: no second try at once, Events say so",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::the other lamp is not reachable: no second try at once, Events say so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::the other lamp is refuses: no second try at once, Events say so",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::the other lamp is refuses: no second try at once, Events say so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::the other lamp is taken by someone else: no second try at once, Events say so",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::the other lamp is taken by someone else: no second try at once, Events say so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
+      "case": "//web:meshNewerLook_test#meshNewerLook::two lamps give the same look different times: neither the wait nor the try starts afresh",
+      "target": "//web:meshNewerLook_test",
+      "path": "meshNewerLook::two lamps give the same look different times: neither the wait nor the try starts afresh",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNewerLook.test.js"
+    },
+    {
       "case": "//web:meshNoGateway_test#meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
       "target": "//web:meshNoGateway_test",
       "path": "meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
@@ -69609,6 +69824,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -91268,8 +91494,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 80,
-        "passed": 77,
+        "members": 81,
+        "passed": 78,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -91633,6 +91859,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -94216,7 +94451,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "77/80 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
+      "message": "78/81 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -95575,6 +95810,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

@@ -135,7 +135,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "77/80 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
+      "message": "78/81 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "hitl"
@@ -1494,6 +1494,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
