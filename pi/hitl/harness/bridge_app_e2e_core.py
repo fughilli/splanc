@@ -18,7 +18,7 @@ MEMBER_OK = {"MESH_MEMBER_OK", "OK", 0, "0"}
 
 
 def mesh_id_int(v) -> int:
-    """A mesh id as the app (hex string, route) or pimesh (int, or hex string) gives it."""
+    """A mesh id as pimesh gives it (int, or hex string)."""
     if isinstance(v, bool) or v is None:
         return 0
     if isinstance(v, int):
@@ -32,13 +32,14 @@ def mesh_id_int(v) -> int:
         return 0
 
 
-def route_mesh_id(hash_: str) -> str:
-    """The mesh id in `#/mesh/bridge/<id>[?from=...]` ('' if the route isn't that)."""
+def route_mesh_id(hash_: str) -> int:
+    """The mesh id in `#/mesh/bridge/<id, decimal>[?from=...]` (0 if the route isn't that)."""
     h = hash_.lstrip("#")
     pre = "/mesh/bridge/"
     if not h.startswith(pre):
-        return ""
-    return h[len(pre) :].split("?", 1)[0].split("/", 1)[0]
+        return 0
+    v = h[len(pre) :].split("?", 1)[0].split("/", 1)[0]
+    return int(v) if v.isdecimal() else 0
 
 
 def stages_ok(rows: list[dict]) -> tuple[bool, list[str]]:

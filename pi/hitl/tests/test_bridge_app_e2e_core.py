@@ -77,8 +77,8 @@ def test_restore_is_gated() -> None:
 
 
 def test_mesh_ids_and_route() -> None:
-    assert core.route_mesh_id("#/mesh/bridge/1a2b3c4d?from=dev-x") == "1a2b3c4d"
-    assert core.route_mesh_id("#/mesh/topology") == ""
+    assert core.route_mesh_id("#/mesh/bridge/2648687125?from=dev-x") == 2648687125
+    assert core.route_mesh_id("#/mesh/topology") == 0
     assert core.mesh_id_int("1a2b3c4d") == 0x1A2B3C4D == core.mesh_id_int(0x1A2B3C4D)
     assert core.mesh_id_int(None) == 0 and core.mesh_id_int("zz") == 0
 
