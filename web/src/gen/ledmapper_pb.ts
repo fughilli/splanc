@@ -967,13 +967,6 @@ export type Hello = Message<"ledmapper.v1.Hello"> & {
    * @generated from field: string app_version = 2;
    */
   appVersion: string;
-
-  /**
-   * Ask for Welcome.address. Only on a direct Wi-Fi connection, never through a bridge.
-   *
-   * @generated from field: bool want_address = 3;
-   */
-  wantAddress: boolean;
 };
 
 /**
@@ -7768,15 +7761,6 @@ export type Welcome = Message<"ledmapper.v1.Welcome"> & {
    * @generated from field: ledmapper.v1.SafeStart safe_start = 19;
    */
   safeStart?: SafeStart | undefined;
-
-  /**
-   * The device's current Wi-Fi address, packed like EthernetConfig.ip, for a client that has
-   * to find it again when its .local name doesn't resolve. Only over a direct Wi-Fi
-   * connection whose hello set want_address; 0 = not told (every other path, older firmware).
-   *
-   * @generated from field: fixed32 address = 20;
-   */
-  address: number;
 };
 
 /**

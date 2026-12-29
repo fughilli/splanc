@@ -2162,6 +2162,12 @@ impl Player {
         reply(SMsg::ResultReady(r))
     }
 
+    /// The map is gone (an upload the flash didn't take, with no stored map to go back to):
+    /// as before any map_stored.
+    pub fn map_forgotten(&mut self) {
+        self.stored_map_id = None;
+    }
+
     /// A topology upload decoded into the arena: ack against the stored map
     /// (mirrors the generated-path submit_topology semantics).
     pub fn topology_stored(&mut self, map_id: &str) -> pb::ServerMessage {

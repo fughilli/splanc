@@ -41,11 +41,20 @@ struct Op {
   uint8_t hold;       // 1: a leader waiting for its record (begin skips it until then)
   uint32_t since_ms;  // when it began to wait
   uint8_t path_len;
+  uint8_t flags;    // kCommit / kIfCommitted (0 for a plain write or removal)
   char path[1];     // path_len + 1 bytes, then the data
   const uint8_t *data() const { return ext != nullptr ? ext : reinterpret_cast<const uint8_t *>(path) + path_len + 1; }
   // Only a copied op's own bytes are writable (make fills them); a lent op's are the lender's.
   uint8_t *data() { return ext != nullptr ? nullptr : reinterpret_cast<uint8_t *>(path) + path_len + 1; }
 };
+
+// Op::flags. The queue only carries them; main.cpp's apply reads them.
+// kCommit: the data is a map / topology save record (main.cpp UploadCommit), not file bytes:
+//   it may own an open FILE, so it is never dropped unseen (see Queue::put / drop).
+// kIfCommitted: skipped when the last commit before it failed (a new map's removal of the old
+//   topology: a map the flash didn't take keeps its topology too).
+static constexpr uint8_t kCommit = 1;
+static constexpr uint8_t kIfCommitted = 2;
 
 inline size_t op_size(size_t path_len, size_t len) { return offsetof(Op, path) + path_len + 1 + len; }
 
@@ -67,6 +76,7 @@ Op *make(Alloc alloc, const char *path, const uint8_t *a, size_t a_len, const ui
   op->hold = 0;
   op->since_ms = 0;
   op->path_len = (uint8_t)pl;
+  op->flags = 0;
   memcpy(op->path, path, pl + 1);
   if (!remove) {
     if (a_len) memcpy(op->data(), a, a_len);
@@ -92,6 +102,7 @@ Op *make_lent(Alloc alloc, const char *path, const uint8_t *data, size_t len, ui
   op->pair = nullptr;
   op->hold = 0;
   op->since_ms = 0;
+  op->flags = 0;
   op->path_len = (uint8_t)pl;
   memcpy(op->path, path, pl + 1);
   return op;
