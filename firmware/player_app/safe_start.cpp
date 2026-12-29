@@ -20,9 +20,24 @@ __attribute__((section(".rtc_noinit.lm_kept.2_safe"))) Kept g_kept;
 
 constexpr const char *kNs = "splanc_safe";
 constexpr const char *kKey = "cause";  // the remembered flag: why (Cause)
+// This crash streak has visited the update loader (safe_start_core.h begin, loader_tried).
+// Written once per streak, removed by a stable start or a power cut: no writes while a lamp
+// keeps looping, either way.
+constexpr const char *kLoaderKey = "ldr";
+
+// A note that can't be written (NVS full or damaged) reads back as "not visited": the lamp
+// then keeps visiting the loader, never "stays in the app" on a note it doesn't have.
+bool loader_note(bool on) {
+  Preferences p;
+  if (!p.begin(kNs, false)) return false;
+  const bool ok = on ? p.putUChar(kLoaderKey, 1) == 1 : p.remove(kLoaderKey);
+  p.end();
+  return ok;
+}
 
 SafeStart g_safe;
 volatile bool g_remembered = false;
+bool g_loader_tried = false;  // the NVS note, as read at boot
 uint8_t g_cause = 0;
 uint8_t *g_msg = nullptr;  // the encoded SafeStart, only in a safe start
 size_t g_msg_len = 0;
@@ -64,7 +79,20 @@ lm_safestart::Start safe_start_boot(bool watch, bool has_loader) {
     p.end();
   }
   g_remembered = g_cause != 0;
-  const Start s = g_safe.begin(g_kept, reset_kind(), g_remembered, watch, has_loader);
+  bool tried = false;
+  if (p.begin(kNs, true)) {
+    tried = p.getUChar(kLoaderKey, 0) != 0;
+    p.end();
+  }
+  const Reset reset = reset_kind();
+  if (tried && reset == Reset::kPower) {  // switched off and on: one loader visit again
+    loader_note(false);
+    tried = false;
+  }
+  g_loader_tried = tried;
+  const Start s = g_safe.begin(g_kept, reset, g_remembered, watch, has_loader, tried);
+  if (s == Start::kLoader && !tried && !loader_note(true))
+    Log().printf("[safe] loader visit not noted (NVS): the next streak visits again\n");
   if (g_safe.cause() != Cause::kNone) g_cause = (uint8_t)g_safe.cause();
   if (g_safe.failed() || s != Start::kNormal) {
     Log().printf("[safe] start=%s failed=%u cause=%u remembered=%d\n",
@@ -101,8 +129,13 @@ void safe_start_publish(void) {
   if (g_msg) lm_player_set_safe_start(g_msg, g_msg_len);
 }
 
-void safe_start_poll(bool way_out, bool rendering) {
-  switch (g_safe.poll(g_kept, millis(), way_out, rendering)) {
+void safe_start_poll(bool way_out, bool rendering, bool bt_up) {
+  const Act act = g_safe.poll(g_kept, millis(), way_out, rendering, bt_up);
+  if (g_loader_tried && g_safe.stable()) {  // a good start: the next streak may visit the loader
+    g_loader_tried = false;
+    loader_note(false);
+  }
+  switch (act) {
     case Act::kNone:
       return;
     case Act::kRemember:
