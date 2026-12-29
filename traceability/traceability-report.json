@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6424,
+    "test_cases": 6425,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5293,
+    "test_cases_unowned": 5294,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -4369,7 +4369,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1821,
+        "cases": 1822,
         "owned": 209,
         "quarantined": 0,
         "owners": [
@@ -35728,6 +35728,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_absent_member_gate",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_gateway_core::test_absent_member_gate",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_gateway_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_gateway_core::test_clocks_that_run_free_fail",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_gateway_core::test_clocks_that_run_free_fail",
       "owner": null,
       "via": null,
       "status": "passed",
