@@ -3865,6 +3865,30 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+filegroup(
+    name = "esp32c3_netstack_elf",
+    srcs = [":esp32c3_netstack"],
+    output_group = "elf",
+)
+
+# The C3 image has no atomic instructions (#2292): //firmware/c3/rust.
+py_test(
+    name = "c3_no_atomics_test",
+    srcs = ["tests/test_no_atomics.py"],
+    data = [
+        ":esp32c3_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c3_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_no_atomics.py",
+    # Linux CI, as tls_abi_test.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The images without the vendor's access point code (:wifi_trim): nobody asks for it.
 py_test(
     name = "wifi_trim_test",

@@ -207,7 +207,9 @@ async def exchange(
     state: dict = {}
 
     def base(ok: bool, **kw) -> dict:
-        return {"ok": ok, "device": device, "adapter": adapter, "link_losses": losses, **kw}
+        # replies_b64 on a failure too: how far the sequence got.
+        out = {"ok": ok, "device": device, "adapter": adapter, "link_losses": losses}
+        return {**out, "replies_b64": replies, **kw}
 
     async def open_link():
         """Connect + subscribe; returns (client, reply queue, link-lost event)."""

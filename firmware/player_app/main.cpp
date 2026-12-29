@@ -201,9 +201,11 @@ extern "C" {
 // The Rust side plans + compiles the effect's hot blocks straight into this
 // region (as a `&mut [u32]`), then calls lm_jit_arm once + lm_jit_sync_icache.
 uint32_t *lm_jit_region_ptr(void) { return reinterpret_cast<uint32_t *>(g_jit_region); }
-#if defined(LM_LINK)
+#if defined(LM_LINK) || defined(LM_CHIP_ESP32C3)
 // The P4 runs the interpreter until the scalar digests match the host (p4-c6-split.md
-// §3.4); its PMP layout isn't the C6's, so the region is never armed there.
+// §3.4); its PMP layout isn't the C6's, so the region is never armed there. Nor on the C3,
+// where a data address can't be executed at all (its SRAM has a second address for code):
+// a compiled effect panicked at its first frame (#2292).
 size_t lm_jit_region_words(void) { return 0; }
 #else
 size_t lm_jit_region_words(void) { return kJitRegionSize / 4; }
