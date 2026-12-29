@@ -624,3 +624,62 @@ def parse_boot_marks(text: str) -> list[BootMark]:
                 )
             )
     return out
+
+
+# -- A new loader, written by the proven app (#1989, docs/design/ota.md) --------------------
+
+LDR_BLOCK = 4096
+LDR_RECORD = LDR_BLOCK + 32  # each block followed by the next record's hash
+
+
+def loader_chunks(stream: bytes, size: int, offset: int):
+    """(offset, data) from `offset` on: each record as its block, then its 32-byte hash (a
+    chunk never spans records, and the app checks a record when its last byte arrives)."""
+    blocks = (size + LDR_BLOCK - 1) // LDR_BLOCK
+    for i in range(blocks):
+        start = i * LDR_RECORD
+        blen = min(LDR_BLOCK, size - i * LDR_BLOCK)
+        for a, b in ((start, start + blen), (start + blen, start + blen + 32)):
+            if b > offset:
+                lo = max(a, offset)
+                yield lo, stream[lo:b]
+
+
+async def push_loader(
+    link: Link,
+    manifest: bytes,
+    stream: bytes,
+    *,
+    damage: Callable[[int, bytes], bytes] | None = None,
+    interrupt: Callable[[int], Awaitable[bool]] | None = None,
+) -> Any:
+    """Begin (or resume) writing a loader through the app and stream it; returns the last
+    OtaStatus. `damage(offset, data)` may alter a chunk (a damaged block: the app must
+    refuse it and keep the offset); `interrupt(offset)` True: stop here (the caller resets
+    the board or drops the link) and return the status so far. Raises OtaError on a
+    refusal that ends the session."""
+    m = Manifest.parse(manifest)
+    st = await rpc(link, client(ota_begin=pb.OtaBegin(manifest=manifest)))
+    if st.state == FAILED:
+        raise OtaError(st.error, "loader write refused at begin")
+    if st.state == INSTALLED:
+        return st
+    for off, data in loader_chunks(stream, m.size, st.offset):
+        sent = damage(off, data) if damage else data
+        st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=sent)))
+        if sent != data:
+            # The app refuses the record and wants it again from its start.
+            if st.error != "bad_chunk" or st.state == FAILED:
+                raise OtaError(st.error or "accepted", "a damaged block was not refused")
+            rstart = off - off % LDR_RECORD
+            for o2, d2 in loader_chunks(stream, m.size, rstart):
+                if o2 > off:
+                    break
+                st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=o2, data=d2)))
+        if st.state == FAILED:
+            raise OtaError(st.error, f"loader chunk at {off}")
+        if st.state == INSTALLED:
+            return st
+        if interrupt is not None and await interrupt(st.offset):
+            return st
+    return st
