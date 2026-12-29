@@ -82,6 +82,7 @@
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
 #include "firmware/player_app/safe_start.h"
+#include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -3970,9 +3971,7 @@ int lm_agent_manifest_body(const char *cert_sha256, const uint8_t **body) {
 // build boots onto the network the other was provisioned to. A normal update (images
 // written at their offsets, no erase) keeps them; a full chip erase clears them.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
-  size_t sn = prefs.putString("ssid", ssid);
-  size_t pn = prefs.putString("pass", pass);
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return lm_wifi::store_pair(prefs, ssid, pass);
 }
 
 // TLS identity readiness for the manifest / TlsInfo / mDNS TXT (netstack_transport.cpp
@@ -8005,6 +8004,7 @@ void setup() {
   // Improv) additionally join the user's network so the HOSTED app can
   // reach the player (the AP-only onboarding was a dead end: a phone on
   // the AP routes everything there and the hosted app can never load).
+  lm_wifi::finish_pair(prefs);
   String ssid = prefs.getString("ssid", "");
 #if !defined(LM_NETSTACK)
   WiFi.mode(WIFI_AP_STA);
