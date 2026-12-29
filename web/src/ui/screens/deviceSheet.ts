@@ -25,6 +25,7 @@ import { deviceHasSchedule } from "../../net/schedule";
 import { deviceHasLoops } from "../../net/loop";
 import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { deviceProber } from "../../net/deviceProber";
 import { bridgeHub } from "../../net/bridgeHub";
 import { bridgeDevices, isReachable } from "../app/lampList";
@@ -1050,7 +1051,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
             block: true,
             onClick: () => {
               closeSummary();
-              void import("./flashSheet").then((m) => m.openFlashSheet());
+              void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
             },
           }));
         }
@@ -1066,7 +1067,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
         block: true,
         onClick: () => {
           closeSummary();
-          void import("./recoverLamp").then((m) => m.openRecoverLamp(record.id));
+          void openScreen(() => import("./recoverLamp"), (m) => m.openRecoverLamp(record.id));
         },
       }));
     }
@@ -1182,7 +1183,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     icon: "info",
     onClick: () => {
       const cur = current();
-      void import("./deviceEventsSheet").then((m) =>
+      void openScreen(() => import("./deviceEventsSheet"), (m) =>
         m.openDeviceEventsSheet(cur.id, cur.label, {
           client: () => (deviceStore.activeId() === cur.id && appState.client?.isConnected ? appState.client : null),
         }),
@@ -1253,7 +1254,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       icon: "docs",
       onClick: () => {
         const name = current().label;
-        void import("./deviceLogSheet").then((m) => m.openDeviceLogSheet({ client, name }));
+        void openScreen(() => import("./deviceLogSheet"), (m) => m.openDeviceLogSheet({ client, name }));
       },
     }));
     // The bridge doesn't pass on what could cut a fixture off or change its wiring.
@@ -1270,7 +1271,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         onClick: () => {
           sheet.close();
           actions.close?.();
-          void import("./flashSheet").then((m) => m.openFlashSheet());
+          void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
         },
       }));
     }
