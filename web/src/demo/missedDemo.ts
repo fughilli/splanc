@@ -13,6 +13,7 @@ export function setupMissedDemo(): void {
     await deviceEvents.clear(dev.id);
     await deviceEvents.record(missedEvent(dev.id, { item: "loop", itemId: 1, name: "Evening", deleted: true }, now - 26 * 60 * min));
     await deviceEvents.record(missedEvent(dev.id, { item: "scene", itemId: "s1", name: "Dinner" }, now - 42 * min));
+    await deviceEvents.record(missedEvent(dev.id, { item: "look", itemId: 0, name: "" }, now - 20 * min));
     const rule = (id: number, name: string, deleted = false) =>
       missedEvent(dev.id, { item: "schedule", itemId: id, name, deleted, rules: [{ id }] }, now - (10 - id) * min);
     await deviceEvents.record({ ...rule(4, "Porch off", true), ask: "unknown" });

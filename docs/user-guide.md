@@ -524,6 +524,8 @@ same frame.
   its **Events**. A missed schedule rule reaches it once it is back on, while the app is open and
   connected to another lamp of the mesh. If the rule was changed on that lamp in the meantime, its
   Events ask first.
+- The other way round, a lamp that was off while you chose an effect or a scene for the whole mesh
+  catches up by itself, within a few minutes when it is the lamp the app is connected to.
 - **Add a fixture to this mesh** runs the same set-up for more fixtures.
 - A fixture asking to join shows up with **Admit**. Admit only your own.
 - Tap a member to **Remove** it (it leaves and can be added again) or, for a lost or given-away
