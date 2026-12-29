@@ -128,6 +128,8 @@ export class FakePlayer {
   sensorStatus: string | null = null;
   /** The certificate SHA-256 get_tls_info reports (add "tls_info" to features). */
   certSha256 = "";
+  /** Its Wi-Fi address (Welcome.address), told to a hello that asks; 0 = firmware up to 1.19.5. */
+  address = 0;
 
   constructor(public identity: PlayerIdentity) {}
 
@@ -150,10 +152,12 @@ export class FakePlayer {
   handle(msg: ClientMsg, reply: (m: ServerMessage) => void): void {
     this.received.push(msg);
     switch (msg.type) {
-      case "hello":
-        if (this.welcomeDelayMs > 0) setTimeout(() => reply(this.welcome()), this.welcomeDelayMs);
-        else reply(this.welcome());
+      case "hello": {
+        const w = { ...this.welcome(), ...(msg["wantAddress"] && this.address ? { address: this.address } : {}) } as ServerMessage;
+        if (this.welcomeDelayMs > 0) setTimeout(() => reply(w), this.welcomeDelayMs);
+        else reply(w);
         return;
+      }
       case "time_sync_ping":
         reply({ type: "time_sync_pong", t0: msg["t0"] as number, t1: 5000, t2: 5000 } as ServerMessage);
         return;
