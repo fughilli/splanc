@@ -209,8 +209,10 @@ unsafe fn smp_begin() -> bool {
     true
 }
 
-/// Shade LEDs `idx0 .. idx0 + n` of deck `p` (index `d`) on core `c`.
-unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, out: &mut [Option<Rgb8>; L]) {
+/// Shade LEDs `idx0 .. idx0 + n` of deck `p` (index `d`) on core `c`. Returns how
+/// many are done (none after the first one a guard cancelled, long_frame.h) and whether
+/// there was one. One LED alone skips the lanes: they compute all 16 either way.
+unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, out: &mut [Option<Rgb8>; L]) -> (usize, bool) {
     let epoch = EPOCH.load(Ordering::Acquire);
     let core = &mut (*addr_of_mut!(CORE))[c];
     let (Some(f), Some(vm), Some(prog)) = (
@@ -218,14 +220,14 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
         (*p).vm.as_ref(),
         (*p).prog.as_ref(),
     ) else {
-        return;
+        return (n, false);
     };
     let u = fx_uses(p);
     if core.pol_epoch[d] != epoch {
         core.pol_epoch[d] = epoch;
         core.pol[d].begin_frame(1);
     }
-    if core.pol[d].want() && n > 0 {
+    if core.pol[d].want() && n > 1 {
         let sc = if c == 0 { &mut *addr_of_mut!(fx_lanes::SC) } else { &mut *addr_of_mut!(SC1) };
         let leds = if c == 0 { &mut (*addr_of_mut!(fx_lanes::LEDS))[d] } else { &mut (*addr_of_mut!(LEDS1))[d] };
         // A short batch pads with its last LED (shaded twice, discarded).
@@ -242,7 +244,7 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
             for j in 0..n {
                 out[j] = Some(rgb[j]);
             }
-            return;
+            return (n, false);
         }
     }
     core.scalar = core.scalar.wrapping_add(1);
@@ -262,12 +264,16 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
         fx_frame_led(u, led, idx0 + j as u32, *q, *q.add(1), *q.add(2));
         let (rgb, oc) = own.run_shade_bounded(prog, f, led, &fx_budget());
         out[j] = (oc == Outcome::Ok).then_some(rgb);
+        if out[j].is_none() {
+            return (j + 1, true);
+        }
     }
+    (n, false)
 }
 
 /// lm_fx_shade_batch for a split frame, on core `core` (0 = the render task,
 /// 1 = the worker): LEDs `idx0 .. idx0 + n` (n <= 16) at `xyz[3 * j ..]`,
-/// colours to `rgb[3 * j ..]`, the same bitmask and the same colours.
+/// colours to `rgb[3 * j ..]`, the same return value and the same colours.
 ///
 /// # Safety
 /// Only between a [`lm_fx_smp_begin`] that returned 1 and the render task's
@@ -276,16 +282,18 @@ unsafe fn shade_deck(c: usize, p: *mut DeckState, d: usize, idx0: u32, n: usize,
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_smp_batch(core: u32, idx0: u32, n: u32, xyz: *const f32, rgb: *mut u8) -> u32 {
     let c = (core as usize).min(CORES - 1);
-    let n = (n as usize).min(L);
+    let all = (n as usize).min(L);
+    let mut n = all;
+    let (mut cut_a, mut cut_b) = (false, false);
     let (a, b) = live_decks();
     let mut ca: [Option<Rgb8>; L] = [None; L];
     let mut cb: [Option<Rgb8>; L] = [None; L];
     if a {
-        shade_deck(c, addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        (n, cut_a) = shade_deck(c, addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
     }
     if b {
         if let Some(p) = deck(DECK_B_IDX) {
-            shade_deck(c, p, DECK_B_IDX, idx0, n, xyz, &mut cb);
+            (n, cut_b) = shade_deck(c, p, DECK_B_IDX, idx0, n, xyz, &mut cb);
         }
     }
     let one = FX_AUX_OWNER != AuxOwner::DeckB;
@@ -302,7 +310,7 @@ pub unsafe extern "C" fn lm_fx_smp_batch(core: u32, idx0: u32, n: u32, xyz: *con
         *rgb.add(3 * j + 2) = bl;
         mask |= 1 << j;
     }
-    mask
+    mask | (((all - n) as u32) << 16) | (((cut_a | cut_b) as u32) << 31)
 }
 
 /// Switch the second core (`on` = 1, the default; 0 = core 0 only), or with
