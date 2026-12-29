@@ -235,17 +235,15 @@ def test_cue_and_deck_b_phases():
             "k": [7],
             "codes": {"1": 0, "2": 0},
             "running": {"a": "cue100", "b": "cue100", "c": "cue100"},
-            "at_err_ms": {"a": 40, "b": 55, "c": 61},
+            "at_err_ms": {"a": 7.0, "b": 7.0, "c": 7.0},
             "gw_cued": True,
         },
     }
-    assert cue_ok(cue, 250.0) == []
-    assert cue_ok({**cue, "loaded_on_cue": ["b"]}, 250.0)
+    assert cue_ok(cue) == []
+    assert cue_ok({**cue, "loaded_on_cue": ["b"]})
     late = {**cue, "switch": {**cue["switch"], "codes": {"1": 0, "2": 0xB011}}}
-    assert "0xb011" in cue_ok(late, 250.0)[0]
-    off = {**cue, "switch": {**cue["switch"], "at_err_ms": {"a": 40, "b": 900, "c": 61}}}
-    assert cue_ok(off, 250.0)
-    assert cue_ok({**cue, "switch": {**cue["switch"], "gw_cued": False}}, 250.0)
+    assert "0xb011" in cue_ok(late)[0]
+    assert cue_ok({**cue, "switch": {**cue["switch"], "gw_cued": False}})
     db = {
         "effect_id": "xfB",
         "share_members": ok,
@@ -262,9 +260,9 @@ def test_cue_and_deck_b_phases():
     assert deck_b_ok({**db, "fade_members": {"a": "MESH_MEMBER_MISSING"}})
     # Start values with the switch (D-687): every DUT runs them.
     sv = {"want": [0.75], "got": {"a": [0.75], "b": [0.75], "c": [0.75]}}
-    assert cue_ok({**cue, "start_values": sv}, 250.0) == []
+    assert cue_ok({**cue, "start_values": sv}) == []
     bad = {**sv, "got": {"a": [0.75], "b": [0.5], "c": [0.75]}}
-    assert "start values" in cue_ok({**cue, "start_values": bad}, 250.0)[0]
+    assert "start values" in cue_ok({**cue, "start_values": bad})[0]
     # The glides (D-685).
     good = {"members": ok, "check": {"ok": True}}
     assert deck_b_ok({**db, "glide": good, "glide_back": good}) == []
@@ -345,3 +343,68 @@ def test_glide_check():
     # Linear, falling.
     lin = {d: reads(lambda t: 1.0 - curve_at(0, (t - at) / 3000.0), end=3400.0) for d in "abc"}
     assert glide_check(lin, at, 3000.0, 1.0, 0.0, 0)["ok"]
+
+
+def _cue_switch(applied_lines, refs, at=102193):
+    """The `cue` phase judged from the DUTs' own lines, as hitl_mesh_effect builds it."""
+    from mesh_effect_core import apply_skew, switch_err_ms
+
+    per = {d: applied(x) for d, x in applied_lines.items()}
+    skew = apply_skew(per, refs)
+    return {
+        "effect_id": "cue100",
+        "cue_members": {"1": "MESH_MEMBER_OK", "2": "MESH_MEMBER_OK"},
+        "loaded_on_cue": [],
+        "switch": {
+            "aligned": all(len(v) == 1 for v in per.values())
+            and skew is not None
+            and skew <= 12_500,
+            "codes": {"1": 0, "2": 0},
+            "running": dict.fromkeys(per, "cue100"),
+            "at_err_ms": switch_err_ms(per, at),
+            "gw_cued": True,
+        },
+    }
+
+
+def _fx(us, k):
+    return [f"[mesh] fx applied us={us} k={k} ms={us // 1000} load_us=4000"]
+
+
+REFS = {"a": [(1_000_000, 50_000_000)], "b": [(2_000_000, 50_000_000)]}
+
+
+def test_cue_is_judged_by_the_frame_the_lamps_logged():
+    from mesh_effect_core import cue_ok
+
+    # The first attempt in run 52395326380: apply_at 102,193, every lamp on k=8176 (102,200),
+    # its lines 300 to 490 ms late at the host. On time, so it passes.
+    good = {"a": _fx(1_100_000, 8176), "b": _fx(2_100_647, 8176)}
+    assert cue_ok(_cue_switch(good, REFS)) == []
+
+    # One frame late, all together: only the instant shows it.
+    late = {"a": _fx(1_112_500, 8177), "b": _fx(2_113_147, 8177)}
+    assert ["first frame due" in w for w in cue_ok(_cue_switch(late, REFS))] == [True]
+    # One frame early, and one lamp alone a frame late.
+    assert cue_ok(_cue_switch({"a": _fx(1_087_500, 8175), "b": _fx(2_087_500, 8175)}, REFS))
+    assert cue_ok(_cue_switch({**good, "b": _fx(2_113_147, 8177)}, REFS))
+
+
+def test_cue_same_frame_number_on_different_time_bases_fails():
+    from mesh_effect_core import cue_ok
+
+    # Both log k=8176, but on the AP's clock b loaded 78 ms after a.
+    why = cue_ok(_cue_switch({"a": _fx(1_100_000, 8176), "b": _fx(2_178_519, 8176)}, REFS))
+    assert len(why) == 1 and "not on one frame" in why[0]
+
+
+def test_cue_missing_or_off_grid_load_fails():
+    from mesh_effect_core import cue_ok, switch_err_ms
+
+    good = _fx(1_100_000, 8176)
+    for b in ([], _fx(2_100_000, -1)):
+        assert any("first frame due" in w for w in cue_ok(_cue_switch({"a": good, "b": b}, REFS)))
+    assert cue_ok(_cue_switch({"a": [], "b": []}, REFS))
+    # A planned instant exactly on the grid: that frame is on time, the next one is not.
+    assert switch_err_ms({"a": applied(good)}, 102200) == {"a": 0.0}
+    assert switch_err_ms({"a": applied(_fx(1_112_500, 8177))}, 102200) == {"a": 12.5}

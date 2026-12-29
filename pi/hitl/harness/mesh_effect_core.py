@@ -80,6 +80,19 @@ def frame_aligned(per_dut: dict[str, list[dict]]) -> tuple[bool, dict[str, int |
     return ok and -1 not in vals, ks
 
 
+GRID_MS = 12.5  # the mesh's frame grid (firmware mesh_grid.h kGridUs)
+
+
+def switch_err_ms(per_dut: dict[str, list[dict]], apply_at_ms: int) -> dict[str, float | None]:
+    """How far after `apply_at_ms` each DUT switched, by the grid frame k it logged (frame k
+    is k * 12.5 ms on the show clock), so a log line that reaches the host late changes
+    nothing. The first frame due gives 0 .. < 12.5. None: no line, or a load off the grid."""
+    return {
+        d: (a[-1]["k"] * GRID_MS - apply_at_ms if a and a[-1]["k"] >= 0 else None)
+        for d, a in per_dut.items()
+    }
+
+
 def round_ok(r: dict) -> bool:
     """One share round: the direct reply was result_ready, every member answered OK, every
     DUT runs the effect, all switched on one frame, none late."""
@@ -94,11 +107,12 @@ def round_ok(r: dict) -> bool:
     )
 
 
-def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
+def cue_ok(p: dict) -> list[str]:
     """The `cue` phase (mesh_cue, mesh-m6.md "Cue, then switch at a given time"): the held
     cue loaded nothing anywhere; the switch at an explicit apply_at loaded every DUT on one
-    frame, within `max_at_err_ms` of the instant (host clock, serial lag included), none
-    late (no 0xb011), the fetch skipped (the gateway's `cued_ms`), and every DUT runs it."""
+    frame (`aligned`: the loads compared on the AP's clock), the first one due at the instant
+    (`at_err_ms`, see switch_err_ms; a DUT without a value fails), none late (no 0xb011), the
+    fetch skipped (the gateway's `cued_ms`), and every DUT runs it."""
     why: list[str] = []
     if p.get("cue_members") is None or any(
         v != "MESH_MEMBER_OK" for v in p["cue_members"].values()
@@ -121,8 +135,8 @@ def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
     ):
         why.append(f"cue: start values (set_uniforms{{effect_id}} with the switch) {sv}")
     err = sw.get("at_err_ms") or {}
-    if not err or any(abs(v) > max_at_err_ms for v in err.values()):
-        why.append(f"cue: switched off the instant by {err} ms (> {max_at_err_ms})")
+    if not err or any(v is None or not 0 <= v < GRID_MS for v in err.values()):
+        why.append(f"cue: not on the first frame due: {err} ms off (0 .. < {GRID_MS})")
     if not sw.get("gw_cued"):
         why.append("cue: the gateway fetched again (no `gw cue apply`)")
     return why
@@ -251,7 +265,6 @@ def verdict(
     phases: dict[str, dict],
     max_share_s: float,
     allow_save_late: bool = True,
-    max_at_err_ms: float = 250.0,
 ) -> tuple[bool, list[str]]:
     """The gate. Rounds of shared effects all pass, within `max_share_s` each; the late joiner
     and the rebooted member catch up (effect and uniforms); render never drops below the
@@ -275,7 +288,7 @@ def verdict(
     if bl is not None and not bl.get("pass"):
         why.append(f"BLE round: {bl}")
     if "cue" in phases:
-        why += cue_ok(phases["cue"], max_at_err_ms)
+        why += cue_ok(phases["cue"])
     if "deck_b" in phases:
         why += deck_b_ok(phases["deck_b"])
     rb = phases.get("reboot", {})
