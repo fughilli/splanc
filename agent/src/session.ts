@@ -1113,7 +1113,8 @@ export class DeviceSession {
     const t0 = Date.now();
     const st: ClockState | null = await this.run(() =>
       pushWallClock(this.client, {
-        pushedBy: at !== undefined ? "manual" : "bridge",
+        // A time or a zone asked for is the user's choice: it holds until the next one.
+        pushedBy: at !== undefined || opts.tz !== undefined ? "manual" : "bridge",
         zone,
         ...(opts.writeRtc ? { writeRtc: true } : {}),
         // An explicit time is "now is T": carried forward from when it was asked for.

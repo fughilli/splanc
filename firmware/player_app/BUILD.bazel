@@ -460,6 +460,20 @@ rust_test(
     ],
 )
 
+# What the user sets wins: a picked time and zone against the app's sync, network time and a
+# restart, back to automatic, and decisions from the mesh. Own binary.
+rust_test(
+    name = "clock_user_test",
+    srcs = ["tests/clock_user.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The wall clock's effect uniforms (uniform_pool.rs CLOCK_ENTRIES): clock / clock_day /
 # clock_date / clock_valid, local time, per-frame extrapolation. Own binary.
 rust_test(
