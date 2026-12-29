@@ -80,6 +80,16 @@ class Clock(unittest.TestCase):
         self.assertIn("unknown (nothing compared yet): 1 readings", page)
         self.assertIn("highest 1070", page)
 
+    def test_link_delays_over_the_limit_are_counted_with_and_without_a_spike(self):
+        x = ""
+        for i, (a, b) in enumerate([(-960, -960), (-1003, -1001), (-1002, -999), (-1001, -1004)]):
+            t = T0 + i * 10**7
+            x += "%d [mt] peer id=00aa lat=%d\n%d [mt] peer id=00bb lat=%d\n" % (t, a, t + 9, b)
+        page = self.page([60, 1070] + [60] * 10, x)
+        self.assertIn("all over 1000: 1 rounds with a qerr of 1000 or more, 1 without", page)
+        self.assertIn("some over 1000: 0 rounds with a qerr of 1000 or more, 1 without", page)
+        self.assertIn("none over 1000: 0 rounds with a qerr of 1000 or more, 1 without", page)
+
     def test_short_spikes_cost_their_time_and_many_cost_the_test(self):
         def run(bad, n=301, epoch=False):
             return meshclock.verdict([(1000.0 + 2 * i, i not in bad) for i in range(n)], epoch)

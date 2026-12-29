@@ -22,6 +22,7 @@ from records import need, records, run
 
 GOOD, FAULT = 200, 1000
 UNKNOWN = 0xFFFFFFFF  # nothing compared yet: no number
+LIMIT = 1000  # us of link delay from which on a lamp no longer trusts that link (LAT_CLEAN_US)
 MARGIN = 5.0  # s left out before and after each bad reading
 MOST = 20.0  # % of a test that may be left out
 LEAST = 480.0  # s that must be left
@@ -189,6 +190,46 @@ def spikes(path: str, rows: list, near: list, lats: list) -> None:
         )
 
 
+def delays(lats: list, v: list) -> None:
+    """How often the link delays of all neighbours are past the limit together, with and without a spike."""
+    rounds: list = (
+        []
+    )  # [second, {neighbour: delay}]: the lamp prints its neighbours one after the other
+    for t, peer, x in lats:
+        if not x.lstrip("-").isdigit() or len(x) > 8:
+            continue
+        if not rounds or t - rounds[-1][0] > 1 or peer in rounds[-1][1]:
+            rounds.append((t, {}))
+        rounds[-1][1][peer] = abs(int(x))
+    # the clock reading next to each round, 2 s at most away
+    count: collections.Counter = collections.Counter()
+    i, near = 0, []
+    for t, d in rounds:
+        while i + 1 < len(v) and abs(v[i + 1][0] - t) <= abs(v[i][0] - t):
+            i += 1
+        if len(d) < 2 or abs(v[i][0] - t) > 2:
+            count["skipped"] += 1
+            continue
+        over = sum(x > LIMIT for x in d.values())
+        k = "all" if over == len(d) else "some" if over else "none"
+        count[(k, v[i][1] >= FAULT)] += 1
+        near += d.values()
+    if not near:
+        print("  link delay: no round with two neighbours")
+        return
+    near.sort()
+    pick = lambda p: near[min(len(near) - 1, int(len(near) * p / 100))]  # noqa: E731
+    print(
+        "  link delay (without sign): median %d, 99 %% %d, highest %d; rounds skipped (fewer than 2 neighbours): %d"
+        % (pick(50), pick(99), near[-1], count["skipped"])
+    )
+    for k in ("all", "some", "none"):
+        print(
+            "    %s over %d: %d rounds with a qerr of %d or more, %d without"
+            % (k, LIMIT, count[(k, True)], FAULT, count[(k, False)])
+        )
+
+
 def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
     paths = sorted(glob.glob(os.path.join(folder, "board*.log")))
     if not paths:
@@ -275,6 +316,7 @@ def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
                 ),
             )
         )
+        delays(lats, v)
         if lines:
             spikes(path, rows, near, lats)
         print("  agree/sources %s; reported %s" % (dict(src.most_common(6)), dict(reps)))
