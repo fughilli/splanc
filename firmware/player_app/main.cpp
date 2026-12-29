@@ -1807,9 +1807,16 @@ static void hardware_config_begin() {
   // A stored pin that carries the radio link (firmware before 1.19.6 took it): never driven,
   // or this start would cut the lamp off. The stored value is left; the app shows the pin used.
   {
-    const int s0 = lm_pins::usable(g0, LED_DATA_PIN), s1 = lm_pins::usable(g1, LED_DATA_PIN_2);
+    int s0 = lm_pins::usable(g0, LED_DATA_PIN), s1 = lm_pins::usable(g1, LED_DATA_PIN_2);
     if (s0 != g0 || s1 != g1) {
+#if defined(LM_BOARD_SPLANC_MINI)
+      // The other channel may sit on this one's default.
+      if (s0 == s1) (s0 != g0 ? s0 : s1) = s0 == LED_DATA_PIN ? LED_DATA_PIN_2 : LED_DATA_PIN;
+      Log().printf("[hw] stored gpio %d/%d: GPIO %d switches the strips' supply to 12 V, never an LED pin: using %d/%d\n",
+                   g0, g1, lm_pins::kMiniSupplyGpio, s0, s1);
+#else
       Log().printf("[hw] stored gpio %d/%d carries the radio link: using %d/%d\n", g0, g1, s0, s1);
+#endif
       g0 = s0;
       g1 = s1;
     }
@@ -7957,6 +7964,9 @@ void setup() {
   // restart to resize.
   lm_set_led_parallel(ws2812_parallel_leds());
   lm_set_never_gpios(lm_pins::kNever, sizeof lm_pins::kNever / sizeof *lm_pins::kNever);
+#if defined(LM_BOARD_SPLANC_MINI)
+  lm_set_supply_gpio(lm_pins::kMiniSupplyGpio);
+#endif
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't

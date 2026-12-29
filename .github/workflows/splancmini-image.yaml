@@ -81,11 +81,14 @@ jobs:
           mkdir out
           cp -L bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.bin \
             bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.elf \
-            bazel-bin/firmware/player_app/*splancmini_flashbundle.tar \
-            bazel-bin/firmware/player_app/*splancmini_bustest_flashbundle.tar out/
-          # The simulated chips are in the test image and not in the one for a lamp.
-          if grep -a -q "mini-test" out/esp32c6_netstack_splancmini.bin; then exit 1; fi
-          tar -xOf out/esp32c6_netstack_splancmini_bustest_flashbundle.tar | grep -a -c "mini-test"
+            bazel-bin/firmware/player_app/*splancmini_flashbundle.tar out/
+          mkdir bustest
+          cp -L bazel-bin/firmware/player_app/*splancmini_bustest_flashbundle.tar bustest/
+          # The simulated chips are in the test image and in no file for a lamp.
+          for f in out/*.tar; do tar -xOf "$f" > all.bin; [ -s all.bin ]
+            if grep -a -q "mini-test" all.bin; then echo "$f has the test code"; exit 1; fi; done
+          if grep -a -q "mini-test" out/*.bin out/*.elf; then exit 1; fi
+          tar -xOf bustest/*.tar | grep -a -c "mini-test"
           cd out && sha256sum *
 
       - name: Build the agent
@@ -101,9 +104,19 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # Apart from the lamp's files, so that nobody flashes the wrong one.
+      - name: Upload the test image with the simulated chips
+        uses: actions/upload-artifact@v4
+        with:
+          name: bustest-not-for-lamps
+          path: bustest/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Host tests
         run: |
           bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors \
             //firmware/player_app:member_topics_test //firmware/player_app:topic_pool_test \
             //firmware/player_app:mini_power_test //firmware/player_app:mesh_ffi_test \
+            //firmware/player_app:never_pins_test //firmware/player:session_test \
             //firmware/loader:layout_8mb_test

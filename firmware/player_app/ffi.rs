@@ -2094,6 +2094,13 @@ pub unsafe extern "C" fn lm_set_never_gpios(pins: *const i32, n: usize) {
     player().set_never_gpios(pins);
 }
 
+/// The GPIO that switches the strips' supply voltage on this board (never_pins.h): refused as
+/// an LED data pin with that reason.
+#[no_mangle]
+pub extern "C" fn lm_set_supply_gpio(gpio: i32) {
+    player().set_supply_gpio(gpio);
+}
+
 /// Install this board's static capability descriptor: `data` is a serialized
 /// `BoardCapabilities` (the board textproto compiled to a binaryproto at build
 /// time and embedded in the image). Kept encoded and echoed in

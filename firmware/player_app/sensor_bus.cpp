@@ -20,6 +20,7 @@
 #include <string.h>
 #endif
 
+#include "never_pins.h"
 #include "player_ffi.h"
 #include "serial_log.h"
 
@@ -560,7 +561,12 @@ bool board_pin_ok(int pin) {
 constexpr int kGpioMax = 31;
 bool board_pin_ok(int pin) {
   if (lm_board_gpio_reserved && lm_board_gpio_reserved(pin)) return false;
-  return !(pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24);
+#if defined(LM_BOARD_SPLANC_MINI)
+  const bool mini_ok = pin != lm_pins::kMiniSupplyGpio;  // 12 V on the strips
+#else
+  constexpr bool mini_ok = true;
+#endif
+  return mini_ok && !(pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24);
 }
 #endif
 int8_t g_gpio_mode[kGpioMax];

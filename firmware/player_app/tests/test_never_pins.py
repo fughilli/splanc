@@ -45,9 +45,17 @@ class NeverPins(unittest.TestCase):
         never = header("kNeverC6")
         self.assertEqual(never, {12, 13} | set(range(24, 31)))
 
+    def test_mini_supply_pin(self):
+        self.assertEqual(header("kNeverMini"), header("kNeverC6") | {15})
+        self.assertIn("kMiniSupplyGpio = 15;", read("never_pins.h"))
+        self.assertIn("kGpioRail12V = 15;", read("mini_power.h"))
+        # A driver's input would do too: the pull-up beats the board's pull-down.
+        self.assertIn("pin != lm_pins::kMiniSupplyGpio", read("sensor_bus.cpp"))
+
     def test_no_recommended_pin_is_taken_away(self):
         for name, caps in (
             ("kNeverC6", "board_caps.textproto"),
+            ("kNeverMini", "board_caps.textproto"),
             ("kNeverP4", "board_caps_p4.textproto"),
         ):
             good = {g for g, s in board(caps).items() if s == "RECOMMENDED"}

@@ -862,6 +862,32 @@ fn a_pin_that_carries_the_radio_is_refused() {
     assert!(matches!(send(&mut player, hw(0, 15), 2.0), Some(SMsg::HardwareConfigState(_))));
 }
 
+/// On a board where a pin switches the strips' supply to 12 V, that pin is refused with the
+/// reason, and the rest of the config stays.
+#[test]
+fn the_pin_that_switches_the_strips_supply_is_refused() {
+    let mut player = Player::new("esp32-0001", 64);
+    player.set_hw_defaults(0, 0, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 1, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_never_gpios(&[15, 12, 13]);
+    player.set_supply_gpio(15);
+    let gen = player.hw_config_gen();
+    for ch in [0, 1] {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_gpio(15);
+        cfg.set_led_count(7);
+        cfg.set_commit(true);
+        match send(&mut player, CMsg::SetHardwareConfig(cfg), 1.0) {
+            Some(SMsg::Error(e)) => assert!(e.r#message().is_some_and(|m| m.contains("12 V")), "{e:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(player.hw_config_gen(), gen, "nothing to save");
+    let st = get_hw(&mut player);
+    assert_eq!((st.r#channels[0].r#gpio, st.r#channels[1].r#gpio), (0, 1));
+}
+
 /// The per-LED buffers are sized at boot for the persisted counts
 /// (set_led_capacity): a change within them just applies; one past them (but
 /// within board.max_leds) is accepted, forced to persist and answered

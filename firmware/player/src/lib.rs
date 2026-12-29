@@ -579,6 +579,8 @@ pub struct Player {
     reserved_gpios: [i32; MAX_RESERVED_GPIOS],
     /// GPIOs that are never an LED data pin on this chip ([`Player::set_never_gpios`]).
     never_gpios: &'static [i32],
+    /// The GPIO that switches the strips' supply voltage ([`Player::set_supply_gpio`]).
+    supply_gpio: Option<i32>,
     /// LEDs (summed) this boot's per-LED buffers hold (0 = unbounded / not
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
@@ -638,6 +640,7 @@ impl Player {
             net_channels: 0,
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
             never_gpios: &[],
+            supply_gpio: None,
             led_capacity: 0,
             reboot_request: false,
             led_parallel: 0,
@@ -1257,6 +1260,9 @@ impl Player {
             };
             if !ok {
                 return error("bad_message", "gpio out of range");
+            }
+            if self.supply_gpio == Some(gpio) {
+                return error("bad_message", "this gpio switches the strips to 12 V, not for LED data");
             }
             // Listed or not: driving one of these can cut the lamp off for good.
             if self.never_gpios.contains(&gpio) {
@@ -1880,6 +1886,12 @@ impl Player {
     /// whatever the board descriptor lists. Call once at boot.
     pub fn set_never_gpios(&mut self, pins: &'static [i32]) {
         self.never_gpios = pins;
+    }
+
+    /// The GPIO that switches the strips' supply voltage on this board: refused as an LED data
+    /// pin with that reason. Call once at boot.
+    pub fn set_supply_gpio(&mut self, gpio: i32) {
+        self.supply_gpio = Some(gpio);
     }
 
     /// LED channels that carry LEDs: the GPIO channels, then the network ones.
