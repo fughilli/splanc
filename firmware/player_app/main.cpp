@@ -8574,9 +8574,14 @@ void loop() {
     // network, so a fresh update's health is judged on rendering alone — it must never
     // roll back merely because the AP is gone (wifi-rejoin-policy.md "OTA").
     bool wants_net = netstack_wifi_wants_network();
+#if defined(LM_LINK)  // the P4: its own rules (ota_p4.cpp), and no Improv in this program
+    LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
+                                   netstack_leased() || !wants_net));
+#else
     LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
                                    netstack_leased() || !wants_net,
                                    improv_ble_up() || (netstack_leased() && device_cert_ready())));
+#endif
 #else
     ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED, improv_ble_up() || softap_up);
 #endif
