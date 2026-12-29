@@ -3554,7 +3554,9 @@ mod tests {
                 let (mut out, mut conn) = ([0u8; 1024], 0u32);
                 while mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) > 0 {}
             }
-            for (op, listed) in [(0x0123_4567u32, false), (0x0123_4568, true)] {
+            // 0x0cec_3000: apps and agents number their commands from the clock (28 bits), so any
+            // top byte below 0x10 comes up. The gateway kept such a result to itself.
+            for (op, listed) in [(0x0123_4567u32, false), (0x0cec_3000, false), (0x0123_4568, true), (0x0cec_3001, true)] {
                 if listed {
                     unsafe { (*m).stack.fanout.on_status(t, 0x0203, Default::default()) };
                 }
@@ -3591,14 +3593,14 @@ mod tests {
                     }
                 };
                 if answer.is_none() {
-                    unanswered.push(listed);
+                    unanswered.push((op, listed));
                     continue;
                 }
                 assert_eq!(t - start > 1_000_000, listed, "waits for a listed member only");
                 let last = unsafe { (*m).stack.fanout.last.unwrap() };
                 assert_eq!((last.op_id, last.n, last.complete), (op, listed as usize, !listed));
             }
-            assert!(unanswered.is_empty(), "delegate={by_delegate}: applied, but no answer within 5 s (a member listed: {unanswered:?})");
+            assert!(unanswered.is_empty(), "delegate={by_delegate}: applied, but no answer within 5 s to (op, a member listed): {unanswered:x?}");
             unsafe {
                 ns_mesh_destroy(m);
             }
