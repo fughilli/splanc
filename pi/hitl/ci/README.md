@@ -98,11 +98,13 @@ end, the last base must be a tree main has had. A train known not to have passed
 the suite runs. So does any error. Commits are compared by tree, not sha: a train is built on the
 runner's own copies of the commits ahead, which reach main as different (squash) commits.
 
-**After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
-run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
-failure is still main's and pauses merges. The next push to main cancels it if it is still going
+**After a `nohitl` train** main's own run tests what no train has: the gate looks back for the newest
+commit of main that the trains cover, and the run selects its tests by the diff since then. Usually
+that is none, and no board is booked. If there is no such commit within the last 40, or on any error,
+every test runs. The run reserves boards in the `dev` class, so trains and PRs go first; a failure is
+still main's and pauses merges. The next push to main cancels it if it is still going
 (all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
-behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
+behind the `nohitl` change (3. above), so its selection covers it, and so does the next push's.
 
 **What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
 for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop

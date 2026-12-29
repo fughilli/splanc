@@ -227,8 +227,8 @@ download`, the BOOT button is held/stuck — this needs a human to release it an
 
 ## Queue etiquette: priorities, ETA and back-off
 
-The rigs schedule reservations by **class**: `merge-queue` (merge-queue runs and the
-post-merge run on main) > `pr-ci` > `dev`. You are `dev` unless you set
+The rigs schedule reservations by **class**: `merge-queue` (merge trains) > `pr-ci` >
+`dev` (also CI's own runs on main). You are `dev` unless you set
 `$HITL_PRIORITY` (only CI does). A class only reorders the **queue**; nobody's
 active reservation is ever preempted. Lower classes age: a `dev` reservation can be
 overtaken only by CI arriving within 60 min of it (`pr-ci`: 20 min), so you always
