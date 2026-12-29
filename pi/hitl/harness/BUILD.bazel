@@ -218,6 +218,7 @@ py_library(
         "mesh_ble_proof_core.py",
         "mesh_ble_relay_core.py",
         "mesh_clock_schedule_core.py",
+        "mesh_driver_ram_core.py",
         "mesh_effect_core.py",
         "mesh_gang.py",
         "mesh_gateway_core.py",
@@ -2250,6 +2251,61 @@ py_test(
     },
     imports = ["."],
     main = "hitl_lamp_power.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Full map + mesh + driver at 580+580 on one C6 (#2225): a driver replacement is accepted, every
+# MESH ON works with a Bluetooth request answered while it starts, and nothing fails to allocate
+# (the BLE controller starved when the driver sat in the main heap). The only board test that
+# combines all four. Pure logic: mesh_driver_ram_core.
+#   bazel run //pi/hitl/harness:mesh_driver_ram_netstack -- --server http://hitl-rig-4:8087
+py_test(
+    name = "mesh_driver_ram_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_driver_ram.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_invite.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+        "rig_relay.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "rig_record_relay.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "FX_COMPILE_RUNFILE": "_main/fx_compiler/fx_compile",
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_STORM_RUNFILE": "_main/pi/hitl/harness/meshStorm.fxb",
+        "TOUCH_DRIVER_RUNFILE": "_main/firmware/sensor/drivers/ttp223_touch.fx",
+    },
+    imports = ["."],
+    main = "hitl_mesh_driver_ram.py",
     tags = [
         "hitl",
         "manual",
