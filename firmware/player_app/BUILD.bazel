@@ -1286,6 +1286,18 @@ cc_library(
     hdrs = ["heap_census_core.h"],
 )
 
+# How many LEDs a boot's buffers are sized for (main.cpp led_store_begin).
+cc_library(
+    name = "led_plan",
+    hdrs = ["led_plan.h"],
+)
+
+cc_test(
+    name = "led_plan_test",
+    srcs = ["led_plan_test.cc"],
+    deps = [":led_plan"],
+)
+
 # The default layout for a strip with no map (a straight line), used by main.cpp's
 # shade loop.
 cc_library(
@@ -2058,6 +2070,7 @@ cc_library(
         "telemetry_record.h",
         "boot_mark.h",
         "pdm.h",
+        "led_plan.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
@@ -2520,6 +2533,12 @@ esptool_flash(
     tags = ["manual"],
 )
 
+flash_bundle(
+    name = "esp32c6_netstack_splancmini_flashbundle",
+    flash = ":flash_esp32c6_netstack_splancmini",
+    tags = ["manual"],
+)
+
 # The measurement image //pi/hitl/harness:ctrl_budget flashes (not shipped).
 flash_bundle(
     name = "esp32c6_netstack_ctrltrace_flashbundle",
@@ -2767,6 +2786,7 @@ P4_PLAYER_MODULES = select({
         "fx_sel_tag.h",
         "improv_ble.h",
         "led_config.h",
+        "led_plan.h",
         "link_stubs.cpp",
         "link_transport.cpp",
         "main.cpp",
@@ -3024,6 +3044,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "led_plan.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3125,6 +3146,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "led_plan.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -4104,6 +4126,7 @@ py_test(
         "eth_p4.cpp",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "led_plan.h",
         "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
@@ -4149,6 +4172,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "led_plan.h",
         "main.cpp",
         "mini_board.cpp",
         "mini_board.h",

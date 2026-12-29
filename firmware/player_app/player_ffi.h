@@ -26,6 +26,9 @@ void lm_player_init(uint32_t default_led_count);
 // persisted and answered reboot_required; lm_take_reboot_request() then reads
 // true — restart once the reply has gone out.
 void lm_set_led_limits(uint32_t capacity, uint32_t max_leds);
+// No count is persisted: a first count above `keep` and below `past` is answered
+// reboot_required though it fits, to give memory back (led_plan.h). After lm_set_led_limits.
+void lm_set_led_first_count(uint32_t keep, uint32_t past);
 // After lm_set_led_limits: the longest channel the transmit buffer sends in parallel with
 // the other (0 = no limit). Two channels configured past it are answered reboot_required
 // too, like a count past `capacity`.

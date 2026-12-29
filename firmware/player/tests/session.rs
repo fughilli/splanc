@@ -915,6 +915,41 @@ fn growing_past_the_boot_capacity_asks_for_a_reboot() {
     assert!(!player.take_reboot_request());
 }
 
+/// A lamp with no count set holds a default number of LEDs (set_led_first_count): a count that
+/// fits just applies, one for which a smaller size gives back enough memory asks for one
+/// restart, and the boot sized for it has no reason to ask again.
+#[test]
+fn the_first_count_asks_for_a_reboot_only_when_it_pays() {
+    let hw = |n: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(0);
+        cfg.set_led_count(n);
+        cfg.set_commit(true);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    let boot = |capacity: u32, first: (u32, u32)| {
+        let mut player = Player::new("esp32-0001", 64);
+        player.set_output_caps(2, 2048);
+        player.set_channel_cap(1024);
+        player.set_led_capacity(capacity);
+        player.set_led_first_count(first.0, first.1);
+        player
+    };
+    for (n, reboots) in [(0, false), (1, false), (150, false), (200, true), (370, true), (385, false), (512, false), (1024, true)] {
+        let mut player = boot(512, (150, 385));
+        let Some(SMsg::HardwareConfigState(st)) = send(&mut player, hw(n), 1.0) else { panic!("state") };
+        assert_eq!(st.r#reboot_required, reboots, "{n}");
+        assert_eq!(player.take_reboot_request(), reboots, "{n}");
+        assert!(!player.take_reboot_request(), "{n}: once");
+        assert!(player.hw_config_commit(), "{n}: saved either way");
+        // The next boot, whenever it comes: sized for the count.
+        let mut player = boot(if n > 0 { n as u32 } else { 512 }, if n > 0 { (0, 0) } else { (150, 385) });
+        player.seed_led_count(0, n as u32);
+        let Some(SMsg::HardwareConfigState(st)) = send(&mut player, hw(n), 2.0) else { panic!("state") };
+        assert!(!st.r#reboot_required && !player.take_reboot_request(), "{n}: the same count again");
+    }
+}
+
 /// A stored configuration this boot has no room for (firmware 1.19.5 on the P4 starts with
 /// fewer LEDs and keeps the counts): it is reported as is, and each channel can be lowered on
 /// its own, though the total still doesn't fit; no restart is asked for, it wouldn't help.

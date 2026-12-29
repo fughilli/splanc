@@ -142,6 +142,8 @@ void ns_mesh_listen_set(uint32_t state, uint32_t free, uint32_t needs, bool too_
                         uint32_t max_leds) __attribute__((weak));
 // The LEDs this boot's buffers hold and their bytes (main.cpp led_store_begin).
 uint32_t lm_led_cap_now() __attribute__((weak));
+uint32_t lm_led_said_now() __attribute__((weak));
+uint32_t lm_led_step_now() __attribute__((weak));
 uint32_t lm_led_buffer_bytes_now() __attribute__((weak));
 void ns_mesh_gw_local_done(void *m, uint32_t status) __attribute__((weak));
 void ns_mesh_app_time_base(void *m, uint32_t conn) __attribute__((weak));
@@ -983,17 +985,27 @@ struct BootRoom {
 };
 BootRoom g_boot_room;
 
+// The count to name to the user; 0 = nobody set one (a splanc.mini, main.cpp).
+uint32_t said_leds() { return lm_led_said_now ? lm_led_said_now() : 0; }
+uint32_t led_step(uint32_t leds) {
+  const uint32_t step = lm_led_step_now ? lm_led_step_now() : 10;
+  return leds / step * step;
+}
 // Never room for discovery at this LED count (BootRoom), and about the most LEDs at which
 // there would be: the LED buffers are sized at boot for the configured LEDs, so each one
 // fewer frees its share of them (main.cpp led_buffer_bytes). 0 = unknown.
-bool too_many_leds() { return g_boot_room.tried && g_boot_room.free < g_boot_room.need; }
+// Never said of a lamp with no count set: nobody chose the number.
+bool too_many_leds() {
+  if (said_leds() == 0) return false;
+  return g_boot_room.tried && g_boot_room.free < g_boot_room.need;
+}
 uint32_t max_listen_leds() {
   const uint32_t leds = lm_led_cap_now ? lm_led_cap_now() : 0;
   const uint32_t bytes = lm_led_buffer_bytes_now ? lm_led_buffer_bytes_now() : 0;
   if (!too_many_leds() || leds == 0 || bytes == 0) return 0;
   const uint32_t per_led = (bytes + leds - 1) / leds;
   const uint32_t fewer = (g_boot_room.need - g_boot_room.free + per_led - 1) / per_led;
-  return fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+  return fewer >= leds ? 0 : led_step(leds - fewer);
 }
 
 void discover(const char *why) {
@@ -1061,7 +1073,7 @@ void print_disc_state() {
   } else if (w.pending) {
     if (too_many_leds()) {
       Console().printf("[mesh] discovery: too many LEDs to listen (%lu configured; at boot %lu free, needs %lu; about %lu or fewer)\n",
-                       (unsigned long)(lm_led_cap_now ? lm_led_cap_now() : 0), (unsigned long)g_boot_room.free,
+                       (unsigned long)said_leds(), (unsigned long)g_boot_room.free,
                        (unsigned long)g_boot_room.need, (unsigned long)max_listen_leds());
     }
     const int64_t left_ms = (w.at_us - esp_timer_get_time()) / 1000;
@@ -1093,7 +1105,7 @@ void push_listen() {
   } else if (w.pending) {
     state = 3, free_v = w.free_now, needs = w.need_free;
   }
-  ns_mesh_listen_set(state, free_v, needs, too_many_leds(), lm_led_cap_now ? lm_led_cap_now() : 0, max_listen_leds());
+  ns_mesh_listen_set(state, free_v, needs, too_many_leds(), said_leds(), max_listen_leds());
 }
 
 // MeshState.listen with the mesh on (mesh_gw.rs encodes only state 7 there): it runs under
@@ -1112,9 +1124,9 @@ void push_low() {
   if (leds && bytes && g_on_low_free < floor) {
     const uint32_t per_led = (bytes + leds - 1) / leds;
     const uint32_t fewer = (floor - g_on_low_free + per_led - 1) / per_led;
-    max_leds = fewer >= leds ? 0 : (leds - fewer) / 10 * 10;
+    max_leds = fewer >= leds ? 0 : led_step(leds - fewer);
   }
-  ns_mesh_listen_set(7, g_on_low_free, floor, true, leds, max_leds);
+  ns_mesh_listen_set(7, g_on_low_free, floor, true, said_leds(), max_leds);
 }
 
 // Discovery pauses while a BLE central sets the lamp up (#1360): an Improv write or a player

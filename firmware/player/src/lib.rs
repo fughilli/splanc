@@ -583,6 +583,9 @@ pub struct Player {
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
     led_capacity: u32,
+    /// No count was persisted at boot: a first count above the first and below the second asks
+    /// for the reboot though it fits ([`Player::set_led_first_count`]). (0, 0): never.
+    led_first_count: (u32, u32),
     /// Latched by a count change past `led_capacity`; drained by the firmware.
     reboot_request: bool,
     /// The longest channel this boot's transmit buffer sends in parallel with the other
@@ -639,6 +642,7 @@ impl Player {
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
             never_gpios: &[],
             led_capacity: 0,
+            led_first_count: (0, 0),
             reboot_request: false,
             led_parallel: 0,
         }
@@ -1904,6 +1908,14 @@ impl Player {
         self.led_capacity = leds;
     }
 
+    /// No count was persisted at boot, so the buffers hold a default number of LEDs: a count
+    /// above `keep` and below `past` asks for the reboot that sizes them for it, because of the
+    /// memory that gives back. Other counts within `led_capacity` just apply, and the next
+    /// start sizes the buffers.
+    pub fn set_led_first_count(&mut self, keep: u32, past: u32) {
+        self.led_first_count = (keep, past);
+    }
+
     /// LEDs this boot's per-LED buffers hold (0 = not reported).
     pub fn led_capacity(&self) -> u32 {
         self.led_capacity
@@ -1932,7 +1944,9 @@ impl Player {
         let full = self.out_max_leds > 0 && self.led_capacity >= self.out_max_leds;
         let (c0, c1) = (self.led_counts[0].unwrap_or(0), self.led_counts.get(1).copied().flatten().unwrap_or(0));
         let parallel_short = self.led_parallel > 0 && c0 > 0 && c1 > 0 && c0.max(c1) > self.led_parallel;
-        if self.led_capacity == 0 || full || (total <= self.led_capacity && !parallel_short) {
+        let (keep, past) = self.led_first_count;
+        let shrink = total > keep && total < past;
+        if !shrink && (self.led_capacity == 0 || full || (total <= self.led_capacity && !parallel_short)) {
             return false;
         }
         self.reboot_request = true;
