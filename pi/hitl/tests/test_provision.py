@@ -142,15 +142,19 @@ def test_provision_backoff_grows_and_caps():
     assert seq == sorted(seq)  # monotonic non-decreasing
 
 
+MAC_LINE = '[ble] advertising "Led Widget CA2BFE" as 8C:FD:49:12:31:72 (Improv service)\n'
+
+
 class ProvisionRes:
-    """A fake reservation for provision_dut: records reset ssh calls, serves no
-    reserved-board MAC (so the name-scan path is taken), and never actually ships
-    files. Paired with a fake provisioner injected via monkeypatch."""
+    """A fake reservation for provision_dut: records reset ssh calls, serves the
+    reserved board's MAC on its serial (`serial`: one text per call, the last repeats),
+    and never actually ships files. Paired with a fake provisioner injected via monkeypatch."""
 
     tmp = "/tmp/hitl-res-fake"
 
-    def __init__(self):
+    def __init__(self, *serial):
         self.reset_calls = 0
+        self.serial = list(serial or [MAC_LINE])
 
     def scp_to(self, locals_, remote_dir=None):
         return []
@@ -158,7 +162,10 @@ class ProvisionRes:
     def ssh(self, cmd, capture=False, timeout=None):
         # reserved_board_ble_mac + the per-retry reset both go through here.
         self.reset_calls += 1
-        return FakeProc(stdout="(no MAC)\n")
+        text = self.serial.pop(0) if len(self.serial) > 1 else self.serial[0]
+        if isinstance(text, Exception):
+            raise text
+        return FakeProc(stdout=text)
 
     # Both USB-serial ops (the MAC read + the per-retry reset) run through
     # ssh_serialized on serialize-flash rigs; it's transparent, so delegate to ssh.
@@ -195,6 +202,34 @@ def test_provision_dut_raises_after_exhausting_attempts(monkeypatch):
     with pytest.raises(HarnessError) as e:
         provision_dut(ProvisionRes(), "ssid", "pw", timeout=5, attempts=2, sleep=lambda _s: None)
     assert "unable_to_connect" in str(e.value)
+
+
+def test_provisioning_is_pinned_to_the_reserved_board(monkeypatch):
+    # A first read without the address (the port was away for a moment) is read again.
+    seen = []
+    monkeypatch.setattr(
+        "provision._run_provisioner",
+        lambda *a, address=None: seen.append(address) or "http://10.0.0.9/",
+    )
+    for res in (
+        ProvisionRes(),
+        ProvisionRes("(no MAC)\n", MAC_LINE),
+        ProvisionRes(OSError("port gone"), MAC_LINE),
+    ):
+        provision_dut(res, "ssid", "pw", timeout=5)
+    assert seen == ["8c:fd:49:12:31:72"] * 3
+
+
+@pytest.mark.parametrize("serial", ["(no MAC)\n", OSError("could not open port")])
+def test_no_address_on_the_boards_serial_never_scans_by_name(monkeypatch, serial):
+    # 12-28: with its own board's port gone, loaded_tls took ap_drop's board on another rig.
+    monkeypatch.setattr(
+        "provision._run_provisioner", lambda *a, **k: pytest.fail("provisioned some board by name")
+    )
+    res = ProvisionRes(serial)
+    with pytest.raises(HarnessError, match="no BLE MAC after 2 resets"):
+        provision_dut(res, "ssid", "pw", timeout=5)
+    assert res.reset_calls == 2
 
 
 # --- wired (serial) provisioning: the lease is the authoritative success signal ----
