@@ -648,6 +648,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     if let Some(n) = kept_nonces(me) {
         (*p).stack.disco.nonces = n;
     }
+    resume_counter(p, counter_mark);
     use core::ptr::addr_of_mut as f;
     put(f!((*p).radio), || Mac { pwr: 0x14, air_cut: false, cut_done: None });
     put(f!((*p).rule), ChannelRule::default);
@@ -823,6 +824,8 @@ pub unsafe extern "C" fn ns_mesh_restore(m: *mut Mesh, state: *const u8, len: u3
         return 0;
     };
     m.stack.node.backhaul.cfg.mesh_id = Some(s.mesh_id);
+    // A mesh key: the counter starts at the mark in flash (KeptCounter).
+    m.stack.node.guard.counter().restart();
     m.stack.restore(now_us, s);
     m.provisioned_us = Some(now_us);
     m.persist = true;
@@ -975,6 +978,56 @@ unsafe fn kept_nonces(id: splanc_mesh::NodeId) -> Option<splanc_mesh::discovery:
     with_kept(|k| k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n))
 }
 
+/// What is left of the frame counter's reserved block when a mesh that only listened (in no
+/// mesh since it was made) is destroyed: discovery pauses for each phone that sets the lamp
+/// up, and the next block goes on from here instead of saving a new mark each time (#2241).
+/// 16 B of static RAM. A mesh that had a key keeps nothing: the next one starts at the mark
+/// in flash, as after a restart (RAM lost).
+#[derive(Clone, Copy)]
+struct KeptCounter {
+    mark: u64,
+    left: u32,
+    id: splanc_mesh::NodeId,
+}
+const NO_COUNTER: KeptCounter = KeptCounter { mark: 0, left: 0, id: 0 };
+#[cfg(not(test))]
+static mut KEPT_COUNTER: KeptCounter = NO_COUNTER;
+#[cfg(not(test))]
+unsafe fn swap_counter(k: KeptCounter) -> KeptCounter {
+    core::ptr::replace(core::ptr::addr_of_mut!(KEPT_COUNTER), k)
+}
+#[cfg(test)]
+std::thread_local! {
+    static KEPT_COUNTER: core::cell::Cell<KeptCounter> = const { core::cell::Cell::new(NO_COUNTER) };
+}
+#[cfg(test)]
+unsafe fn swap_counter(k: KeptCounter) -> KeptCounter {
+    KEPT_COUNTER.with(|c| c.replace(k))
+}
+
+#[inline(never)]
+unsafe fn keep_counter(m: &mut Mesh) {
+    let id = m.stack.me();
+    let never_in_a_mesh = m.stack.membership.state.is_none() && m.provisioned_us.is_none() && m.member_us.is_none();
+    let g = &mut m.stack.node.guard;
+    let k = if never_in_a_mesh && g.stats.sealed == 0 {
+        KeptCounter { mark: g.current_counter() + g.counter().left() as u64, left: g.counter().left(), id }
+    } else {
+        NO_COUNTER
+    };
+    swap_counter(k);
+}
+
+/// Go on where the last mesh of this boot stopped, if flash still holds its mark. Taken once.
+#[inline(never)]
+unsafe fn resume_counter(m: *mut Mesh, mark: u64) {
+    let k = swap_counter(NO_COUNTER);
+    let s = &mut (*m).stack;
+    if k.left > 0 && k.mark == mark && k.id == s.me() {
+        s.node.guard.counter().resume(k.left);
+    }
+}
+
 /// The raw block to free after [`ns_mesh_destroy`].
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
@@ -982,6 +1035,7 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
         return core::ptr::null_mut();
     }
     keep_nonces((*m).stack.me(), (*m).stack.disco.nonces);
+    keep_counter(&mut *m);
     let b = (*m).block;
     if (*m).wall_linked {
         lm_clock_mesh_clear();
@@ -2649,8 +2703,13 @@ mod stubs {
     #[no_mangle]
     extern "C" fn lm_mesh_tx_hold(_: u32) {}
     #[no_mangle]
-    extern "C" fn lm_mesh_counter_store(_: u64) -> u32 {
+    extern "C" fn lm_mesh_counter_store(mark: u64) -> u32 {
+        FLASH_MARK.with(|f| f.set((mark, f.get().1 + 1)));
         1
+    }
+    std::thread_local! {
+        /// The counter's mark in "flash" and how often it was saved.
+        pub(crate) static FLASH_MARK: core::cell::Cell<(u64, u32)> = const { core::cell::Cell::new((0, 0)) };
     }
     #[no_mangle]
     extern "C" fn esp_random() -> u32 {
@@ -2730,6 +2789,59 @@ mod tests {
     }
 
     use super::*;
+
+    /// Discovery pauses for one phone after another (#2241): one save per boot, the counter
+    /// only rises, hellos still go out; a power cut right after a pause starts at the mark in
+    /// flash; a mesh that had a key, or gets a stored one, starts there too.
+    #[test]
+    fn a_paused_discovery_keeps_its_counter_and_saves_once_per_boot() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let flash = || crate::stubs::FLASH_MARK.with(|f| f.get());
+        let saves0 = flash().1;
+        let mut t = 0i64;
+        let mut visit = |last: &mut u64, provision: bool| unsafe {
+            let m = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, flash().0, t);
+            assert!(!m.is_null());
+            ns_mesh_set(m, 14, 1);
+            (*m).stack.disco.hello = true;
+            if provision {
+                ns_mesh_dev_provision(m, 0x5350_4C33, [7u8; 32].as_ptr(), 1, t);
+            }
+            let start = (*m).stack.node.guard.current_counter();
+            assert!(start >= *last, "{start} after {last}");
+            for _ in 0..if provision { 1_200 } else { 600 } {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let now = (*m).stack.node.guard.current_counter();
+            assert!(now > start, "nothing was sent from {start}");
+            assert!(now <= flash().0, "{now} is past the mark");
+            *last = now;
+            ns_mesh_destroy(m);
+            start
+        };
+        let mut last = 0;
+        for boot in 1..=3u32 {
+            for pause in 0..40 {
+                let before = last;
+                let start = visit(&mut last, false);
+                if pause > 0 {
+                    assert_eq!(start, before, "goes on where it stopped");
+                }
+                assert_eq!(flash().1 - saves0, boot, "one save per boot (pause {pause})");
+            }
+            unsafe { swap_counter(NO_COUNTER) }; // the power goes right after a pause
+        }
+        // It joins a mesh, and is turned off: nothing is kept, the next starts at the mark.
+        visit(&mut last, true);
+        let mark = flash().0;
+        assert_eq!(visit(&mut last, false), mark);
+        // Another mark in flash than the one the kept block belongs to: not used.
+        crate::stubs::FLASH_MARK.with(|f| f.set((mark + 5 * splanc_mesh::envelope::COUNTER_BLOCK, f.get().1)));
+        let mark = flash().0;
+        assert_eq!(visit(&mut last, false), mark);
+    }
 
     /// SCRATCH_NEED is what the stack asks for (Node::scratch_len), so the 720 B scratch
     /// covers every tick.
