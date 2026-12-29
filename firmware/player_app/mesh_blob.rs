@@ -718,12 +718,12 @@ fn user_chose_since(frame: &[u8], since_us: i64) -> bool {
 }
 
 /// The share of slot `i` is not loaded here, the user chose something newer: the group's look
-/// is the share's all the same.
+/// is the share's all the same, since `change_s` (None: now).
 #[inline(never)]
-fn passed_over(m: &mut Mesh, i: usize, group: bool, now_us: i64) {
+fn passed_over(m: &mut Mesh, i: usize, group: bool, change_s: Option<u32>, now_us: i64) {
     m.log(format_args!("[mesh] share not loaded: a newer choice was made here"));
     if group && submit_field(m.blobs.s[i].bytes(), 4).map_or(0, |(v, _)| v) != 1 {
-        let g = GroupLook { id: GroupLook::id_of(m.blobs.s[i].bytes()), at_s: look_now_s(m, now_us) };
+        let g = GroupLook { id: GroupLook::id_of(m.blobs.s[i].bytes()), at_s: change_s.unwrap_or_else(|| look_now_s(m, now_us)) };
         set_group(m, g);
     }
 }
@@ -835,7 +835,8 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             }
             if !visitor && user_chose_since(bytes, since_us) {
                 // (Answered ok: nothing failed.)
-                passed_over(m, i, matches!(msg.targets, Targets::All) && !catch_up, now_us);
+                let change_s = Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0);
+                passed_over(m, i, matches!(msg.targets, Targets::All) && !catch_up, change_s, now_us);
                 skipped += 1;
                 continue;
             }
@@ -1080,7 +1081,7 @@ pub fn lone_share(m: &mut Mesh, inner: &[u8]) {
 fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool, since_us: i64, now_us: i64) -> &'static str {
     let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
     if user_chose_since(m.blobs.s[i].bytes(), since_us) {
-        passed_over(m, i, group, now_us);
+        passed_over(m, i, group, Some(m.stack.scene_s), now_us);
         return "newer choice";
     }
     m.bs.mesh_fx = group.then_some(MeshFx { hash: m.blobs.s[i].hash, change_s: Some(m.stack.scene_s), group: true });
@@ -1456,9 +1457,9 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
             if r == 1 {
                 m.bs.loaded += 1;
             } else if r == 3 {
-                let group = m.bs.mesh_fx.take().is_some_and(|f| f.group);
+                let (group, change_s) = m.bs.mesh_fx.take().map_or((false, None), |f| (f.group, f.change_s));
                 if let Some(i) = m.blobs.s.iter().position(|s| s.ptr as *const u8 == f) {
-                    passed_over(m, i, group, now_us);
+                    passed_over(m, i, group, change_s, now_us);
                 }
             } else {
                 m.bs.refused += 1;
@@ -2854,10 +2855,12 @@ mod tests {
         share(&mut b, 0x8000_0061, SceneMsg::WANT_REPLY);
         b.tick(1_000_000);
         test_fx::CHOSE.with(|c| c.set([2_000_000, i64::MIN]));
+        b.m().stack.share_at = (splanc_mesh::stack::hash_tag(&sha256(&e1)), 77);
         share(&mut b, 0x61, SceneMsg::APPLY);
         b.tick(3_000_000);
         assert_eq!((staged(), b.m().bs.dq_n), (None, 0), "neither staged nor loaded");
         assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1), "the group's look all the same");
+        assert_eq!(b.m().bs.group.at_s, 77, "since the share's own time");
         share(&mut b, 0x62, SceneMsg::APPLY);
         b.tick(4_000_000);
         assert_eq!(staged(), Some(4_000_000), "sent after the choice");
