@@ -155,7 +155,7 @@ impl FxEngine {
         }
         let mut g = self.inner.lock().expect("fx engine mutex poisoned");
         let inner = &mut *g;
-        let mut ch = ffi::LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0 };
+        let mut ch = ffi::LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0, total: 0 };
         // SAFETY: `frame` and `ch` are live for the call.
         match unsafe { ffi::lm_parse_upload_chunk(frame.as_ptr(), frame.len(), &mut ch) } {
             1 => {

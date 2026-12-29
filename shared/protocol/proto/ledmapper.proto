@@ -535,6 +535,10 @@ message UploadChunk {
   bool last = 3;      // the final window — reassemble + decode after this one
   Kind kind = 4;
   bytes payload = 5;  // a byte slice of the encoded frame (order = seq)
+  // The whole frame's length, on the first window (0 = not sent: an older app).
+  // The player takes one block of exactly this size up front instead of its
+  // largest-frame buffer, or refuses at once when there's no room.
+  uint32 total = 6;
 }
 
 // ---------------------------------------------------------------------------
