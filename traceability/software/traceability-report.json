@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6277,
-    "test_cases_owned": 1071,
+    "test_cases": 6278,
+    "test_cases_owned": 1072,
     "test_cases_unowned": 5206,
     "test_cases_quarantined": 0,
-    "gaps": 125
+    "gaps": 126
   },
   "attribution": {
     "mode": "model",
@@ -7054,8 +7054,8 @@
         "in_lane": true
       },
       "//web:meshTelemetry_test": {
-        "cases": 7,
-        "owned": 7,
+        "cases": 8,
+        "owned": 8,
         "quarantined": 0,
         "owners": [
           "PR-49"
@@ -8685,6 +8685,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads is a member of PR-49's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads",
+        "entities": [
+          "PR-49"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a Bluetooth-only lamp that never had Wi-Fi: no update starts, and the text says what to do",
         "entities": [
@@ -8757,7 +8766,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 813,
+      "owned_by_pattern": 814,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -63953,6 +63962,17 @@
       "file": "web/dist-test/tests/meshTelemetry.test.js"
     },
     {
+      "case": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads",
+      "target": "//web:meshTelemetry_test",
+      "path": "meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads",
+      "owner": "PR-49",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/meshTelemetry.test.js"
+    },
+    {
       "case": "//web:meshTelemetry_test#meshTelemetry::the record decodes as the firmware packs it",
       "target": "//web:meshTelemetry_test",
       "path": "meshTelemetry::the record decodes as the firmware packs it",
@@ -88822,8 +88842,8 @@
       "basis": "own",
       "set": {
         "complete": true,
-        "members": 15,
-        "passed": 15,
+        "members": 16,
+        "passed": 16,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -88943,6 +88963,15 @@
         },
         {
           "case": "//web:meshTelemetry_test#meshTelemetry::the Health view lists the member's rows and flags degraded sync",
+          "target": "//web:meshTelemetry_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads",
           "target": "//web:meshTelemetry_test",
           "selector": "*",
           "via": "model",
@@ -91204,6 +91233,12 @@
       "kind": "unlocked-member",
       "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-49",
+      "message": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads is a member of PR-49's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
