@@ -98,6 +98,16 @@ export function availableProviders(cfg: PublicSigninConfig | null, env: { ios: b
   return out;
 }
 
+/** What this device can sign in with now: none unless the relay says so. A relay
+ * that doesn't answer in time counts as none, so a screen never waits on it. */
+export async function signinProviders(timeoutMs = 4000, fetchImpl: Fetch = fetch): Promise<{ cfg: PublicSigninConfig | null; providers: SigninProvider[] }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), timeoutMs)));
+  const cfg = await Promise.race([fetchSigninConfig(fetchImpl), late]);
+  clearTimeout(timer);
+  return { cfg, providers: availableProviders(cfg) };
+}
+
 export async function getSigninNonce(fetchImpl: Fetch = fetch): Promise<{ nonce: string; provider_nonce: string }> {
   const r = await fetchImpl(`${creditsRelay()}/billing/signin/nonce`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const b = (await r.json().catch(() => null)) as { nonce?: string; provider_nonce?: string; message?: string } | null;
