@@ -427,6 +427,54 @@ static void test_no_verdict_while_not_listening() {
   assert(prove(p, now, 30 * 60000, false) == LinkProof::Action::kWait);
 }
 
+static void test_a_checked_link_is_proven_or_left_within_seconds() {
+  uint32_t now = 0xffffe000u;
+  LinkProof p;
+  assert(prove(p, now, 60000, true) == LinkProof::Action::kWait);
+  p.check(now);  // healthy: the first answer ends the check, the link stays
+  assert(p.checking());
+  assert(prove(p, now, 40, true) == LinkProof::Action::kWait && !p.checking());
+  assert(prove(p, now, 30 * 60000, true) == LinkProof::Action::kWait);
+  // dead: left within the questions, each time it is asked for, without the growing pauses
+  for (int i = 0; i < 3; i++) {
+    prove(p, now, 10000, true);
+    p.check(now);
+    const uint32_t t0 = now;
+    assert(prove(p, now, 60000, false) == LinkProof::Action::kLost && !p.checking());
+    assert(now - t0 <= (lm_join::kCheckAsks + 1) * lm_join::kProofAskEveryMs);
+    p.poll(now += 20, false, true, true);  // joining again
+  }
+  // a router that never answered, or that we can't ask, is no reason to keep it either
+  LinkProof q;
+  assert(prove(q, now, 60000, false, true, false) == LinkProof::Action::kWait);
+  q.check(now);
+  assert(prove(q, now, 60000, false, true, false) == LinkProof::Action::kLost);
+  // any other frame with our keys proves the link too
+  LinkProof o;
+  assert(prove(o, now, 1000, false) == LinkProof::Action::kWait);
+  o.check(now);
+  assert(prove(o, now, 2000, false) == LinkProof::Action::kWait && o.checking());
+  o.on_proof(now);
+  assert(!o.checking() && prove(o, now, 2000, false) == LinkProof::Action::kWait);
+  // off the channel for a while: no question is wasted there, but the check still ends
+  LinkProof r;
+  assert(prove(r, now, 60000, true) == LinkProof::Action::kWait);
+  r.check(now);
+  assert(prove(r, now, 6000, false, false) == LinkProof::Action::kWait && r.checking());
+  assert(prove(r, now, 1000, true) == LinkProof::Action::kWait && !r.checking());
+  r.check(now);
+  const uint32_t t0 = now;
+  assert(prove(r, now, 60000, false, false) == LinkProof::Action::kLost);
+  assert(now - t0 <= lm_join::kCheckMaxMs + 20);
+  // asked for before the first pass of a new link, and forgotten when the link goes
+  LinkProof n;
+  n.check(now);
+  assert(prove(n, now, 100, true) == LinkProof::Action::kWait && !n.checking());
+  n.check(now);
+  n.poll(now += 20, false, true, true);
+  assert(!n.checking());
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "join_guard",
                       {
@@ -466,5 +514,7 @@ int main(int argc, char **argv) {
                           {"a_router_that_never_answers_proves_nothing",
                            test_a_router_that_never_answers_proves_nothing},
                           {"no_verdict_while_not_listening", test_no_verdict_while_not_listening},
+                          {"a_checked_link_is_proven_or_left_within_seconds",
+                           test_a_checked_link_is_proven_or_left_within_seconds},
                       });
 }

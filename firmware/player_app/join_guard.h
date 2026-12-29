@@ -347,6 +347,10 @@ constexpr uint32_t kProofAsks = 8;
 constexpr uint32_t kProofRestartAsks = 3;
 constexpr uint32_t kProofGapMs = 300000;  // between two links ended by silence, doubling ...
 constexpr uint32_t kProofGapMaxMs = 3600000;
+// Someone sent the credentials of the network we are on again, perhaps because the board is
+// out of reach: keep the link only on proof. Here silence always ends it.
+constexpr uint32_t kCheckAsks = 5;
+constexpr uint32_t kCheckMaxMs = 15000;  // however long the radio is on other channels
 
 class LinkProof {
  public:
@@ -357,7 +361,7 @@ class LinkProof {
     const bool blind = now - polled_ > kApBlindMs;
     polled_ = now;
     if (!link) {
-      on_ = false;
+      on_ = checking_ = false;
       return Action::kWait;
     }
     if (!on_) {
@@ -366,6 +370,14 @@ class LinkProof {
       wait_ms_ = kProofFirstMs;
       proven_at(now);
       return Action::kWait;
+    }
+    if (checking_) {
+      if (now - check_from_ >= kCheckMaxMs) return lost();
+      if (!listening || (asks_ > 0 && now - asked_ < kProofAskEveryMs)) return Action::kWait;
+      if (asks_ >= kCheckAsks) return lost();
+      asks_++;
+      asked_ = now;
+      return can_ask ? Action::kAsk : Action::kWait;
     }
     if (!listening || blind) {  // answers may have been missed: count the questions afresh
       asks_ = 0;
@@ -394,9 +406,16 @@ class LinkProof {
   }
   // A frame decrypted with this session's keys.
   void on_proof(uint32_t now) {
-    restarted_ = false;
+    restarted_ = checking_ = false;
     proven_at(now);
   }
+  // Prove the link now, or end it (kCheckAsks). checking(): neither has happened yet.
+  void check(uint32_t now) {
+    checking_ = true;
+    check_from_ = now;
+    asks_ = 0;
+  }
+  bool checking() const { return checking_; }
   // The router answered our question.
   void on_router_answer() {
     answered_ = true;
@@ -411,10 +430,11 @@ class LinkProof {
     asks_ = 0;
   }
   Action lost() {
-    on_ = false;
+    on_ = checking_ = false;
     return Action::kLost;
   }
-  bool on_ = false, answered_ = false, restarted_ = false;
+  bool on_ = false, answered_ = false, restarted_ = false, checking_ = false;
+  uint32_t check_from_ = 0;
   uint32_t polled_ = 0, since_ = 0, asked_ = 0, asks_ = 0, wait_ms_ = kProofFirstMs;
   uint32_t silent_at_ = 0, gap_ms_ = 0;  // these outlive the link
 };

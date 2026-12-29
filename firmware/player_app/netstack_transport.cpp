@@ -233,6 +233,7 @@ lm_join::ReturnWatch g_apback;  // ... and is heard again while we look for it
 bool g_ap_frame = false;     // the RX path saw a frame of our AP since g_apw's last poll
 lm_join::TsfWatch g_tsfw;    // an AP that restarted ...
 lm_join::LinkProof g_proof;  // ... or forgot us without saying so
+bool g_prov_check = false;   // a wired PROV for the network we are on waits for its verdict
 lm_join::AssocWatch g_assocw;
 lm_join::MacStep g_mac_step = lm_join::MacStep::kFactory;
 uint8_t g_factory_mac[6];
@@ -4251,12 +4252,18 @@ void netstack_loop() {
           lm_wifi::Provision pa = lm_wifi::on_provision(g_creds_ready, g_leased, g_ssid, g_pass,
                                                         nssid, npass);
           if (pa == lm_wifi::Provision::kKeepJoined) {
-            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, link kept; "
-                          "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)millis(),
-                          nssid, g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
+            // ... unless the link is dead and that is why they were sent: LinkProof answers
+            // below, within milliseconds on a live one.
+            g_proof.check((uint32_t)millis());
+            g_prov_check = true;
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, checking the link\n",
+                          (unsigned long)millis(), nssid);
           } else if (pa == lm_wifi::Provision::kKeepJoining) {
             Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
                           "network, join continues\n", (unsigned long)millis(), nssid);
+            // Looking for it less and less often by now: look at once.
+            if (st == AUTH && !g_scan_matched && g_scan_sched.armed() && !g_hop.active())
+              g_scan_sched.hurry((uint32_t)millis());
           } else {
             strncpy(g_ssid, nssid, sizeof g_ssid - 1);
             strncpy(g_pass, npass, sizeof g_pass - 1);
@@ -4842,6 +4849,13 @@ void netstack_loop() {
       inited = false;
       t = 0;
       drop_link_for_new_network();
+    }
+    if (g_prov_check && !g_proof.checking()) {
+      g_prov_check = false;
+      if (st == DONE && g_leased)
+        Console().printf("[t=%lu] [wire] PROV (ssid=%s) — the link works, kept; "
+                      "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)now_ms, g_ssid,
+                      g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
     }
   }
   // Stream out any send-window segments the just-processed ACKs now allow (the send
