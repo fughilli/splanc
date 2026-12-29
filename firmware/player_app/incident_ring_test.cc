@@ -6,6 +6,7 @@
 
 #include "firmware/player_app/boot_mark.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -479,6 +480,47 @@ void test_storage_lost() {
   CHECK(!storage_lost(cold, rate, "a-long-file-name.bin", kNotLoaded, 100));
 }
 
+// #1991: the running effect's resume copy (fx.pb) not saved because the storage is full. The
+// record needs nothing from the storage (the fake one refuses every write, and recording never
+// calls it), is still there after the restart that then shows the previous effect, and a save
+// that keeps failing adds no second one.
+void test_save_failed_full_storage() {
+  struct FullStorage {
+    int calls = 0;
+    int write(const char *) {
+      calls++;
+      return ENOSPC;
+    }
+  } fs;
+  static Store s;
+  memset(&s, 0xa5, sizeof s);  // a cold power-on's garbage
+  Ring ring(&s);
+  CHECK(ring.boot() == Boot::kCold);
+  RateLimit rate;
+  // What main.cpp's fs_write_failed does through lm_incident_storage_lost.
+  auto save_failed = [&](Ring &rg, int err, uint32_t now) {
+    if (holds(rg, kStorageLost, "fx.pb", kNotSaved)) return false;
+    return capture(rg, rate, kStorageLost, "fx.pb", kNotSaved, (uint8_t)(err == ENOSPC ? 1 : 0), now, true,
+                   [](Record &) {});
+  };
+  const int err = fs.write("/lfs/fx.pb");
+  const int calls = fs.calls;
+  CHECK(save_failed(ring, err, 5000));
+  CHECK(fs.calls == calls);
+  // The next save fails too, at once and later: still one record.
+  CHECK(!save_failed(ring, fs.write("/lfs/fx.pb"), 5001));
+  CHECK(!save_failed(ring, fs.write("/lfs/fx.pb"), 90000));
+  CHECK(ring.stored() == 1);
+  // The restart (a soft reset): kept, with what the app shows.
+  Ring after(&s);
+  CHECK(after.boot() == Boot::kWarm);
+  const Record *r = after.at(0);
+  CHECK(r != nullptr && r->kind == kStorageLost && r->arg == kNotSaved && r->code == 1);
+  CHECK(r != nullptr && strncmp(r->tag, "fx.pb", sizeof r->tag) == 0);
+  // A file refused at start is another cause: its own record.
+  CHECK(!holds(after, kStorageLost, "fx.pb", kNotLoaded));
+}
+
 }  // namespace
 
 int main() {
@@ -495,6 +537,7 @@ int main() {
   test_boot_died_round_trip();
   test_panic_dispatch();
   test_storage_lost();
+  test_save_failed_full_storage();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

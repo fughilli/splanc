@@ -4,6 +4,7 @@
 #include "firmware/player_app/fs_write_core.h"
 
 #include <cassert>
+#include <cerrno>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -52,7 +53,8 @@ struct FakeIo {
 
 const uint8_t kData[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 
-lm_fswrite::Result save(FakeIo &io, const char *path = "/lfs/mesh.bin") {
+template <class Io>
+lm_fswrite::Result save(Io &io, const char *path = "/lfs/mesh.bin") {
   g_owner = nullptr;
   return lm_fswrite::write_parts(io, &g_owner, kWriter, path, kData, 4, kData + 4, 4);
 }
@@ -119,6 +121,45 @@ void test_rename_failed_turns_timing_off() {
   assert_timing_off();
 }
 
+// Sets errno at the step that fails; its close and remove set others, as a real one may.
+struct Full : FakeIo {
+  bool close_fails_too = false;
+  void *open(const char *p) { return fail(FakeIo::open(p)); }
+  size_t write(void *f, const uint8_t *p, size_t n) { return fail(FakeIo::write(f, p, n), kWrite); }
+  bool flush_sync(void *f) { return fail(FakeIo::flush_sync(f), kSync); }
+  bool close(void *f) {
+    const bool ok = FakeIo::close(f);
+    errno = fail_at == kClose ? ENOSPC : EIO;
+    return ok && !close_fails_too;
+  }
+  bool rename(const char *a, const char *b) { return fail(FakeIo::rename(a, b), kRename); }
+  void remove(const char *p) {
+    FakeIo::remove(p);
+    errno = ENOENT;
+  }
+  template <class T>
+  T fail(T v, Step s = kOpen) {
+    if (fail_at == s) errno = ENOSPC;
+    return v;
+  }
+};
+
+// The cause of a failed save is the first failed step's, whatever the clean-up sets after it.
+void test_error_is_the_first_failure() {
+  for (auto at : {FakeIo::kOpen, FakeIo::kWrite, FakeIo::kSync, FakeIo::kClose, FakeIo::kRename}) {
+    Full io;
+    io.fail_at = at;
+    const auto r = save(io);
+    assert(r.fail != lm_fswrite::kOk && r.err == ENOSPC);
+  }
+  Full both;  // the close fails as well, with another cause: the first one counts
+  both.fail_at = FakeIo::kSync;
+  both.close_fails_too = true;
+  assert(save(both).err == ENOSPC);
+  Full good;
+  assert(save(good).err == 0);
+}
+
 // A failed save, then a good one: the second is timed in full, then off again (the owner is
 // not left over from the first, and not cleared early by it).
 void test_failed_then_saved() {
@@ -169,5 +210,6 @@ int main(int argc, char **argv) {
                           {"failed_then_saved", test_failed_then_saved},
                           {"only_the_writer_is_timed", test_only_the_writer_is_timed},
                           {"no_owner_slot", test_no_owner_slot},
+                          {"error_is_the_first_failure", test_error_is_the_first_failure},
                       });
 }

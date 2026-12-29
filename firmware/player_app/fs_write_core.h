@@ -9,6 +9,7 @@
 #ifndef FIRMWARE_PLAYER_APP_FS_WRITE_CORE_H_
 #define FIRMWARE_PLAYER_APP_FS_WRITE_CORE_H_
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@ struct Result {
   size_t written = 0;  // bytes written to the temp file
   size_t len = 0;      // bytes asked for (data + more)
   bool synced = false;
+  int err = 0;         // errno of the first step that failed (0: it set none)
   char tmp[64] = {};  // the temp file's name (for the caller's log lines)
 };
 
@@ -64,24 +66,36 @@ Result write_parts(Io &io, void *volatile *owner, void *me, const char *path, co
     r.fail = kPathTooLong;
     return r;
   }
+  // Taken right after the step: the later close and remove would replace it.
+  const auto failed = [&r] {
+    if (r.err == 0) r.err = errno;
+  };
+  errno = 0;
   void *f = io.open(r.tmp);
   if (f == nullptr) {
+    failed();
     r.fail = kOpen;
     return r;
   }
+  errno = 0;
   r.written = io.write(f, data, len);
   if (r.written == len && more_len > 0) r.written += io.write(f, more, more_len);
+  if (r.written != r.len) failed();
   // Force the data + its metadata out to flash before it is swapped in. Without this the
   // rename can commit ahead of the file's own contents, so a reset in the window would leave
   // the new name pointing at a short/empty file.
   r.synced = io.flush_sync(f);
+  if (!r.synced) failed();
   const bool closed = io.close(f);
+  if (!closed) failed();
   if (!closed || r.written != r.len || !r.synced) {
     io.remove(r.tmp);
     r.fail = kWrite;
     return r;
   }
+  errno = 0;
   if (!io.rename(r.tmp, path)) {
+    failed();
     io.remove(r.tmp);
     r.fail = kRename;
     return r;
