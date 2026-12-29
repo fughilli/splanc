@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6156,
-    "test_cases_owned": 1059,
-    "test_cases_unowned": 5097,
+    "test_cases": 6183,
+    "test_cases_owned": 1069,
+    "test_cases_unowned": 5114,
     "test_cases_quarantined": 0,
-    "gaps": 113
+    "gaps": 123
   },
   "attribution": {
     "mode": "model",
@@ -5554,6 +5554,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:comeBack_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:compileFailure_test": {
         "cases": 37,
         "owned": 0,
@@ -5819,8 +5828,8 @@
         "in_lane": true
       },
       "//web:deviceRedial_test": {
-        "cases": 14,
-        "owned": 14,
+        "cases": 24,
+        "owned": 24,
         "quarantined": 0,
         "owners": [
           "PR-35"
@@ -7056,6 +7065,15 @@
       },
       "//web:multiFixture_test": {
         "cases": 15,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:namesOnTap_test": {
+        "cases": 9,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8388,6 +8406,33 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name connects there without its last address being dialed is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name connects there without its last address being dialed",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
         "entities": [
@@ -8406,6 +8451,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
         "entities": [
@@ -8415,8 +8469,62 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::nobody at the last address any more: the name's page stays first is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::nobody at the last address any more: the name's page stays first",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects",
+        "entities": [
+          "PR-35"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers",
         "entities": [
           "PR-35"
         ]
@@ -8496,7 +8604,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 801,
+      "owned_by_pattern": 811,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -46768,9 +46876,9 @@
       "file": "web/dist-test/tests/bridgeHub.test.js"
     },
     {
-      "case": "//web:bridgeHub_test#bridgeHub::the bridge looks for new lamps when the app comes, and its answer is listed",
+      "case": "//web:bridgeHub_test#bridgeHub::the app never asks the bridge to search; a new lamp the bridge finds is listed",
       "target": "//web:bridgeHub_test",
-      "path": "bridgeHub::the bridge looks for new lamps when the app comes, and its answer is listed",
+      "path": "bridgeHub::the app never asks the bridge to search; a new lamp the bridge finds is listed",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -49820,6 +49928,86 @@
       "level": "simulation",
       "declared": [],
       "file": "web/dist-test/tests/colorCorrection.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::Show mode's other lamps come back too",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::Show mode's other lamps come back too",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::a lamp just set up is listed before the bridge has found it",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::a lamp just set up is listed before the bridge has found it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::disconnecting ends it",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::disconnecting ends it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::hidden page: no try",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::hidden page: no try",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::idle with a bridge connected, then the devices list: the app keeps its lamp",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::idle with a bridge connected, then the devices list: the app keeps its lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::somebody took it to use it: three tries, never again, whatever is touched here",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::somebody took it to use it: three tries, never again, whatever is touched here",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::taken by a client that only looked: back by itself, once",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::taken by a client that only looked: back by itself, once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
+    },
+    {
+      "case": "//web:comeBack_test#comeBack::the first try fails: the second gets it back",
+      "target": "//web:comeBack_test",
+      "path": "comeBack::the first try fails: the second gets it back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/comeBack.test.js"
     },
     {
       "case": "//web:compileFailure_test#compileFailure > Settings \u25b8 AI \u25b8 AI compile-error reports::arriving from the bubble highlights the group once",
@@ -53118,6 +53306,39 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name connects there without its last address being dialed",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp saved under its name connects there without its last address being dialed",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
@@ -53140,6 +53361,17 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
@@ -53154,6 +53386,17 @@
       "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -53206,6 +53449,17 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::nobody at the last address any more: the name's page stays first",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::nobody at the last address any more: the name's page stays first",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::pinning follows the device: a lamp answering with its MAC but another certificate is not adopted",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::pinning follows the device: a lamp answering with its MAC but another certificate is not adopted",
@@ -53217,9 +53471,42 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
+      "case": "//web:deviceRedial_test#deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
       "case": "//web:deviceRedial_test#deviceRedial::the bench's case: the old address refuses fast until \"trust needed\", and the lamp is found at .12 from there",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::the bench's case: the old address refuses fast until \"trust needed\", and the lamp is found at .12 from there",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -53242,6 +53529,17 @@
       "case": "//web:deviceRedial_test#deviceRedial::trust follows the device: the moved record keeps its settings, Events and Wi-Fi trust",
       "target": "//web:deviceRedial_test",
       "path": "deviceRedial::trust follows the device: the moved record keeps its settings, Events and Wi-Fi trust",
+      "owner": "PR-35",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/deviceRedial.test.js"
+    },
+    {
+      "case": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers",
+      "target": "//web:deviceRedial_test",
+      "path": "deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -63855,6 +64153,96 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/multiFixture.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::a lamp saved under its name is still dialed there",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::a lamp saved under its name is still dialed there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::a lamp with a new address (its old one fails after 3 s): one tap on its name, and the app connects by it",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::a lamp with a new address (its old one fails after 3 s): one tap on its name, and the app connects by it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::a lamp with a new address (its old one never answers): one tap on its name, and the app connects by it",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::a lamp with a new address (its old one never answers): one tap on its name, and the app connects by it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::a tapped name that isn't found says it too; a computer never does",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::a tapped name that isn't found says it too; a computer never does",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::lamps saved at their addresses are off (nothing answers): no name is looked up by itself, and the card offers it",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::lamps saved at their addresses are off (nothing answers): no name is looked up by itself, and the card offers it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::lamps saved at their addresses are off (something refuses): no name is looked up by itself, and the card offers it",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::lamps saved at their addresses are off (something refuses): no name is looked up by itself, and the card offers it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::phones and tablets, not computers",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::phones and tablets, not computers",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::the phone lost the name: a typed address connects, and the lamp keeps one record",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::the phone lost the name: a typed address connects, and the lamp keeps one record",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
+    },
+    {
+      "case": "//web:namesOnTap_test#namesOnTap::the phone lost the name: the card says what helps, and reconnecting the Wi-Fi brings the lamp back",
+      "target": "//web:namesOnTap_test",
+      "path": "namesOnTap::the phone lost the name: the card says what helps, and reconnecting the Wi-Fi brings the lamp back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/namesOnTap.test.js"
     },
     {
       "case": "//web:nativeBlePlayer_test#nativeBlePlayer::BleSocket over the native adapter: notify reassembly, write chunking, close",
@@ -84429,8 +84817,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 33,
-        "passed": 31,
+        "members": 43,
+        "passed": 41,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -84598,6 +84986,33 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name connects there without its last address being dialed",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it",
           "target": "//web:deviceRedial_test",
           "selector": "*",
@@ -84616,6 +85031,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name",
           "target": "//web:deviceRedial_test",
           "selector": "*",
@@ -84626,6 +85050,15 @@
         },
         {
           "case": "//web:deviceRedial_test#deviceRedial::an ordinary reboot at the same address reconnects there, without moving the record",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -84670,6 +85103,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::nobody at the last address any more: the name's page stays first",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::pinning follows the device: a lamp answering with its MAC but another certificate is not adopted",
           "target": "//web:deviceRedial_test",
           "selector": "*",
@@ -84679,7 +85121,34 @@
           "level": "simulation"
         },
         {
+          "case": "//web:deviceRedial_test#deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:deviceRedial_test#deviceRedial::the bench's case: the old address refuses fast until \"trust needed\", and the lamp is found at .12 from there",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -84698,6 +85167,15 @@
         },
         {
           "case": "//web:deviceRedial_test#deviceRedial::trust follows the device: the moved record keeps its settings, Events and Wi-Fi trust",
+          "target": "//web:deviceRedial_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -89037,7 +89515,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-35",
-      "message": "31/33 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
+      "message": "41/43 passed; 2 not run (//pi/hitl/harness:e2e_netstack)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation",
@@ -89523,6 +90001,24 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name connects there without its last address being dialed is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup fails at once is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a lamp saved under its name is reached at its last address when the name's lookup hangs is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::a lamp that lost its storage comes back with a new certificate at a new address: one confirmation reconnects it is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -89535,13 +90031,55 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::a name that isn't found never delays the saved address, even just after it was confirmed there is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::a new certificate confirmed under the lamp's own name: accepting it goes back to the name is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::disconnecting instead drops the certificate question and keeps the old pin is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::nobody at the last address any more: the name's page stays first is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::reopened without its device list, a lamp whose name isn't found is reached at its last address is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::the name isn't found and the address was never trusted: the address page, which opens, is offered first is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::the same with an address this browser never trusted: its page is offered too, and confirming it there reconnects is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-35",
+      "message": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
