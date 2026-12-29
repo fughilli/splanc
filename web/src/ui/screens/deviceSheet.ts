@@ -31,6 +31,7 @@ import { bridgeDevices, isReachable } from "../app/lampList";
 import { bridgeStatus, liveViaBridgeButton, openBridgeSheet } from "./bridgeSheet";
 import { LAN_PROMPT_TEXT, lanDeniedText, localNetwork } from "../../net/localNetwork";
 import { deviceHostKey } from "../../net/connectionRegistry";
+import { nameOnTapOnly } from "../../net/redial";
 import {
   deviceStore,
   deviceHost,
@@ -39,7 +40,7 @@ import {
   type KnownDevice,
 } from "../../store/deviceStore";
 import type { UnfinishedUpdate } from "../../store/lampRecovery";
-import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
+import { bleRediscover, connectOverBle, findOverBluetooth, openAddDevice } from "./addDevice";
 import { discovery, normalizeMac, wifiUrl, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { LivePlayer } from "../../net/liveProtocol";
@@ -59,6 +60,7 @@ import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
 import { deviceHasKiosk } from "../../net/kiosk";
 import { isBleUrl } from "../../net/bleTransport";
+import { bleAvailable } from "../../net/improv";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
@@ -462,13 +464,29 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     if (lan === "prompt") p.textContent = `${LAN_PROMPT_TEXT} ${p.textContent}`;
     p.style.marginBottom = "var(--sp-2)";
     const again = status.trustKind === "again" || status.trustKind === "renewed";
+    // Over Bluetooth the lamp says where it is now, and it is saved there: the better way
+    // back, so text and button come before its page. Not without Bluetooth in this browser.
+    const lost = appState.mayHaveMoved() && bleAvailable() ? deviceStore.active() : undefined;
+    card.append(p);
+    let page = p; // what the page's texts go into
+    if (lost) {
+      const find = document.createElement("div");
+      find.className = "device-find-text";
+      find.textContent = FIND_TEXT;
+      find.style.marginTop = "var(--sp-2)";
+      p.append(find);
+      page = document.createElement("div");
+      page.className = "device-page-text";
+      page.style.margin = "var(--sp-3) 0 var(--sp-2)";
+      card.append(buttonRow(Button({ label: "Find it over Bluetooth", onClick: () => findOverBluetooth(lost) })), page);
+    }
     if (status.trustKind === "again" || status.trustKind === "moved") {
       const second = document.createElement("div");
-      second.textContent = status.trustKind === "again" ? TRUST_AGAIN_TEXT : movedText(status.certUrl);
+      second.textContent = status.trustKind === "again" ? TRUST_AGAIN_TEXT : movedText(status.certUrl, nameOnTapOnly());
       second.style.marginTop = "var(--sp-2)";
-      p.append(second);
+      page.append(second);
     }
-    if (appState.nameLost()) p.append(nameLostHint());
+    if (appState.nameLost()) page.append(nameLostHint());
     const other = appState.trustAlternative();
     if (other) {
       const alt = document.createElement("div");
@@ -485,15 +503,18 @@ function appendConnectionNotices(wrap: HTMLElement): void {
         trustCert(other);
       });
       alt.append("If that page doesn't open, try this one:", document.createElement("br"), link);
-      p.append(alt);
+      page.append(alt);
     }
     const btn = Button({
       label: again ? "Trust again & connect" : "Trust & connect",
+      ...(lost ? { variant: "quiet" as const } : {}),
       onClick: () => trustCert(status.certUrl!),
     });
     // The way out that needs neither the cert nor the device's one Wi-Fi session.
-    const ble = Button({ label: "Connect over Bluetooth", onClick: () => connectOverBle() });
-    card.append(p, buttonRow(btn, ble));
+    const ble = Button({ label: "Connect over Bluetooth", ...(lost ? { variant: "quiet" as const } : {}), onClick: () => connectOverBle() });
+    // For a lamp that isn't reachable, no button that can't work in this browser.
+    const lamp = status.trustKind === "again" || status.trustKind === "moved";
+    card.append(lamp && !bleAvailable() ? buttonRow(btn) : buttonRow(btn, ble));
     wrap.append(card);
   }
   // -- per-device certificate changed (TOFU): a known device now reports a different
@@ -1394,12 +1415,20 @@ export const TRUST_AGAIN_TEXT =
   "If it is on and still can't be reached, its certificate may need confirming again: after the " +
   "lamp was reset, or if this browser forgot it.";
 
-/** The same for a lamp its own name may still find ("moved"). */
-export function movedText(certUrl: string): string {
+/** Before that, where the browser has Bluetooth. */
+export const FIND_TEXT =
+  "If it is on and near you, find it over Bluetooth. It joins your Wi-Fi again, and the app saves the address it has now.";
+
+/** The same for a lamp its own name may still find ("moved"). `forgets`: a phone or tablet,
+ * which can lose the name while the lamp is off (#2168). */
+export function movedText(certUrl: string, forgets: boolean): string {
   return (
-    "If it is on, it may have a new address (after a power cut or a router restart) or a new " +
-    "certificate (after its storage was reset or couldn't be read). Trust it once " +
-    `under its own name, ${new URL(certUrl).host}, and it stays reachable when its address changes.`
+    "It may have a new address (after a power cut or a router restart) or a new certificate " +
+    "(after its storage was reset or couldn't be read). You can also trust it once under its own " +
+    `name, ${new URL(certUrl).host}.` +
+    (forgets
+      ? " A phone or tablet can lose that name while the lamp is off. Then turn its Wi-Fi off and on, and try again."
+      : "")
   );
 }
 

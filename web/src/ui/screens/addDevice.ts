@@ -59,7 +59,12 @@ export interface AddDeviceOpts {
   creds?: WifiCreds;
   /** Open showing this failure (focuses the field to fix). */
   error?: unknown;
+  /** The device is a lamp the user already has: a failure adds that it can still be reached. */
+  known?: boolean;
 }
+
+/** After a failed join of a lamp the user already has: the join didn't cost them the lamp. */
+export const STILL_BY_BLUETOOTH = "While the lamp is on and near you, you can still connect to it over Bluetooth.";
 
 /** Open the Wi-Fi dialog, then the chosen method.
  *
@@ -267,9 +272,17 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     } else {
       setStatus(`Setup failed: ${msg(e)}`, "error");
     }
+    if (opts.known && kind !== "cancelled") {
+      status.textContent += ` ${STILL_BY_BLUETOOTH}`;
+      ssidInput.before(status);
+    }
     const fix = kind === "not-found" ? ssidInput : passInput;
-    fix.focus();
-    fix.select();
+    // For a lamp the user has, what happened matters first: a phone's keyboard, open for the
+    // field to fix, would cover it.
+    if (!opts.known) {
+      fix.focus();
+      fix.select();
+    }
     if (picked) {
       setGoLabel("Try again");
       otherBtn.hidden = false;
@@ -333,6 +346,28 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
  * can fix (a rejected password, a network the device can't see) opens the Wi-Fi
  * dialog on that field, with the picked device kept for "Try again". */
 export function bleRediscover(known?: KnownDevice, onDone?: () => void): void {
+  rediscover(known, onDone, false, () => prefs.getWifiList()[0]);
+}
+
+/** Find a saved lamp whose address no longer answers, over Bluetooth: it joins its Wi-Fi again
+ * and says where it is now, and that address is saved.
+ *
+ * Only the network this app last set this lamp up with is sent without asking, and only with a
+ * password that worked. Sent another network that isn't there, the lamp would leave the one it
+ * is on. Otherwise the Wi-Fi dialog asks. */
+export function findOverBluetooth(known: KnownDevice, onDone?: () => void): void {
+  rediscover(known, onDone, true, () => {
+    const own = known.wifiSetup && savedNetworks.get(known.wifiSetup.ssid);
+    return own?.state === "joined" ? { ssid: own.ssid, password: own.password } : undefined;
+  });
+}
+
+function rediscover(
+  known: KnownDevice | undefined,
+  onDone: (() => void) | undefined,
+  find: boolean,
+  network: () => WifiCreds | undefined,
+): void {
   void (async () => {
     let device: ImprovDevice;
     try {
@@ -353,10 +388,10 @@ export function bleRediscover(known?: KnownDevice, onDone?: () => void): void {
       });
       if (!ok) return;
     }
-    const creds = prefs.getWifiList()[0];
+    const creds = network();
     if (!creds || !creds.ssid) {
       toast("Pick a Wi-Fi network first", { error: true });
-      openAddDevice("ble", onDone, { device });
+      openAddDevice("ble", onDone, { device, known: find });
       return;
     }
     try {
@@ -365,7 +400,7 @@ export function bleRediscover(known?: KnownDevice, onDone?: () => void): void {
     } catch (e) {
       if (e instanceof ImprovError && e.kind === "wrong-password") savedNetworks.markResult(creds, "rejected");
       if (e instanceof ImprovError && e.kind !== "device") {
-        openAddDevice("ble", onDone, { device, creds, error: e });
+        openAddDevice("ble", onDone, { device, creds, error: e, known: find });
       } else {
         toast(`Setup failed: ${msg(e)}`, { error: true });
       }
