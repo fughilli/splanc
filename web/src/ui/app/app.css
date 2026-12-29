@@ -4494,6 +4494,11 @@ body.is-locked {
   /* Never squeezed under the next field when a phone's keyboard leaves little room. */
   flex-shrink: 0;
 }
+.wifi-hint {
+  color: var(--warn);
+  font-size: var(--f-caption);
+  flex-shrink: 0;
+}
 .wifi-status--error {
   color: var(--err);
 }

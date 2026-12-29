@@ -66,6 +66,9 @@ export interface AddDeviceOpts {
 /** After a failed join of a lamp the user already has: the join didn't cost them the lamp. */
 export const STILL_BY_BLUETOOTH = "While the lamp is on and near you, you can still connect to it over Bluetooth.";
 
+/** Lamps can't join an open network; the larger Pi player can, so this warns and doesn't block (#2124). */
+const NEEDS_PASSWORD = "Most lamps can't join a network without a password yet.";
+
 /** Open the Wi-Fi dialog, then the chosen method.
  *
  * The fields prefill from what the user typed earlier this session (the draft,
@@ -136,6 +139,20 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   // reveal it without asking the browser to generate a new account password.
   const pass = PasswordReveal(passInput, { autocomplete: "new-password", className: "sheet-pw" });
 
+  // Shown on Connect without a password (or on picking a saved network that has none), gone
+  // once one is typed. Not when the field loses focus: it would move Connect under the tap.
+  const openHint = document.createElement("div");
+  openHint.className = "wifi-hint";
+  openHint.setAttribute("role", "status");
+  openHint.hidden = true;
+  const checkPassword = (): void => {
+    openHint.hidden = ssidInput.value.trim() === "" || passInput.value !== "";
+    openHint.textContent = openHint.hidden ? "" : NEEDS_PASSWORD;
+  };
+  passInput.addEventListener("input", () => {
+    if (passInput.value !== "") checkPassword();
+  });
+
   const current = (): WifiCreds => ({ ssid: ssidInput.value.trim(), password: passInput.value });
   // Every edit updates the session draft, so reopening the sheet shows it again.
   const keepDraft = (): void => wifiDraft.set({ ssid: ssidInput.value, password: passInput.value });
@@ -157,6 +174,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
       b.addEventListener("click", () => {
         ssidInput.value = net.ssid;
         passInput.value = net.password;
+        checkPassword();
         keepDraft();
         renderPicks();
       });
@@ -181,6 +199,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     block: true,
     onClick: () => {
       const creds = current();
+      checkPassword();
       // The name waits for the fixture (keeps the flasher's MAC pin if it had one).
       const name = normalizeFixtureName(nameInput.value);
       if (name) pendingName.set(name, pendingBefore?.mac);
@@ -260,8 +279,16 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   const showFailure = (e: unknown): void => {
     setBusy(false);
     const kind = e instanceof ImprovError ? e.kind : null;
+    const open =
+      passInput.value === "" && (kind === "timeout" || kind === "wrong-password" || kind === "unable-to-connect");
+    if (open) openHint.hidden = true; // the message below says it
     if (kind === "cancelled") {
       setStatus("Stopped waiting. Edit the Wi-Fi details, then try again.");
+    } else if (open) {
+      setStatus(
+        `The device didn't join the network. ${NEEDS_PASSWORD} Enter the password, or choose another network.`,
+        "error",
+      );
     } else if (kind === "wrong-password" || kind === "not-found") {
       setStatus(msg(e), "error");
     } else if (kind === "timeout") {
@@ -333,7 +360,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     cap.textContent = "Saved networks";
     sheet.body.append(cap, picks);
   }
-  sheet.body.append(ssidInput, pass.el, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
+  sheet.body.append(ssidInput, pass.el, openHint, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
   sheet.setPrimaryAction(go);
   if (opts.error !== undefined) showFailure(opts.error);
 }
