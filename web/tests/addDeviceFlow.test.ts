@@ -201,6 +201,34 @@ test("a mistyped password returns to the password field, and the corrected one j
   }
 });
 
+test("a network without a password: the sheet says lamps can't join it, and says so when the join fails", async () => {
+  const board = new FakeImprovDevice({ silent: true });
+  const bt = installBluetooth(() => board);
+  try {
+    openAddDevice("ble");
+    enterWifi("CafeNet", "");
+    const hint = all(".wifi-hint")[0]!;
+    assert.equal(hint.hidden, true, "nothing before the password was left out");
+    button("Connect").click();
+    await advance(1500);
+
+    assert.equal(hint.hidden, false);
+    assert.equal(hint.textContent, "Most lamps can't join a network without a password yet.");
+    assert.equal(board.delivered.length, 1, "still sent: the larger player can join one");
+
+    await advance(50_000, 1000);
+    assert.equal(hint.hidden, true, "not said twice");
+    assert.equal(
+      all(".wifi-status")[0]?.textContent,
+      "The device didn't join the network. Most lamps can't join a network without a password yet. " +
+        "Enter the password, or choose another network.",
+    );
+    assert.equal(document.activeElement, wifiFields().pass as unknown as Element);
+  } finally {
+    bt.restore();
+  }
+});
+
 test("Blink sends Improv Identify to the picked fixture (D-259)", async () => {
   const board = new FakeImprovDevice({ errorCode: 0x03, errorReason: 0x01 });
   const bt = installBluetooth(() => board);
