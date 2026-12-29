@@ -58,4 +58,9 @@ void sensor_gpio_sim(int pin, int pull);
 void sensor_rtc_poll();
 
 // Append the sensor status to the periodic serial report (no-op when absent).
+// Driver memory in the main heap because low-power RAM had no room (C6 netstack; #2225):
+// the bytes held there now, and the allocations that ever went there. Logged with [stack]
+// while bytes are held; a board test asserts it never is.
+extern volatile uint32_t g_drv_main_heap_bytes;
+extern volatile uint32_t g_drv_main_heap_events;
 void sensor_log_status();
