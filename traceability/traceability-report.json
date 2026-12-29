@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6400,
+    "test_cases": 6412,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5269,
+    "test_cases_unowned": 5281,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -2148,6 +2148,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/player_app:welcome_address_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//firmware/player_app:wide_uniforms_test": {
         "cases": 1,
         "owned": 0,
@@ -2178,6 +2186,22 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": false,
+        "ran": true
+      },
+      "//firmware/player_app:wifi_trim_mode_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:wifi_trim_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true
       },
       "//firmware/player_app:ws_codec_test": {
@@ -6732,6 +6756,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:missedWrites_test": {
+        "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:modelDownloadResume_test": {
         "cases": 3,
         "owned": 3,
@@ -7224,6 +7256,14 @@
         "owners": [
           "PR-22"
         ],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:scheduleMissed_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true
       },
@@ -14344,6 +14384,42 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:welcome_address_test#welcome_address::malformed_hellos_are_refused",
+      "target": "//firmware/player_app:welcome_address_test",
+      "path": "welcome_address::malformed_hellos_are_refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:welcome_address_test#welcome_address::only_a_hello_that_asks",
+      "target": "//firmware/player_app:welcome_address_test",
+      "path": "welcome_address::only_a_hello_that_asks",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:welcome_address_test#welcome_address::other_replies_stay_as_they_are",
+      "target": "//firmware/player_app:welcome_address_test",
+      "path": "welcome_address::other_replies_stay_as_they_are",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:welcome_address_test#welcome_address::the_welcome_gets_the_address_behind_it",
+      "target": "//firmware/player_app:welcome_address_test",
+      "path": "welcome_address::the_welcome_gets_the_address_behind_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:wide_uniforms_test#[target]",
       "target": "//firmware/player_app:wide_uniforms_test",
       "path": "[target]",
@@ -14668,6 +14744,26 @@
       "via": null,
       "status": "passed",
       "declared": []
+    },
+    {
+      "case": "//firmware/player_app:wifi_trim_mode_test#[target]",
+      "target": "//firmware/player_app:wifi_trim_mode_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:wifi_trim_test#[target]",
+      "target": "//firmware/player_app:wifi_trim_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//firmware/player_app:ws_codec_test#ws_codec::accept_key_rfc_vector",
@@ -67089,6 +67185,56 @@
       "file": "web/dist-test/tests/midi.test.js"
     },
     {
+      "case": "//web:missedWrites_test#missedWrites::a change the mesh refused names nobody",
+      "target": "//web:missedWrites_test",
+      "path": "missedWrites::a change the mesh refused names nobody",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/missedWrites.test.js"
+    },
+    {
+      "case": "//web:missedWrites_test#missedWrites::a lamp that timed out has an entry; one that refused has none",
+      "target": "//web:missedWrites_test",
+      "path": "missedWrites::a lamp that timed out has an entry; one that refused has none",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/missedWrites.test.js"
+    },
+    {
+      "case": "//web:missedWrites_test#missedWrites::a lamp the answer doesn't mention is named, with an entry of its own; the bridge is not",
+      "target": "//web:missedWrites_test",
+      "path": "missedWrites::a lamp the answer doesn't mention is named, with an entry of its own; the bridge is not",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/missedWrites.test.js"
+    },
+    {
+      "case": "//web:missedWrites_test#missedWrites::one entry per item, the newest change; a save that reaches the lamp takes it away",
+      "target": "//web:missedWrites_test",
+      "path": "missedWrites::one entry per item, the newest change; a save that reaches the lamp takes it away",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/missedWrites.test.js"
+    },
+    {
+      "case": "//web:missedWrites_test#missedWrites::saved on the connected lamp because no other is heard: the others are named",
+      "target": "//web:missedWrites_test",
+      "path": "missedWrites::saved on the connected lamp because no other is heard: the others are named",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/missedWrites.test.js"
+    },
+    {
       "case": "//web:modelDownloadResume_test#modelDownloadResume::a changed model restarts cleanly, a finished one is reused offline, and a fully-written one completes on 416",
       "target": "//web:modelDownloadResume_test",
       "path": "modelDownloadResume::a changed model restarts cleanly, a finished one is reused offline, and a fully-written one completes on 416",
@@ -71249,6 +71395,16 @@
       "level": "simulation",
       "declared": [],
       "file": "web/dist-test/tests/scheduleDisconnect.test.js"
+    },
+    {
+      "case": "//web:scheduleMissed_test#scheduleMissed::pausing a rule goes to the whole mesh, and names the lamp that is off",
+      "target": "//web:scheduleMissed_test",
+      "path": "scheduleMissed::pausing a rule goes to the whole mesh, and names the lamp that is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/scheduleMissed.test.js"
     },
     {
       "case": "//web:schedule_test#schedule::a rule survives the set_schedule wire round trip, every action",
