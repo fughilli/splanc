@@ -266,7 +266,7 @@ export class LanBridge {
         setInterval(
           () =>
             void this.opts.hub
-              .refresh({ sweep: "off" })
+              .refresh({ sweep: "off", fullListen: true })
               .then(() => this.writeStatus())
               .catch(() => undefined),
           refresh,
