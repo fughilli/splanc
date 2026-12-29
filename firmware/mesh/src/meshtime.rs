@@ -26,6 +26,10 @@
 //! instant. A jump (the neighbour rebooted) resets it after [`RESET_AFTER`] outliers in a
 //! row.
 //!
+//! **More neighbours than slots** ([`PEERS`]): every lamp keeps the lowest ids it hears, and one
+//! slot goes round among the rest. A slot is never taken by whoever sent last: with nine or more
+//! in turn, nobody would keep one for the [`FIT_MIN`] samples a fit needs.
+//!
 //! **Sync states** ([`SyncState`]):
 //! - *Unsynced* (booted, or just joined): adopts the aggregate of the synced neighbours it
 //!   hears. If none is synced after [`LISTEN_US`], it founds mesh time: the latest of its
@@ -59,8 +63,22 @@ use crate::timesync::{aggregate, Adjust, Confidence, Estimate, MeshClock, Sample
 
 /// A member's time beacon period (jittered down by up to a quarter).
 pub const BEACON_US: i64 = 500_000;
-/// Neighbours tracked.
+/// Neighbours tracked. With more of them, each lamp keeps the lowest ids it hears, all but one slot:
+/// lamps in one room follow the same ones, so they can't fall into groups that hear only each
+/// other. The last slot goes round among the rest ([`VISIT_US`]), for a lamp that stands between
+/// two rooms and is nobody's lowest.
 pub const PEERS: usize = 8;
+/// A time this far from ours shows in a single beacon, without a fit (its stamp is one jittered
+/// period old): that neighbour gets the last slot soon, on every lamp that hears it, so they
+/// settle it together ([`MeshTime::yields_to`]).
+const FAR_US: i64 = 200_000;
+/// How long a neighbour keeps the last slot, at least: a full fit and a verdict on its time
+/// ([`YIELD_GROUP_US`]). One on another time keeps it until that is settled,
+/// at most [`VISIT_MAX_US`].
+pub const VISIT_US: i64 = FIT_N as i64 * BEACON_US + YIELD_GROUP_US + 2_000_000;
+const VISIT_MAX_US: i64 = 4 * VISIT_US;
+/// Before one [`FAR_US`] away takes the slot: the last one's first fit ([`FIT_MIN`]), beacons lost.
+const VISIT_FAR_US: i64 = 3_000_000;
 /// Samples per neighbour fit (6 s at 2 Hz).
 pub const FIT_N: usize = 12;
 /// Fits with fewer samples are not used.
@@ -110,6 +128,12 @@ pub const HOLDOVER_PPM: i64 = MAX_DRIFT_PPM;
 pub const YIELD_ALONE_US: i64 = 2_000_000;
 pub const YIELD_GROUP_US: i64 = 8_000_000;
 pub const YIELD_ANYWAY_US: i64 = 30_000_000;
+/// A node that yielded leaves its old time for good: this long, neighbours still on that one don't
+/// count, or the majority of them would fetch it back before they have followed.
+const LEFT_US: i64 = 30_000_000;
+/// After yielding, only a later time is taken for this long. In a room with many lamps on 1.19, each
+/// on a time of its own, a lamp would otherwise go from one to the next every minute.
+const BACK_US: i64 = 300_000_000;
 /// How long an unsynced node listens for a synced neighbour before it founds mesh time.
 pub const LISTEN_US: i64 = 1_500_000;
 /// `L` assumed for a neighbour that never reported us back (one-way link), and the extra
@@ -654,6 +678,10 @@ pub struct MeshTime {
     /// A group yielded its running time to another's: the jump (µs), for what else is kept in
     /// mesh time ([`MeshTime::take_yielded`]).
     yielded_us: i64,
+    /// The time it yielded from (its offset then), and when ([`LEFT_US`]).
+    left: Option<(i64, i64)>,
+    /// Since when the last slot's neighbour has it ([`VISIT_US`]).
+    visit_us: i64,
     /// Tests: 1.19's rule, never yield.
     #[cfg(test)]
     old: bool,
@@ -702,6 +730,8 @@ impl MeshTime {
             met: false,
             dissent: None,
             yielded_us: 0,
+            left: None,
+            visit_us: 0,
             #[cfg(test)]
             old: false,
         }
@@ -748,6 +778,8 @@ impl MeshTime {
         f!((*dst).met).write(false);
         f!((*dst).dissent).write(None);
         f!((*dst).yielded_us).write(0);
+        f!((*dst).left).write(None);
+        f!((*dst).visit_us).write(0);
         #[cfg(test)]
         f!((*dst).old).write(false);
     }
@@ -797,19 +829,38 @@ impl MeshTime {
         self.state != SyncState::Unsynced
     }
 
-    fn peer_mut(&mut self, now_us: i64, id: NodeId) -> &mut Peer {
-        let i = self
-            .peers
-            .iter()
-            .position(|p| p.is_some_and(|p| p.id == id))
-            .or_else(|| self.peers.iter().position(|p| p.is_none()))
-            .unwrap_or_else(|| (0..PEERS).min_by_key(|&i| self.peers[i].map_or(i64::MIN, |p| p.heard_us)).unwrap_or(0));
+    /// The slot of neighbour `id`, made if there is one for it ([`PEERS`]). `far`: its beacon alone
+    /// shows another time ([`FAR_US`]); it needn't wait for the last slot.
+    fn slot_for(&self, now_us: i64, id: NodeId, far: bool) -> Option<usize> {
+        const LAST: usize = PEERS - 1;
+        if let Some(i) = self.peers.iter().position(|p| p.is_some_and(|p| p.id == id)) {
+            return Some(i);
+        }
+        if let Some(i) = self.peers.iter().position(|p| p.is_none_or(|p| now_us - p.heard_us > PEER_STALE_US)) {
+            return Some(i);
+        }
+        let highest = (0..LAST).max_by_key(|&i| self.peers[i].map_or(0, |p| p.id))?;
+        if self.peers[highest].is_some_and(|p| id < p.id) {
+            return Some(highest);
+        }
+        let v = self.peers[LAST]?;
+        let apart = v.theta(now_us).is_some_and(|(theta, err)| (theta + v.off_us - self.clock.offset_us).abs() > err + self.err_us.clamp(MIN_ERR_US, 5_000));
+        let been = now_us - self.visit_us;
+        let free = if apart { been >= VISIT_MAX_US } else { been >= if far { VISIT_FAR_US } else { VISIT_US } };
+        free.then_some(LAST)
+    }
+
+    fn peer_mut(&mut self, now_us: i64, id: NodeId, far: bool) -> Option<&mut Peer> {
+        let i = self.slot_for(now_us, id, far)?;
         if self.peers[i].is_none_or(|p| p.id != id) {
             let mut p = Peer::new(id);
             p.heard_us = now_us;
             self.peers[i] = Some(p);
+            if i == PEERS - 1 {
+                self.visit_us = now_us;
+            }
         }
-        self.peers[i].as_mut().unwrap()
+        self.peers[i].as_mut()
     }
 
     /// The completion stamp of the beacon queued last (the backhaul's [`crate::backhaul::TxStamp`]).
@@ -836,10 +887,33 @@ impl MeshTime {
             return None;
         }
         self.stats.beacons_rx += 1;
+        self.track(now_us, from, rx_us, air_us, b);
+        // 4. The show epoch, from any neighbour (on a signed mesh, only the one the admin
+        // session authorised).
+        match b.epoch {
+            Some(e) if self.epoch.is_none_or(|mine| e.newer_than(&mine)) => {
+                self.epoch_seen_gen = self.epoch_seen_gen.max(e.gen);
+                if self.epoch_signed && self.epoch_allowed != Some(e) {
+                    self.stats.unsigned += 1;
+                    return None;
+                }
+                self.epoch = Some(e);
+                self.stats.epochs += 1;
+                Some(e)
+            }
+            _ => None,
+        }
+    }
+
+    /// The part of [`Self::on_beacon_air`] for the clock fit: only a neighbour with a slot.
+    fn track(&mut self, now_us: i64, from: NodeId, rx_us: i64, air_us: u16, b: &TimeBeacon) {
         let me = self.me;
         // Our beacons on the medium this one came by: what its fit of us still has in it.
         let mine_us = if air_us > 0 { i64::from(self.air_us) } else { 0 };
-        let p = self.peer_mut(now_us, from);
+        // (Its time now by the stamp of its last beacon, one period ago, less a mean jitter.)
+        let theirs = b.prev.map(|p| p.done_us.saturating_add(b.offset_us).saturating_add(BEACON_US * 7 / 8));
+        let far = self.synced() && b.state != SyncState::Unsynced && theirs.is_some_and(|m| m.saturating_sub(self.mesh_us(rx_us)).saturating_abs() > FAR_US);
+        let Some(p) = self.peer_mut(now_us, from, far) else { return };
         p.heard_us = now_us;
         p.air_us = air_us;
         // Its offset belongs to the clock it is on now, our fit to the clock it was on: one value.
@@ -917,20 +991,6 @@ impl MeshTime {
                     }
                 }
             }
-        }
-        // 4. The show epoch (on a signed mesh, only the one the admin session authorised).
-        match b.epoch {
-            Some(e) if self.epoch.is_none_or(|mine| e.newer_than(&mine)) => {
-                self.epoch_seen_gen = self.epoch_seen_gen.max(e.gen);
-                if self.epoch_signed && self.epoch_allowed != Some(e) {
-                    self.stats.unsigned += 1;
-                    return None;
-                }
-                self.epoch = Some(e);
-                self.stats.epochs += 1;
-                Some(e)
-            }
-            _ => None,
         }
     }
 
@@ -1078,7 +1138,6 @@ impl MeshTime {
         let mine = self.clock.offset_us;
         let my_err = self.err_us.clamp(MIN_ERR_US, 5_000);
         let apart = |x: &Sample| (x.offset_us - mine).abs() > x.err_us + my_err;
-        let friends = s.iter().filter(|x| !apart(x)).count();
         let company = |x: &Sample| self.peers.iter().flatten().any(|p| p.id == x.peer && p.company);
         // The other time that wins against the most: one with company first, then the latest.
         let Some(other) = s.iter().filter(|x| apart(x)).max_by_key(|x| (company(x), x.offset_us)) else {
@@ -1086,6 +1145,10 @@ impl MeshTime {
             return None;
         };
         let gap = other.offset_us - mine;
+        // Before a jump, those a slew would bring together are on this node's time too: lamps on
+        // 1.19 in a large room drift apart by milliseconds, and are still its company.
+        let on_ours = |x: &Sample| !apart(x) || gap.abs() > STEP_US && (x.offset_us - mine).abs() <= STEP_US;
+        let friends = s.iter().filter(|x| on_ours(x)).count();
         let d = self.dissent.get_or_insert(Dissent { since_us: now_us, gap_us: gap, shrunk_us: now_us });
         if gap.abs() < d.gap_us.abs() / 10 * 9 || (gap < 0) != (d.gap_us < 0) {
             (d.gap_us, d.shrunk_us) = (gap, now_us);
@@ -1096,12 +1159,14 @@ impl MeshTime {
             (true, false) => false,
             _ => other.offset_us > mine,
         };
+        let moved = self.left.is_some_and(|l| now_us - l.1 < BACK_US);
         let hold = match friends {
             _ if !self.met && !self.followed => 0,
+            0 if moved && gap < 0 => BACK_US,
             0 => YIELD_ALONE_US,
             _ => YIELD_GROUP_US,
         };
-        let anyway = friends <= 1 && now_us - d.shrunk_us >= YIELD_ANYWAY_US * (1 + friends as i64);
+        let anyway = !moved && friends <= 1 && now_us - d.shrunk_us >= YIELD_ANYWAY_US * (1 + friends as i64);
         (loses && now_us - d.since_us >= hold || anyway).then_some(Estimate { offset_us: other.offset_us, err_us: other.err_us, agree: 1, confidence: Confidence::Low })
     }
 
@@ -1259,10 +1324,26 @@ impl MeshTime {
                     // the latest.
                     let n = self.sources(now_us, SyncState::Synced, &mut s);
                     if n > 0 {
-                        let e = combine(&s[..n], (n - 1) / 2);
+                        let mut e = combine(&s[..n], (n - 1) / 2);
+                        // No majority: the latest time, and not back from it; what is close, it
+                        // slews to. (The median of a room of lamps on 1.19, each on a time of its
+                        // own, is another with every neighbour that gets or loses a slot.)
+                        if n > 2 && e.confidence != Confidence::High {
+                            let mine = self.clock.offset_us;
+                            let near = |o: i64| self.followed && (o - mine).abs() <= STEP_US;
+                            let latest = s[..n].iter().max_by_key(|x| x.offset_us).copied().unwrap_or(s[0]);
+                            if !near(e.offset_us) && !near(latest.offset_us) && !(self.followed && latest.offset_us < mine) {
+                                (e.offset_us, e.err_us) = (latest.offset_us, latest.err_us);
+                            } else {
+                                if !near(e.offset_us) {
+                                    e.offset_us = mine;
+                                }
+                                adj = Some(self.clock.update(&e, n, dt));
+                            }
+                        }
                         // Its time is theirs from now on, stepped to or close already.
                         self.followed = true;
-                        if (e.offset_us - self.clock.offset_us).abs() > (2 * e.err_us).max(1_000) {
+                        if adj.is_none() && (e.offset_us - self.clock.offset_us).abs() > (2 * e.err_us).max(1_000) {
                             self.last_est = Some(e);
                             self.err_us = e.err_us.max(MIN_ERR_US);
                             adj = Some(self.step_to(now_us, e.offset_us, SyncState::Forming));
@@ -1283,7 +1364,18 @@ impl MeshTime {
                 match adj {
                     Some(a) => a,
                     None => {
-                        let n = self.sources(now_us, SyncState::Forming, &mut s);
+                        let mut n = self.sources(now_us, SyncState::Forming, &mut s);
+                        if let Some((old, _)) = self.left.filter(|l| now_us - l.1 < LEFT_US) {
+                            let mine = self.clock.offset_us;
+                            let mut k = 0;
+                            for i in 0..n {
+                                if (s[i].offset_us - mine).abs() <= (s[i].offset_us - old).abs() {
+                                    s[k] = s[i];
+                                    k += 1;
+                                }
+                            }
+                            n = k;
+                        }
                         s[n] = Sample { peer: self.me, offset_us: self.clock.offset_us, err_us: self.err_us.clamp(MIN_ERR_US, 5_000) };
                         let total = n + 1;
                         let f = (total - 1) / 2;
@@ -1305,6 +1397,7 @@ impl MeshTime {
                                     self.followed = true;
                                     // It ran alone until now: it joins the mesh it found.
                                     if !lone {
+                                        self.left = Some((self.clock.offset_us, now_us));
                                         self.yielded_us += y.offset_us - self.clock.offset_us;
                                     }
                                     let state = if lone { SyncState::Forming } else { SyncState::Synced };
@@ -1510,7 +1603,7 @@ mod tests {
         (t.state, t.err_us) = (SyncState::Synced, 40);
         t.update(20_000_000);
         assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Synced, 40), "alone");
-        let p = t.peer_mut(20_000_000, 2);
+        let p = t.peer_mut(20_000_000, 2, false).unwrap();
         p.fit.push(19_000_000, 37_000);
         t.update(20_500_000);
         assert_eq!((t.report_last(), t.report_err_us()), (SyncReport::Forming, i64::from(u32::MAX)));
@@ -1519,7 +1612,7 @@ mod tests {
         // Readings a quarter of a second apart agree with any time: no comparison either.
         let mut t = MeshTime::new(1);
         (t.state, t.err_us) = (SyncState::Synced, 40);
-        let p = t.peer_mut(20_000_000, 2);
+        let p = t.peer_mut(20_000_000, 2, false).unwrap();
         for (at, y) in [(17_000_000, 0), (18_000_000, 261_000), (19_000_000, -200_000), (19_500_000, 250_000)] {
             p.fit.push(at, y);
         }
@@ -1548,14 +1641,14 @@ mod tests {
     fn the_links_delay_is_part_of_the_stated_error() {
         let mut t = MeshTime::new(1);
         (t.state, t.err_us, t.met) = (SyncState::Synced, 40, true);
-        t.peer_mut(0, 2).lat_us = Some(700);
+        t.peer_mut(0, 2, false).unwrap().lat_us = Some(700);
         assert_eq!(t.report_err_us(), 740, "the others are gone");
         t.quality = TimeQuality { sources: 1, err_us: 90, ..Default::default() };
         assert_eq!(t.report_err_us(), 790);
         // A late packet's share of it goes with the next beacons; what was measured with it doesn't.
         t.quality_lat_us = 980;
         assert_eq!(t.report_err_us(), 1070);
-        t.peer_mut(0, 2).lat_us = Some(995);
+        t.peer_mut(0, 2, false).unwrap().lat_us = Some(995);
         assert_eq!(t.report_err_us(), 1085);
     }
 
@@ -1876,6 +1969,48 @@ mod tests {
                     let off = at(&b, i, g) - was;
                     assert!(off.abs() < 4_200, "{n} lamps, {lost} % lost, run {run}: lamp {i} is {off} us off in the end");
                 }
+            }
+        }
+    }
+
+    /// #2383: with more neighbours than [`PEERS`] each beacon threw another one out, so none got a
+    /// fit and every lamp ran on its own clock, "synced". One room of up to 33 lamps, and two rooms
+    /// that only one or two lamps join, a minute later: one time, no steps after it, and the show
+    /// epoch reaches everyone.
+    #[test]
+    fn more_neighbours_than_slots_still_share_one_time() {
+        for (a, z, between, lost) in [(9, 0, 0, 10), (12, 0, 0, 0), (16, 0, 0, 0), (16, 0, 0, 30), (33, 0, 0, 10), (4, 4, 1, 10), (10, 10, 1, 0), (10, 10, 1, 10), (10, 10, 2, 30)] {
+            for run in 0..4u64 {
+                let n = a + z + between;
+                let what = format!("{a}+{between}+{z} lamps, {lost} % lost, run {run}");
+                let mix = |k: u64| {
+                    let h = (k ^ (run + 1) << 40).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+                    (h ^ h >> 33).wrapping_mul(0xC4CE_B9FE_1A85_EC53) >> 33
+                };
+                let offs: Vec<i64> = (0..n as u64).map(|i| (mix(i) % 5_000_000) as i64).collect();
+                let ppm: Vec<i64> = (0..n as u64).map(|i| (mix(100 + i) % 41) as i64 - 20).collect();
+                let mut b = Bench::new(&offs, &ppm);
+                // The ids decide who has a slot: any order of them, in both rooms.
+                let mut ids: Vec<u16> = (0..n as u16).map(|i| 10 + i).collect();
+                ids.sort_by_key(|&i| mix(200 + u64::from(i)));
+                b.t = ids.iter().map(|&i| MeshTime::new(i)).collect();
+                let on = |i: usize| if i >= a + z { 60_000_000 } else { i as i64 * 20_000 };
+                b.next = (0..n).map(on).collect();
+                let room = |i: usize| if i < a { 1 } else if i < a + z { 2 } else { 3 };
+                let hears = |g: i64, i: usize, j: usize| g >= on(j) && room(i) & room(j) != 0 && mix(g as u64 * 64 * 64 + (i * 64 + j) as u64) % 100 >= lost;
+                let (t0, end) = (if between > 0 { 180_000_000 } else { 40_000_000 }, 240_000_000);
+                b.run(0, 61_000_000.min(t0), &hears);
+                let e = b.t[a - 1].originate(Some(5));
+                b.run(61_000_000.min(t0), t0, &hears);
+                let steps: Vec<u32> = b.t.iter().map(|t| t.stats.steps).collect();
+                for g in (t0..end).step_by(1_000_000) {
+                    b.run(g, g + 1_000_000, &hears);
+                    let off = (1..n).map(|i| b.skew(i, 0, g + 1_000_000));
+                    let apart = off.clone().max().unwrap().max(0) - off.min().unwrap().min(0);
+                    assert!(apart < 5_000, "{what}: {apart} us apart at {} s", g / 1_000_000 + 1);
+                }
+                assert_eq!(steps, b.t.iter().map(|t| t.stats.steps).collect::<Vec<_>>(), "{what}: stepped");
+                assert!(b.t.iter().all(|t| t.epoch == Some(e)), "{what}: the show epoch");
             }
         }
     }
