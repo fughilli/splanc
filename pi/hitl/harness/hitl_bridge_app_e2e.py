@@ -22,7 +22,7 @@ here; the client falls back to the relay by design).
            under Advanced; the app saves its credentials
   idle     unused for longer than a lamp keeps an idle session, then the devices list: the
            app still has its own connection to a (the bridge didn't take it)
-  bridge_search  a search by the bridge takes a, unused, five times (once its own, which comes
+  bridge_search  a search by the bridge takes a, unused, --search-rounds times (the second its own, which comes
            every 5 minutes): the app is back on it without a tap
   create   "Create a mesh" with both C6s: all set up, mesh ready
   offer    a's Mesh section offers "Add bridge to mesh"
@@ -82,7 +82,6 @@ from provision import ble_advertising
 _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "ab"
 QUIET = "#/about"  # sends the lamp nothing (Effects and Show mode poll it: never idle)
-SEARCH_ROUNDS = 5
 SEARCH_JS = """([relay, token]) => new Promise((done, fail) => {
   const w = new WebSocket(relay.replace(/^http/, "ws") + "/live", ["splanc-live.v1", "bearer." + token]);
   const say = (m) => w.send(JSON.stringify(m));
@@ -586,7 +585,7 @@ def run(args: argparse.Namespace) -> int:
                 # for a lamp taken again sooner (web/src/ui/app/comeBack.ts).
                 app.go(QUIET)
                 s["rounds"] = rounds = []
-                for n in range(SEARCH_ROUNDS):
+                for n in range(args.search_rounds):
                     page.wait_for_timeout((IDLE_S if n == 0 else 63) * 1000)
                     m = duts[0].mark()
                     if n != 1:
@@ -611,9 +610,11 @@ def run(args: argparse.Namespace) -> int:
                 app.wait(".cf-title:has-text('Create a mesh')")
                 app.click("button:has-text('Get started')")
                 app.wait(".cf-title:has-text('Which fixtures?')")
+                # The app has replaced the seeded names by the lamps' own once it reached them.
+                names = {dv["id"]: dv["label"] for dv in app.devices()}
                 for d in duts[1:]:
                     page.locator(
-                        f".mf-pick-row:has-text('Lamp {d.label.upper()}') input"
+                        f".mf-pick-row:has-text('{names[dev_ids[d.label]]}') input"
                     ).first.check()
                     page.wait_for_timeout(200)
                 app.click("button:has-text('Continue')")
@@ -763,6 +764,7 @@ def main() -> int:
     ap.add_argument("--connect-timeout", type=float, default=90.0)
     ap.add_argument("--setup-timeout", type=float, default=120.0)
     ap.add_argument("--join-timeout", type=float, default=90.0)
+    ap.add_argument("--search-rounds", type=int, default=5, help="bridge_search losses")
     ap.add_argument("--check-timeout", type=float, default=30.0)
     ap.add_argument("--add-timeout", type=float, default=150.0)
     ap.add_argument("--topology-timeout", type=float, default=40.0)
