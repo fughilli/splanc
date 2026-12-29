@@ -61,6 +61,8 @@ jobs:
 
       - name: Free runner disk space
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
+        with:
+          skip-components: gh-cli # a later step needs gh
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
@@ -703,6 +705,8 @@ jobs:
 
       - name: Free runner disk space
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
+        with:
+          skip-components: gh-cli # a later step needs gh
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
