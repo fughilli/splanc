@@ -291,6 +291,7 @@ void ota_app_boot() {
   const esp_partition_t *running = esp_ota_get_running_partition();
   g_slot = running && running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 ? running : nullptr;
 
+  uint32_t loader_failed = 0;
   Preferences p;
   if (p.begin(kOtaNs, true)) {
     p.getString("last", g_last, sizeof g_last);
@@ -299,6 +300,7 @@ void ota_app_boot() {
     g_key_epoch = p.getUInt("kepoch", 0);
     g_revoked = p.getUInt("krevoked", 0);
     g_floor = p.getUChar("sfloor", 0);
+    loader_failed = p.getUInt("ldr_fail", 0);
     p.end();
   }
 
@@ -320,6 +322,10 @@ void ota_app_boot() {
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
                g_network_required, g_last);
+  // Its own line about this is lost over USB: a watchdog reset takes the port away.
+  if (loader_failed)
+    Log().printf("[ota] loader v%lu failed 3 starts in a row and selected the app\n",
+                 (unsigned long)loader_failed);
 }
 
 // An install that is still pending verify is the bootloader's to roll back if it crashes.
