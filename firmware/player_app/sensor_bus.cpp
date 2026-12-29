@@ -9,6 +9,7 @@
 #include <soc/uart_periph.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -24,6 +25,11 @@
 // main.cpp: whether the board itself drives `pin` (board_id.h). Weak so an image without
 // it links; null there, and every pin stays as before.
 extern "C" bool lm_board_gpio_reserved(int pin) __attribute__((weak));
+
+// Driver memory in the main heap now (bytes; a free takes it off) and allocations that ever
+// went there, on the C6 netstack (sensor_bus.h).
+volatile uint32_t g_drv_main_heap_bytes = 0;
+volatile uint32_t g_drv_main_heap_events = 0;
 
 namespace {
 
@@ -434,14 +440,36 @@ const char *state_name(uint32_t st) {
 
 // -- driver VM host (driver_ffi.rs) ----------------------------------------------
 // A driver's VM and program: in PSRAM on the P4, whose internal RAM the tracker and Ethernet share.
+// On the C6 netstack from low-power RAM first (~10 KB, which neither Wi-Fi nor Bluetooth can
+// use), then the main heap: a running driver held ~6.7 KB of the DMA-capable heap the Wi-Fi's
+// frames and the BLE controller draw on, and with the mesh on at 580+580 a scan's probe
+// requests and the BLE controller's 292 B requests were refused (#2225). One call: a refusal is
+// reported only when both are refused.
 void *drv_alloc(size_t n) {
 #if CONFIG_IDF_TARGET_ESP32P4
   return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#elif defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  void *p = heap_caps_malloc_prefer(n, 2, MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  // Counted when it had to go to the main heap: an order of allocations that fills low-power
+  // RAM first put the driver there unnoticed on main (#2225). No printf here (driver lock).
+  if (p != nullptr && !esp_ptr_in_rtc_dram_fast(p)) {
+    g_drv_main_heap_bytes += heap_caps_get_allocated_size(p);
+    g_drv_main_heap_events++;
+  }
+  return p;
 #else
   return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #endif
 }
-void drv_free(void *p) { heap_caps_free(p); }
+void drv_free(void *p) {
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  if (p != nullptr && !esp_ptr_in_rtc_dram_fast(p)) {
+    const size_t n = heap_caps_get_allocated_size(p);
+    g_drv_main_heap_bytes = g_drv_main_heap_bytes > n ? g_drv_main_heap_bytes - n : 0;
+  }
+#endif
+  heap_caps_free(p);
+}
 
 bool make_bus(int sda, int scl) {
   BusLock l;
@@ -709,6 +737,9 @@ constexpr UBaseType_t kDrvTaskPrio = 11;
 static const uint32_t kDrvTaskStack = 3328;
 SemaphoreHandle_t g_drv_mtx = nullptr;
 TaskHandle_t g_drv_task = nullptr;
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+TaskHandle_t g_drv_parked = nullptr;  // the low-power-RAM driver task, kept (drv_task_lp)
+#endif
 
 void drv_lock(bool take) {
   // Created on first use: a submit/remove/state handler (loop task), before any
@@ -745,6 +776,18 @@ void drv_task(void *) {
       g_drv_task = nullptr;
       xSemaphoreGive(g_drv_mtx);
       Log().print("[drv] driver task stopped\n");
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+      if (xTaskGetCurrentTaskHandle() == g_drv_parked) {
+        // Its static memory stays: it waits for the next driver (drv_started) instead of
+        // deleting itself (a notify before this wait is latched: it wakes at once).
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        continue;
+      }
+      {  // the heap task (drv_started's fallback) gives its stack and TCB back
+        const uint32_t n = kDrvTaskStack + sizeof(StaticTask_t);
+        g_drv_main_heap_bytes = g_drv_main_heap_bytes > n ? g_drv_main_heap_bytes - n : 0;
+      }
+#endif
       vTaskDelete(nullptr);
     }
     xSemaphoreGive(g_drv_mtx);
@@ -763,8 +806,46 @@ void drv_task(void *) {
   }
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+// The driver task's stack and TCB in low-power RAM, made the first time a driver starts and
+// kept: when its driver goes the task waits for the next one (drv_task) instead of deleting
+// itself, so its static memory is never freed under it. Only when low-power RAM can give it
+// whole; else the heap task as before (which deletes itself).
+static bool drv_task_lp() {
+  if (g_drv_parked != nullptr) {
+    g_drv_task = g_drv_parked;  // (under the caller's lock, as a new task's handle)
+    xTaskNotifyGive(g_drv_parked);
+    return true;
+  }
+  StackType_t *stack = (StackType_t *)heap_caps_malloc(kDrvTaskStack, MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT);
+  StaticTask_t *tcb = (StaticTask_t *)heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT);
+  TaskHandle_t h = nullptr;
+  if (stack != nullptr && tcb != nullptr) {
+    // Set before it can run: the task compares its handle with g_drv_parked.
+    vTaskSuspendAll();
+    h = xTaskCreateStatic(drv_task, "drv", kDrvTaskStack, nullptr, kDrvTaskPrio, stack, tcb);
+    g_drv_parked = h;
+    g_drv_task = h;
+    xTaskResumeAll();
+  }
+  if (h == nullptr) {
+    heap_caps_free(stack);
+    heap_caps_free(tcb);
+    return false;
+  }
+  return true;
+}
+#endif
+
 void drv_started() {
   if (g_drv_task) return;
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  if (drv_task_lp()) return;
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  g_drv_main_heap_bytes += kDrvTaskStack + sizeof(StaticTask_t);  // the heap task (#2225);
+  g_drv_main_heap_events++;                                        // drv_task takes it off
+#endif
   if (xTaskCreate(drv_task, "drv", kDrvTaskStack, nullptr, kDrvTaskPrio, &g_drv_task) != pdPASS) {
     g_drv_task = nullptr;
     Log().print("[drv] driver task create FAILED (heap): the driver will not poll\n");

@@ -59,6 +59,7 @@ uint32_t ns_ble_poll_notify(uint8_t *out, uint32_t cap);
 uint32_t ns_ble_player_take_frame(uint8_t *out, uint32_t cap);
 void ns_ble_player_notify(const uint8_t *data, uint32_t len);
 uint32_t ns_ble_player_poll_notify(uint8_t *out, uint32_t cap);
+void ns_ble_player_notify_end();  // the reply is no longer referenced (sent from it, no copy)
 uint32_t ns_ble_take_wifi(uint8_t *ssid, uint32_t ssid_cap, uint8_t *pass, uint32_t pass_cap);
 uint32_t ns_ble_take_identify();
 uint32_t ns_ble_improv_used();
@@ -715,6 +716,7 @@ void player_ble_poll() {
       ns_ble_player_notify(reply, (uint32_t)r);
       uint32_t m;
       while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+      ns_ble_player_notify_end();  // `reply` is the player's buffer: drained before it changes
       player_notify_sent();
     }
     // r == 0: fire-and-forget (no reply). r < 0: bad frame — already consumed.
@@ -727,6 +729,7 @@ void player_ble_push(const uint8_t *data, size_t len) {
   uint8_t out[256];
   uint32_t m;
   while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+  ns_ble_player_notify_end();
   player_notify_sent();
 }
 

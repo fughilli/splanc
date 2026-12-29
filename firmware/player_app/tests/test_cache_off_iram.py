@@ -199,6 +199,59 @@ def _to_noreturn(insns, i, lo, hi):
     return False
 
 
+BRANCHES = (
+    "beq",
+    "bne",
+    "blt",
+    "bge",
+    "bltu",
+    "bgeu",
+    "beqz",
+    "bnez",
+    "blez",
+    "bgez",
+    "bltz",
+    "bgtz",
+    "bgt",
+    "ble",
+    "bgtu",
+    "bleu",
+    "c.beqz",
+    "c.bnez",
+)
+STORES = ("sb", "sh", "sw", "c.sw", "c.swsp")
+
+
+def _base_reg(ops):
+    """The register an annotated load/store/addi forms its address from: the one in
+    parentheses (`lw a5,-20(a5)`), else the second operand (`addi a3,a3,-1`)."""
+    ops = ops.split("#")[0].replace(" ", "")
+    m = re.search(r"\((\w+)\)", ops)
+    if m:
+        return m.group(1)
+    parts = ops.split(",")
+    return parts[1] if len(parts) > 1 else None
+
+
+def _annotation_from_auipc(insns, i, ops):
+    """Whether objdump's `# <addr>` on a non-call instruction is a pc-relative address: an
+    `auipc` of its base register earlier in the same straight line (the `la` pair). objdump
+    pairs an instruction with the last `lui`/`auipc` of that register in address order,
+    across jumps and branch targets: after a `lui` on another path (an assert's string,
+    #2180) it printed a "flash address" for a plain counter. A `lui` is checked where it
+    stands, so only an `auipc` pair needs the annotation."""
+    reg = _base_reg(ops)
+    if not reg:
+        return True  # unparsed: keep the strict reading
+    for k in range(i - 1, -1, -1):
+        _a, mn, o = insns[k]
+        if mn in CALLS or mn in BRANCHES:
+            return False  # another path may meet here: no pc-relative pair in this line
+        if mn not in STORES and o.split(",")[0].strip() == reg:
+            return mn == "auipc"
+    return False
+
+
 def flash_refs(insns, lo, hi):
     """Flash addresses an instruction sequence forms: `lui` upper bits, annotated targets
     outside the function itself ([lo, hi): its own branches are not data), except on the
@@ -211,7 +264,10 @@ def flash_refs(insns, lo, hi):
             flash = bool(m and inside(int(m.group(1), 0) << 12, FLASH))
         t = TGT.search(ops)
         if t and inside(int(t.group(1), 16), FLASH) and not (lo <= int(t.group(1), 16) < hi):
-            flash = flash or mn not in CALLS  # calls are checked as edges, with ORDERED
+            if mn in CALLS:
+                pass  # calls are checked as edges, with ORDERED
+            elif _annotation_from_auipc(insns, i, ops):
+                flash = True
         if flash and not _to_noreturn(insns, i, lo, hi):
             bad.append(f"{a:08x}: {mn} {ops}")
     return bad
@@ -481,6 +537,35 @@ class Selftest(unittest.TestCase):
         self.assertIn("spi1_end at 42005000", text)
         self.assertIn("sneaky calls spi1_start but is not in ROOTS", text)
         self.assertIn("esp_restart at 42004000: a call into flash", text)
+
+    def test_objdump_pairing_across_paths_is_not_a_flash_address(self):
+        # bootloader_flash_execute_command_common in #2180's image: a3 holds an assert's
+        # string only on the path into __assert_func; on the other, the caller's dummy
+        # count. objdump still annotates the count's `addi` with the string's address.
+        insns = [
+            (0x408006E2, "lui", "a3,0x421cd"),
+            (0x408006EA, "addi", "a3,a3,12 # 421cd00c <_lm_rodata_pinned_end+0xa538>"),
+            (0x408006F2, "li", "a1,812"),
+            (0x408006F6, "jal", "40813fc0 <__assert_func>"),
+            (0x408006F8, "lui", "s0,0x60003"),
+            (0x408007A0, "add", "a3,a3,a5"),
+            (0x408007B6, "beqz", "a3,408007c8 <f+0x126>"),
+            (0x408007B8, "lw", "a5,28(s0)"),
+            (0x408007BA, "addi", "a3,a3,-1 # 421ccfff <_lm_rodata_pinned_end+0xa52b>"),
+            (0x408007BC, "andi", "a3,a3,63"),
+        ]
+        self.assertEqual(flash_refs(insns, 0x408006A2, 0x40800800), [])
+
+    def test_a_pc_relative_flash_address_is_caught(self):
+        insns = [
+            (0x40800300, "auipc", "a0,0x1a00"),
+            (0x40800304, "addi", "a0,a0,-16 # 422002f0 <some_rodata>"),
+            (0x40800308, "lw", "a1,0(a0)"),
+        ]
+        self.assertEqual(
+            flash_refs(insns, 0x40800300, 0x40800310),
+            ["40800304: addi a0,a0,-16 # 422002f0 <some_rodata>"],
+        )
 
     def test_rom_and_iram_calls_pass(self):
         funcs = {
