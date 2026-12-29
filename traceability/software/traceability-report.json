@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6184,
+    "test_cases": 6185,
     "test_cases_owned": 1069,
-    "test_cases_unowned": 5115,
+    "test_cases_unowned": 5116,
     "test_cases_quarantined": 0,
     "gaps": 123
   },
@@ -6892,7 +6892,7 @@
         "in_lane": true
       },
       "//web:meshGateway_test": {
-        "cases": 7,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -62667,6 +62667,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshFallback.test.js"
+    },
+    {
+      "case": "//web:meshGateway_test#meshGateway::a command's number: never one whose answer the lamps in the field keep, and as unique as before",
+      "target": "//web:meshGateway_test",
+      "path": "meshGateway::a command's number: never one whose answer the lamps in the field keep, and as unique as before",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshGateway.test.js"
     },
     {
       "case": "//web:meshGateway_test#meshGateway::discrete changes are scheduled ahead; live moves go on arrival",
