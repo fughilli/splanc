@@ -4454,6 +4454,20 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# A stored groups.pb loads only onto the map it was stored with (its map tag), and comes
+# back with the old map after a failed save (#2177).
+rust_test(
+    name = "groups_map_tag_test",
+    srcs = ["tests/groups_map_tag.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # A map upload the flash didn't take sends the lamp back to what it has stored: the stored map
 # again, no map when none is, the map in RAM when the file can't be read; the effect runs on.
 rust_test(

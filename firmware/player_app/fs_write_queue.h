@@ -42,6 +42,7 @@ struct Op {
   uint32_t since_ms;  // when it began to wait
   uint8_t path_len;
   uint8_t flags;    // kCommit / kIfCommitted (0 for a plain write or removal)
+  uint32_t after;   // kIfCommitted: the commit_id of the save it waits on
   char path[1];     // path_len + 1 bytes, then the data
   const uint8_t *data() const { return ext != nullptr ? ext : reinterpret_cast<const uint8_t *>(path) + path_len + 1; }
   // Only a copied op's own bytes are writable (make fills them); a lent op's are the lender's.
@@ -51,10 +52,33 @@ struct Op {
 // Op::flags. The queue only carries them; main.cpp's apply reads them.
 // kCommit: the data is a map / topology save record (main.cpp UploadCommit), not file bytes:
 //   it may own an open FILE, so it is never dropped unseen (see Queue::put / drop).
-// kIfCommitted: skipped when the last commit before it failed (a new map's removal of the old
-//   topology: a map the flash didn't take keeps its topology too).
+// kIfCommitted: done only when exactly the save it follows (Op::after) is on the flash (a new
+//   map's removal of the old topology and LED groups: a map the flash didn't take keeps them).
 static constexpr uint8_t kCommit = 1;
 static constexpr uint8_t kIfCommitted = 2;
+
+// A map (kind 0) / topology (1) save's number: its reply's number (map_reply::take_seq, from 1,
+// rising per kind) and its kind.
+inline uint32_t commit_id(int kind, uint32_t seq) { return (seq << 1) | (uint32_t)(kind & 1); }
+
+// The newest save's result per kind, by number: a kIfCommitted op runs on the success of its
+// own save only, never on another's (an earlier topology save that took, a map save done in
+// place meanwhile). A save it can't match (superseded, older than the newest) keeps the files.
+struct CommitLog {
+  uint32_t seq[2] = {0, 0};
+  bool ok[2] = {false, false};
+  void done(uint32_t id, bool r) {
+    const int k = id & 1;
+    if ((id >> 1) < seq[k]) return;  // (an older save finishing late)
+    seq[k] = id >> 1;
+    ok[k] = r;
+  }
+  bool runs(const Op &op) const {
+    if (!(op.flags & kIfCommitted)) return true;
+    const int k = op.after & 1;
+    return seq[k] != 0 && (op.after >> 1) == seq[k] && ok[k];
+  }
+};
 
 inline size_t op_size(size_t path_len, size_t len) { return offsetof(Op, path) + path_len + 1 + len; }
 
@@ -77,6 +101,7 @@ Op *make(Alloc alloc, const char *path, const uint8_t *a, size_t a_len, const ui
   op->since_ms = 0;
   op->path_len = (uint8_t)pl;
   op->flags = 0;
+  op->after = 0;
   memcpy(op->path, path, pl + 1);
   if (!remove) {
     if (a_len) memcpy(op->data(), a, a_len);
@@ -103,6 +128,7 @@ Op *make_lent(Alloc alloc, const char *path, const uint8_t *data, size_t len, ui
   op->hold = 0;
   op->since_ms = 0;
   op->flags = 0;
+  op->after = 0;
   op->path_len = (uint8_t)pl;
   memcpy(op->path, path, pl + 1);
   return op;

@@ -231,6 +231,11 @@ bool lm_fxs_last_was_store(void);
 // After a submit_groups that answered result_ready: whether groups are stored (false:
 // it was a clear). lm_groups_forget: the frame could not be persisted, so drop them.
 bool lm_groups_stored(void);
+// The 6 bytes to append to a stored groups.pb: the live map's position hash, so the file only
+// loads onto that map (a groups.pb with another map's is refused: map_mismatch). False: no map.
+bool lm_groups_map_tag(uint8_t *out);
+// The last submit_groups was refused as another map's (map_mismatch); clears it.
+bool lm_groups_map_mismatch(void);
 // The last map upload was the stored map again (same map_id, led_count and positions): it
 // kept the LED groups, topology and group modules, so their files stay (#1453).
 bool lm_map_kept_fixture(void);
