@@ -1132,7 +1132,8 @@ pub extern "C" fn lm_led_store_bytes(leds: u32) -> usize {
 /// Bind the per-LED store to `mem[0..bytes)` (4-aligned, from the firmware's
 /// boot-time allocation) for `leds` LEDs, at most the FX_TOPO_CAP cap; it is
 /// cleared (no map). Returns false when the block is too small or misaligned.
-/// Call before [`lm_player_init`]; the block must live for the process.
+/// Call before [`lm_player_init`], or under the player lock to replace the block (a
+/// splanc.mini's lm_led_store_want); it must live until the next bind.
 ///
 /// # Safety
 /// `mem` must be valid for `bytes` writes and never used elsewhere.
@@ -1574,6 +1575,16 @@ pub unsafe extern "C" fn lm_set_led_limits(capacity: u32, max_leds: u32) {
     let p = player();
     p.set_output_caps(ledmapper_player::HW_CHANNELS as u32, max_leds.min(FX_TOPO_CAP as u32));
     p.set_led_capacity(capacity);
+}
+
+/// No LED count is persisted: a first count above `keep` and below `past` is answered
+/// `reboot_required` though it fits this boot's buffers. Call after [`lm_set_led_limits`].
+///
+/// # Safety
+/// Single firmware thread; the player must be initialized.
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_led_first_count(keep: u32, past: u32) {
+    player().set_led_first_count(keep, past);
 }
 
 /// The longest channel this boot's transmit buffer sends in parallel with the other
@@ -3340,9 +3351,14 @@ unsafe fn reset_topo_cache() {
 #[cfg(not(feature = "host_store"))]
 extern "C" {
     fn lm_map_decode_yield();
+    /// Make the per-LED store hold `n` LEDs if it was made for fewer (a map on a lamp with no
+    /// LED count set); without room it stays as it is and the lamp restarts to make it.
+    fn lm_led_store_want(n: u32);
 }
 #[cfg(feature = "host_store")]
 unsafe fn lm_map_decode_yield() {}
+#[cfg(feature = "host_store")]
+unsafe fn lm_led_store_want(_n: u32) {}
 
 /// LEDs decoded between lm_map_decode_yield calls: ~1 ms of decode on the C6 (a 150-LED
 /// map held the lock 10.5 ms in one piece and cost a frame per upload, #2071).
@@ -3374,7 +3390,11 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     mapped_store().fill(0);
     let mut pos_hash: u32 = 0x811c_9dc5;
     let mut since_yield: u32 = 0;
+    let mut first = true;
     let res = decode_submit_map_streamed(reader, total, |_idx, led_count, led| {
+        if core::mem::take(&mut first) {
+            lm_led_store_want(led_count);
+        }
         // The render may play a frame here: the same in-place contract as the windowed
         // decode's block reads (the comment above).
         since_yield += 1;

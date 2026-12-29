@@ -120,6 +120,7 @@
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
+#include "firmware/player_app/led_plan.h"
 #include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
@@ -378,7 +379,21 @@ static const uint32_t kHeapFloor = 24 * 1024;
 // docs/design/p4-c6-split.md §3.2) plus 8 KB. Ethernet is not in it: it starts last and says
 // no_memory when it doesn't fit (eth_p4.cpp).
 static const uint32_t kP4DmaReserve = 30 * 1024;
+// With no count persisted, a splanc.mini's per-LED store (19 B per LED) waits for a map and takes
+// its size: nothing else reads it, and those bytes are what the mesh needs to listen for an
+// invitation (#2110). The render and transmit buffers are still sized for kDefaultLedCapacity,
+// for the counting pattern. When a count restarts the lamp: led_plan.h.
+#if defined(LM_BOARD_SPLANC_MINI)
+static const bool kLedStoreOnDemand = true;
+static const uint32_t kLedStep = lm_led_plan::kMiniStep;
+#else
+static const bool kLedStoreOnDemand = false;
+static const uint32_t kLedStep = 1;
+#endif
 static uint32_t g_led_cap = 0;      // LEDs `leds` + the store hold this boot
+static uint32_t g_led_configured = 0;  // the counts persisted at boot, summed
+static uint8_t *g_led_store = nullptr;  // the per-LED store, of g_led_store_leds
+static uint32_t g_led_store_leds = 0;
 static uint32_t g_led_dma = 0;      // LEDs the transmit buffer holds (>= g_led_cap)
 static uint32_t g_led_max_heap = 0;  // largest total the heap could size at boot
 static Rgb *leds = nullptr;
@@ -7076,16 +7091,12 @@ static uint32_t led_need_bytes(uint32_t leds_n, uint32_t dma_n) {
 #endif
 }
 
-// The transmit buffer (LEDs) for `cap` LEDs with `c0` and `c1` of them on the two strips: both
-// leave in one parallel frame, as long as the longer one.
-static uint32_t led_dma_leds(uint32_t cap, uint32_t c0, uint32_t c1) {
-  const uint32_t two = 2 * (c0 > c1 ? c0 : c1);
-  const uint32_t dma = two > cap ? two : cap;
-  return dma > kMaxLeds ? kMaxLeds : dma;
-}
-
 // This boot's LED buffers, for the mesh's "too many LEDs to listen" (mesh_glue.h).
 extern "C" uint32_t lm_led_cap_now() { return g_led_cap; }
+// ...and what that text may say: the count somebody set (0: nobody did), and the steps in which
+// fewer LEDs free memory.
+extern "C" uint32_t lm_led_said_now() { return kLedStoreOnDemand ? g_led_configured : g_led_cap; }
+extern "C" uint32_t lm_led_step_now() { return kLedStep > 10 ? kLedStep : 10; }
 extern "C" uint32_t lm_led_buffer_bytes_now() { return g_led_cap ? led_buffer_bytes(g_led_cap, g_led_dma) : 0; }
 
 static void led_store_begin() {
@@ -7110,9 +7121,6 @@ static void led_store_begin() {
     n1 = 0;
     cnet = 0;
   }
-  const uint32_t kPerCh = LM_MAX_LEDS_PER_CHANNEL;
-  uint32_t c0 = n0 > 0 ? ((uint32_t)n0 < kPerCh ? (uint32_t)n0 : kPerCh) : 0;
-  uint32_t c1 = n1 > 0 ? ((uint32_t)n1 < kPerCh ? (uint32_t)n1 : kPerCh) : 0;
 #if CONFIG_IDF_TARGET_ESP32P4
   // The link to the C6 first: it is the only way to reach this lamp. Its DMA buffers and its
   // drivers' reserve are static; this takes the rest (PSRAM). Then Ethernet's reserve, when
@@ -7131,24 +7139,13 @@ static void led_store_begin() {
   const uint32_t reserve = kRuntimeHeapReserve + kHeapFloor;
 #endif
   const uint32_t spare = heap > reserve ? heap - reserve : 0;
-  // board.max_leds: the largest total (both channels balanced) the heap can size.
-  uint32_t lo = 0, hi = kMaxLeds;
-  while (lo < hi) {
-    uint32_t mid = (lo + hi + 1) / 2;
-    if (led_need_bytes(mid, mid) <= spare) lo = mid; else hi = mid - 1;
-  }
-  g_led_max_heap = lo < kDefaultLedCapacity ? kDefaultLedCapacity : lo;
-  uint32_t cap = c0 + c1 + cnet > 0 ? c0 + c1 + cnet : kDefaultLedCapacity;
-  if (cap > g_led_max_heap) cap = g_led_max_heap;  // a persisted config the heap outgrew
-  const uint32_t configured = c0 + c1 + cnet;
-  for (;;) {
-    // The strips' share of `cap`, channel 0 first.
-    if (c0 > cap) c0 = cap;
-    if (c1 > cap - c0) c1 = cap - c0;
-    // Unbalanced channels need a longer transmit buffer than max_leds assumes.
-    if (cap <= kDefaultLedCapacity || led_need_bytes(cap, led_dma_leds(cap, c0, c1)) <= spare) break;
-    cap = cap > kDefaultLedCapacity + 16 ? cap - 16 : kDefaultLedCapacity;
-  }
+  const lm_led_plan::Limits lim = {kMaxLeds, LM_MAX_LEDS_PER_CHANNEL, kDefaultLedCapacity, kLedStoreOnDemand,
+                                   kLedStep};
+  const lm_led_plan::Plan plan = lm_led_plan::plan(n0, n1, cnet, spare, lim, led_need_bytes);
+  g_led_max_heap = plan.max_heap;
+  g_led_configured = plan.configured;
+  const uint32_t configured = plan.configured, c0 = plan.c0, c1 = plan.c1;
+  uint32_t cap = plan.cap, dma = plan.dma;
   if (configured > cap) {
     // The configuration stays stored (the app reports led_capacity next to the counts, and
     // the user lowers them there); this boot drives the first `cap` LEDs.
@@ -7156,29 +7153,28 @@ static void led_store_begin() {
     if (lm_incident_capture)
       lm_incident_capture(lm_incident::kAllocFail, "leds_short", (int32_t)(configured - cap), 0);
   }
-  uint32_t longest = c0 > c1 ? c0 : c1;
-  uint32_t dma = cap;  // one channel (or none): one lane
-  if (c0 > 0 && c1 > 0 && 2 * longest > dma) dma = 2 * longest;  // two: parallel
-  if (dma > kMaxLeds) dma = kMaxLeds;
 #if CONFIG_IDF_TARGET_ESP32P4
   // p4_internal_ram_budget.json's calibration, after link_reserve_buffers.
   Log().printf("[ram] DMA heap %u B before the LED buffers\n",
                (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 #endif
   leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-  size_t store_bytes = lm_led_store_bytes(cap);
-  uint8_t *store = led_store_alloc(store_bytes);
-  if (!leds || !store || !lm_led_store_bind(store, store_bytes, cap)) {
+  uint32_t store_leds = plan.store;
+  size_t store_bytes = store_leds ? lm_led_store_bytes(store_leds) : 0;
+  uint8_t *store = store_leds ? led_store_alloc(store_bytes) : nullptr;
+  if (!leds || (store_leds && (!store || !lm_led_store_bind(store, store_bytes, store_leds)))) {
     // Can't happen at boot with the floor above; never run without a buffer.
     Log().printf("[led] LED buffers for %u LEDs FAILED; falling back to 64\n", (unsigned)cap);
     free(leds);
     free(store);
-    cap = dma = 64;
+    cap = dma = store_leds = 64;
     leds = static_cast<Rgb *>(heap_caps_malloc(cap * sizeof(Rgb), MALLOC_CAP_INTERNAL));
     store_bytes = lm_led_store_bytes(cap);
     store = led_store_alloc(store_bytes);
     lm_led_store_bind(store, store_bytes, cap);
   }
+  g_led_store = store;
+  g_led_store_leds = store_leds;
   g_led_cap = cap;
   g_led_dma = dma;
 #if defined(LM_PDM)
@@ -7193,7 +7189,38 @@ static void led_store_begin() {
   Log().printf("[led] capacity %u LEDs (configured %u+%u, tx buffer %u) = %u B; heap %u before, "
                "max %u LEDs\n",
                (unsigned)cap, (unsigned)c0, (unsigned)c1, (unsigned)dma,
-               (unsigned)led_buffer_bytes(cap, dma), (unsigned)heap, (unsigned)g_led_max_heap);
+               (unsigned)(led_buffer_bytes(cap, dma) - lm_led_store_bytes(cap) + store_bytes), (unsigned)heap,
+               (unsigned)g_led_max_heap);
+  if (!store_leds) Log().printf("[led] no LED count set: room for a map is made when one comes\n");
+}
+
+// A map of `n` LEDs is being decoded: make sure the store holds them, as far as this boot's
+// buffers go (kLedStoreOnDemand; elsewhere the store always does). For the stored map at boot,
+// before the radios take their memory, or for an upload. An upload that finds no room is still
+// stored whole; the lamp restarts and makes the store first. Under the player lock, before the
+// map's first position is written (ffi.rs handle_map_upload): every reader goes through the
+// bound pointers, under the same lock.
+extern "C" void lm_led_store_want(uint32_t n) {
+  if (n > g_led_cap) n = g_led_cap;
+  if (!kLedStoreOnDemand || n <= g_led_store_leds) return;
+  const size_t bytes = lm_led_store_bytes(n);
+  const bool booting = g_render_ticks == 0;
+  uint8_t *store = nullptr;
+  if (booting || heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= kHeapFloor + bytes)
+    store = led_store_alloc(bytes);
+  if (store && lm_led_store_bind(store, bytes, n)) {
+    free(g_led_store);
+    g_led_store = store;
+    g_led_store_leds = n;
+    return;
+  }
+  free(store);
+  Log().printf("[led] no room for the positions of %u LEDs (%u B)%s\n", (unsigned)n, (unsigned)bytes,
+               booting ? "" : ": restarting to make it");
+  if (!booting) {
+    g_reboot_at_ms = millis() + kResizeRebootDelayMs;
+    if (g_reboot_at_ms == 0) g_reboot_at_ms = 1;
+  }
 }
 
 #if defined(LM_NETSTACK)
@@ -7872,6 +7899,8 @@ void setup() {
   safe_start_publish();
   lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
+  if (kLedStoreOnDemand && g_led_configured == 0)
+    lm_set_led_first_count(lm_led_plan::kFirstCountKeep, lm_led_plan::kFirstCountPast);
   // The longest channel the transmit buffer sends in parallel with the other (PARLIO:
   // ws2812_init's max_leds / 2; 0 = no such limit): two channels past it ask for a
   // restart to resize.
