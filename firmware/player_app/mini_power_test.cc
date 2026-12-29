@@ -212,12 +212,12 @@ static void test_lost_reads() {
     Port port;
     bool en = false;
     uint32_t lost = 0, now = 1000;
-    chip.round(true);
+    chip.round(now, true);
     auto round = [&](uint32_t mv, bool flag) {  // the rail monitor and the expander on one bus
       const bool fresh = bus.round();
       lost += !fresh;
-      const bool here = chip.round(fresh);
-      const Rail::Out r = here ? rail.step(now, !en, mv) : rail.blind();
+      const bool here = chip.round(now, fresh);
+      const Rail::Out r = here ? rail.step(now, !en, mv, fresh) : rail.blind();
       const bool want = r.ports_allowed && here;
       if (fresh || !want) en = port.step(now, want, flag);
       now += 50;
@@ -245,7 +245,7 @@ static void test_lost_reads() {
     assert(!en && rail.state() == Rail::kDraining);
     // It answers again (its set-up counts as a good round): on again by itself, and on it stays.
     bus.gone = false;
-    chip.round(true);
+    chip.round(now, true);
     for (int i = 0; i < 40; i++) round(5000, false);
     assert(en && port.state() == Port::kOn);
     // A measured under-voltage is still a fault that stays.
@@ -255,13 +255,32 @@ static void test_lost_reads() {
     rail.blind();
     assert(rail.state() == Rail::kFault);
   }
-  // Exactly: nine rounds without an answer are not enough, ten are; one good read starts over.
+  // Exactly: 450 ms without an answer are not enough, 500 are; one good read starts over.
   Answers a;
-  assert(!a.round(false) && !a.here() && a.round(true));
-  for (int i = 0; i < 9; i++) assert(a.round(false));
-  assert(a.round(true));
-  for (int i = 0; i < 9; i++) assert(a.round(false));
-  assert(!a.round(false) && !a.round(false) && a.round(true));
+  uint32_t t = 0xffffff00u;  // across the clock's wrap
+  assert(!a.round(t, false) && !a.here() && a.round(t, true));
+  for (int i = 0; i < 9; i++) assert(a.round(t += 50, false));
+  assert(a.round(t += 50, true));
+  for (int i = 0; i < 9; i++) assert(a.round(t += 50, false));
+  assert(!a.round(t += 50, false) && !a.round(t += 50, false) && a.round(t += 50, true));
+  // Transfers that time out make rounds of 0.3 s: still by the clock. One miss is never enough.
+  assert(a.round(t += 300, false) && !a.round(t += 300, false));
+  a.round(t, true);
+  assert(a.round(t += 2000, false) && a.round(t += 50, true));
+  // A line let go in the middle of a read is no 81.9 V.
+  assert(!ina_bus_ok(0xFFFF) && ina_bus_ok(4000) && ina_bus_ok(0x7FFF));
+  // One low reading and then none: no fault, neither while running nor after the switch.
+  Rail r;
+  for (uint32_t u = 0; u <= 400; u += 50) r.step(u, true, 5000);
+  assert(r.state() == Rail::kReady);
+  r.step(450, false, 4000);
+  for (uint32_t u = 500; u < 1500; u += 50) r.step(u, false, 4000, false);
+  assert(r.state() == Rail::kReady);
+  r.step(1500, false, 4000);  // low again, more than 300 ms after the first
+  assert(r.state() == Rail::kFault && r.last_fault() == Rail::kFaultUnder);
+  Rail r3;
+  for (uint32_t u = 0; u <= 5000; u += 50) r3.step(u, true, 0, false);
+  assert(r3.state() == Rail::kSettling);
 }
 
 // Losses that come together, as current pulses would make them: every read is lost for

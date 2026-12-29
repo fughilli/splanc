@@ -5,6 +5,7 @@
 //   MINI SIM LOSE <chip> <%>     lose single reads and writes at random
 //   MINI SIM BURST <chip> <ms> <ms>  lose all for the first time, none for the second, repeat
 //   MINI SIM GONE <chip> 0|1     the chip doesn't answer
+//   MINI SIM SLOW 0|1            lost transfers time out after 20 ms, instead of a missing ACK
 //   MINI SIM MA <port> <mA>      the port's current at full scale; it follows the limiter
 //   MINI SIM FAULT <port> 0|1    the port's fault line
 // <chip>: p0 p1 rail exp all. Included by mini_board.cpp only, inside its anonymous namespace.
@@ -22,7 +23,7 @@ Chip g_chips[] = {{"p0", kAddrInaPort0, 0, 0, 0, false},
                   {"p1", kAddrInaPort1, 0, 0, 0, false},
                   {"rail", kAddrInaRail, 0, 0, 0, false},
                   {"exp", kAddrExpander, 0, 0, 0, false}};
-volatile bool g_on = false;
+volatile bool g_on = false, g_slow = false;
 volatile uint32_t g_ma[2] = {}, g_ma_t0 = 0, g_lost = 0;
 volatile bool g_fault[2] = {};
 uint8_t g_out1 = 0, g_cfg1 = 0xFF;
@@ -65,7 +66,9 @@ esp_err_t xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t r
   ports_now(in_reset);
   if (lost(addr)) {
     g_lost = g_lost + 1;
-    return ESP_ERR_INVALID_STATE;  // what the driver returns for a missing ACK
+    if (!g_slow) return ESP_ERR_INVALID_STATE;  // what the driver returns for a missing ACK
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return ESP_ERR_TIMEOUT;
   }
   const uint8_t reg = wr[0];
   if (addr == kAddrExpander) {
@@ -111,7 +114,7 @@ void console(char **save) {
   if (!strcasecmp(cmd, "ON") || !strcasecmp(cmd, "OFF")) {
     for (Chip &c : g_chips) c.percent = c.burst_ms = c.gap_ms = 0, c.gone = false;
     g_ma[0] = g_ma[1] = 0;
-    g_fault[0] = g_fault[1] = false;
+    g_fault[0] = g_fault[1] = g_slow = false;
     rtc_gpio_pulldown_dis(GPIO_NUM_6);
     rtc_gpio_pulldown_dis(GPIO_NUM_7);
     rtc_gpio_pullup_en(GPIO_NUM_6);
@@ -122,6 +125,8 @@ void console(char **save) {
       port ? rtc_gpio_pullup_dis(g) : rtc_gpio_pulldown_dis(g);
       port ? rtc_gpio_pulldown_en(g) : rtc_gpio_pullup_en(g);
     }
+  } else if (!strcasecmp(cmd, "SLOW")) {
+    g_slow = port;
   } else if (!strcasecmp(cmd, "MA")) {
     g_ma[port] = n2;
     g_ma_t0 = millis();

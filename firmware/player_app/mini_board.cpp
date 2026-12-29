@@ -275,42 +275,48 @@ bool pd_identity_fix() {
   return true;  // written (a part that ignores the write is logged, not retried forever)
 }
 
+// One more try, for transfers of a set-up: single ones get lost on a loaded board.
+template <class F>
+bool twice(F f) {
+  return f() || f();
+}
 // *_check: a read was lost, so the chip may have reset (a brown-out): look at its setup again.
 bool g_ina_up[4] = {}, g_ina_check[4] = {};
 bool ina_setup(int i, bool log = true) {
   uint16_t mfr = 0, die = 0;
   const uint8_t a = kInas[i].addr;
-  if (!rd16be(a, kInaRegMfr, &mfr) || !rd16be(a, kInaRegDie, &die) || mfr != kInaMfrId ||
-      die != kInaDieId) {
+  auto rd = [a](uint8_t reg, uint16_t *v) { return twice([&] { return rd16be(a, reg, v); }); };
+  auto wr = [a](uint8_t reg, uint16_t v) { return twice([&] { return wr16be(a, reg, v); }); };
+  if (!rd(kInaRegMfr, &mfr) || !rd(kInaRegDie, &die) || mfr != kInaMfrId || die != kInaDieId) {
     if (log) {
       Log().printf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
                    kInaDieId);
     }
     return false;
   }
-  bool ok = wr16be(a, kInaRegConfig, kInaConfig) && wr16be(a, kInaRegCal, ina_cal(kInas[i].shunt_uohm));
+  bool ok = wr(kInaRegConfig, kInaConfig) && wr(kInaRegCal, ina_cal(kInas[i].shunt_uohm));
   if (ok && i < 2) {
     // Port monitors: a soft over-current alert onto the port's fault line (active low, the
     // wire-OR with the eFuse PG), below the eFuse's trip.
-    ok = wr16be(a, kInaRegLimit, ina_sol_limit(kAlertMa, kInas[i].shunt_uohm)) &&
-         wr16be(a, kInaRegMask, kInaMaskSol);
+    ok = wr(kInaRegLimit, ina_sol_limit(kAlertMa, kInas[i].shunt_uohm)) && wr(kInaRegMask, kInaMaskSol);
   }
   return ok;
 }
 
 bool g_exp_up = false, g_exp_check = false;
-volatile bool g_exp_gone = false;  // stopped answering: held in reset too
+// Not set up: held in reset, so that both ports are off whatever its registers say.
+volatile bool g_exp_gone = true;
 bool exp_setup() {
   uint8_t id = 0;
-  if (!rd8(kAddrExpander, kExpRegId, &id) || id != kExpId) {
+  if (!twice([&] { return rd8(kAddrExpander, kExpRegId, &id); }) || id != kExpId) {
     Log().printf("[mini] AW9523B: id %02x (want %02x)\n", id, kExpId);
     return false;
   }
   for (const RegWrite &w : kExpInit) {
-    if (!wr8(kAddrExpander, w.reg, w.val)) return false;
+    if (!twice([&] { return wr8(kAddrExpander, w.reg, w.val); })) return false;
   }
   uint8_t in0;
-  return rd8(kAddrExpander, kExpRegIn0, &in0);  // clears INTN
+  return twice([&] { return rd8(kAddrExpander, kExpRegIn0, &in0); });  // clears INTN
 }
 
 // Level first, then output with both internal pulls off. Not gpio_reset_pin(): it turns the
@@ -370,10 +376,21 @@ void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead 
 void task(void *) {
   BusFault fault;
   Monitor ina[4];
-  Answers expander;
+  Answers expander, exp_writes;
   ComeBack exp_back;
   uint32_t exp_try = 0;
   uint8_t out1 = 0xFF;  // what the expander was last told
+  bool exp_was_up = false;
+  // The expander can't be told to switch the ports off: by wire, and a pause before the next try.
+  auto exp_lost = [&](uint32_t now, const char *why) {
+    g_exp_up = false;
+    g_exp_gone = true;
+    exp_reset_apply();
+    exp_back.fault(now);
+    exp_try = now + exp_back.ms();
+    Log().printf("[mini] AW9523B: %s: ports off (expander held in reset), next try in %lu ms\n", why,
+                 (unsigned long)exp_back.ms());
+  };
   Rail rail;
   Port ports[2];
   PortPolicy pol;
@@ -396,22 +413,25 @@ void task(void *) {
       for (int i = 0; i < 4; i++) {
         if (!g_ina_up[i] && ina[i].may_try(now)) g_ina_up[i] = ina[i].round(now, ina_setup(i));
       }
-      if (!g_exp_up && (!g_exp_gone || (int32_t)(now - exp_try) >= 0)) {
-        const bool gone = g_exp_gone;
-        if (gone) {
-          g_exp_gone = false;
-          exp_reset_apply();
-          vTaskDelay(1);
-        }
-        g_exp_up = expander.round(exp_setup());
+      if (!g_exp_up && (first || (int32_t)(now - exp_try) >= 0)) {
+        g_exp_gone = false;
+        exp_reset_apply();
+        vTaskDelay(1);
+        const bool up = exp_setup();
         g_exp_check = exp_written = false;
-        if (gone && g_exp_up) {
-          exp_back.over(now);
-          Log().printf("[mini] AW9523B: back: expander released\n");
-        } else if (gone) {
-          g_exp_gone = true;
-          exp_reset_apply();
+        g_exp_gone = !up;
+        exp_reset_apply();
+        if (up) {
+          expander = exp_writes = Answers();
+          expander.round(now, true);
+          exp_writes.round(now, true);
+          if (exp_was_up) {
+            exp_back.over(now);
+            Log().printf("[mini] AW9523B: back: expander released\n");
+          }
+          exp_was_up = true;
         }
+        g_exp_up = up;
       }
       if (first) {
         uint16_t id = 0;
@@ -427,7 +447,8 @@ void task(void *) {
       if (!g_ina_up[i]) continue;
       uint16_t sh = 0, bus = 0;
       for (int k = 0; k < 2 && !fresh[i]; k++) {
-        fresh[i] = rd16be(kInas[i].addr, kInaRegShunt, &sh) && rd16be(kInas[i].addr, kInaRegBus, &bus);
+        fresh[i] = rd16be(kInas[i].addr, kInaRegShunt, &sh) && rd16be(kInas[i].addr, kInaRegBus, &bus) &&
+                   ina_bus_ok(bus);
       }
       if (fresh[i]) {
         s.ma[i] = ina_current_ma((int16_t)sh, kInas[i].shunt_uohm);
@@ -496,21 +517,15 @@ void task(void *) {
         g_exp_check = true;
       } else if (g_exp_check && rd8(kAddrExpander, kExpRegOut1, &o) && rd8(kAddrExpander, kExpRegCfg1, &c)) {
         g_exp_check = false;
-        if (c != 0 || (exp_written && o != out1)) {  // it did reset: its ports are off already
-          exp_fresh = g_exp_up = false;
-          t_retry = now - 2000;
-          Log().printf("[mini] AW9523B: lost its setup: ports restart\n");
+        // Twice the same, so that one garbled read isn't taken for a reset.
+        uint8_t o2 = 0, c2 = 0;
+        if ((c != 0 || (exp_written && o != out1)) && rd8(kAddrExpander, kExpRegOut1, &o2) &&
+            rd8(kAddrExpander, kExpRegCfg1, &c2) && o2 == o && c2 == c) {
+          exp_fresh = false;
+          exp_lost(now, "lost its setup");
         }
       }
-      if (g_exp_up && !expander.round(exp_fresh)) {
-        g_exp_up = false;
-        g_exp_gone = true;  // it can't be told to switch the ports off, so by wire
-        exp_reset_apply();
-        exp_back.fault(now);
-        exp_try = now + exp_back.ms();
-        Log().printf("[mini] AW9523B: no answer: ports off (expander held in reset), next try in %lu ms\n",
-                     (unsigned long)exp_back.ms());
-      }
+      if (g_exp_up && !expander.round(now, exp_fresh)) exp_lost(now, "no answer");
     }
     s.exp_ok = g_exp_up;
     // Rail.
@@ -523,7 +538,7 @@ void task(void *) {
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
     rail.request(g_want_12v);
     const bool ports_off = !en_out[0] && !en_out[1];
-    const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2]) : rail.blind();
+    const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2]) : rail.blind();
     if (ro.sel_12v != sel_out) {
       if (ro.sel_12v) {
         nvs_put("mini_r12try", 1);  // cleared once 12 V has held; a reset first = fail-safe
@@ -584,11 +599,11 @@ void task(void *) {
     if (g_exp_up) {
       const uint8_t o = exp_out1(en_out[0], en_out[1]);
       if (!exp_written || o != out1) {
-        if (wr8(kAddrExpander, kExpRegOut1, o)) {
-          out1 = o;
-          exp_written = true;
-        }
+        // A write reported as failed may have taken effect, so it is repeated until one isn't.
+        exp_written = twice([&] { return wr8(kAddrExpander, kExpRegOut1, o); });
+        if (exp_written) out1 = o;
       }
+      if (!exp_writes.round(now, exp_written)) exp_lost(now, "takes no writes");
     }
     // Soft start: a port that just came on starts at 1/10 scale and the limiter releases from
     // there, so a full-white frame on a newly powered strip can't brown out the input before
@@ -820,10 +835,11 @@ void early() {
 }
 
 void begin() {
-  // Safe states first: 5 V rail, expander out of reset (its outputs come up with both ENs
-  // low), Qwiic port off (IO8 high; it is also a strap, so only after boot).
+  // Safe states first: 5 V rail, expander in reset (both ENs low, also after a warm restart that
+  // left them on; the power task releases it), Qwiic port off (IO8 high; it is also a strap, so
+  // only after boot).
   pin_out(kGpioRail12V, 0);
-  pin_out(kGpioExpReset, 1);
+  pin_out(kGpioExpReset, 0);
   pin_out(kGpioQwiicEnN, 1);  // off until the persisted setting below
   pin_out(kGpioStatusLed, 1);
   pin_out(kGpioPowerLed, 0);

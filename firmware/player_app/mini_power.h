@@ -169,6 +169,9 @@ inline int32_t ina_current_ma(int16_t shunt_raw, uint32_t shunt_uohm) {
   // I = V / R = raw * 2.5 uV / R; in mA: raw * 2500 / R_uohm.
   return (int32_t)((int64_t)shunt_raw * 2500 / (int64_t)shunt_uohm);
 }
+// The bus register's top bit is always 0: a set one is a line that was let go mid-read (0xFFFF
+// would be 81.9 V).
+inline bool ina_bus_ok(uint16_t bus_raw) { return !(bus_raw & 0x8000); }
 inline uint32_t ina_bus_mv(uint16_t bus_raw) { return (uint32_t)bus_raw * 5 / 4; }
 // The alert limit register for a shunt over-voltage at `ma` (2.5 uV units).
 inline uint16_t ina_sol_limit(uint32_t ma, uint32_t shunt_uohm) {
@@ -341,8 +344,9 @@ class Rail {
     }
     return {sel_12v_, false};
   }
-  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage.
-  Out step(uint32_t now, bool ports_off, uint32_t rail_mv) {
+  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage; fresh: read this round.
+  // Only a fresh reading is judged, so an under-voltage takes two that lie kBadMs apart.
+  Out step(uint32_t now, bool ports_off, uint32_t rail_mv, bool fresh = true) {
     switch (st_) {
       case kBoot:
         st_ = kDraining;
@@ -364,7 +368,7 @@ class Rail {
         }
         break;
       case kSettling:
-        if ((int32_t)(now - t_) >= (int32_t)kSettleMs) {
+        if (fresh && (int32_t)(now - t_) >= (int32_t)kSettleMs) {
           if (in_band(rail_mv)) {
             st_ = kReady;
             have_bad_ = false;
@@ -374,6 +378,7 @@ class Rail {
         }
         break;
       case kReady:
+        if (!fresh) break;
         if (in_band(rail_mv)) {
           have_bad_ = false;
         } else if (rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5) {
@@ -440,15 +445,18 @@ inline Budget budget(const Contract &c, uint32_t rail_mv, uint32_t logic_mw = kL
 
 // ---------------------------------------------------------------- the power task's own supervision
 // Whether a chip still counts as there. Single lost reads are normal on a loaded board, so it
-// takes kLostRounds rounds in a row without one good read (a round tries twice).
+// takes kLostMs without one good read (a round tries twice). By the clock and not by rounds:
+// transfers that time out make a round several times as long. One miss after a long round is
+// still only one, so at least two.
 class Answers {
  public:
-  static constexpr uint8_t kLostRounds = 10;  // 0.5 s
-  bool round(bool ok) {
+  static constexpr uint32_t kLostMs = 500;
+  bool round(uint32_t now, bool ok) {
     if (ok) {
       here_ = true;
       missed_ = 0;
-    } else if (here_ && ++missed_ >= kLostRounds) {
+      good_at_ = now;
+    } else if (here_ && ++missed_ >= 2 && now - good_at_ >= kLostMs) {
       here_ = false;
     }
     return here_;
@@ -457,7 +465,7 @@ class Answers {
 
  private:
   bool here_ = false;
-  uint8_t missed_ = 0;
+  uint32_t missed_ = 0, good_at_ = 0;
 };
 
 // How long a fault must stay away before the ports come back: 2 s, doubled each time it
@@ -486,7 +494,7 @@ class Monitor {
   bool may_try(uint32_t now) const { return !lost_ || (int32_t)(now - try_at_) >= 0; }
   // Its set-up or a round of reads. Returns whether its last reading still stands.
   bool round(uint32_t now, bool ok) {
-    const bool was = answers_.here(), is = answers_.round(ok);
+    const bool was = answers_.here(), is = answers_.round(now, ok);
     if (was && !is) {
       back_.fault(now);
       try_at_ = now + back_.ms();
