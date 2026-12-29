@@ -405,6 +405,8 @@ pub struct Peer {
     next_probe_us: i64,
     /// Our ACKed unicasts to it since the last burst (data counts as exchanges too).
     tx_since_burst: u8,
+    /// Probes sent to it on this visit: the neighbour with the fewest is next.
+    visit_tx: u8,
     pub last_us: i64,
     est: Option<LinkRange>,
     est_us: i64,
@@ -448,6 +450,7 @@ impl Peer {
             burst_left: 0,
             next_probe_us: now_us,
             tx_since_burst: 0,
+            visit_tx: 0,
             last_us: now_us,
             est: None,
             est_us: 0,
@@ -1157,6 +1160,9 @@ impl Ranging {
         }
         let phase = self.phase();
         let (visiting, walking) = (self.ch != 0, self.hop.is_some());
+        if !visiting {
+            self.peers_mut().iter_mut().flatten().for_each(|p| p.visit_tx = 0);
+        }
         let report_gap = if visiting { 15_000 } else if walking { 50_000 } else { REPORT_GAP_US };
         // Reports.
         for i in 0..self.peers().len() {
@@ -1195,9 +1201,18 @@ impl Ranging {
         let (period, burst) = if visiting { (1, REPORT_MIN) } else if walking { (300_000, 2) } else { (self.cfg.period_us.max(1), self.cfg.burst.max(1)) };
         let hop = self.hop;
         let echo = self.echo.take().filter(|_| visiting);
-        let first = self.peers().iter().position(|p| p.as_ref().is_some_and(|p| Some(p.id) == echo)).unwrap_or(0);
-        for i in 0..self.peers().len() {
-            let i = (first + i) % self.peers().len();
+        // On a visit the frames are few and a pass of the loop can take longer than PROBE_GAP_US, so
+        // whoever came first in the table would get them all: the neighbour with the fewest probes is
+        // next, and an answer goes before it only while its sender isn't ahead by more than one.
+        let least = self.peers().iter().flatten().filter(|p| live(p.id)).map(|p| p.visit_tx).min().unwrap_or(0);
+        let echo = echo.filter(|&id| self.peer(id).is_some_and(|p| p.visit_tx <= least.saturating_add(1)));
+        let n = self.peers().len();
+        let rank = |s: &Self, i: usize| s.peers()[i].as_ref().map_or((2, 0, i), |p| if Some(p.id) == echo { (0, 0, i) } else { (1, p.visit_tx, i) });
+        let mut done = None;
+        for _ in 0..n {
+            let Some(at) = (0..n).map(|i| rank(self, i)).filter(|&k| done.is_none_or(|d| k > d)).min() else { break };
+            done = Some(at);
+            let i = at.2;
             let jitter = (self.rand() as i64).rem_euclid(period / 4 + 1);
             let Some(p) = self.peers_mut()[i].as_mut() else { continue };
             if !live(p.id) {
@@ -1220,6 +1235,7 @@ impl Ranging {
                 continue;
             }
             p.burst_left -= 1;
+            p.visit_tx = p.visit_tx.saturating_add(visiting as u8);
             p.next_probe_us = p.next_probe_us.max(now_us) + PROBE_GAP_US;
             let id = p.id;
             let mut len = RangeMsg::Probe { phase, want_report: p.burst_left == 0 }.encode(out)?;
@@ -1834,6 +1850,41 @@ mod tests {
         assert!(sent.iter().flatten().all(|&n| n <= 84_000 / PROBE_GAP_US + 1), "{sent:?}");
         assert!((0..3).all(|i| (0..3).all(|j| i == j || sent[i][j] >= 14)), "{sent:?}");
         assert!(close as i64 * 10 >= all * 4, "{close} of {all} right behind the other direction");
+    }
+
+    /// A loop pass that takes longer than PROBE_GAP_US: every pair still gets its share of the visit.
+    #[test]
+    fn a_visit_serves_every_neighbour_when_the_loop_is_slow() {
+        let plan = crate::hop::Plan { start_ms: 7, len_ms: 60_000, csi: true };
+        let (mut out, live) = ([0u8; MSG_MAX], |_: NodeId| true);
+        let ids = [1u16, 2, 3];
+        for pass_us in [1_000i64, 4_000, 7_000, 11_000] {
+            let mut lamps: Vec<Ranging> = ids.iter().map(|&i| Ranging::new(i as u32 * 77)).collect();
+            for (i, l) in lamps.iter_mut().enumerate() {
+                l.attach(Box::leak(Box::new(PeerTable::new())));
+                l.cfg.enabled = true;
+                (l.ch, l.hop) = (6, Some(plan));
+                for &p in ids.iter().rev().filter(|&&p| p != ids[i]) {
+                    l.track(0, p);
+                }
+            }
+            let mut sent = [[0i64; 3]; 3];
+            for t in (0..84_000i64).step_by(100) {
+                for i in 0..3usize {
+                    if (t + i as i64 * 700) % pass_us != 0 {
+                        continue;
+                    }
+                    if let Some((to, n)) = lamps[i].poll(t, true, &live, &mut out) {
+                        sent[i][to as usize - 1] += 1;
+                        lamps[to as usize - 1].on_msg(t + 300, ids[i], &out[..n]);
+                    }
+                }
+            }
+            for i in 0..3 {
+                let (a, b) = (sent[i][(i + 1) % 3], sent[i][(i + 2) % 3]);
+                assert!(a.min(b) >= 2 && (a - b).abs() <= 3, "pass {pass_us} us: {sent:?}");
+            }
+        }
     }
 
     #[test]
