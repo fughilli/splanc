@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>FX engine performance study (ESP32-C6) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -423,7 +423,7 @@ versions take ~55 cycles). The big remaining lever is <strong>AOT native code</s
 worth 3–20× on top. It is feasible as signed, sandboxed, position-independent
 code, building on the existing JIT’s W^X region and the OTA signing.</p></li>
 </ol>
-<p><img alt="VM vs JIT vs native" src="../../images/q1-vm-jit-native.png" /></p>
+<p><img alt="VM vs JIT vs native" src="../../../../shared/files/2d572158741c4977c51b.png" /></p>
 <hr class="docutils" />
 <section id="method">
 <h2>Method<a class="headerlink" href="#method" title="Link to this heading">¶</a></h2>
@@ -708,7 +708,7 @@ accuracy” below. The f32 twin matches the VM bit for bit.</p>
 <p><strong>Where the cycles go.</strong> VM − native-f32 is pure interpretation, because the
 maths is identical. native-f32 − native-q16 is soft-float plus the float
 transcendental implementations.</p>
-<p><img alt="decomposition" src="../../images/q1-decomposition.png" /></p>
+<p><img alt="decomposition" src="../../../../shared/files/8acd43ec8133c118fa2b.png" /></p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -848,7 +848,7 @@ no OpenAI key in <code class="docutils literal notranslate"><span class="pre">/w
 (VM and VM+JIT, 500-LED helix). Times below include the ~600-cycle firmware
 framing. The programs were measured on the bench rather than through
 <code class="docutils literal notranslate"><span class="pre">fx_bench_netstack</span></code>, which is equivalent within ±2% (see Method).</p>
-<p><img alt="agent cost" src="../../images/q2-agent-cost.png" /></p>
+<p><img alt="agent cost" src="../../../../shared/files/1fed0fe48bbf35e4a56c.png" /></p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -966,7 +966,7 @@ cylinder at 250 LEDs. The raw library isn’t committed; only these derived
 numbers and four rewrites are. The VM numbers below exclude the ~0.6 k-cycle
 firmware framing, so on the device each ms column is about 1.9 ms (sign) or
 0.9 ms (cylinder) higher.</p>
-<p><img alt="library" src="../../images/q2-user-library.png" /></p>
+<p><img alt="library" src="../../../../shared/files/e21d50399289bdb81916.png" /></p>
 <p><strong>Why the 500-LED sign versions run “a fair bit” worse than the 250-LED lamp
 ones.</strong> It isn’t the geometry. Each effect costs the same per LED on both
 fixtures, within 1–4%. The sign-targeted effects are, if anything, cheaper per
@@ -1090,7 +1090,7 @@ estimator’s modelled show term) against measured frame cycles. Bench
 measurements get the +600 cycles/LED firmware framing; fx_bench goldens are
 already firmware numbers. 286 programs: 72 fx_bench, 8 validation, 26 study
 effect × LED-count pairs, 90 user-library × fixture pairs, 90 agent programs.</p>
-<p><img alt="estimator" src="../../images/q3-estimator.png" /></p>
+<p><img alt="estimator" src="../../../../shared/files/fd69eaf5920db68be36e.png" /></p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>

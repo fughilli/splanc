@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh HITL rig: conducted RF, real display flip timing - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -454,7 +454,7 @@ data wires, with a 16-channel analyser.</p>
 The unit holds the RP2350 controller, 4 TinyC6 u.FL DUTs on the conducted matrix, 2 P4+C6
 boards, the camera and the analyser. Each DUT strip has 3 LEDs. The camera looks down on all
 strips and on a sync LED that the controller drives. The analyser taps 11 strip data lines and
-the controller’s SYNC line. <img alt="topology" src="../../images/topology.png" /></p></li>
+the controller’s SYNC line. <img alt="topology" src="../../../../shared/files/1a1ffcbffd567bb3cf66.png" /></p></li>
 <li><p><strong>Links come and go</strong> through the matrix’s cut switches (one per pair) and <strong>one attenuator per
 DUT</strong>, so a pair’s loss is the sum of its two DUTs’ settings plus a fixed part (§2.1). <strong>Links
 change length</strong> through the delay bank on pair 0–1: 16 lengths from 0 to 375 cm of cable. A
@@ -1591,7 +1591,7 @@ becomes a per-LED correction.</p></li>
 <h3>7.5 Accuracy<a class="headerlink" href="#accuracy" title="Link to this heading">¶</a></h3>
 <p>Monte Carlo (<code class="docutils literal notranslate"><span class="pre">accuracy.py</span></code>, 60 trials per condition, random true skews within ±4 ms, the estimator
 run exactly as on the rig):</p>
-<p><img alt="camera accuracy" src="../../images/camera-accuracy.png" /></p>
+<p><img alt="camera accuracy" src="../../../../shared/files/62e1380c43bdf9195d36.png" /></p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
