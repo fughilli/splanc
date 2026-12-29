@@ -37,7 +37,7 @@ from hitl_safe_start import Console, Gate, _runfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RECORD = 4096 + 32
-RENDER = re.compile(r"\[fx\] t=")  # ~1 Hz while an effect renders
+LED_BACK = re.compile(r"\[led\] ws2812 backend=|\[fx\] t=")  # the app drives the LEDs again
 
 
 def _log(s: str) -> None:
@@ -207,13 +207,13 @@ class Hold(Gate):
         start = next((at for at, x in lines if "restarting into the loader" in x), None)
         if start is None:
             return None
-        last = max((at for at, x in lines if at < start and RENDER.search(x)), default=start)
-        back = next((at for at, x in lines if at > start and RENDER.search(x)), None)
-        # The frames are logged once a second: the dark time lies within [back-start, back-last].
+        # Lit until the restart; lit again once the app's LED output is up (the meshdev image
+        # logs no frames, so the output's start line marks it).
+        back = next((at for at, x in lines if at > start and LED_BACK.search(x)), None)
         if back is None:
             return None
-        _log(f"dark between {back - start:.1f} and {back - last:.1f} s")
-        return back - last
+        _log(f"dark from the restart into the loader to the app's LED output: {back - start:.1f} s")
+        return back - start
 
 
 def phase_write(h: Hold, a) -> None:
