@@ -170,3 +170,154 @@ pub fn app_update_allowed(loader_verifies: bool) -> bool {
 pub fn loader_acceptable(m: &Manifest, floor: u32) -> bool {
     m.flags & FLAG_LOADER != 0 && m.flags & FLAG_CHAIN != 0 && m.version >= floor
 }
+
+/// Where the loader stands, kept with the write record. `ldr_ok` (the app may hand over and
+/// may update itself) is [`Stage::Proven`] only: a loader that verifies has not yet shown it
+/// starts on this board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Sectors being written: the factory partition may be torn. Resume at `chain.next_block`.
+    Writing,
+    /// Every block in and h(0) recomputed from the flash: verifies, not yet started here.
+    Written,
+    /// The new loader started on this board and reported back (its first visit).
+    Proven,
+}
+
+/// The write record (NVS on the device). `head` names the loader being written: a different
+/// head never resumes this record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub head: [u8; 32],
+    pub chain: Chain,
+    pub stage: Stage,
+}
+
+/// The record's store. `put` must be durable when it returns Ok (NVS: set + commit).
+pub trait Store {
+    fn put(&mut self, r: &Record) -> Result<(), ()>;
+    fn get(&self) -> Option<Record>;
+}
+
+/// The factory partition, one sector per block.
+pub trait Sectors {
+    fn write(&mut self, i: u32, block: &[u8]);
+    fn read(&self, i: u32, len: usize) -> &[u8];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Refused(Refused),
+    /// The record could not be written (or read back): nothing more is erased. At the start,
+    /// nothing was erased at all; later, the record on store lags the flash by at most one
+    /// block, which is rewritten from that record (the same bytes, checked again).
+    NoRecord,
+    /// After the last block the flash doesn't hash to the manifest's head: start again.
+    NotVerified,
+}
+
+/// One write session over a store and the factory sectors.
+pub struct Session {
+    pub rec: Record,
+}
+
+impl Session {
+    /// Begin, or resume, writing the loader `m` (signature, board and floor checked by the
+    /// caller). Same head as the stored record: resume where it stands. Any other: a new
+    /// record from block 0, put and read back before any sector is touched.
+    pub fn begin(m: &Manifest, store: &mut impl Store) -> Result<Session, Stop> {
+        let chain = Chain::start(m).map_err(Stop::Refused)?;
+        if let Some(r) = store.get() {
+            if r.head == m.sha256 && r.chain.size == m.size && r.chain.version == m.version {
+                return Ok(Session { rec: r });
+            }
+        }
+        let rec = Record { head: m.sha256, chain, stage: Stage::Writing };
+        store.put(&rec).map_err(|_| Stop::NoRecord)?;
+        if store.get() != Some(rec) {
+            return Err(Stop::NoRecord);
+        }
+        Ok(Session { rec })
+    }
+
+    /// One record of the stream: checked, then its sector erased and written, then the
+    /// store updated. Returns true after the last block, once the flash verifies.
+    pub fn block(
+        &mut self,
+        block: &[u8],
+        next: &[u8; 32],
+        store: &mut impl Store,
+        flash: &mut impl Sectors,
+    ) -> Result<bool, Stop> {
+        if self.rec.stage != Stage::Writing {
+            return Err(Stop::Refused(Refused::Done));
+        }
+        self.rec.chain.check(block, next).map_err(Stop::Refused)?;
+        flash.write(self.rec.chain.next_block, block);
+        let mut r = self.rec;
+        r.chain.written(next);
+        if r.chain.done() {
+            let size = r.chain.size;
+            let h = head_of(size, |i| {
+                let len = (size as usize - i as usize * BLOCK).min(BLOCK);
+                flash.read(i, len)
+            });
+            if h != r.head {
+                // Something under the written blocks changed: the whole loader again.
+                let again = Record {
+                    head: r.head,
+                    chain: Chain { next_block: 0, expect: r.head, ..r.chain },
+                    stage: Stage::Writing,
+                };
+                let _ = store.put(&again);
+                self.rec = again;
+                return Err(Stop::NotVerified);
+            }
+            r.stage = Stage::Written;
+        }
+        store.put(&r).map_err(|_| Stop::NoRecord)?;
+        self.rec = r;
+        Ok(r.stage == Stage::Written)
+    }
+
+    /// The new loader started on this board and reported back: only now may the app rely on
+    /// it (hand over, update itself).
+    pub fn proven(&mut self, store: &mut impl Store) -> Result<(), Stop> {
+        if self.rec.stage == Stage::Writing {
+            return Err(Stop::Refused(Refused::NotALoader));
+        }
+        let r = Record { stage: Stage::Proven, ..self.rec };
+        store.put(&r).map_err(|_| Stop::NoRecord)?;
+        self.rec = r;
+        Ok(())
+    }
+}
+
+/// `ldr_ok`: the app may hand over to the loader in place and may update itself. No record:
+/// the loader the lamp came with (or the last proven one) and it verifies.
+pub fn ldr_ok(rec: Option<&Record>, loader_verifies: bool) -> bool {
+    loader_verifies && rec.map_or(true, |r| r.stage == Stage::Proven)
+}
+
+/// May an unfinished write go on now? Starting follows [`may_write`] (on 4 MB Wi-Fi only).
+/// Finishing a write whose factory partition doesn't verify may use any link, Bluetooth
+/// included (12 minutes): a lamp whose Wi-Fi never comes back must not stay without a loader.
+pub fn may_resume(rec: Option<&Record>, factory_verifies: bool, link: Link, big_flash: bool) -> bool {
+    match rec {
+        Some(r) if r.stage == Stage::Writing && !factory_verifies => true,
+        _ => big_flash || link == Link::Wifi,
+    }
+}
+
+/// A user's "forget Wi-Fi" waits only while the factory partition really doesn't verify (the
+/// app says why, and that it is until the write is finished). Written or Proven, or no write:
+/// at once.
+pub fn forget_wifi_waits(factory_verifies: bool) -> bool {
+    !factory_verifies
+}
+
+/// The proving visit stops the effects for its few seconds: only for a Written loader, and
+/// only while nobody uses the lamp (no app connected, no show time or cue pending).
+pub fn may_probe(rec: Option<&Record>, app_connected: bool, timed_pending: bool) -> bool {
+    matches!(rec, Some(r) if r.stage == Stage::Written) && !app_connected && !timed_pending
+}

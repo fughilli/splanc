@@ -168,3 +168,212 @@ fn the_way_out_is_another_loader_write_never_the_app_slot() {
     }
     assert!(!loader_acceptable(&manifest(&img, 19), 20));
 }
+
+/// A record store that can fill up or fail: `room` successful puts left (None: unlimited).
+struct Nvs {
+    rec: Option<Record>,
+    room: Option<u32>,
+    puts: u32,
+}
+impl Nvs {
+    fn new(room: Option<u32>) -> Nvs {
+        Nvs { rec: None, room, puts: 0 }
+    }
+}
+impl Store for Nvs {
+    fn put(&mut self, r: &Record) -> Result<(), ()> {
+        if let Some(n) = self.room.as_mut() {
+            if *n == 0 {
+                return Err(());
+            }
+            *n -= 1;
+        }
+        self.puts += 1;
+        self.rec = Some(*r);
+        Ok(())
+    }
+    fn get(&self) -> Option<Record> {
+        self.rec
+    }
+}
+impl Sectors for Flash {
+    fn write(&mut self, i: u32, b: &[u8]) {
+        Flash::write(self, i, b)
+    }
+    fn read(&self, i: u32, len: usize) -> &[u8] {
+        let s = i as usize * BLOCK;
+        &self.0[s..s + len]
+    }
+}
+
+/// Feed the stream from the record's block on; stop at the first error.
+fn feed(
+    sess: &mut Session,
+    s: &[(Vec<u8>, [u8; 32])],
+    nvs: &mut Nvs,
+    f: &mut Flash,
+) -> Result<bool, Stop> {
+    let mut done = false;
+    while !done {
+        let i = sess.rec.chain.next_block as usize;
+        done = sess.block(&s[i].0, &s[i].1, nvs, f)?;
+    }
+    Ok(done)
+}
+
+#[test]
+fn a_full_store_refuses_before_any_sector_is_erased() {
+    let img = image(BLOCK * 4, 6);
+    let m = manifest(&img, 20);
+    let mut nvs = Nvs::new(Some(0));
+    let f = Flash(vec![0xAA; BLOCK * 4]);
+    assert_eq!(Session::begin(&m, &mut nvs).err(), Some(Stop::NoRecord));
+    assert!(f.0.iter().all(|&b| b == 0xAA), "the old loader untouched");
+    assert_eq!(nvs.get(), None);
+}
+
+#[test]
+fn a_store_that_fills_up_mid_write_stops_and_the_write_resumes_from_the_record() {
+    let img = image(BLOCK * 6 + 77, 8);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    for room in 1..=8u32 {
+        // `room` puts succeed: the first is the record at the start, the rest one per block.
+        let mut nvs = Nvs::new(Some(room));
+        let mut f = Flash(vec![0xAA; BLOCK * 7]);
+        let mut sess = Session::begin(&m, &mut nvs).unwrap();
+        let r = feed(&mut sess, &s, &mut nvs, &mut f);
+        if room >= 8 {
+            assert_eq!(r, Ok(true));
+            continue;
+        }
+        assert_eq!(r, Err(Stop::NoRecord), "room {room}");
+        // The stored record lags the flash by one block at most.
+        let kept = nvs.get().unwrap();
+        assert_eq!(kept.stage, Stage::Writing);
+        assert_eq!(kept.chain.next_block, room - 1);
+        assert!(!ldr_ok(Some(&kept), false));
+        // Room again (GC freed a page, or the next start): the same loader resumes from the
+        // record, rewrites that block and finishes.
+        nvs.room = None;
+        let mut sess = Session::begin(&m, &mut nvs).unwrap();
+        assert_eq!(sess.rec.chain.next_block, room - 1);
+        assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
+        assert_eq!(head_of(m.size, |i| block(&f.0[..m.size as usize], i)), m.sha256);
+    }
+}
+
+#[test]
+fn a_store_that_fails_every_write_never_touches_flash() {
+    let img = image(BLOCK * 3, 2);
+    let m = manifest(&img, 20);
+    let mut nvs = Nvs::new(Some(0));
+    for _ in 0..5 {
+        assert_eq!(Session::begin(&m, &mut nvs).err(), Some(Stop::NoRecord));
+    }
+    assert_eq!(nvs.puts, 0);
+}
+
+#[test]
+fn a_different_loader_mid_write_starts_again_at_block_0_never_a_mix() {
+    let a = image(BLOCK * 5, 1);
+    let b = image(BLOCK * 5 + 300, 2);
+    let (ma, mb) = (manifest(&a, 20), manifest(&b, 21));
+    let (sa, sb) = (stream(&a), stream(&b));
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 6]);
+    let mut sess = Session::begin(&ma, &mut nvs).unwrap();
+    for (blk, next) in &sa[..3] {
+        sess.block(blk, next, &mut nvs, &mut f).unwrap();
+    }
+    // B's head arrives while A's record says block 3.
+    let mut sess = Session::begin(&mb, &mut nvs).unwrap();
+    assert_eq!(sess.rec.chain.next_block, 0);
+    assert_eq!(sess.rec.head, mb.sha256);
+    // A's next block is refused against B's chain: nothing of A goes in after this.
+    assert_eq!(sess.block(&sa[3].0, &sa[3].1, &mut nvs, &mut f), Err(Stop::Refused(Refused::BadBlock)));
+    assert_eq!(feed(&mut sess, &sb, &mut nvs, &mut f), Ok(true));
+    assert_eq!(head_of(mb.size, |i| block(&f.0[..mb.size as usize], i)), mb.sha256);
+    // And A again after B is written is a new write too, from block 0.
+    let sess = Session::begin(&ma, &mut nvs).unwrap();
+    assert_eq!((sess.rec.chain.next_block, sess.rec.stage), (0, Stage::Writing));
+}
+
+#[test]
+fn a_flash_that_doesnt_verify_after_the_last_block_starts_over() {
+    let img = image(BLOCK * 3, 4);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 3]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    sess.block(&s[0].0, &s[0].1, &mut nvs, &mut f).unwrap();
+    sess.block(&s[1].0, &s[1].1, &mut nvs, &mut f).unwrap();
+    f.0[10] ^= 0x40; // block 0 changed under us
+    assert_eq!(sess.block(&s[2].0, &s[2].1, &mut nvs, &mut f), Err(Stop::NotVerified));
+    assert_eq!(nvs.get().unwrap().chain.next_block, 0);
+    assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
+}
+
+#[test]
+fn written_is_not_proven_and_only_proven_is_ldr_ok() {
+    let img = image(BLOCK * 2, 7);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 2]);
+    assert!(ldr_ok(None, true), "the loader the lamp came with");
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(sess.proven(&mut nvs), Err(Stop::Refused(Refused::NotALoader)));
+    assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
+    let r = nvs.get().unwrap();
+    assert_eq!(r.stage, Stage::Written);
+    assert!(!ldr_ok(Some(&r), true), "verifies, not yet started here");
+    // A resume of a written loader writes nothing more.
+    let mut again = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(again.block(&s[0].0, &s[0].1, &mut nvs, &mut f), Err(Stop::Refused(Refused::Done)));
+    sess.proven(&mut nvs).unwrap();
+    assert!(ldr_ok(nvs.get().as_ref(), true));
+    assert!(!ldr_ok(nvs.get().as_ref(), false));
+}
+
+#[test]
+fn a_broken_factory_may_be_finished_over_bluetooth_but_never_started() {
+    let img = image(BLOCK * 2, 3);
+    let m = manifest(&img, 20);
+    let mut nvs = Nvs::new(None);
+    let sess = Session::begin(&m, &mut nvs).unwrap();
+    // 4 MB: starting over Bluetooth stays forbidden.
+    assert_eq!(may_write(3, true, Link::Bluetooth, false), Err(Wait::WifiOnly));
+    // A write under way with the factory partition torn: finish it any way.
+    assert!(may_resume(Some(&sess.rec), false, Link::Bluetooth, false));
+    // The old loader still verifies (the record exists but nothing torn yet): Wi-Fi only.
+    assert!(!may_resume(Some(&sess.rec), true, Link::Bluetooth, false));
+    assert!(may_resume(Some(&sess.rec), true, Link::Wifi, false));
+    assert!(!may_resume(None, true, Link::Bluetooth, false));
+    assert!(may_resume(None, true, Link::Bluetooth, true));
+}
+
+#[test]
+fn forgetting_wifi_waits_only_while_the_factory_partition_does_not_verify() {
+    assert!(forget_wifi_waits(false));
+    assert!(!forget_wifi_waits(true), "written or proven, or no write: at once");
+}
+
+#[test]
+fn the_proving_visit_only_for_a_written_loader_and_an_unused_lamp() {
+    let img = image(BLOCK, 5);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    assert!(!may_probe(Some(&sess.rec), false, false), "still writing");
+    feed(&mut sess, &s, &mut nvs, &mut f).unwrap();
+    assert!(may_probe(Some(&sess.rec), false, false));
+    assert!(!may_probe(Some(&sess.rec), true, false), "an app is connected");
+    assert!(!may_probe(Some(&sess.rec), false, true), "a show time or cue is pending");
+    sess.proven(&mut nvs).unwrap();
+    assert!(!may_probe(Some(&sess.rec), false, false), "proven already");
+    assert!(!may_probe(None, false, false));
+}
