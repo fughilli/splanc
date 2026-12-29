@@ -6,7 +6,6 @@ RUN-FOLDER is a recorder's folder (board*.log), with ranges.jsonl if "update ran
 """
 
 import argparse
-import bisect
 import collections
 import glob
 import json
@@ -54,15 +53,6 @@ class Hist:
         return max(self.c)
 
 
-def near(times: list, answers: list) -> float:
-    """The share of `times` within 0.2 s of an answer, percent."""
-    n = 0
-    for t in times:
-        i = bisect.bisect_left(answers, t - 0.2)
-        n += i < len(answers) and answers[i] <= t + 0.2
-    return 100 * n / max(1, len(times))
-
-
 class Board:
     def __init__(self, path: str) -> None:
         self.name = os.path.basename(path)[:-4]
@@ -77,33 +67,28 @@ class Board:
         self.steps = self.drops = self.beats = 0
         self.heap: dict = {}
         self.exchanges = 0
-        self.asked = self.chance = (
-            0.0  # shares next to an answer to the recorder: of the longest gaps, of any time
-        )
+        # by how many other boards it heard: seconds, light gaps over 15, 50, 110 ms
+        self.light: dict = collections.defaultdict(lambda: [0, 0, 0, 0])
         self.temp = [1e9, -1e9]
         self.channel: list = []
         now = up = left = seconds = 0
-        late: list = []
-        answers: list = []  # when the board answered a question of the recorder
-        any_time: list = []
+        heard = "unknown"
         for t, k, rest in records(path):
             if self.last and t - self.last > 5:
                 self.gaps.append((self.last, t - self.last))
             self.first, self.last = self.first or t, max(self.last, t)
-            if k in ("[mesh]", "[mt]"):
-                answers.append(t)
             if k == "@G":
                 v = rest.split()
                 if len(v) > 1 and v[1].isdigit():
                     self.gap.add(int(v[1]) // 1000)
-                    if int(v[1]) > 110000:
-                        self.over += 1
-                        late.append(t)
+                    self.over += int(v[1]) > 110000
+                    for n, limit in enumerate((15000, 50000, 110000)):
+                        self.light[heard][n + 1] += int(v[1]) > limit
             elif k == "@H":
                 v = rest.split()
                 if len(v) == 8 and all(x.isdigit() for x in v[:1] + v[3:]):
                     seconds += 1
-                    any_time.append(t)
+                    self.light[heard][0] += 1
                     if int(v[0]) + 1_000_000 < up:
                         self.reset(t, "seen by its clock")
                         left = 0
@@ -122,7 +107,9 @@ class Board:
                 self.exchanges += 1
             elif k == "[mt]" and rest.startswith("st "):
                 v = kv(rest)
-                self.states[rest.split()[1]] += 1
+                # rep: what it tells the app. The first word is the clock's inner state, which stays "synced"
+                # when a board is alone.
+                self.states[v.get("rep", rest.split()[1])] += 1
                 n = int(v["now"]) if v.get("now", "").isdigit() else 0
                 if n + 1_000_000 < now:
                     self.reset(t, "seen by its clock")
@@ -130,7 +117,7 @@ class Board:
                 if v.get("qerr", "").isdigit():
                     self.qerr.add(int(v["qerr"]))
                 if v.get("peers", "").isdigit():
-                    q = int(v["peers"])
+                    q = heard = int(v["peers"])
                     if not self.alone or self.alone[-1][1] != q:
                         self.alone.append((t, q))
             elif k == "[mt]" and rest.startswith("step "):
@@ -144,7 +131,6 @@ class Board:
             elif "reset_reason=" in rest:
                 self.reset(t, rest.split("reset_reason=", 1)[1].strip()[:40])
                 now = 0
-        self.asked, self.chance = near(late, answers), near(any_time, answers)
         # One @H a second is what everything here hangs on; half of them may be lost.
         time_on = self.last - self.first - sum(g for _, g in self.gaps)
         need(path, "@H", seconds, max(10, int(time_on / 2)))
@@ -191,18 +177,21 @@ def board_page(b: Board) -> None:
         )
     if b.gap.c:
         print(
-            "  light task late by over 15 ms: %d times, typical %d ms, over 110 ms %d (%.1f a minute), largest %d ms. "
-            "Of those over 110 ms, %.0f %% came within 0.2 s of an answer to the recorder (#2176); of any time: %.0f %%"
+            "  light task late by over 15 ms: %d times, typical %d ms, over 110 ms %d (%.1f a minute), largest %d ms"
             % (
                 b.gap.n(),
                 b.gap.pct(50),
                 b.over,
                 b.over / max(1e-9, (b.last - b.first) / 60),
                 max(b.gap.c),
-                b.asked,
-                b.chance,
             )
         )
+        for heard, (sec, *n) in sorted(b.light.items(), key=str):
+            if sec >= 60:
+                print(
+                    "    other boards heard: %s (%.0f min): over 15 / 50 / 110 ms %s a minute"
+                    % (heard, sec / 60, " / ".join("%.1f" % (x / sec * 60) for x in n))
+                )
     else:
         print("  light task late by over 15 ms: NO RECORDS (@G)")
     print("  beats shown: %s" % (b.beats or "NONE RECORDED"))
