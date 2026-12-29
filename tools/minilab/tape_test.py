@@ -1,7 +1,15 @@
+import contextlib
+import io
+import os
+import struct
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import tape
+from records import Unreadable
 
 
 def channels(rng, d, gains):
@@ -87,6 +95,23 @@ class Tape(unittest.TestCase):
         self.assertFalse(judge(1.0, 1.2))
         self.assertTrue(judge(1.0, 6.6))
         self.assertTrue(judge(1.0, None))
+
+    def test_a_walk_it_cannot_read_is_an_error(self):
+        lx = b"LX\x01\0" + struct.pack("<HHBBhIiIiII", 7, 1, 1, 0, 0, 1, 0, 2, 0, 3, 4)
+        for data in (b"", b"LQ" + bytes(60), lx):
+            d = tempfile.mkdtemp()
+            w = os.path.join(d, "tape-1-hop")
+            os.mkdir(w)
+            for i in (1, 2, 3):
+                with open(os.path.join(w, "csi-lamp%d.bin" % i), "wb") as f:
+                    f.write(len(data).to_bytes(2, "little") + data if data else b"")
+            with mock.patch.object(sys, "argv", ["x", d]), contextlib.redirect_stdout(
+                io.StringIO()
+            ):
+                self.assertRaises(Unreadable, tape.main)  # lamp1.json is missing
+                for i in (1, 2, 3):
+                    open(os.path.join(w, "lamp%d.json" % i), "w").close()
+                self.assertRaises(Unreadable, tape.main)  # nothing in the datagrams
 
 
 if __name__ == "__main__":

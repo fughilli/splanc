@@ -16,9 +16,9 @@ import collections
 import json
 import os
 import struct
-import sys
 
 import numpy as np
+from records import Unreadable, run
 
 C = 0.299792458  # m/ns
 STEP = 0.3125e-3  # GHz between two carriers
@@ -83,6 +83,12 @@ def read_lamp(path: str) -> tuple:
                 seq = struct.unpack_from("<H", b, a + 4)[0] >> 4
                 rec.append((v, chan[v], b[a + 2] << 8 | b[a + 3], seq, iq[1::2] + 1j * iq[::2]))
             a += 48 + ((ln + 3) & ~3)
+    if not rec or not ex:
+        raise Unreadable(
+            "%s: %d bytes, %d channel responses and %d exchanges found. Either the board sent nothing or this is "
+            "another format. NOTHING CAN BE SAID about this step; repeat it only after main has looked at it."
+            % (path, len(d), len(rec), len(ex))
+        )
     return rec, ex
 
 
@@ -591,16 +597,23 @@ def main() -> int:
     os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))  # bazel run starts elsewhere
     real = {int(s.split("=")[0]): [float(x) for x in s.split("=")[1].split(",")] for s in a.sides}
     given = {v.lower(): k for k, v in (x.split("=") for x in a.ids.split(",") if x)}
-    steps, reads, missing = {}, {}, []
+    steps, reads, missing, broken = {}, {}, [], 0
     for n in range(1, 7):
         d = os.path.join(a.folder, "tape-%d-hop" % n)
-        if n in a.skip or not os.path.exists(os.path.join(d, "csi-lamp3.bin")):
+        if n in a.skip or not os.path.isdir(d):
             continue
+        gone = [x for i in (1, 2, 3) for x in ("csi-lamp%d.bin" % i, "lamp%d.json" % i)]
+        gone = [x for x in gone if not os.path.exists(os.path.join(d, x))]
+        if gone:
+            raise Unreadable(
+                "%s: %s missing, the walk was not saved completely" % (d, ", ".join(gone))
+            )
         r = steps[n] = cached(d)
         long, place = PLAN[n - 1]
         print("\n== Step %d: %.2f m, place %d" % (n, a.long if long else 0.5, place))
         if None in r["own"]:
             print("NOT USABLE: a board gave no data (heard: %s). Repeat this step." % r["own"])
+            broken = 2
             continue
         name = given or dict(zip(r["own"], ("3", "A", "B")))
         if any(o not in name for o in r["own"]):
@@ -669,7 +682,7 @@ def main() -> int:
     done = sorted({n for n, _ in reads})
     if not done:
         print("no usable step in %s yet" % a.folder)
-        return 1
+        return 2
     med = {
         x: [r for (s, _), (r, _) in reads.items() if PLAN[s - 1][0] == x and r is not None]
         for x in (0, 1)
@@ -681,7 +694,7 @@ def main() -> int:
         )
     if len(done) < 6:
         print("Steps so far: %s. No verdict before all six." % ", ".join(map(str, done)))
-        return 0
+        return broken
     word, zero, hits, per_pair, grow, want = verdict(reads, a.long)
     print("\n== The rule: the phase method %s" % word)
     print(
@@ -754,4 +767,4 @@ def offset_spread(chs: list) -> float:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    run(main)

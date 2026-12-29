@@ -77,7 +77,11 @@ py_test(
 
 py_binary(
     name = "tape",
-    srcs = ["tape.py"],
+    srcs = [
+        "records.py",
+        "tape.py",
+    ],
+    imports = ["."],
     deps = [requirement("numpy")],
 )
 
@@ -85,6 +89,7 @@ py_test(
     name = "tape_test",
     size = "small",
     srcs = [
+        "records.py",
         "tape.py",
         "tape_test.py",
     ],
@@ -94,10 +99,30 @@ py_test(
 
 py_binary(
     name = "night",
-    srcs = ["night.py"],
+    srcs = [
+        "night.py",
+        "records.py",
+    ],
+    imports = ["."],
 )
 
 py_binary(
     name = "jump",
-    srcs = ["jump.py"],
+    srcs = [
+        "jump.py",
+        "records.py",
+    ],
+    imports = ["."],
+)
+
+py_test(
+    name = "records_test",
+    size = "small",
+    srcs = [
+        "jump.py",
+        "night.py",
+        "records.py",
+        "records_test.py",
+    ],
+    imports = ["."],
 )

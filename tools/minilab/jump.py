@@ -15,8 +15,9 @@ import collections
 import glob
 import os
 import statistics
-import sys
 import time
+
+from records import Unreadable, need, records, run
 
 ZERO_X4, M_X4 = 1424 * 4, 0.2342 / 4
 
@@ -29,31 +30,34 @@ def pct(v: list, p: float) -> float:
 def read(path: str, lo: float, hi: float) -> tuple:
     """-> own id, exchanges [(time, peer, metres, ppb, phases)], temperatures [(time, degrees)] between lo and hi."""
     own, ex, temp = None, [], []
-    with open(path, errors="replace") as f:
-        for s in f:
-            p = s.split(" ", 3)
-            if len(p) < 4 or len(p[0]) != 16 or not p[0].isdigit():
-                continue
-            if p[2] == "[mesh]" and "info id=" in p[3]:
-                own = p[3].split("info id=", 1)[1].split()[0]
-            t = int(p[0]) / 1e6
-            if not lo <= t <= hi:
-                continue
-            v = p[3].split()
-            try:
-                if p[2] == "@E" and len(v) == 14 and v[11] == "0":
-                    ex.append((t, v[1], (int(v[10]) - ZERO_X4) * M_X4, int(v[9]), (v[12], v[13])))
-                elif p[2] == "@H" and len(v) == 8:
-                    temp.append((t, int(v[2]) / 100))
-            except ValueError:
-                pass
+    for t, k, rest in records(path):
+        if k == "[mesh]" and "info id=" in rest:
+            own = rest.split("info id=", 1)[1].split()[0]
+        if not lo <= t <= hi:
+            continue
+        v = rest.split()
+        try:
+            if k == "@E" and len(v) == 14 and v[11] == "0":
+                ex.append((t, v[1], (int(v[10]) - ZERO_X4) * M_X4, int(v[9]), (v[12], v[13])))
+            elif k == "@H" and len(v) == 8:
+                temp.append((t, int(v[2]) / 100))
+        except ValueError:
+            pass
+    mid = (lo + hi) / 2
+    for what, side in (
+        ("before", [x for x in ex if x[0] < mid]),
+        ("after", [x for x in ex if x[0] >= mid]),
+    ):
+        need(path, "@E (exchanges) %s the time" % what, len(side), 10)
+    need(path, "@H (temperature)", len(temp), 2)
     return own, ex, temp
 
 
 def when(at: str, path: str) -> float:
     """The local time of day `at` within the log at path."""
-    with open(path, errors="replace") as f:
-        first = next(int(s[:16]) / 1e6 for s in f if s[:16].isdigit() and s[16:17] == " ")
+    first = next((t for t, _, _ in records(path)), None)
+    if first is None:
+        raise Unreadable("%s: not a single record of the recorder in it" % path)
     d = time.localtime(first)
     h, m, s = (int(x) for x in at.split(":"))
     t = time.mktime((d.tm_year, d.tm_mon, d.tm_mday, h, m, s, 0, 0, -1))
@@ -77,9 +81,11 @@ def main() -> int:
         return 1
     at, span = when(a.at, logs[0]), a.minutes * 60
     print("before / after %s, %g minutes each; metres raw" % (a.at, a.minutes))
+    seen = set()
     for path in logs:
         own, ex, temp = read(path, at - span, at + span)
         me = name.get(own or "", own or os.path.basename(path)[:-4])
+        seen.add(me)
         cut = [[y for t, y in temp if (t < at) == b] for b in (True, False)]
         print(
             "\n%s: temperature %s"
@@ -126,8 +132,14 @@ def main() -> int:
                 "      a minute around, every 5 s: "
                 + " ".join("%+.1f" % statistics.median(v) for _, v in sorted(bins.items()))
             )
+    gone = sorted(set(name.values()) - seen)
+    if gone:
+        print(
+            "\nNOT RECORDED: board %s. What it measured and its temperature are missing here."
+            % ", ".join(gone)
+        )
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    run(main)

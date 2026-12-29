@@ -108,6 +108,13 @@ async def status(lamp: Lamp, within: float = 60) -> dict:
         out = {"fw": w.fw_version, "recovery_program": oc.in_loader(w)}
         out["ota"] = oc.status_dict(await oc.rpc(lamp, oc.client(get_ota_status=pb.GetOtaStatus())))
         if not oc.in_loader(w):
+            out["board_temp_c"] = None  # an extra: status works without it
+            try:
+                ask = oc.client(get_board_power=pb.GetBoardPower())
+                p = await oc.rpc(lamp, ask, "board_power_state", timeout=8)
+                out["board_temp_c"] = p.temp_mdeg / 1000 if p.supported else None
+            except (oc.OtaError, TimeoutError) as e:
+                print("board temperature not available: %s" % e)
             m = await oc.rpc(lamp, oc.client(get_mesh=pb.GetMesh()), "mesh")
             s = m.state
             out["mesh"] = {
