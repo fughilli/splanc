@@ -236,6 +236,17 @@ jobs:
           python3 pi/hitl/observability/ram/snapshot.py --target esp32c6_netstack --out "$RUNNER_TEMP/ram" -- \
             -c opt --disk_cache="$HOME/.cache/bazel-disk"
 
+      # Combined check only (never merged): print the stack and mesh figures of this image.
+      - name: Stack and mesh figures
+        continue-on-error: true
+        run: |
+          bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=all \
+            //firmware/player_app:stack_bound_test \
+            //firmware/player_app:frontend_stack_bound_test \
+            //firmware/player_app:p4_stack_bound_test \
+            //firmware/player_app:mesh_block_budget_test \
+            //firmware/player_app:boot_heap_budget_test
+
       # The mesh HITL images (//pi/hitl/harness:mesh_*): _meshdev (dev-only site key, never
       # published: release.yaml refuses it) and the M3a spike. Build-only, so a PR can't break
       # them unnoticed; the mesh HITL gates run on request, on hitl-rig-1.
