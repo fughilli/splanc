@@ -127,6 +127,36 @@ def lost_and_back(lines: list[tuple[float | None, str]]) -> dict | None:
     return None
 
 
+KEPT_MS = 300  # a command kept for late members goes out after 400 ms (RESEND_US)
+
+
+def early_answer(msgs: list[dict], op: int) -> dict | None:
+    """The mesh's answer to command `op` among the messages (None: none yet). OK only when
+    every member took it, and late enough that the lamp had to keep it: one sent at once
+    means the other lamp was in the session already, which proves nothing."""
+    for m in msgs:
+        r = m.get("result") if m.get("type") == "mesh" else None
+        if not r or int(r.get("opId") or 0) != op:
+            continue
+        mem = [
+            {
+                "node": int(x.get("node", 0)),
+                "status": x.get("status", "MESH_MEMBER_OK"),
+                "ms": int(x.get("latencyMs", 0)),
+            }
+            for x in r.get("members", [])
+        ]
+        why = ""
+        if r.get("error", "MESH_SEND_OK") != "MESH_SEND_OK":
+            why = str(r["error"])
+        elif not mem or any(x["status"] != "MESH_MEMBER_OK" for x in mem):
+            why = "not every lamp took it"
+        elif max(x["ms"] for x in mem) < KEPT_MS:
+            why = "sent at once: the other lamp was in the session already"
+        return {"ok": not why, "why": why, "members": mem}
+    return None
+
+
 def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
     """The gate (missing evidence fails):
 
@@ -135,6 +165,7 @@ def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
     idle      the app kept its own unused connection to a lamp with the bridge connected
     bridge_search  a search by the bridge took that lamp; the app came back by itself, each time
     create    the app made a mesh of the C6s (all set up, all joined)
+    early     a schedule, a loop and a scene saved right after connecting were answered and kept
     offer     the C6's Mesh section offered "Add bridge to mesh"
     add       the flow ended on its done screen, all five stages ok
     bridge    the bridge says it is a member of that mesh (pimesh)
@@ -144,7 +175,7 @@ def verdict(steps: dict[str, dict], c6s: int) -> tuple[bool, list[str]]:
     restore   the bridge left the mesh and runs as found (relay and players restored)
     """
     why: list[str] = []
-    for name in ("connect", "pair", "idle", "bridge_search", "create", "offer"):
+    for name in ("connect", "pair", "idle", "bridge_search", "create", "early", "offer"):
         if not steps.get(name, {}).get("ok"):
             why.append(f"{name}: {steps.get(name, {}).get('fail') or 'not ok'}")
     add = steps.get("add", {})

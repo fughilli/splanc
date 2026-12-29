@@ -19,6 +19,7 @@ def good() -> dict:
         "idle": {"ok": True},
         "bridge_search": {"ok": True},
         "create": {"ok": True},
+        "early": {"ok": True},
         "offer": {"ok": True},
         "add": {"ok": True, "done": True, "stages": stages()},
         "bridge": {"phase": "member", "mesh_match": True},
@@ -94,6 +95,24 @@ def test_mcp_reply_parsing() -> None:
     assert core.mcp_result(body) == {"members": []}
     err = {"result": {"isError": True, "content": [{"type": "text", "text": "no gateway"}]}}
     assert core.mcp_result(err) == {"error": "no gateway"}
+
+
+def test_early_answer() -> None:
+    def msg(ms: int, **kw: object) -> dict:
+        return {
+            "type": "mesh",
+            "result": {"opId": 7, "members": [{"node": 9, "latencyMs": ms, **kw}]},
+        }
+
+    other = {"type": "mesh", "result": {"opId": 8}}
+    assert core.early_answer([{"type": "schedule_state"}, other], 7) is None
+    assert core.early_answer([other, msg(460)], 7)["ok"]
+    assert not core.early_answer([msg(20)], 7)["ok"], "the window was missed"
+    assert not core.early_answer([msg(0, status="MESH_MEMBER_MISSING")], 7)["ok"]
+    assert not core.early_answer([{"type": "mesh", "result": {"opId": 7}}], 7)["ok"]
+    s = good()
+    s["early"] = {"ok": False}
+    assert not core.verdict(s, 2)[0]
 
 
 def test_lost_and_back() -> None:

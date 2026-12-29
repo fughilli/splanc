@@ -29,6 +29,8 @@ here; the client falls back to the relay by design).
   add      the flow: check, "Add bridge", the five stages, "Your bridge is in ..."
   bridge   pimesh on the bridge: a member of the app's mesh
   map      the mesh map lists the bridge ("Splanc bridge")
+  early    a schedule, a loop and a scene for the whole mesh, each sent on the app's connection
+           right behind its unlock: answered by the other C6 too, which then has them
   ai_send  MCP through the relay with the app's token: mesh_send set_brightness answered
            OK by every member (the other C6 and the bridge)
   restore  the bridge leaves; relay, players and Wi-Fi as found; the agent restarted;
@@ -62,6 +64,7 @@ from pathlib import Path
 
 import bridge_recovery
 from bridge_app_e2e_core import (
+    early_answer,
     lost_and_back,
     mcp_result,
     mesh_id_int,
@@ -72,7 +75,8 @@ from bridge_app_e2e_core import (
 from hitl_bridge_mesh_join import KEY, TOKEN, Bridge
 from hitl_client import Reservation
 from hitl_mesh_app_e2e import DESKTOP, TOPO_ROWS_JS, App, _chromium, _layout
-from hitl_mesh_apply_at_skew import TimeDut, lease_all
+from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc, lease_all
+from hitl_mesh_gateway import _dec, _enc, mesh_send
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_gang import acquire_gang
@@ -93,6 +97,31 @@ SEARCH_JS = """([relay, token]) => new Promise((done, fail) => {
     if (m.t === "r" && m.id === 1) { w.close(); done(m.ok); }
   };
 })"""
+# Sends the armed frame (hex, sessionStorage "early") right behind the app's own unlock
+# (ClientMessage.mesh_admin.unlock), on the app's connection, and keeps what comes back.
+EARLY_JS = """() => {
+  const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const isUnlock = (d) => {
+    const u = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(0);
+    if (u[0] !== 0xaa || u[1] !== 0x06) return false; // field 101
+    let i = 2;
+    while (u[i] & 0x80) i++;
+    return u[i + 1] === 0x12; // field 2
+  };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (d) {
+    send.call(this, d);
+    const f = sessionStorage.getItem("early");
+    if (!f || !isUnlock(d)) return;
+    sessionStorage.removeItem("early");
+    window.__early = [];
+    this.addEventListener("message", async (e) => {
+      const b = e.data instanceof Blob ? await e.data.arrayBuffer() : e.data;
+      if (typeof b !== "string") window.__early.push(hex(b));
+    });
+    send.call(this, Uint8Array.from(f.match(/../g), (x) => parseInt(x, 16)));
+  };
+}"""
 SEARCH_WAIT_S = 330  # the bridge searches every 5 minutes (agent/src/bridge/lanBridge.ts)
 PILL_JS = (
     "() => { const p = document.querySelector('.desktop-connection.k-pill');"
@@ -521,6 +550,7 @@ def run(args: argparse.Namespace) -> int:
                 viewport=DESKTOP, device_scale_factor=2, ignore_https_errors=True
             )
             ctx.add_init_script(lg.seed_js(seed, args.theme))
+            ctx.add_init_script(f"({EARLY_JS})()")
             page = ctx.new_page()
             app = App(page, shots, args.out, lg)
             ui.append(app)
@@ -644,6 +674,80 @@ def run(args: argparse.Namespace) -> int:
                 s["phase"] = phases
                 s["ok"] = all(v == "member" for v in phases.values())
             need("create")
+
+            with step("early") as s:
+                # Saved for the whole mesh right after connecting (#2175): the lamp has the
+                # command before the other lamp is in the session. Each is answered, by the
+                # other lamp too, and is there afterwards.
+                saves = {
+                    "schedule": {
+                        "type": "set_schedule",
+                        "rules": [
+                            {
+                                "id": 7,
+                                "disabled": True,
+                                "label": "early",
+                                "minute_of_day": 60,
+                                "days_mask": 127,
+                                "power": {"on": True},
+                            }
+                        ],
+                    },
+                    "loop": {
+                        "type": "set_loop",
+                        "loop": {
+                            "id": 5,
+                            "name": "early",
+                            "entries": [{"effect_id": "early-fx", "duration_s": 20}],
+                        },
+                    },
+                    "scene": {
+                        "type": "store_scene",
+                        "scene": {
+                            "id": "early",
+                            "name": "early",
+                            "entries": [{"effect_id": "early-fx"}],
+                        },
+                    },
+                }
+                s["saves"] = {}
+                for n, (what, inner) in enumerate(saves.items()):
+                    op = 0x0E00 + n
+                    frame = _enc(mesh_send(inner, op, timeout_ms=4000)).hex()
+                    app.go(QUIET)
+                    page.evaluate("(f) => sessionStorage.setItem('early', f)", frame)
+                    page.reload(wait_until="load", timeout=30_000)
+                    end = time.monotonic() + args.connect_timeout
+                    while time.monotonic() < end and not page.evaluate("() => !!window.__early"):
+                        page.wait_for_timeout(100)
+                    got = None
+                    end = time.monotonic() + 7.0  # the app's own limit for such a save
+                    while time.monotonic() < end and not got:
+                        page.wait_for_timeout(100)
+                        msgs = [
+                            _dec(bytes.fromhex(h))
+                            for h in page.evaluate("() => window.__early || []")
+                        ]
+                        got = early_answer(msgs, op)
+                    s["saves"][what] = got or {"ok": False, "why": "no answer in 7 s"}
+                    _log(f"early {what}: {json.dumps(s['saves'][what])}")
+
+                async def held() -> dict:
+                    sock = await _hello(duts[1].url)
+                    async with sock:
+                        sc = await _rpc(sock, {"type": "get_schedule"}, ("schedule_state",))
+                        lo = await _rpc(sock, {"type": "get_loops"}, ("loop_state",))
+                        sn = await _rpc(sock, {"type": "get_scenes"}, ("scene_state",))
+                    return {
+                        "schedule": any(r.get("id") == 7 for r in sc.get("rules", [])),
+                        "loop": any(x.get("id") == 5 for x in lo.get("loops", [])),
+                        "scene": "early" in sn.get("ids", []),
+                    }
+
+                s["other_lamp_has"] = asyncio.run(held())
+                s["ok"] = all(x["ok"] for x in s["saves"].values()) and all(
+                    s["other_lamp_has"].values()
+                )
 
             with step("offer") as s:
                 app.open_device_sheet()
