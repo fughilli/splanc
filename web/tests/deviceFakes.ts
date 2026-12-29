@@ -103,7 +103,8 @@ export interface PlayerIdentity {
   fwGitDirty?: boolean;
 }
 
-export type PlayerMode = "answer" | "refuse" | "silent";
+/** "absent": nobody has the address, which a browser reports as a failure after about 3 s. */
+export type PlayerMode = "answer" | "refuse" | "silent" | "absent";
 
 type ClientMsg = { type: string } & Record<string, unknown>;
 
@@ -265,6 +266,10 @@ export class FakeWebSocket {
       if (this.readyState !== 0) return; // closed before it connected
       const p = this.lan.players.get(this.host);
       if (!p || p.mode === "silent") return; // no answer: only a client timeout ends it
+      if (p.mode === "absent") {
+        setTimeout(() => (this.onerror?.(), this.finishClose()), 3_000);
+        return;
+      }
       const refuse = p.mode === "refuse" || p.refuseNext > 0;
       if (p.mode !== "refuse" && p.refuseNext > 0) p.refuseNext--;
       if (refuse) {

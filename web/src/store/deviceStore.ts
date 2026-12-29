@@ -53,6 +53,9 @@ export interface KnownDevice {
    * device's Wi-Fi record is merged into it on a Bluetooth connect, so falling back
    * to Bluetooth never loses the way back to Wi-Fi (#444). Absent on wss records. */
   lanUrl?: string;
+  /** The last address of a lamp now saved under its own `.local` name. A phone may stop
+   * finding that name, so this one is still tried (net/redial.ts). */
+  lastAddr?: string;
   /** ISO time a wss session last reached `welcome` at this record's LAN address
    * (wssUrl, or lanUrl for a Bluetooth record): its certificate was trusted in this
    * browser. A later failure there is then far likelier a busy or unreachable device
@@ -68,6 +71,11 @@ export interface KnownDevice {
   unfinishedUpdate?: UnfinishedUpdate;
   /** ISO timestamp of the last successful connection. */
   lastSeen: string;
+}
+
+/** An address that only resolves by mDNS. */
+export function isLocalName(url: string): boolean {
+  return labelForUrl(url).replace(/:\d+$/, "").toLowerCase().endsWith(".local");
 }
 
 /** Whether a URL is a synthetic Bluetooth key (`ble:<id>`), not a LAN address. */
@@ -145,6 +153,7 @@ function normalize(d: Partial<KnownDevice> & { id: string; wssUrl: string }): Kn
     ...(d.fwVersion !== undefined ? { fwVersion: d.fwVersion } : {}),
     ...(d.captureStride !== undefined ? { captureStride: d.captureStride } : {}),
     ...(d.lanUrl ? { lanUrl: d.lanUrl } : {}),
+    ...(d.lastAddr ? { lastAddr: d.lastAddr } : {}),
     ...(d.wssOkAt ? { wssOkAt: d.wssOkAt } : {}),
     ...(d.certNew ? { certNew: true as const } : {}),
     ...((): Pick<KnownDevice, "wifiSetup" | "unfinishedUpdate"> => {
@@ -535,6 +544,8 @@ class DeviceStore {
       d.id = newId;
     }
     const now = new Date().toISOString();
+    if (!isLocalName(wssUrl)) delete d.lastAddr;
+    else if (!isLocalName(d.wssUrl)) d.lastAddr = d.wssUrl;
     d.wssUrl = wssUrl;
     d.lastSeen = now;
     if (trusted) d.wssOkAt = now;
@@ -563,7 +574,7 @@ class DeviceStore {
    * id changed since. Re-saved when the active lamp's MAC becomes known. */
   private saveSelection(id: string | null): void {
     const d = id ? this.get(id) : undefined;
-    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "" });
+    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "", lastAddr: d?.lastAddr ?? "" });
   }
 
   /** The saved record a selection points at: by its id, else (the id changed: a MAC
@@ -579,6 +590,22 @@ class DeviceStore {
       .filter((d) => d.bleMac && sameMac(d.bleMac, sel.mac))
       .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
     return byMac ? { dev: byMac, by: "mac" } : undefined;
+  }
+
+  /** The selected lamp's record was lost with the device list and is made anew from the
+   * selection. It also knows who the lamp is and, saved under its name, its last address:
+   * without those a name this phone doesn't find would be the only way to it. */
+  rebuild(sel: Pick<ActiveSelection, "mac" | "label" | "url" | "lastAddr">): KnownDevice {
+    const dev = this.upsert(sel.url, sel.label || undefined);
+    return (
+      this.mutate(dev.id, (d) => {
+        if (sel.mac && !d.bleMac) d.bleMac = sel.mac;
+        if (sel.lastAddr && isLocalName(d.wssUrl)) {
+          d.lastAddr = sel.lastAddr;
+          d.wssOkAt ??= new Date().toISOString(); // it was reached there (readdress)
+        }
+      }) ?? dev
+    );
   }
 
   /** Set the display name. Shown immediately (optimistic) and queued as a
