@@ -842,10 +842,13 @@ pub unsafe extern "C" fn lm_pool_publish(name: *const u8, name_len: usize, vals:
 pub const ORIGIN_CONTROL: u16 = 0xffff;
 /// Longest publication prefix (`rock/`): a prefixed IMU name still fits a topic name.
 pub const PREFIX_MAX: usize = 11;
+/// The highest publication rate.
+const PUB_HZ_MAX: u32 = 50;
 
 /// This member's publication settings from set_topic{publish}: written by the message
 /// handler and read by the mesh tick (mesh_topic.rs), both on the loop task; the tick applies
-/// them when the generation moves. Console `MESH TOPIC hz|scope` still sets the mesh's own copy.
+/// them when the generation moves. Stored across restarts ([`lm_topic_pub_record`]). Console
+/// `MESH TOPIC hz|scope` still sets the mesh's own copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PubSettings {
     pub gen: u32,
@@ -878,6 +881,63 @@ pub unsafe extern "C" fn lm_topic_pub(hz: *mut u32, mesh_scope: *mut bool, prefi
     core::ptr::copy_nonoverlapping(p.prefix.as_ptr(), prefix, PREFIX_MAX);
     *prefix_len = p.prefix_len;
     p.gen
+}
+
+/// The stored settings' format: version, hz, flags (bit 0: mesh scope), the prefix's bytes.
+const PUB_RECORD_V: u8 = 1;
+/// The longest stored record ([`lm_topic_pub_record`]); main.cpp's buffers.
+pub const PUB_RECORD_MAX: usize = 3 + PREFIX_MAX;
+
+/// The publication settings' generation: main.cpp stores them when it moves.
+#[no_mangle]
+pub extern "C" fn lm_topic_pub_gen() -> u32 {
+    pub_settings().gen
+}
+
+/// The settings as the record main.cpp stores; 0 when none were ever given.
+///
+/// # Safety
+/// Loop task; `out` writable for `cap` bytes ([`PUB_RECORD_MAX`] always suffice).
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub_record(out: *mut u8, cap: usize) -> usize {
+    let p = pub_settings();
+    let n = 3 + p.prefix_len as usize;
+    if p.gen == 0 || out.is_null() || cap < n {
+        return 0;
+    }
+    let head = [PUB_RECORD_V, p.hz as u8, p.mesh_scope as u8];
+    core::ptr::copy_nonoverlapping(head.as_ptr(), out, 3);
+    core::ptr::copy_nonoverlapping(p.prefix.as_ptr(), out.add(3), n - 3);
+    n
+}
+
+/// The stored settings back at boot, before the mesh publishes anything. A record that isn't
+/// whole or valid is ignored (the defaults stay).
+///
+/// # Safety
+/// setup(), before the mesh starts; `p` readable for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topic_pub_restore(p: *const u8, n: usize) -> bool {
+    if p.is_null() || !(3..=PUB_RECORD_MAX).contains(&n) {
+        return false;
+    }
+    let r = core::slice::from_raw_parts(p, n);
+    if r[0] != PUB_RECORD_V || r[1] > PUB_HZ_MAX as u8 || r[2] > 1 || (n > 3 && !topic_name_ok(&r[3..])) {
+        return false;
+    }
+    set_pub(u32::from(r[1]), r[2] != 0, &r[3..]);
+    true
+}
+
+/// New publication settings (`prefix`: at most [`PREFIX_MAX`] bytes, checked by the callers).
+unsafe fn set_pub(hz: u32, mesh: bool, prefix: &[u8]) {
+    let p = &mut *addr_of_mut!(PUB);
+    p.gen = p.gen.wrapping_add(1).max(1);
+    p.hz = hz.min(PUB_HZ_MAX);
+    p.mesh_scope = mesh;
+    p.prefix = [0; PREFIX_MAX];
+    p.prefix[..prefix.len()].copy_from_slice(prefix);
+    p.prefix_len = prefix.len() as u8;
 }
 
 /// A topic name: `[a-z0-9_/]`, 1..=23 bytes (splanc_mesh::topic::valid_name).
@@ -1006,13 +1066,7 @@ pub(crate) unsafe fn set_topic(body: &[u8]) -> bool {
         }
     }
     if let Some((hz, mesh, prefix)) = t.publish {
-        let p = &mut *addr_of_mut!(PUB);
-        p.gen = p.gen.wrapping_add(1).max(1);
-        p.hz = hz.min(50);
-        p.mesh_scope = mesh;
-        p.prefix = [0; PREFIX_MAX];
-        p.prefix[..prefix.len()].copy_from_slice(prefix);
-        p.prefix_len = prefix.len() as u8;
+        set_pub(hz, mesh, prefix);
     }
     true
 }
