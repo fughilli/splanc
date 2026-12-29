@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6434,
+    "test_cases": 6439,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5303,
+    "test_cases_unowned": 5308,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -4385,7 +4385,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1822,
+        "cases": 1827,
         "owned": 209,
         "quarantined": 0,
         "owners": [
@@ -25993,6 +25993,16 @@
       "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_early_answer",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_early_answer",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_failed_stage_fails",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_failed_stage_fails",
@@ -26006,6 +26016,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_good_run_passes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_good_run_passes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_hold_together_gives_up_after_its_rounds",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_hold_together_gives_up_after_its_rounds",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_hold_together_never_keeps_the_lamps_while_the_bridge_is_busy",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_hold_together_never_keeps_the_lamps_while_the_bridge_is_busy",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_lost_and_back",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_lost_and_back",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -26056,6 +26096,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_stages_out_of_order_fail",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_stages_out_of_order_fail",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_bridge_app_e2e_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_bridge_app_e2e_core::test_the_wires_ok_is_no_error",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_bridge_app_e2e_core::test_the_wires_ok_is_no_error",
       "owner": null,
       "via": null,
       "status": "passed",
