@@ -2562,6 +2562,7 @@ static void upload_rewind(void *ctx) { fs_rewind(static_cast<FILE *>(ctx)); }
 //
 // Its reply says whether the lamp took it. A stored map or effect it refuses (littlefs checks
 // its own records, not a file's contents) is an incident: the lamp starts without it (#2041).
+// So is a stored sensor driver it has no memory for (#2011).
 static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = false) {
   FILE *f = fs_open(path, "rb");
   if (f == nullptr) return;
@@ -2580,6 +2581,7 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
   int32_t reply = -1;  // stays -1: read short, or too big to be anything but a damaged map
   bool replayed = true;
   bool staged = false;  // the frame was read into the fx aux region (lm_aux_stage)
+  uint8_t why = lm_incident::kWhyOther;
   if (arm == kArmSubmitMap || arm == kArmSubmitTopology) {
     reply = lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, (size_t)n, tx, sizeof tx);
   } else if ((size_t)n <= kRxCap) {
@@ -2599,7 +2601,7 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
       reply = lm_player_replay(buf + off, got - off, now, tx, sizeof tx);  // (a stored hold loads)
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
-      replayed = false;
+      why = lm_incident::kWhyNoMemory;
     }
     aux_stage_put(buf, staged);
   }
@@ -2609,8 +2611,10 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
     const bool took = upload ? got == kArmResultReady : got != kArmErrorReply;
     Log().printf("littlefs: %s %s (%ld B%s)\n", took ? "restored" : "REFUSED", path, n,
                  staged ? ", staged in the fx aux region" : "");
-    if (upload && !took && lm_incident_storage_lost) {
-      lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, 0);
+    // A driver without memory stays stored: the next start tries it again (#2011).
+    if ((upload || path == kDriverPath) && !took && lm_incident_storage_lost) {
+      if (why == lm_incident::kWhyOther) why = lm_incident::why_lost(tx, reply);
+      lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, why);
     }
   }
   fclose(f);
@@ -8443,7 +8447,7 @@ static void drv_boot_poll() {
   g_drv_boot_at = 0;
   fs_replay(kDriverPath);
   xSemaphoreGive(player_mutex);
-  Log().printf("[drv] saved driver loaded %lu ms after boot's setup (%s)\n", (unsigned long)waited,
+  Log().printf("[drv] saved driver tried %lu ms after boot's setup (%s)\n", (unsigned long)waited,
                netstack_leased() ? "joined" : netstack_creds_ready() ? "join not finished" : "no network stored");
 }
 #endif

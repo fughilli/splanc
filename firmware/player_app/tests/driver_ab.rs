@@ -101,9 +101,10 @@ unsafe extern "C" fn h_lock(take: bool) {
         assert_eq!(LOCK_DEPTH.fetch_sub(1, Ordering::SeqCst), 1, "give without take");
     }
 }
-unsafe extern "C" fn h_started() {
+unsafe extern "C" fn h_started() -> bool {
     assert_eq!(LOCK_DEPTH.load(Ordering::SeqCst), 1, "started() runs under the driver lock");
     STARTS.fetch_add(1, Ordering::SeqCst);
+    true
 }
 static HOST: LmDrvHost = LmDrvHost {
     alloc: Some(h_alloc),
