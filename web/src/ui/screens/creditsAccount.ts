@@ -120,7 +120,7 @@ function account(b: CreditsBalance, reload: () => void): HTMLElement[] {
   const es = section("Recovery email");
   if (email) {
     es.append(
-      dim(`${email}. Used only to recover your credits on a new device. We keep a scrambled copy, not your address.`),
+      dim(`${email}. Used only to recover your credits on a new device. We keep a scrambled copy and this hint, not your address.`),
       row(
         Button({ label: "Change email", variant: "quiet", onClick: () => openCreditsFlow("email") }),
         Button({ label: "Remove email", variant: "quiet", onClick: () => openCreditsFlow("removeEmail") }),
