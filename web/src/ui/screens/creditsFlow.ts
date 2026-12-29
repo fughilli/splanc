@@ -333,7 +333,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
         return page({
           hero: "help",
           title: "Add a recovery email?",
-          lead: "If you clear this app's data, switch phones or lose this device, your email is how you get your credits back. That's all it's used for: we keep a scrambled copy, not your address, so we can't send you anything else.",
+          lead: "If you clear this app's data, switch phones or lose this device, your email is how you get your credits back. That's all it's used for: we keep a scrambled copy plus a hint like k•••@gmail.com, not your address, so we can't send you anything else.",
           actions: actions(
             primaryBtn("Add email (recommended)", () => dispatch({ type: "chooseEmail" })),
             quietBtn("Continue without email", () => dispatch({ type: "skipEmail" })),
@@ -381,7 +381,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
           title: restore ? "Restore your account" : changing ? "Change your recovery email" : "Your recovery email",
           lead: restore
             ? "Enter the email you added to your Splanc AI account. We'll send a code to sign this device in, and your credits come with it."
-            : "We'll send a 6-digit code to check it's yours. It's only used to recover your credits. We keep a scrambled copy, not your address.",
+            : "We'll send a 6-digit code to check it's yours. It's only used to recover your credits. We keep a scrambled copy plus a hint like k•••@gmail.com, not your address.",
           body: [f.el, restore ? para("If an account uses this address, the code arrives in a minute. Check your spam folder too.", "cf-note") : null],
           actions: actions(send, backBtn()),
         });
