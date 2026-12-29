@@ -543,8 +543,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   // A lamp that can't pass changes on (an ESP32-P4 lamp on firmware before "mesh_gw"): no
   // switch that would do nothing; say why, and which lamps can.
-  // `fe.stale`: the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts)
-  // still runs older firmware the lamp couldn't update: say that, not "update the firmware".
+  // When the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts) still
+  // runs older firmware: say that, and how the chip gets updated, not "update the firmware".
   const noGatewayRow = (fe: FrontEndInfo | null): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
@@ -553,11 +553,13 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       h(
         "span",
         "mesh-row-hint",
-        fe?.stale
+        fe?.stale || fe?.updateDue
           ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only" +
-            (fe.usbOnly
-              ? ". The chip can only be updated over USB."
-              : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
+            (fe.updateDue
+              ? " until the chip is updated; the lamp tries that by itself once no phone is connected."
+              : fe.usbOnly
+                ? ". The chip can only be updated over USB."
+                : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
           : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
       ),
     );
