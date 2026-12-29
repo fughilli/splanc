@@ -2391,6 +2391,8 @@ pub(crate) mod test_fx {
         pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// main.cpp's queued fx.pb waits for its record (lm_mesh_effect_held).
+        pub static HELD: Cell<bool> = const { Cell::new(false) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
         pub static READS: Cell<u32> = const { Cell::new(0) };
     }
@@ -2423,6 +2425,10 @@ mod stubs {
     #[no_mangle]
     extern "C" fn esp_get_free_heap_size() -> u32 {
         100_000
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_effect_held() -> u32 {
+        crate::test_fx::HELD.with(|u| u.get()) as u32
     }
     #[no_mangle]
     extern "C" fn lm_mesh_effect_unread() -> u32 {

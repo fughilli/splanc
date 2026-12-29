@@ -49,6 +49,9 @@ extern "C" {
     // main.cpp: 1 when the last lm_mesh_effect_file's 0 meant "fx.pb is there but couldn't be
     // read now" (no heap), not "no effect".
     fn lm_mesh_effect_unread() -> u32;
+    // main.cpp: 1 while a queued fx.pb waits for its record (a pair, #1991): one is stored even
+    // when it is unchanged, so the frame doesn't wait out the timeout.
+    fn lm_mesh_effect_held() -> u32;
     /// `cap` bytes of the persisted effect frame from byte `off` (the write queue's copy while
     /// one is queued): the bytes read.
     fn lm_mesh_effect_file_at(off: u32, buf: *mut u8, cap: u32) -> u32;
@@ -788,13 +791,16 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     let (mut status, mut code) = (Status::Ok, 0u16);
     let (mut staged, mut late, mut skipped, mut frames) = (false, false, 0u8, 0);
     let mut answer_arm = arm::SUBMIT_EFFECT as u8;
+    // A catch-up of the effect already showing is skipped (below): known by the record taken
+    // off the current fx.pb as well as by a held copy of it.
+    let shown = if catch_up { shown_hash(m) } else { None };
     for (h, _) in msg.blobs() {
         let Some(i) = m.blobs.held(h) else {
             status = Status::Failed;
             code = splanc_mesh::stack::SceneFail::NO_ROOM;
             continue;
         };
-        let (ptr, len, fxpb) = (m.blobs.s[i].ptr, m.blobs.s[i].len, m.blobs.s[i].fxpb);
+        let (ptr, len, fxpb) = (m.blobs.s[i].ptr, m.blobs.s[i].len, m.blobs.s[i].fxpb || shown == Some(*h));
         m.blobs.s[i].used_us = now_us;
         // SAFETY: the slot owns the bytes; nothing frees it during this call.
         let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
@@ -1294,7 +1300,20 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         }
         // The effect it shows already, now for the whole group: no longer its own.
         let prev = m.bs.look.filter(|p| mesh.is_none() || p.hash != hash || !p.local);
-        let rec = LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)));
+        // The first look at fx.pb since the start (or since the mesh came on): the record counts
+        // only if it names this very effect (#1991: it went down with it as a pair). One that
+        // names another is removed, and the effect found on the flash gets no time: nobody knows
+        // when it came, so it never wins against the group's look (keeps: a catch-up applies),
+        // even with mesh time already synced. A load from here on gets its time as before.
+        let first = m.bs.look_gen.is_none();
+        let rec = if first && mesh.is_none() && prev.is_none_or(|p| p.hash != hash) {
+            if prev.is_some() {
+                m.log(format_args!("[mesh] look record names another effect: removed (no time for the effect found)"));
+            }
+            LocalLook { hash, local: true, at_s: 0 }
+        } else {
+            LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)))
+        };
         m.bs.look_unsynced_us = if now_s == 0 && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
         if let Some(f) = mesh.filter(|f| f.group) {
             // The group's id wants the frame's bytes: the shared blob still held, else a copy.
@@ -1309,7 +1328,7 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         Some(rec)
     };
     m.bs.look_gen = Some(gen);
-    if rec == m.bs.look && m.bs.group == group0 {
+    if rec == m.bs.look && m.bs.group == group0 && unsafe { lm_mesh_effect_held() } == 0 {
         return;
     }
     m.bs.look = rec;
@@ -1398,9 +1417,14 @@ fn look_now_s(m: &Mesh, now_us: i64) -> u32 {
 fn keeps_local_look(m: &mut Mesh, change_s: u32) -> bool {
     let now = m.blobs.now_us;
     observe_look(m, now, true);
+    LocalLook::keeps(m.bs.look, shown_hash(m), change_s)
+}
+
+/// The hash of the effect fx.pb holds, from the record when it was taken off the current fx.pb
+/// (fx.pb is hashed in pieces now, with no held copy marked `fxpb`).
+fn shown_hash(m: &Mesh) -> Option<Hash> {
     let mut gen = 0u32;
-    let current = (unsafe { lm_mesh_fx_gen(&mut gen) } != 0 && m.bs.look_gen == Some(gen)).then_some(m.bs.look).flatten().map(|r| r.hash);
-    LocalLook::keeps(m.bs.look, current, change_s)
+    (unsafe { lm_mesh_fx_gen(&mut gen) } != 0 && m.bs.look_gen == Some(gen)).then_some(m.bs.look).flatten().map(|r| r.hash)
 }
 
 /// A catch-up of the group's look must not undo a later change this lamp knows: the gateway
@@ -2111,6 +2135,8 @@ mod tests {
         reset_fx();
         let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
         let mut b = Member::boot();
+        test_fx::write(&[], true); // no effect yet, and fx.pb's counter known
+        b.tick(500_000); // the first look at fx.pb (none yet): the start is behind it
         test_fx::MESH_S.with(|c| c.set(Some(161)));
         let m = b.m();
         let me = m.stack.me();
@@ -2765,26 +2791,79 @@ mod tests {
     }
 
     /// A lamp off for a week: its record (E1, set at 101) doesn't match fx.pb (E2: a power
-    /// cut took E2's record with it) and the mesh time isn't synced yet. E2 came after 101,
-    /// no more is known: the group's look changed later than that applies (the old effect is
-    /// never pushed onto the group), one changed before it leaves E2 showing.
+    /// cut took E2's record with it). The record doesn't count (#1991) and E2, found on the
+    /// flash, gets no time, with mesh time synced or not: any catch-up of the group's look
+    /// applies (the old effect is never pushed onto the group, nor kept against it).
     #[test]
-    fn a_record_without_time_after_an_unmatched_one_takes_its_time_as_the_floor() {
-        for (change_s, want) in [(500u32, (1u8, 0u32)), (50, (0, 1))] {
-            reset_fx();
-            let (e1, e2, e3) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80), fx_pb(b'3', 0x40));
-            let old = LocalLook { hash: sha256(&e1), local: true, at_s: 101 };
-            test_fx::LOOK.with(|l| *l.borrow_mut() = old.encode().to_vec());
-            test_fx::write(&e2, true);
-            let mut b = Member::boot();
-            b.tick(1_000_000);
-            let rec = b.m().bs.look.expect("a record");
-            assert!(rec.hash == sha256(&e2) && rec.local && rec.at_s == 101, "{rec:?}");
-            assert_eq!(stored_record(), Some(rec));
-            b.catch_up(if change_s > 101 { &e3 } else { &e1 }, change_s, 0x60);
-            b.tick(2_000_000);
-            assert_eq!(b.outcome(), want, "a catch-up of a change at {change_s}");
+    fn a_record_of_another_effect_is_removed_and_the_effect_found_gets_no_time() {
+        for synced in [None, Some(400u32)] {
+            for change_s in [500u32, 300, 50] {
+                reset_fx();
+                let (e1, e2, e3) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80), fx_pb(b'3', 0x40));
+                let old = LocalLook { hash: sha256(&e1), local: true, at_s: 101 };
+                test_fx::LOOK.with(|l| *l.borrow_mut() = old.encode().to_vec());
+                test_fx::MESH_S.with(|c| c.set(synced));
+                test_fx::write(&e2, true);
+                let mut b = Member::boot();
+                b.tick(1_000_000);
+                let rec = b.m().bs.look.expect("a record");
+                assert!(rec.hash == sha256(&e2) && rec.at_s == 0, "{synced:?}: {rec:?}");
+                assert_eq!(stored_record(), Some(rec), "the other effect's record is gone");
+                b.catch_up(&e3, change_s, 0x60);
+                b.tick(2_000_000);
+                assert_eq!(b.outcome(), (1, 0), "{synced:?}: a catch-up of a change at {change_s} applies");
+            }
         }
+    }
+
+    /// No record at all, mesh time already synced at the start: the effect found gets no time
+    /// either (only a real load gets the current time).
+    #[test]
+    fn an_effect_found_at_the_start_never_gets_the_current_time() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        test_fx::MESH_S.with(|c| c.set(Some(400)));
+        test_fx::write(&e2, true);
+        let mut b = Member::boot();
+        b.tick(1_000_000);
+        assert_eq!(b.m().bs.look.map(|r| r.at_s), Some(0));
+        b.catch_up(&e1, 300, 0x63);
+        b.tick(2_000_000);
+        assert_eq!(b.outcome(), (1, 0));
+    }
+
+    /// Two lamps with different effects, both with time 0 (nobody knows when either came):
+    /// the member takes the gateway's look once, as the mesh's (its record then names it,
+    /// with no claim of its own), and the same catch-up again, or after a restart of the
+    /// member, sends nothing back and loads nothing again.
+    #[test]
+    fn two_lamps_with_time_0_settle_on_one_look() {
+        reset_fx();
+        let (gw, mine) = (fx_pb(b'G', 0x10), fx_pb(b'M', 0x80));
+        test_fx::write(&mine, true);
+        let mut b = Member::boot();
+        b.tick(1_000_000);
+        assert_eq!(b.m().bs.look.map(|r| (r.local, r.at_s)), Some((true, 0)));
+        b.catch_up(&gw, 0, 0x64); // the gateway's look, time 0 too
+        b.tick(2_000_000);
+        assert_eq!(b.outcome(), (1, 0), "applied once");
+        // The load lands (the render task took it): fx.pb is the gateway's, from the mesh.
+        b.m().bs.mesh_fx = Some(MeshFx { hash: sha256(&gw), change_s: Some(0), group: true });
+        test_fx::write(&gw, true);
+        b.tick(3_000_000);
+        let rec = b.m().bs.look.expect("a record");
+        assert!(rec.hash == sha256(&gw) && !rec.local, "{rec:?}");
+        b.m().bs.dq_n = 0;
+        b.catch_up(&gw, 0, 0x65);
+        b.tick(4_000_000);
+        assert_eq!(b.outcome().0, 0, "already showing it: nothing loaded again");
+        drop(b);
+        let mut b = Member::boot(); // a restart of the member
+        b.tick(5_000_000);
+        assert_eq!(b.m().bs.look, Some(rec), "its record (it names fx.pb) counts");
+        b.catch_up(&gw, 0, 0x66);
+        b.tick(6_000_000);
+        assert_eq!(b.outcome().0, 0, "after a restart: nothing loaded again");
     }
 
     /// The effect changes here while the mesh time is lost (the mesh paused): the record's
@@ -2796,6 +2875,8 @@ mod tests {
             reset_fx();
             let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
             let mut b = Member::boot();
+            test_fx::write(&[], true); // no effect yet, and fx.pb's counter known
+            b.tick(500_000); // the first look at fx.pb (none yet): e1 below is a real load
             test_fx::MESH_S.with(|c| c.set(Some(200)));
             test_fx::write(&e1, true);
             b.tick(1_000_000);
