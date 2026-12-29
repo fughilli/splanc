@@ -63,7 +63,13 @@ interface PinRecord {
   sha256: string;
   /** ISO time the pin was set (first sight or re-trust). */
   since: string;
+  /** ISO time the user last accepted a changed certificate for this device. */
+  changed?: string;
 }
+
+/** Another change this soon after an accepted one: the device most likely can't keep its
+ * certificate, and makes a new one each time it starts. */
+export const CERT_CHANGE_AGAIN_MS = 7 * 24 * 60 * 60_000;
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
@@ -116,8 +122,19 @@ export class CertPinStore {
   }
 
   /** The user confirmed a factory reset: accept the device's new certificate. */
-  retrust(mac: string, sha256: string): void {
+  retrust(mac: string, sha256: string, nowMs = Date.now()): void {
+    const known = this.get(mac);
     this.set(mac, sha256);
+    if (!known || known === normFingerprint(sha256)) return;
+    const m = this.read();
+    m[mac.toUpperCase()]!.changed = new Date(nowMs).toISOString();
+    this.write(m);
+  }
+
+  /** The user accepted a changed certificate for this device only days ago. */
+  changedRecently(mac: string, nowMs = Date.now()): boolean {
+    const at = Date.parse(this.read()[mac.toUpperCase()]?.changed ?? "");
+    return nowMs - at < CERT_CHANGE_AGAIN_MS;
   }
 }
 
@@ -129,5 +146,15 @@ export function certChangedMessage(label: string): string {
     `${label}'s security certificate changed since you first connected. A device keeps one certificate for ` +
     `life, so this is expected only if it was factory-reset or lost its storage (its flash erased). If neither happened, ` +
     `another device may be answering as it — disconnect.`
+  );
+}
+
+/** The same, when the certificate changed again soon after the user accepted a change. */
+export function certChangedAgainMessage(label: string): string {
+  return (
+    `${label} has a new security certificate again. If you didn't reset it, this lamp most likely can't save its settings, ` +
+    `so it makes a new certificate each time it starts. You can go on using it, but this question comes back after ` +
+    `every restart. Install the latest firmware; if it keeps happening, send us a problem report. ` +
+    `If it does keep other settings, another device may be answering as it: disconnect.`
   );
 }

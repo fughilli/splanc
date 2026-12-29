@@ -307,13 +307,17 @@ export async function probeIdentity(
   try {
     const w = await (gone ? Promise.race([client.connect(), gone]) : client.connect());
     let certSha256: string | undefined;
-    if ((w.features ?? []).includes("tls_info")) {
+    if (client.certSha256) certSha256 = client.certSha256;
+    else if ((w.features ?? []).includes("tls_info")) {
       const timeout = new Promise<null>((r) => setTimeout(() => r(null), TLS_INFO_TIMEOUT_MS));
       const info = await Promise.race([client.getTlsInfo().catch(() => null), timeout]);
       if (info?.certSha256) certSha256 = info.certSha256;
     }
     return { kind: "welcome", mac: w.mac, deviceName: w.deviceName, ...(certSha256 ? { certSha256 } : {}) };
   } catch (e) {
+    const r = e instanceof ConnectFailedError ? e.refusal : null;
+    // It answered and wasn't used: the caller compares who it is and which certificate it has.
+    if (r?.reported) return { kind: "welcome", mac: r.mac, deviceName: r.deviceName, certSha256: r.reported };
     return e instanceof ConnectFailedError && e.kind === "timeout" ? { kind: "timeout" } : { kind: "failed" };
   } finally {
     connectionRegistry.unregister(client);

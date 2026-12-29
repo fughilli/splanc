@@ -170,6 +170,17 @@ import {
 } from "./closeReason";
 export type { SocketCloseInfo } from "./closeReason";
 
+/** Why a lamp that answered must not be used (lampCert.ts decides). */
+export interface CertRefusal {
+  /** The MAC the lamp gave, and the certificate it proved ("" when that isn't known). */
+  mac: string;
+  reported: string;
+  deviceName: string;
+  /** "changed": the lamp remembered under this MAC had another certificate. "other": the
+   * lamp saved at this address had another certificate, and a lamp not met before answers. */
+  kind: "changed" | "other";
+}
+
 /** The subset of the WebSocket API the client uses (fakeable in tests). */
 export interface SocketLike {
   readonly readyState: number;
@@ -186,6 +197,11 @@ export interface SocketLike {
   /** The same for a transport whose queue must not pace live control (BLE): bytes accepted by
    * `send` that haven't left yet. An upload's deadline runs only while nothing moves. */
   readonly unsentBytes?: number;
+  /** SHA-256 of the certificate the handshake proved, for a transport that knows it. */
+  readonly certSha256?: string;
+  /** Asked with the first welcome: why this lamp must not be used (lampCert.ts), or null.
+   * A refused socket is closed with nothing but the hello sent on it. */
+  refuses?(w: WelcomeMessage): CertRefusal | null;
   /** Set by a transport whose own flow control keeps the device's receive buffer from
    * overrunning (BLE writes without response, bleTransport.ts): sharded uploads use
    * `bytes` windows and keep `depth` of them in flight instead of awaiting each ack. */
@@ -513,6 +529,9 @@ export interface ClientEvents {
    * coldRetryLimit): the UI should show the "trust the cert" affordance and wait
    * for the user rather than expect a background reconnect. */
   onCertTrustNeeded?: (url: string) => void;
+  /** The lamp answered with another certificate than the one remembered (lampCert.ts) and
+   * was not used. The client tries again slowly. */
+  onCertRefused?: (r: CertRefusal) => void;
   /** Fired when an attempt fails before `welcome`, with why: "timeout" = nothing
    * answered within connectTimeoutMs (device off this network, rebooting, a new IP,
    * or its single slot silently held) — never a certificate problem, a browser
@@ -545,8 +564,12 @@ export type ConnectFailureKind = "timeout" | "failed";
 
 /** The rejection of {@link LedMapperClient.connect}: carries the failure kind. */
 export class ConnectFailedError extends Error {
-  constructor(readonly kind: ConnectFailureKind) {
-    super(kind === "timeout" ? "connection timed out" : "connection failed");
+  constructor(
+    readonly kind: ConnectFailureKind,
+    /** The lamp answered, with another certificate than the remembered one. */
+    readonly refusal: CertRefusal | null = null,
+  ) {
+    super(refusal ? "its security certificate is not the one remembered for it" : kind === "timeout" ? "connection timed out" : "connection failed");
     this.name = "ConnectFailedError";
   }
 }
@@ -891,6 +914,11 @@ export class LedMapperClient {
     return !this.closed && !this.gaveUp && !this.takenOver_ && this.reconnectScheduled;
   }
 
+  /** The certificate this connection's handshake proved, if the transport knows it. */
+  get certSha256(): string | undefined {
+    return this.sock?.certSha256;
+  }
+
   /** Whether the socket comes from an explicit factory (BLE, the native bridge). */
   get viaFactory(): boolean {
     return this.customFactory;
@@ -914,6 +942,7 @@ export class LedMapperClient {
       let settled = false;
       let welcomed = false;
       let timedOut = false;
+      let refusal: CertRefusal | null = null;
       const sock = this.factory(this.url);
       sock.binaryType = "arraybuffer"; // binary protobuf frames (proto-comms)
       this.sock = sock;
@@ -1017,8 +1046,17 @@ export class LedMapperClient {
           this.noteRx();
           this.events.onFrame?.(ev.data);
         }
+        if (refusal) return;
         const msg = this.parse(ev.data);
         if (msg === null) return;
+        if (msg.type === "welcome" && !welcomed) {
+          refusal = sock.refuses?.(msg) ?? null;
+          if (refusal) {
+            this.closeIntent.set(sock, { cause: "closed" });
+            this.abandonSocket(sock);
+            return;
+          }
+        }
         if (msg.type === "welcome") {
           // A new welcome (a reconnect, or an update since) says afresh what it can relay.
           if (!welcomed) this.meshNoGateway_ = false;
@@ -1105,7 +1143,7 @@ export class LedMapperClient {
         this.failWaiters(new Error("socket closed"));
         if (hadWelcome) this.events.onDisconnected?.();
         const kind: ConnectFailureKind = timedOut ? "timeout" : "failed";
-        if (!hadWelcome && !this.closed) this.events.onAttemptFailed?.(kind, this.attempt);
+        if (!hadWelcome && !this.closed && !refusal) this.events.onAttemptFailed?.(kind, this.attempt);
         if (!this.closed) {
           // A run of reconnects that never reach `welcome` against a cert-trust
           // target is almost certainly failing on the self-signed cert: retrying
@@ -1148,7 +1186,10 @@ export class LedMapperClient {
           const awaited = this.welcomeListeners.size > 0;
           const counts = kind !== "timeout";
           const certGiveUp = this.needsTrust && counts && ++this.failsSinceWelcome >= limit && !awaited;
-          if (certGiveUp) {
+          if (refusal) {
+            this.scheduleReconnect(GAVE_UP_RETRY_MS);
+            if (pre) pre.retryInMs = GAVE_UP_RETRY_MS;
+          } else if (certGiveUp) {
             this.gaveUp = true;
             if (!this.trustSurfaced) this.events.onCertTrustNeeded?.(this.url);
             this.trustSurfaced = true;
@@ -1169,8 +1210,9 @@ export class LedMapperClient {
         if (pre) reportClose(pre);
         if (!settled) {
           settled = true;
-          reject(new ConnectFailedError(kind));
+          reject(new ConnectFailedError(kind, refusal));
         }
+        if (refusal && !this.closed) this.events.onCertRefused?.(refusal);
       };
     });
   }
