@@ -22,6 +22,7 @@ from records import need, records, run
 
 GOOD, FAULT = 200, 1000
 UNKNOWN = 0xFFFFFFFF  # nothing compared yet: no number
+SILENT_MS = 5000  # a neighbour not heard for this long is no neighbour (they send twice a second)
 LIMIT = 1000  # us of link delay from which on a lamp no longer trusts that link (LAT_CLEAN_US)
 MARGIN = 5.0  # s left out before and after each bad reading
 MOST = 20.0  # % of a test that may be left out
@@ -238,7 +239,7 @@ def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
     for path in paths:
         v, src, reps, epochs, alone = [], collections.Counter(), collections.Counter(), [], []
         first = last = None
-        unknown, rows, near, lats = 0, [], [], []
+        unknown, silent, rows, near, lats = 0, 0, [], [], []
         for t, k, rest in records(path):
             if not of_day(t, lo, hi):
                 continue
@@ -255,6 +256,11 @@ def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
             elif rest.startswith("time ") and f.get("epochs", "0") != "0":
                 epochs.append((t, "epochs=" + f["epochs"]))
             elif rest.startswith("peer "):
+                # A neighbour that went silent stays in the list with its last delay; only its age grows.
+                age = f.get("age_ms", "")
+                if age.isdigit() and int(age) > SILENT_MS:
+                    silent += 1
+                    continue
                 lats.append((t, f.get("id", "?"), f.get("lat", "?")))
             elif rest.startswith("st ") and f.get("qerr") == str(UNKNOWN):
                 unknown += 1
@@ -317,6 +323,11 @@ def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
             )
         )
         delays(lats, v)
+        if silent:
+            print(
+                "  neighbour lines left out (not heard for over %d s): %d"
+                % (SILENT_MS / 1000, silent)
+            )
         if lines:
             spikes(path, rows, near, lats)
         print("  agree/sources %s; reported %s" % (dict(src.most_common(6)), dict(reps)))

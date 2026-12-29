@@ -90,6 +90,22 @@ class Clock(unittest.TestCase):
         self.assertIn("some over 1000: 0 rounds with a qerr of 1000 or more, 1 without", page)
         self.assertIn("none over 1000: 0 rounds with a qerr of 1000 or more, 1 without", page)
 
+    def test_a_neighbour_that_went_silent_is_not_counted(self):
+        x = ""
+        for i in range(3):
+            for n in ("00aa", "00bb"):
+                x += "%d [mt] peer id=%s st=synced age_ms=%d lat=-1010\n" % (
+                    T0 + i * 10**7,
+                    n,
+                    i * 10**7,
+                )
+        page = self.page([60] * 12, x)
+        self.assertIn("all over 1000: 0 rounds with a qerr of 1000 or more, 1 without", page)
+        self.assertIn("neighbour lines left out (not heard for over 5 s): 4", page)
+        # What a board says of itself when nobody is left: never good for the test.
+        alone = meshclock.telemetry(record(qerr=0, src=0, agree=0))
+        self.assertIn("0 of 2", meshclock.fault(alone, 2))
+
     def test_short_spikes_cost_their_time_and_many_cost_the_test(self):
         def run(bad, n=301, epoch=False):
             return meshclock.verdict([(1000.0 + 2 * i, i not in bad) for i in range(n)], epoch)
