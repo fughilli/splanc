@@ -173,16 +173,29 @@ def main() -> int:
         return 0
     os.makedirs(a.out, exist_ok=True)
     if not a.read:
-        before = {x.host: x.state()["start_ms"] for x in lamps}
-        lamps[0].ask(
+        # A lamp that is just restarting doesn't hold up the others: it joins the walk when it's back.
+        before = {}
+        for x in lamps:
+            try:
+                before[x.host] = x.state(tries=4)["start_ms"]
+            except TimeoutError as e:
+                print(e, "- starting without it", flush=True)
+        if not before:
+            return 1
+        first = next(x for x in lamps if x.host in before)
+        first.ask(
             "LAB HOP on %d%s" % (a.seconds, " csi" if a.csi else ""), "[lab] ok", tries=1, wait=3
         )
         time.sleep(6)
         for x in lamps:
-            s = x.state()
+            try:
+                s = x.state(tries=4)
+            except TimeoutError as e:
+                print(e, flush=True)
+                continue
             print(
                 x.host,
-                "walking" if s["on"] and s["start_ms"] != before[x.host] else "NOT STARTED YET",
+                "walking" if s["on"] and s["start_ms"] != before.get(x.host) else "NOT STARTED YET",
                 flush=True,
             )
         left = max(0, min(a.seconds, 600) - 3)
