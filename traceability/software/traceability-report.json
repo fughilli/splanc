@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6223,
+    "test_cases": 6224,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 5152,
+    "test_cases_unowned": 5153,
     "test_cases_quarantined": 0,
     "gaps": 125
   },
@@ -4402,7 +4402,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1820,
+        "cases": 1821,
         "owned": 209,
         "quarantined": 0,
         "owners": [
@@ -22630,6 +22630,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_player::test_resume_point",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_ble_player::test_resume_point",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_ble_player.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_ble_player::test_the_exchange_waits_for_the_adapter_as_long_as_it_is_told",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_ble_player::test_the_exchange_waits_for_the_adapter_as_long_as_it_is_told",
       "owner": null,
       "via": null,
       "status": "passed",
