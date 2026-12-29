@@ -13,6 +13,7 @@ import {
   OtaError,
   startInstalled,
   unsteadyWifiText,
+  awaitConnected,
   updateFirmware,
   updaterText,
   type OtaDevice,
@@ -185,4 +186,36 @@ test("the wait ends when the app turns to another lamp", async () => {
     throw new Error("socket closed");
   };
   await assert.rejects(updateFirmware(d, pkg(20_000), { ...fast, resumeWaitMs: 5000, stillWanted: () => false }), code("stopped"));
+});
+
+/** A running lamp whose connection is down; `come`: it is back. */
+const away = (): Lamp => Object.assign(new Lamp(null), { welcome: null });
+
+test("disconnected when the update is started: it waits for the lamp and says so", async () => {
+  const d = away();
+  const said: string[] = [];
+  const back = awaitConnected(d, { timeoutMs: 500, onWait: (s) => said.push(s) });
+  assert.deepEqual(said, ["Waiting for the lamp to reconnect…"]);
+  d.come(null);
+  assert.equal(await back, d.welcome);
+  assert.equal(await awaitConnected(d), d.welcome, "connected: at once");
+});
+
+test("a socket that is closing isn't a connection, though the welcome is still there", async () => {
+  const d = Object.assign(new Lamp(null), { isConnected: false });
+  let there = false;
+  const back = awaitConnected(d, { timeoutMs: 500 }).then(() => (there = true));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(there, false);
+  d.isConnected = true;
+  d.come(null);
+  await back;
+});
+
+test("the lamp doesn't come back: the update says it never started", async () => {
+  await assert.rejects(awaitConnected(away(), { timeoutMs: 20 }), code("not_connected"));
+});
+
+test("the app turned to another lamp: the wait ends", async () => {
+  await assert.rejects(awaitConnected(away(), { timeoutMs: 3000, stillWanted: () => false }), code("stopped"));
 });
