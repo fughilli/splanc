@@ -223,3 +223,16 @@ test("an 'unsupported' with no whole-mesh send in flight is an ordinary error", 
   unsupported(s);
   await assert.rejects(q, (e: unknown) => (e as { code?: string }).code === "unsupported");
 });
+
+test("a send to one other lamp waits for that lamp's answer, not for the gateway's receipt", async () => {
+  const { client, s } = await meshClient([...P4_1191, "mesh_gw"]);
+  const sent = client.meshSend({ type: "delete_schedule", id: 9 } as never, { nodes: [2], skipGateway: true, timeoutMs: 4000 });
+  const opId = s.last().opId;
+  let settled = false;
+  void sent.then(() => (settled = true));
+  s.receive({ type: "mesh", result: { opId } });
+  await tick();
+  assert.equal(settled, false, "only received so far");
+  s.receive({ type: "mesh", result: { opId, members: [{ node: 2, latencyMs: 56 }], complete: true } });
+  assert.deepEqual((await sent).members?.map((m) => m.node), [2]);
+});

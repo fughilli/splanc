@@ -23,6 +23,7 @@ const K_VERSION = 1;
 const K_PROGRAM = 2;
 const K_TOPIC = 3;
 const K_PUBLISHER = 4;
+const K_RULES = 5;
 
 export type MemberCap = "imu" | "driver" | "decks" | "topics" | "mesh" | "p4";
 const CAPS: readonly MemberCap[] = ["imu", "driver", "decks", "topics", "mesh", "p4"];
@@ -90,6 +91,9 @@ export interface MeshMemberInfo {
   /** null: the mesh is off on that device (no publication rows). */
   publisher: MemberPublisher | null;
   topics: MemberTopic[];
+  /** Its schedule rules: id to fingerprint (the same on two lamps when the rule is). null:
+   * its firmware does not tell. */
+  rules: ReadonlyMap<number, number> | null;
 }
 
 /** FNV-1a (32-bit): a driver's program hash in its record (driver_ffi.rs fnv1a), and a
@@ -108,7 +112,7 @@ function text(b: Uint8Array): string {
 /** Decode the records (whole 40-byte records; unknown kinds are skipped). */
 export function decodeMember(data: Uint8Array, node = 0): MeshMemberInfo {
   if (data.length % MEMBER_RECORD_SIZE !== 0) throw new DeviceLogError("bad_answer", `member records of ${data.length} B`);
-  const out: MeshMemberInfo = { node, name: "", version: "", firmware: 0, leds: 0, caps: [], programs: [], publisher: null, topics: [] };
+  const out: MeshMemberInfo = { node, name: "", version: "", firmware: 0, leds: 0, caps: [], programs: [], publisher: null, topics: [], rules: null };
   for (let o = 0; o < data.length; o += MEMBER_RECORD_SIZE) {
     const r = data.subarray(o, o + MEMBER_RECORD_SIZE);
     const v = new DataView(r.buffer, r.byteOffset, r.byteLength);
@@ -161,6 +165,12 @@ export function decodeMember(data: Uint8Array, node = 0): MeshMemberInfo {
           refused: v.getUint32(8, true),
           prefix: new TextDecoder().decode(r.subarray(13, 13 + n)),
         };
+        break;
+      }
+      case K_RULES: {
+        const rules = new Map(out.rules ?? []);
+        for (let i = 0, p = 4; i < Math.min(r[1]!, 7); i++, p += 5) rules.set(r[p]!, v.getUint32(p + 1, true));
+        out.rules = rules;
         break;
       }
       default:
