@@ -114,11 +114,12 @@ for (const how of ["nothing answers", "something refuses"] as const) {
   });
 }
 
-test("a lamp with a new address: one tap on its name, and the app connects by it", async () => {
+for (const [how, mode] of [["never answers", "silent"], ["fails after 3 s", "absent"]] as const) test(`a lamp with a new address (its old one ${how}): one tap on its name, and the app connects by it`, async () => {
   const id = saved(OLD, MAC_A, "Desk Lamp");
+  lan.add(OLD, { mac: MAC_A, deviceName: "" }).mode = mode;
   lan.add(NAME, { mac: MAC_A, deviceName: "Desk Lamp" });
   appState.connect(`wss://${OLD}/ws`, undefined, { coldRetryLimit: 6 });
-  await advance(60_000, 100);
+  for (let i = 0; i < 90 && !appState.status.certUrl; i++) await advance(1_000, 100);
   assert.deepEqual(lookups(), []);
   assert.equal(appState.status.certUrl, `https://${NAME}/`);
   assert.equal(appState.status.trustKind, "moved");

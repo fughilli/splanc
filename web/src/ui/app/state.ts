@@ -335,6 +335,7 @@ class AppState {
     // Attempts keep failing with no sign of a certificate problem: the lamp is "not
     // reachable" (reset on welcome), not "trust needed": most often it is just off.
     let unreachable = false;
+    let attemptAt = 0;
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     // Saved under its own name: whether that is found is up to this phone and network, so its
     // last address is tried beside the name, not after it.
@@ -378,18 +379,21 @@ class AppState {
       wasLagging = s.lagging;
     });
     client.events = {
-      onConnecting: (attempt) =>
+      onConnecting: (attempt) => {
+        attemptAt = Date.now();
         this.setStatus({
           state: "connecting",
           text: unreachable ? this.unreachableText(dev.id) : attempt <= 1 ? "connecting…" : `connecting (${attempt})…`,
           // Keep a standing reason (not answering / refused) visible across retries.
           error: attempt <= 1 ? null : this.status.error,
-        }),
+        });
+      },
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
-        if (kind === "failed") this.savedRefused.add(dev.id);
-        else if (kind === "timeout") this.savedRefused.delete(dev.id);
+        // (An address nobody has fails too, only later.)
+        if (kind === "failed" && Date.now() - attemptAt < REFUSED_AT_ONCE_MS) this.savedRefused.add(dev.id);
+        else this.savedRefused.delete(dev.id);
         if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
         else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
