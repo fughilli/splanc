@@ -136,6 +136,9 @@ in the first steps of `setup()` still ends in a safe start or in the loader.
 
 A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
 older than a valid app's version, so the previous release could not be installed over it.
+The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
+trial): offered an older package, the app clears `app_ver` and hands over. A proven image
+keeps its version, and `sfloor` is never touched.
 
 What it can't cover: two early deaths in a row, both before the image is marked valid. That
 needs a loader that retries more than once. Builds without a loader slot (legacy layout, the

@@ -406,6 +406,19 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       // (it holds the trusted key), so a bad signature costs one round trip through it.
       const char *err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size,
                                         app_version(), m.allow_downgrade);
+      if (err != nullptr && strcmp(err, "downgrade") == 0 &&
+          !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
+        const char *e = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size, 0,
+                                        m.allow_downgrade);
+        Preferences w;
+        if (e != nullptr) {
+          err = e;
+        } else if (w.begin(kOtaNs, false)) {
+          if (lm_trial::note_older_offer(w)) err = nullptr;
+          w.end();
+        }
+        Log().printf("[ota] an older package over an image that isn't proven: %s\n", err ? err : "ok");
+      }
       if (err != nullptr) return status_reply(OTA_STATE_FAILED, err, out, cap);
       Log().printf("[ota] update offered: handing over to the loader\n");
       schedule_handoff(OTA_HANDOFF_UPDATE);

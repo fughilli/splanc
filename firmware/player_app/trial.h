@@ -132,6 +132,19 @@ void note_hand_over(Prefs &p, bool on_trial) {
   p.putUInt("app_ver", 0);
 }
 
+// Somebody offers a package older than this image: may the image's version refuse it? Only
+// once it has proved itself. One that starts and answers but isn't healthy ("unconfirmed", or
+// still on trial) must not shut the way back to the release before it.
+inline bool version_is_floor(bool on_trial, const char *last) {
+  return !on_trial && strcmp(last, "unconfirmed") != 0;
+}
+// ... and then, before the hand-over, for the loader, which has the same rule: true if it
+// took. Only for an older package: any other leaves the version as it is.
+template <class Prefs>
+bool note_older_offer(Prefs &p) {
+  return p.putUInt("app_ver", 0) == sizeof(uint32_t);
+}
+
 // An "unconfirmed" image can still pass, at a later start: healthy within the same time as a
 // trial (with the user's settings), it becomes "ok". This is no trial: missing it costs
 // nothing, and the next start tries again.

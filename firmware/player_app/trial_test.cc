@@ -50,7 +50,7 @@ struct Store {
   std::map<std::string, uint32_t> u{{"app_ver", 1020000}, {"sfloor", 3}, {"kepoch", 2},
                                     {"krevoked", 1}, {"pending", 0}, {"net", 0}};
   std::string last;
-  void putUInt(const char *k, uint32_t v) { u[k] = v; }
+  size_t putUInt(const char *k, uint32_t v) { return u[k] = v, 4; }
   void putUChar(const char *k, uint8_t v) { u[k] = v; }
   void putString(const char *k, const char *v) { assert(!strcmp(k, "last")), last = v; }
 };
@@ -538,7 +538,29 @@ void every_order() {
 
 }  // namespace
 
+// The previous release offered while this image runs: open until it has proved itself, shut
+// (and nothing written) once it has; the security floor is never touched.
+void older_offers() {
+  for (const char *last : {"", "installed", "ok", "unconfirmed", "rolled_back", "verify_failed"}) {
+    for (bool on_trial : {false, true}) {
+      const bool open = on_trial || !strcmp(last, "unconfirmed");
+      assert(version_is_floor(on_trial, last) == !open);
+      if (!open) continue;
+      Store s;
+      s.last = last;
+      assert(note_older_offer(s) && s.u["app_ver"] == 0 && s.last == last);
+      s.u["app_ver"] = 1020000;
+      assert(s.u == Store().u);
+    }
+  }
+  struct Full : Store {
+    size_t putUInt(const char *, uint32_t) { return 0; }
+  } full;  // the settings store refuses: no hand-over that the loader would refuse again
+  assert(!note_older_offer(full));
+}
+
 int main() {
+  older_offers();
   // trial.h units
   uint8_t sha[32];
   for (int i = 0; i < 32; i++) sha[i] = (uint8_t)(i * 7 + 1);
