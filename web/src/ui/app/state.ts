@@ -61,7 +61,7 @@ import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
+import { addressUrl, findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
 import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
@@ -345,7 +345,9 @@ class AppState {
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     // Saved under its own name: whether that is found is up to this phone and network, so its
     // last address is tried beside the name, not after it.
-    const lastAddr = redialable ? deviceStore.get(dev.id)?.lastAddr : undefined;
+    const lastAddr = (): string | undefined => (redialable ? deviceStore.get(dev.id)?.lastAddr : undefined);
+    // …and the lamp says where it is now, on its own Wi-Fi connection only (#2168).
+    if (redialable) clientOpts.askAddress = true;
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
@@ -401,7 +403,7 @@ class AppState {
         if (kind === "failed" && Date.now() - attemptAt < REFUSED_AT_ONCE_MS) this.savedRefused.add(dev.id);
         else this.savedRefused.delete(dev.id);
         if (redialable && isLocalName(wssUrl) && nameOnTapOnly()) this.nameMissed.add(dev.id);
-        if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
+        if (lastAddr()) this.maybeRedial(dev.id, client, "not reached by its name", true);
         else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
@@ -459,6 +461,10 @@ class AppState {
           if (this.client === client) this.refuseOtherLamp(client, dev.id, name(), wssUrl, w);
           return;
         }
+        // Only this lamp's own word, for its own record. Used like any other address: the lamp
+        // there must report the right MAC and certificate.
+        const at = redialable ? addressUrl(w.address) : null;
+        if (at && normMac(w.mac) === normMac(deviceStore.get(dev.id)?.bleMac ?? w.mac)) deviceStore.setLastAddr(dev.id, at);
         timeouts = 0;
         gaveUp = false;
         unreachable = false;
@@ -557,7 +563,7 @@ class AppState {
         }
       },
     };
-    if (lastAddr) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
+    if (lastAddr()) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
     void (async () => {
       try {
         await client.connect();
@@ -819,6 +825,7 @@ class AppState {
         nameOnTap: nameOnTapOnly(),
         onAttempt: (a) => {
           if (a.source === "last_addr") {
+            if (a.rejected === "other_mac") deviceStore.setLastAddr(devId, null); // another lamp's now
             if (a.outcome === "failed" && a.ms < REFUSED_AT_ONCE_MS) this.lastAddrAnswers.add(devId);
             else this.lastAddrAnswers.delete(devId);
           }
