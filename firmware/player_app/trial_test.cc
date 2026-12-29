@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,17 @@ enum class Ev : uint8_t {
 
 constexpr int kMaxStarts = 200;
 
+// The loader's and the app's settings a hand-over could touch, written through
+// note_hand_over itself.
+struct Store {
+  std::map<std::string, uint32_t> u{{"app_ver", 1020000}, {"sfloor", 3}, {"kepoch", 2},
+                                    {"krevoked", 1}, {"pending", 0}, {"net", 0}};
+  std::string last;
+  void putUInt(const char *k, uint32_t v) { u[k] = v; }
+  void putUChar(const char *k, uint8_t v) { u[k] = v; }
+  void putString(const char *k, const char *v) { assert(!strcmp(k, "last")), last = v; }
+};
+
 struct Lamp {
   bool v9;
   Wifi wifi = Wifi::kGone;
@@ -67,6 +79,7 @@ struct Lamp {
   // where it is now
   bool in_app = false, in_loader = false, proven_now = false;
   std::string loader_reason;
+  Store store;
   uint64_t self = 0x1234567890ABCDE0ull;  // this image's note_of(.., false)
   int starts = 0;
 
@@ -231,7 +244,11 @@ struct Lamp {
     loader_visits++;
     ota = Ota::kNone;  // esp_ota_set_boot_partition(loader) erases otadata
     handoff = 1;       // "update": the loader returns to the app after 5 min idle
-    if (on_trial) last = "rolled_back", pending_nvs = 0;
+    store.last = last;
+    store.u["pending"] = pending_nvs;
+    note_hand_over(store, on_trial);
+    last = store.last;
+    pending_nvs = store.u["pending"];
     return bootloader(Rst::kSoft, evs);
   }
   ss::SafeStart s_;
@@ -403,6 +420,19 @@ void rows() {
   }
 }
 
+// Would the loader take a package of this version now (session.rs check_offer: a valid app's
+// known version is the floor)?
+bool takes(const Lamp &l, uint32_t v) {
+  const uint32_t have = l.ota == Ota::kAborted || l.ota == Ota::kInvalid ? 0 : l.store.u.at("app_ver");
+  return have == 0 || v >= have;
+}
+// Everything but the version, the result and the install note is as it was.
+bool rest_untouched(const Lamp &l) {
+  auto a = Store().u, b = l.store.u;
+  for (const char *k : {"app_ver", "pending"}) a.erase(k), b.erase(k);
+  return a == b;
+}
+
 Lamp bad(void (*what)(Lamp &), Wifi w) {
   Lamp l;
   l.v9 = true;
@@ -419,6 +449,23 @@ void bad_updates() {
     Lamp l = bad([](Lamp &x) { x.bad_setup = true; }, Wifi::kReach);
     assert(l.starts == kMaxStarts && l.loader_visits == (kMaxStarts - 1) / 7);
     assert(l.last == "rolled_back" && l.pending_nvs == 0);
+  }
+  {  // ... and it can be replaced by the release before it; the security floor stays
+    Lamp l = bad([](Lamp &x) { x.bad_setup = true; }, Wifi::kReach);
+    assert(l.store.u["app_ver"] == 0 && takes(l, 1019005) && rest_untouched(l));
+    l = bad([](Lamp &x) { x.radio_dead = true; }, Wifi::kReach);
+    assert(l.store.u["app_ver"] == 0 && takes(l, 1019005) && rest_untouched(l));
+  }
+  {  // an image that passed its trial start and crashes later: the loader, version kept
+    Lamp l = run(true, Wifi::kReach, {});
+    assert(l.last == "ok" && l.loader_visits == 0 && l.store.u["app_ver"] == 1020000);
+    l.bad_setup = true;
+    l.starts = 0;
+    std::vector<Ev> none;
+    l.power_on(none);
+    assert(l.loader_visits > 1 && l.last == "ok");  // also after coming back from the loader
+    assert(l.store.u["app_ver"] == 1020000 && !takes(l, 1019005) && takes(l, 1020000));
+    assert(rest_untouched(l));
   }
   {  // only with the user's settings: a safe start, which stays up; never called "ok"
     Lamp l = bad([](Lamp &x) { x.bad_with_settings = true; }, Wifi::kReach);

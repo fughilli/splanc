@@ -133,6 +133,9 @@ a router that is gone fails nobody. An image that dies before `setup()` is still
 bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
 in the first steps of `setup()` still ends in a safe start or in the loader.
 
+A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
+older than a valid app's version, so the previous release could not be installed over it.
+
 What it can't cover: two early deaths in a row, both before the image is marked valid. That
 needs a loader that retries more than once. Builds without a loader slot (legacy layout, the
 P4's radio-chip program) keep the old rule: `boot.rs` health, invalid at 120 s.

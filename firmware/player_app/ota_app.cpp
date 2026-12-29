@@ -202,16 +202,6 @@ bool trial_begin(bool pending) {
   return plan.on_trial;
 }
 
-// Out of the trial, back to the loader: the clients read "rolled_back", as after the
-// bootloader's own rollback.
-void trial_note_rolled_back() {
-  Preferences p;
-  if (!p.begin(kOtaNs, false)) return;
-  p.putString("last", "rolled_back");
-  p.putUInt("pending", 0);
-  p.end();
-}
-
 void trial_poll(uint32_t now, bool render_alive, bool reachable) {
   lm_trial::Health h = {now, render_alive, reachable,
                         lm_safe_start_active && lm_safe_start_active(), true};
@@ -333,9 +323,9 @@ void ota_app_to_loader() {
     // at any reset (the note is one-shot). A crash loop then never ends in a lamp that can't
     // be reached: Wi-Fi in the loader for 5 minutes, Bluetooth in the app between loops.
     w.putUChar("handoff", OTA_HANDOFF_UPDATE);
+    lm_trial::note_hand_over(w, g_pending >= kTrial);
     w.end();
   }
-  if (g_pending >= kTrial) trial_note_rolled_back();
   delay(100);
   esp_restart();  // in setup(): nothing runs yet that would have to stop
 }

@@ -113,6 +113,24 @@ inline Verdict poll(const Health &h) {
   return Verdict::kToLoader;
 }
 
+// A hand-over to the loader because this image keeps crashing or can't be reached: what goes
+// into the settings store. `on_trial`: this image has not passed its trial start.
+//  - Then the clients read "rolled_back", as after the bootloader's own rollback, and the
+//    image's version is no floor: the loader refuses a package older than a valid app's
+//    `app_ver`, this image stays valid, and the web app never asks for a downgrade, so the
+//    way back to the previous release would be shut exactly when the new one crashes.
+//    (0 = unknown, as after a USB flash; the next install writes it again.)
+//  - An image that passed keeps everything, its version too.
+//  - The security floor ("sfloor") is separate and never written here.
+// Prefs: Preferences, or the test's.
+template <class Prefs>
+void note_hand_over(Prefs &p, bool on_trial) {
+  if (!on_trial) return;
+  p.putString("last", "rolled_back");
+  p.putUInt("pending", 0);
+  p.putUInt("app_ver", 0);
+}
+
 // What was unmet at the deadline, for the log.
 inline const char *unmet(const Health &h) {
   if (!h.render_alive) return "render";
