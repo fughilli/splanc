@@ -1767,6 +1767,17 @@ static void poll_topic_pub() {
   const bool ok = prefs.putBytes("topic_pub", now, n) == n;
   Log().printf("[mesh] topic settings %s\n", ok ? "saved" : "NOT saved");
 }
+#if defined(LM_MINI_DEMO)
+// TEST ONLY (test image, never merged): the first start leaves a mesh stored by an earlier
+// test image, once; the lamp then waits for the app's "Create a mesh". File first, then the
+// note: a power cut in between only repeats it.
+static void demo_leave_old_mesh() {
+  if (!fs_ok || prefs.getUChar("demo_mesh", 0) == 1) return;
+  const bool gone = lm_mesh_state_store(nullptr, 0) != 0;
+  if (gone) prefs.putUChar("demo_mesh", 1);
+  Log().printf("[demo] first start: stored mesh %s\n", gone ? "left" : "NOT left");
+}
+#endif
 // setup(), before the mesh starts.
 static void topic_pub_begin() {
   uint8_t rec[kTopicPubMax];
@@ -8072,6 +8083,9 @@ void setup() {
 #endif
   boot_step(lm_bootmark::kSensors);
   topic_pub_begin();
+#if defined(LM_MINI_DEMO)
+  demo_leave_old_mesh();
+#endif
 #if defined(LM_SENSORS)
   // Sensor core (docs/design/sensor-core.md): probe the I2C IMU pins (compile-time
   // defaults, NVS-overridable) and start the sensor task only if one answers.

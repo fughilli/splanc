@@ -1829,6 +1829,8 @@ NETSTACK_VARIANTS = [
         "_splancmini",
         [
             "LM_BOARD_SPLANC_MINI=1",
+            # TEST ONLY (never merged): leave a stored mesh once, at the first start.
+            "LM_MINI_DEMO=1",
             "LM_SENSOR_SDA=2",
             "LM_SENSOR_SCL=3",
             "LM_SENSOR_INT=-1",
@@ -3819,6 +3821,12 @@ cc_test(
 filegroup(
     name = "esp32c6_netstack_elf",
     srcs = [":esp32c6_netstack"],
+    output_group = "elf",
+)
+
+filegroup(
+    name = "esp32c6_netstack_splancmini_elf",
+    srcs = [":esp32c6_netstack_splancmini"],
     output_group = "elf",
 )
 

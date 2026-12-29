@@ -1,0 +1,99 @@
+# TEST ONLY (this branch, never merged): the splanc.mini test image and its host tests.
+name: splanc.mini test image
+on:
+  push:
+    branches:
+      - test/splancmini-demo
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+
+      # Background disk cleanup — see the `test` job above (FUG-76).
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
+
+      # Single-user nix install so the whole /nix store is cacheable below. This
+      # job realizes the ESP32-C6 toolchain + mbedtls + the Arduino core from
+      # source — the dominant CI cost — so caching /nix across runs is the win.
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+          # Saved by main pushes only: PR-scoped copies (2 GB each, usable by no other PR)
+          # blew the 10 GB repo cache budget and evicted main's (ciperf). PRs restore main's.
+          save: false
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          cache-save: false
+          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
+          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
+          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
+
+      # Bazel's *disk cache* (compiled action outputs) is the dominant cost: the
+      # mbedtls / Arduino-core / firmware cc_library compiles, which setup-bazel
+      # wasn't persisting. Cache it explicitly, keyed on the toolchain inputs so
+      # the (invariant) mbedtls/core objects stay cached across commits.
+      # Restore-only on PRs and trains: main pushes save the cache (steps at the end of
+      # the job). PR-scoped saves (usable by no other PR) overflowed the 10 GB repo budget
+      # and evicted main's: this job restored one on 36% of runs, and a miss cost ~1 min per build step; the HITL job restores it too (a miss there ~12 min).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+            bazel-disk-${{ runner.os }}-
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
+
+      - name: Build the image
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" --//firmware/ota:trust=test \
+            //firmware/player_app:esp32c6_netstack_splancmini \
+            //firmware/player_app:esp32c6_netstack_splancmini_elf \
+            //firmware/player_app:esp32c6_netstack_splancmini_flashbundle \
+            //firmware/player_app:esp32c6_ota_splancmini_flashbundle
+          mkdir out
+          cp -L bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.bin \
+            bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.elf \
+            bazel-bin/firmware/player_app/*splancmini_flashbundle.tar out/
+          cd out && sha256sum *
+
+      - name: Upload the image
+        uses: actions/upload-artifact@v4
+        with:
+          name: splancmini-image
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Host tests
+        run: |
+          bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors \
+            //firmware/player_app:member_topics_test //firmware/player_app:topic_pool_test \
+            //firmware/player_app:mini_power_test //firmware/player_app:mesh_ffi_test \
+            //firmware/loader:layout_8mb_test
