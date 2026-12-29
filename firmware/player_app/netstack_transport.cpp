@@ -49,6 +49,7 @@
 #include "sta_mac.h"        // stable (factory) vs opt-in random station MAC
 #include "join_guard.h"     // rejoin after a reset: seq carry/jumps, goodbye, MAC ladder, assoc retries
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
+#include "mdns_schedule.h"  // when to announce our mDNS records (a burst on every re-join)
 #include "ap_drop.h"        // a deauth / disassoc from our AP: a reserved reason is a damaged frame (#1793)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
@@ -4997,28 +4998,16 @@ void netstack_loop() {
       garp_ms = millis();
       send_gratuitous_arp();
     }
-    // mDNS: join the group + announce on a (new) lease — three announcements 1 s apart
-    // (RFC 6762 §8.3), then refresh every 60 s (an IGMP-snooping AP ages out a silent
-    // member in ~260 s) — all only while idle, like the gratuitous ARP.
-    static uint32_t mdns_ms = 0, mdns_sent = 0;
-    static uint8_t mdns_ip[4] = {0};
-    if (memcmp(mdns_ip, g_offer_ip, 4) != 0) {
-      // New address (first lease, or a re-DISCOVER / renewal that moved us): restart the
-      // 3-announcement burst so browsers (the bridge) learn the new A record promptly.
-      if (mdns_ip[0] != 0)
-        Console().printf("[mdns] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-announcing\n",
-                      mdns_ip[0], mdns_ip[1], mdns_ip[2], mdns_ip[3], g_offer_ip[0],
-                      g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
-      memcpy(mdns_ip, g_offer_ip, 4);
-      mdns_sent = 0;
-      mdns_ms = 0;
-    } else if (g_mdns_renewed) {
-      g_mdns_renewed = false;
-      if (mdns_sent >= 3) {
-        mdns_sent = 2;  // one more announcement on the next idle tick
-        mdns_ms = 0;
-      }
-    }
+    // mDNS: join the group + announce on every (re)join — three announcements 1 s apart
+    // (RFC 6762 §8.3), then refresh every 60 s — all only while idle, like the gratuitous
+    // ARP (mdns_schedule.h). A re-join with the same address restarts the burst too (#2213).
+    static lm_mdns::Schedule mdns;
+    const lm_mdns::Schedule::Restart why = mdns.on_lease(g_leased, g_offer_ip, g_mdns_renewed);
+    if (g_leased) g_mdns_renewed = false;
+    if (why != lm_mdns::Schedule::kNone)
+      Console().printf("[mdns] %s %u.%u.%u.%u: re-announcing\n",
+                       why == lm_mdns::Schedule::kRejoined ? "re-joined" : "new address", g_offer_ip[0],
+                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
     // A rename: goodbye for the old name, then the burst again under the new one (RFC
     // 6762 §8.4). Group-addressed, so it waits for idle (and no group-TX quiet window)
     // like the rest; meanwhile a query is answered (unicast, during a wss) with the new
@@ -5027,16 +5016,13 @@ void netstack_loop() {
     if (g_mdns_rename_pending && st == DONE && g_leased && idle && !group_tx_quiet()) {
       g_mdns_rename_pending = false;
       renamed = true;
-      mdns_sent = 0;
-      mdns_ms = 0;
+      mdns.restart();
     }
-    if (st == DONE && g_leased && idle && !group_tx_quiet() &&
-        (renamed || millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u))) {
-      mdns_ms = millis();
+    if (st == DONE && g_leased && idle && !group_tx_quiet() && (renamed || mdns.due(millis()))) {
       send_igmp_mdns_report();
       if (renamed) send_mdns_goodbye();
       send_mdns_announce();
-      if (mdns_sent++ == 0)
+      if (mdns.sent(millis()))
         Console().printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],
                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
     }
