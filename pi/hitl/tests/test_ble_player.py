@@ -9,10 +9,13 @@ stubbed with a fake client; the exchange logic runs offline.
 """
 
 import asyncio
+import contextlib
 import importlib
 import struct
 import sys
 import types
+
+import pytest
 
 
 def _install_bleak_stub():
@@ -253,3 +256,28 @@ def test_find_scans_again_until_the_device_is_seen(monkeypatch):
     r = asyncio.run(player.exchange([b"x"], dev.address, "", 8.0, 1, 1, 1, find_seconds=40.0))
     assert not r["ok"] and "no player device found in scan" in r["error"]
     assert len(scans) == 5 and clock[0] == 40.0
+
+
+def test_the_exchange_waits_for_the_adapter_as_long_as_it_is_told(monkeypatch, capsys):
+    """Another test may hold the rig's BLE adapter for minutes. The wait is the caller's
+    (PROVISION_LOCK_WAIT_S), never a short limit of the script's own; a call without one is
+    refused."""
+    waits = []
+
+    @contextlib.contextmanager
+    def lock(timeout=None):
+        waits.append(timeout)
+        yield
+
+    async def exchange(*_a):
+        return {"ok": True}
+
+    monkeypatch.setattr(player, "_adapter_lock", lock)
+    monkeypatch.setattr(player, "exchange", exchange)
+    argv = ["hitl_ble_player.py", "exchange", "--frames-b64", "eA=="]
+    monkeypatch.setattr(sys, "argv", [*argv, "--lock-wait", "1200"])
+    assert player.main() == 0 and waits == [1200.0]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        player.main()
+    assert "--lock-wait" in capsys.readouterr().err
