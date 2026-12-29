@@ -22,7 +22,7 @@ flowchart TB
 | Feature                                            | Status                                         |
 | -------------------------------------------------- | ---------------------------------------------- |
 | Mesh time, changes on the same frame, `phase_sync` | Released: firmware 1.19.5                      |
-| Schedules by time of day, sunrise and sunset       | Released: firmware 1.19.5, app 1.22.1          |
+| Schedules by time of day, sunrise and sunset       | Released: firmware 1.19.5, app 1.23.0          |
 | Keeping pieces together without a mesh             | Released: needs the bridge or an agent running |
 
 ## Try it: an animation that never drifts
