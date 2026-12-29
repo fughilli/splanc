@@ -693,7 +693,10 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   const transferMs = Date.now() - t0;
 
   report("verify", total, "Verifying…");
-  const backAfterInstall = dev.waitForWelcome(() => true, reconnectMs);
+  // A P4 whose new Wi-Fi chip firmware doesn't start puts the previous one back by itself, a
+  // few minutes without a network (docs/design/c6-sdio-dfu.md §2.4): wait well past that.
+  const restartMs = opts.reconnectMs ?? (inApp ? 360_000 : 180_000);
+  const backAfterInstall = dev.waitForWelcome(() => true, restartMs);
   let installed = true;
   try {
     const fin = await dev.otaFinish();
@@ -709,9 +712,10 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   }
   report("reboot", total, "Starting the new firmware…");
   if (installed) await restarting();
-  await awaitDevice(dev, () => true, reconnectMs, waiting("Waiting for the new firmware", total),
+  await awaitDevice(dev, () => true, restartMs, waiting("Waiting for the new firmware", total),
     "reboot_timeout",
     "The image was sent and verified, but the device didn't come back on Wi-Fi after restarting into it. " +
+      (inApp ? "It keeps trying and may still come back by itself: leave it switched on. " : "") +
       "Reload this page and reconnect to check which version it runs.",
     backAfterInstall);
 

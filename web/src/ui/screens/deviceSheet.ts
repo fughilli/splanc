@@ -65,7 +65,7 @@ import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
-import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
+import { FRONT_END_STALE_NOTICE, FRONT_END_UPDATE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
 import { safeStartNote, type LampNote, type SafeStartFields } from "../../net/safeStart";
 import { deviceHasStorageReset, storageLost, storageResetFailed } from "../../net/storageLost";
 import { storageAtStart } from "../app/storageAsked";
@@ -541,12 +541,12 @@ function appendConnectionNotices(wrap: HTMLElement): void {
   // -- an ESP32-P4 lamp whose Wi-Fi chip (its C6 front end) runs older firmware the lamp
   // couldn't update: say so, instead of features quietly not working (net/frontEnd.ts).
   const fe = appState.client?.isConnected ? frontEndOf(appState.client.welcome) : null;
-  if (fe?.stale) {
+  if (fe?.stale || fe?.updateDue) {
     const card = document.createElement("div");
     card.className = "k-card";
-    card.style.borderColor = "var(--warn)";
+    if (fe.stale) card.style.borderColor = "var(--warn)";
     card.style.marginBottom = "var(--sp-3)";
-    card.textContent = FRONT_END_STALE_NOTICE;
+    card.textContent = fe.updateDue ? FRONT_END_UPDATE_NOTICE : FRONT_END_STALE_NOTICE;
     wrap.append(card);
   }
   // -- a lamp in a safe start, or without its tracker (net/safeStart.ts, net/trackerOff.ts).

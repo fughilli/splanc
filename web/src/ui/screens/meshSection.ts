@@ -554,7 +554,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
         "span",
         "mesh-row-hint",
         stale
-          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures, and the lamp couldn't update it over the air. Effects, sliders, brightness and crossfades change this lamp only until the chip is updated once over USB."
+          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only until the chip is updated; the lamp tries that again by itself with the next firmware update."
           : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
       ),
     );
