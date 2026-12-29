@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh messaging: topics, neighbours and scenes" href="mesh-messaging.html"><link rel="prev" title="Mesh networking: one app connection manages every fixture" href="mesh.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh discovery and invitations, over Wi-Fi or Bluetooth - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -607,6 +607,11 @@ hold it. With none known, it probes the next level up, or the next level down wh
 is evidence that more power hurts (at the top, or the level above did worse), or on a
 strong link while its level is within 8 points of the best one known. A losing weak link
 never walks itself out of range.</p></li>
+<li><p>A frame given up after every try fails its level at once, and the link goes up: to a level
+known to hold, or to the highest one not known to fail. After about 42 clean attempts it
+comes back in one move, to the lowest level not known to fail. If a level fails again while
+the last failure is remembered, the link first stays up for 32 to 64 windows (64 to 96
+after a third failure): delivery comes before a low level.</p></li>
 <li><p>Estimates expire after 32 windows, so a changed link is re-learned. No traffic means no
 decisions.</p></li>
 <li><p>Broadcasts go at the highest level any live neighbour uses.</p></li>
@@ -1398,7 +1403,7 @@ every failure):</p>
 </tr>
 <tr class="row-even"><td><p>T7 adaptive TX power (D-906, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_txpower</span></code>)</p></td>
 <td><p>rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, the rig’s DUT TX cap lifted for the test (<code class="docutils literal notranslate"><span class="pre">WIFI</span> <span class="pre">TXATTEN</span> <span class="pre">0</span> <span class="pre">temp</span></code>, restored on exit; under the cap every level goes out at 0x04), 500 ACKed unicasts a → b per phase</p></td>
-<td><p>held no worse than fixed 0x14 measured in blocks interleaved with the held phase’s (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down &gt; 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648)</p></td>
+<td><p>held no worse than fixed 0x14 measured in blocks interleaved with the held phase’s (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down &gt; 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held with no frame lost, plus ≤ 4 after a lost frame and ≤ 2 for each further one in the same disturbance (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648)</p></td>
 </tr>
 <tr class="row-odd"><td><p>T6 member-delivered invite</p></td>
 <td><p>the gateway cannot hear c (c off-channel), b can over BLE</p></td>
