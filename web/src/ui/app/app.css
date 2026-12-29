@@ -4180,6 +4180,10 @@ body.is-locked {
 .device-url::first-letter {
   text-transform: uppercase;
 }
+/* Said in a whole sentence while a lamp is on its way back (net/chipUpdate.ts): never cut off. */
+.device-dot[data-state="connecting"] + .device-info > .device-url {
+  white-space: normal;
+}
 /* The bridge and its fixtures take the row; the fixtures sit side by side where there's room. */
 .device-bridge-list > .device-mesh {
   grid-column: 1 / -1;
