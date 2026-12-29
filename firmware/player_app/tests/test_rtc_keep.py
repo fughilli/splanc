@@ -1,8 +1,8 @@
 """Gate: what the app keeps in RTC no-init RAM survives an OTA-loader stay.
 
-The OTA loader (firmware/loader/loader_main.cpp) puts LP RAM into its heap, all but
-`g_app_rtc_keep`: the first boot_mark.h kKeepBytes of `.rtc_noinit`. Anything of the
-app's that lies past that is overwritten by the loader's heap on every loader boot (an
+The OTA loader puts LP RAM into its heap, all but `g_rtc` (firmware/loader/start_guard.cpp):
+the app's block first, at least boot_mark.h kKeepBytes of `.rtc_noinit`, then the loader's own
+start count. What of the app's lies past kKeepBytes isn't promised to survive a loader boot (an
 update, a crash-loop recovery, a rollback), and its magic + crc then reject it without a
 word: the incident ring at offset 3336 lost every record across a rollback this way.
 
@@ -20,7 +20,7 @@ import unittest
 # Objects allowed past the kept prefix (mangled-name substrings): the retained device log
 # (too big; its crc rejects it after a loader stay), and netstack_transport.cpp's join
 # records, which the loader links too: pinned into the app's prefix they open the LOADER's
-# .rtc_noinit (no rtc-first rule there) and push its g_app_rtc_keep off the app's base.
+# .rtc_noinit (no rtc-first rule there) and push its g_rtc off the app's base.
 # Lost across a loader stay they read invalid: the radio's sequence carry falls back to a
 # random start (lm_join::carry_unpack), WIFI DEAF (a bench fault injection) is not armed.
 ALLOW_PAST = ("g_keep_store", "s_seq_carryE", "s_deaf_next_bootE")
@@ -77,12 +77,17 @@ class RtcKeepTest(unittest.TestCase):
         self.assertTrue(self.objs, "no .rtc_noinit objects: wrong ELF?")
 
     def test_loader_keeps_the_prefix(self):
-        # The loader's g_app_rtc_keep covers [base, base + kKeepBytes) of the app's block.
+        # One object of the loader starts where the app's block does and covers all of the kept
+        # bytes; its own count lies behind them (start_guard.cpp static_assert). Nothing else of
+        # the loader's may reach into them.
         lbase, lobjs = rtc_noinit_objects(runfile(os.environ["LOADER_ELF"]))
-        keep = [(a, s) for n, a, s in lobjs if "g_app_rtc_keep" in n]
-        self.assertEqual(
-            keep, [(self.base, self.keep)], "the loader must keep the app's first kKeepBytes"
-        )
+        end = self.base + self.keep
+        inside = [(n, a, s) for n, a, s in lobjs if a < end and a + s > self.base]
+        self.assertEqual(len(inside), 1, "only the loader's g_rtc: %s" % inside)
+        name, addr, size = inside[0]
+        self.assertIn("g_rtc", name)
+        self.assertEqual(addr, self.base)
+        self.assertGreater(size, self.keep, "the loader must keep the app's first kKeepBytes")
         self.assertEqual(lbase, self.base)
 
     def test_kept_objects_lie_inside_the_prefix(self):
