@@ -76,11 +76,16 @@ jobs:
             //firmware/player_app:esp32c6_netstack_splancmini \
             //firmware/player_app:esp32c6_netstack_splancmini_elf \
             //firmware/player_app:esp32c6_netstack_splancmini_flashbundle \
+            //firmware/player_app:esp32c6_netstack_splancmini_bustest_flashbundle \
             //firmware/player_app:esp32c6_ota_splancmini_flashbundle
           mkdir out
           cp -L bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.bin \
             bazel-bin/firmware/player_app/esp32c6_netstack_splancmini.elf \
-            bazel-bin/firmware/player_app/*splancmini_flashbundle.tar out/
+            bazel-bin/firmware/player_app/*splancmini_flashbundle.tar \
+            bazel-bin/firmware/player_app/*splancmini_bustest_flashbundle.tar out/
+          # The simulated chips are in the test image and not in the one for a lamp.
+          if grep -a -q "mini-test" out/esp32c6_netstack_splancmini.bin; then exit 1; fi
+          tar -xOf out/esp32c6_netstack_splancmini_bustest_flashbundle.tar | grep -a -c "mini-test"
           cd out && sha256sum *
 
       - name: Build the agent

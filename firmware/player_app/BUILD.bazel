@@ -1825,6 +1825,19 @@ NETSTACK_VARIANTS = [
     # The sensor bus (the driver VM's, the agent's scan_i2c) is the Qwiic port (IO2 SDA / IO3
     # SCL, 2k pull-ups on the port side); the on-board parts are mini_board.cpp's, on the LP
     # I2C controller (IO6/IO7).
+    # TEST ONLY, never for a lamp: the image above with its power chips simulated on the console
+    # (mini_bus_test.h), for a rig board that has none.
+    (
+        "_splancmini_bustest",
+        [
+            "LM_BOARD_SPLANC_MINI=1",
+            "LM_MINI_DEMO=1",
+            "LM_MINI_BUS_TEST=1",
+            "LM_SENSOR_SDA=2",
+            "LM_SENSOR_SCL=3",
+            "LM_SENSOR_INT=-1",
+        ],
+    ),
     (
         "_splancmini",
         [
@@ -2134,6 +2147,7 @@ cc_library(
         "sensor_bus.cpp",
         "mini_board.cpp",
         "mini_board.h",
+        "mini_bus_test.h",
         "mini_power.h",
         "sensor_bus.h",
         "console_watch.h",
@@ -2587,6 +2601,19 @@ esptool_flash(
     name = "flash_esp32c6_netstack_splancmini",
     app = ":esp32c6_netstack_splancmini",
     partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "flash_esp32c6_netstack_splancmini_bustest",
+    app = ":esp32c6_netstack_splancmini_bustest",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "esp32c6_netstack_splancmini_bustest_flashbundle",
+    flash = ":flash_esp32c6_netstack_splancmini_bustest",
     tags = ["manual"],
 )
 

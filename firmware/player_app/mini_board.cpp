@@ -20,6 +20,7 @@
 
 #include <driver/i2c_master.h>
 #include <driver/rtc_io.h>
+#include <esp_random.h>
 #include <esp_rom_sys.h>
 #include <freertos/semphr.h>
 #include "firmware/player_app/player_ffi.h"
@@ -147,6 +148,10 @@ i2c_master_dev_handle_t dev(uint8_t addr) {
   }
   return nullptr;
 }
+
+#if defined(LM_MINI_BUS_TEST)
+#include "mini_bus_test.h"
+#endif
 
 // Both lines idle high. Every caller holds g_bus_mtx, so a low line is not our own transfer.
 bool lines_free() {
@@ -613,6 +618,9 @@ void task(void *) {
       }
       limiter.at_most(therm);
       g_limit_q8 = limiter.q8();
+#if defined(LM_MINI_BUS_TEST)
+      mini_bus_test::limit_now(g_limit_q8);
+#endif
     }
     s.limit_q8 = limiter.q8();
     for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
@@ -950,6 +958,12 @@ bool console(const char *line, size_t len) {
     log_status();
     return true;
   }
+#if defined(LM_MINI_BUS_TEST)
+  if (!strcasecmp(cmd, "SIM")) {
+    mini_bus_test::console(&save);
+    return true;
+  }
+#endif
   if (!strcasecmp(cmd, "RAIL")) {
     const char *v = strtok_r(nullptr, " \t\r\n", &save);
     if (v && (!strcmp(v, "12") || !strcmp(v, "5"))) {
