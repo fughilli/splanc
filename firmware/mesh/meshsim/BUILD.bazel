@@ -6,7 +6,7 @@ collisions, loss, latency and per-node clocks. Host only; the scenarios are its 
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load("//tools/transitions:opt.bzl", "opt_rust_test")
+load("//tools/transitions:opt_rust_test.bzl", "opt_rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
