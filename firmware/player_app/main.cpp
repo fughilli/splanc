@@ -100,6 +100,7 @@
 #include "firmware/player_app/board_caps_xiao_res.h"  // board_caps_xiao_binaryproto[] / _len
 #endif
 #include "firmware/player_app/led_config.h"
+#include "firmware/player_app/long_frame.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
@@ -199,9 +200,11 @@ extern "C" {
 // The Rust side plans + compiles the effect's hot blocks straight into this
 // region (as a `&mut [u32]`), then calls lm_jit_arm once + lm_jit_sync_icache.
 uint32_t *lm_jit_region_ptr(void) { return reinterpret_cast<uint32_t *>(g_jit_region); }
-#if defined(LM_LINK)
+#if defined(LM_LINK) || defined(LM_CHIP_ESP32C3)
 // The P4 runs the interpreter until the scalar digests match the host (p4-c6-split.md
-// §3.4); its PMP layout isn't the C6's, so the region is never armed there.
+// §3.4); its PMP layout isn't the C6's, so the region is never armed there. Nor on the C3,
+// where a data address can't be executed at all (its SRAM has a second address for code):
+// a compiled effect panicked at its first frame (#2292).
 size_t lm_jit_region_words(void) { return 0; }
 #else
 size_t lm_jit_region_words(void) { return kJitRegionSize / 4; }
@@ -442,6 +445,8 @@ static SemaphoreHandle_t player_mutex = nullptr;
 // reads). The netstack loop then only services arrivals (loop()): see "loopTask during a
 // render frame" there.
 static volatile bool g_render_in_frame = false;
+// Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
+static volatile uint32_t g_render_ticks = 0;
 // How often loop() polls the RX ring while a render frame is in progress (see loop()).
 static constexpr uint32_t kMidFramePollMs = 4;
 // Guards only the video jitter queue (lm_tex_ingest on the network task vs
@@ -4295,6 +4300,35 @@ static __attribute__((noinline)) void identify_blink_frame() {
   }
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+using FrameHold = lm_longframe::BatchHold;
+#else
+using FrameHold = lm_longframe::Hold;
+#endif
+// A pause in a long frame (long_frame.h): the tasks waiting for the player lock get it.
+// False: something else is to be shown now, and the rest of this frame doesn't matter.
+static bool frame_pause(FrameHold *hold, uint32_t fx_gen) {
+  const uint32_t c = esp_cpu_get_cycle_count();
+  const int64_t t_us = esp_timer_get_time();
+  g_render_in_frame = false;
+  g_render_ticks = g_render_ticks + 1;  // slow, not stuck
+#if CONFIG_IDF_TARGET_ESP32P4
+  esp_task_wdt_reset();
+  const uint32_t pause_ms = hold->pause_ms();
+#else
+  const uint32_t pause_ms = lm_longframe::kPauseMs;
+#endif
+  xSemaphoreGive(player_mutex);
+  vTaskDelay(pdMS_TO_TICKS(pause_ms));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_render_in_frame = true;
+  hold->resumed(c, esp_cpu_get_cycle_count(), wall_span_us(t_us, esp_timer_get_time()));
+  int64_t epoch;
+  uint32_t period, frames, leds_n;
+  return lm_fx_active() && lm_fx_render_gen() == fx_gen && lm_power_target(nullptr) &&
+         g_identify_start_ms == 0 && !lm_pattern_timing(&epoch, &period, &frames, &leds_n);
+}
+
 // The render task's flash-cache lock (docs/design/flash-auto-suspend.md, "Cache lock"):
 // keep the effect frame's flash working set resident in the shared I/D cache across
 // frames, so the code that runs between frames (netstack, Wi-Fi, BLE) cannot evict it and
@@ -4333,92 +4367,97 @@ __attribute__((always_inline)) static inline void p4_dark_led(uint32_t i) {
 
 // -- dual-core frames (docs/design/p4-dual-core.md) ---------------------------------
 // The render task (core 0) and this worker (core 1) split a frame's shade: each takes
-// 16-LED chunks of [0, n) from s_smp_next and shades them as the single-core batch
+// 16-LED chunks of [0, n) from s_smp and shades them as the single-core batch
 // loop does, through lm_fx_smp_batch with its core number. The worker only ever runs
 // between the render task's kick and its join, inside the render task's player_mutex
 // section, so it never races the message handler or the rest of the frame.
 static TaskHandle_t s_smp_worker = nullptr;
 static SemaphoreHandle_t s_smp_done = nullptr;
-static std::atomic<uint32_t> s_smp_next{0};
-static uint32_t s_smp_n = 0;
+static lm_longframe::SplitFrame s_smp;  // which LEDs are next, and whether to pause
+static lm_longframe::CoreShare s_smp_share[2];
 static bool s_smp_unmapped = false;  // no map stored: the straight-line default layout
 #ifdef LM_FXDG
 // The digest is over the frame in LED order, so a split frame's colours are kept until
 // both cores are done: {shaded, r, g, b} per LED (shaded: 0 no map entry, 1 yes, 2 cancelled).
 static uint8_t (*s_smp_dg)[4] = nullptr;  // kMaxLeds of them, PSRAM
 #endif
-static uint32_t s_smp_bad[2] = {0, 0};
 static constexpr uint32_t kSmpChunk = 16;
 // The render task's batch path bound (~4.0 KB, tools/stack_bound) plus margin.
 static constexpr uint32_t kSmpTaskStack = 6144;
 
-// One core's share of the frame: chunks until none are left. Returns the LEDs the
-// bounded-exec guard cancelled (they keep their previous colour).
-static uint32_t smp_share(uint32_t core) {
-  uint32_t bad = 0;
-  const uint32_t n = s_smp_n;
-  for (;;) {
-    const uint32_t c0 = s_smp_next.fetch_add(kSmpChunk, std::memory_order_relaxed);
-    if (c0 >= n) break;
-    const uint32_t c1 = c0 + kSmpChunk < n ? c0 + kSmpChunk : n;
-    uint32_t i0 = c0;
-    while (i0 < c1) {
-      float bxyz[16 * 3];
-      uint8_t brgb[16 * 3];
-      uint32_t id;
-      // unmapped_gather_batch's `n` places the straight line over the whole frame, so
-      // the chunk's end is the batch cap.
-      const uint32_t m = unmapped_gather_batch(
-          i0, n, c1 - i0, s_smp_unmapped,
-          [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
-      if (m == 0) {
+// One core's share of the frame: chunks until none are left or a pause is due (long_frame.h
+// CoreShare, which also counts the LEDs the bounded-exec guard cancelled: they keep their
+// previous colour). `hold`: the render task's.
+static void smp_share(uint32_t core, FrameHold *hold) {
+  lm_longframe::CoreShare &me = s_smp_share[core];
+  uint32_t i0, max_m;
+  while (me.claim(s_smp, hold, esp_cpu_get_cycle_count(), kSmpChunk, &i0, &max_m)) {
+    float bxyz[16 * 3];
+    uint8_t brgb[16 * 3];
+    uint32_t id;
+    // unmapped_gather_batch's `n` places the straight line over the whole frame, so
+    // the chunk's end is the batch cap.
+    uint32_t m = unmapped_gather_batch(
+        i0, s_smp.n, max_m, s_smp_unmapped,
+        [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
+    if (m == 0) {
 #ifdef LM_FXDG
-        s_smp_dg[i0][0] = 0;
+      s_smp_dg[i0][0] = 0;
 #endif
-        p4_dark_led(i0++);  // no map entry
-        continue;
-      }
-      const uint32_t ok = lm_fx_smp_batch(core, i0, m, bxyz, brgb);
-      for (uint32_t j = 0; j < m; j++) {
-#ifdef LM_FXDG
-        s_smp_dg[i0 + j][0] = (ok & (1u << j)) ? 1 : 2;
-        memcpy(&s_smp_dg[i0 + j][1], &brgb[3 * j], 3);
-#endif
-        if (ok & (1u << j)) {
-          p4_put_led(i0 + j, &brgb[3 * j]);
-        } else {
-          bad++;
-        }
-      }
-      i0 += m;
+      p4_dark_led(i0);  // no map entry
+      me.done(s_smp, hold == nullptr, 1, 0, false);
+      continue;
     }
+    const uint32_t ok = lm_fx_smp_batch(core, i0, m, bxyz, brgb);
+    m -= (ok >> 16) & 31;  // ended early, at an LED the step limit stopped
+    uint32_t bad = 0;
+    for (uint32_t j = 0; j < m; j++) {
+#ifdef LM_FXDG
+      s_smp_dg[i0 + j][0] = (ok & (1u << j)) ? 1 : 2;
+      memcpy(&s_smp_dg[i0 + j][1], &brgb[3 * j], 3);
+#endif
+      if (ok & (1u << j)) {
+        p4_put_led(i0 + j, &brgb[3 * j]);
+      } else {
+        bad++;
+      }
+    }
+    me.done(s_smp, hold == nullptr, m, bad, ok >> 31);
   }
-  return bad;
 }
 
 static void smp_worker_task(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    s_smp_bad[1] = smp_share(1);
+    smp_share(1, nullptr);
     xSemaphoreGive(s_smp_done);
   }
 }
 
 // Shade LEDs [0, n) on both cores (lm_fx_smp_begin said yes). Returns the cancelled count.
-static uint32_t smp_shade_frame(uint32_t n, bool unmapped) {
-  s_smp_n = n;
+static uint32_t smp_shade_frame(uint32_t n, bool unmapped, FrameHold *hold, uint32_t fx_gen) {
+  s_smp.n = n;
   s_smp_unmapped = unmapped;
-  s_smp_next.store(0, std::memory_order_relaxed);
-  xTaskNotifyGive(s_smp_worker);  // a full barrier: the worker sees the frame's state
-  const uint32_t bad0 = smp_share(0);
-  xSemaphoreTake(s_smp_done, portMAX_DELAY);
+  s_smp.next.store(0, std::memory_order_relaxed);
+  s_smp.chunk.store(kSmpChunk, std::memory_order_relaxed);
+  for (auto &c : s_smp_share) c.begin();
+  uint32_t bad;
+  do {
+    s_smp.pause.store(false, std::memory_order_relaxed);
+    xTaskNotifyGive(s_smp_worker);  // a full barrier: the worker sees the frame's state
+    smp_share(0, hold);
+    xSemaphoreTake(s_smp_done, portMAX_DELAY);
+    bad = s_smp_share[0].cut() + s_smp_share[1].cut();
+    s_smp.chunk.store(hold->batch(kSmpChunk, s_smp_share[0].limit() || s_smp_share[1].limit()), std::memory_order_relaxed);
+  } while ((s_smp.next.load(std::memory_order_relaxed) < n || s_smp_share[0].left() || s_smp_share[1].left()) &&
+           frame_pause(hold, fx_gen));
 #ifdef LM_FXDG
   for (uint32_t i = 0; i < n; i++) {
     if (s_smp_dg[i][0] == 1) fxdg_hash(&s_smp_dg[i][1], 3);
     else if (s_smp_dg[i][0] == 2) fxdg_hash((const uint8_t *)"\xee", 1);
   }
 #endif
-  return bad0 + s_smp_bad[1];
+  return bad;
 }
 
 static void smp_start() {
@@ -4519,6 +4558,7 @@ static uint32_t render_once() {
   bool fx_frame_rendered = false;
   bool fx_dbg_step = false;  // this frame is an FX debugger step
   uint32_t perf_seq = 0, perf_update_c = 0, perf_shade_c = 0, perf_frame_c = 0;
+  uint32_t paused_us = 0;  // a long frame's pauses (long_frame.h)
   uint32_t perf_led_count = 0;
 
   const int64_t ro_t0 = esp_timer_get_time();
@@ -4876,12 +4916,14 @@ static uint32_t render_once() {
     g_fx_sample_ms = (uint32_t)(fx_time_s * 1000.0f);
     uint32_t c_frame_start = esp_cpu_get_cycle_count();
     uint32_t c_update_start = c_frame_start;
+    FrameHold hold(c_frame_start, kCpuHz);
     bool updated = lm_fx_update(fx_time_s, dt_s, this_seq, n);
     uint32_t c_update_end = esp_cpu_get_cycle_count();
     if (updated) {
       uint32_t id;
       float xyz[3];
       uint32_t shade_bad = 0;  // shades cancelled by the bounded-exec guard
+      const uint32_t fx_gen = lm_fx_render_gen();
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
 #if defined(LM_PDM)
@@ -4893,7 +4935,7 @@ static uint32_t render_once() {
       // them exactly as the single-core loop below does. An EXPERIMENTAL PPA
       // crossfade frame (below) stays on this core.
       if (s_smp_worker != nullptr && lm_fx_xfade_ppa_alpha() < 0 && lm_fx_smp_begin() != 0) {
-        shade_bad += smp_shade_frame(n, unmapped);
+        shade_bad += smp_shade_frame(n, unmapped, &hold, fx_gen);
       } else {
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
@@ -4906,13 +4948,18 @@ static uint32_t render_once() {
       P4Xfade xf;
       bool ppa_xf = p4_ppa_xfade_begin(n, &xf);
       uint32_t i0 = 0;
+      bool limit = false;  // an LED ran into the step limit
       while (i0 < n) {
+        // Not in a PPA crossfade: its buffers belong to the frame.
+        const uint32_t c_now = esp_cpu_get_cycle_count();
+        const uint32_t batch = ppa_xf ? 16 : hold.batch(16, limit);
+        if (!ppa_xf && hold.due(c_now) && !frame_pause(&hold, fx_gen)) break;
         float bxyz[16 * 3];
         uint8_t brgb[16 * 3];
         // Mapped LEDs at their positions; with no map stored, the straight-line default
         // (unmapped_layout.h), as in the per-LED loop.
         uint32_t m = unmapped_gather_batch(
-            i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
+            i0, n, batch, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
           if (ppa_xf) xf.flags[i0] = P4Xfade::kUnmapped;
           // No map entry. The PPA crossfade writes leds[] itself, not the 16-bit frame.
@@ -4928,6 +4975,8 @@ static uint32_t render_once() {
           continue;
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
+        limit |= ok >> 31;
+        m -= (ok >> 16) & 31;  // ended early, at an LED the step limit stopped
         for (uint32_t j = 0; j < m; j++) {
 #ifdef LM_FXDG
           if (ok & (1u << j)) fxdg_hash(&brgb[3 * j], 3);
@@ -4963,6 +5012,7 @@ static uint32_t render_once() {
       (void)xyz;
 #else
       for (uint32_t i = 0; i < n; i++) {
+        if (hold.due(esp_cpu_get_cycle_count()) && !frame_pause(&hold, fx_gen)) break;
         // Shade over the stored fixture position (map order == LED order here), or the
         // straight-line default when nothing is mapped.
         bool placed = lm_map_led(i, &id, xyz);
@@ -5009,10 +5059,22 @@ static uint32_t render_once() {
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
       // work — and at kMaxLeds=1024 it dominated the cheapest effect's frame.
       for (uint32_t i = n; i < xmit_len; i++) leds[i] = Rgb::Black;
+#if CONFIG_IDF_TARGET_ESP32P4
+      if (hold.by_led()) {  // a loop in the effect; never a usual one
+        static uint32_t by_led = 0;
+        Log().printf("[fx] LED by LED: frames=%lu\n", (unsigned long)++by_led);
+      }
+#endif
       // Rate-limited interpreter diagnostic (~1 Hz): update outcome + how many
       // LEDs the bounded-exec guard cancelled this frame. Cheap; helps see if an
       // effect is tripping the instruction budget / wall-time deadline.
       static uint32_t fx_log_ms = 0;
+      // An effect the guard stops gets one event per load.
+      static uint32_t cut_gen = 0;
+      if (shade_bad != 0 && cut_gen != fx_gen + 1) {
+        cut_gen = fx_gen + 1;
+        if (lm_incident_capture) lm_incident_capture(lm_incident::kEffectCut, "effect", (int32_t)shade_bad, 0);
+      }
       if (now - fx_log_ms >= 1000) {
         fx_log_ms = now;
         static const char *kOc[] = {"ok", "budget", "timeout", "fault"};
@@ -5025,7 +5087,7 @@ static uint32_t render_once() {
       // Effect active but no deck loaded (shouldn't happen): hold the last frame.
     }
     {
-      uint32_t c_frame_end = esp_cpu_get_cycle_count();
+      uint32_t c_frame_end = esp_cpu_get_cycle_count() - hold.paused_c();
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
       fx_cache_lock_end(c_frame_end - c_frame_start);
 #endif
@@ -5039,6 +5101,7 @@ static uint32_t render_once() {
       perf_update_c = c_update_end - c_update_start;
       perf_shade_c = c_frame_end - c_update_end;   // shade + buffer writeout
       perf_frame_c = c_frame_end - c_frame_start;  // update + shade (excl show)
+      paused_us = hold.paused_us();
       if (ft_due) {
         // Cadence telemetry (the HITL wifi_cadence gate), OUTSIDE the timed span so
         // fx_bench's frame cycles are unchanged: render-start and wire-out-start
@@ -5237,7 +5300,9 @@ static uint32_t render_once() {
     int64_t fx_elapsed_us = esp_timer_get_time() - s_fx_frame_start_us;
     uint32_t show_us = g_show_us;
     uint32_t elapsed_us = wall_span_us(s_fx_frame_start_us, s_fx_frame_start_us + fx_elapsed_us);
-    uint32_t cost_us = elapsed_us > show_us ? elapsed_us : show_us;
+    // A long frame's pauses were sleep, not work: they come off the sleep below instead.
+    const uint32_t work_us = elapsed_us > paused_us ? elapsed_us - paused_us : 0;
+    uint32_t cost_us = work_us > show_us ? work_us : show_us;
     xSemaphoreTake(player_mutex, portMAX_DELAY);
     // Sleep = target period − work (≥ the controller's minimum yield), so frame
     // starts land one period apart. An effect that can't hold the floor / pinned
@@ -5288,7 +5353,8 @@ static uint32_t render_once() {
     }
     next_delay_ms = lm_fps_on_frame(cost_us, cpu_us, wire_leds, perf_led_count);
     // (After lm_fps_on_frame: the share is at the duty that frame took effect at.)
-    uint32_t share_ms = lm_fps_net_share_ms(cpu_us);
+    uint32_t share_ms = lm_longframe::sleep_after(lm_fps_net_share_ms(cpu_us), paused_us);
+    next_delay_ms = lm_longframe::sleep_after(next_delay_ms, paused_us);
     if (lm_fps_reserved()) {
       g_rsv_frames++;
       if (!s_rsv_was) g_rsv_entries++;
@@ -5557,8 +5623,6 @@ static void led_show_async(bool timed, uint32_t count0, uint32_t count1,
   xTaskNotifyGive(xmit_task_handle);
 }
 
-// Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
-static volatile uint32_t g_render_ticks = 0;
 
 #if CONFIG_IDF_TARGET_ESP32P4
 // The P4's task watchdog. The SDK's only watches CPU0's idle task, so a deadlock

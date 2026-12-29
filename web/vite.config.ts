@@ -69,6 +69,11 @@ function resolveBuildInfo(): BuildInfo {
 
 const buildInfo = resolveBuildInfo();
 
+/** Loaded on demand, but stored on the phone ahead of time (offline-effects.json): the
+ * effect screens, and what brings a lamp back over a phone hotspot without internet. */
+const OFFLINE_SCREENS =
+  /[\\/](?:screens[\\/](?:effect(?:Tune|Editor)|flashSheet|recoverLamp|addDevice)|code[\\/]kernel)\.ts$/;
+
 export default defineConfig({
   plugins: [{
     name: "offline-effects",
@@ -102,7 +107,7 @@ export default defineConfig({
       for (const entry of Object.values(bundle)) {
         if (entry.type !== "chunk") continue;
         if ((entry.isEntry && (entry.name === "index" || entry.name === "thumbnailWarmup")) ||
-          entry.moduleIds.some((id) => /[\\/](?:screens[\\/]effect(?:Tune|Editor)|code[\\/]kernel)\.ts$/.test(id))) {
+          entry.moduleIds.some((id) => OFFLINE_SCREENS.test(id))) {
           include(entry.fileName);
         }
       }

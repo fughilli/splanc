@@ -20,6 +20,7 @@ import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry"
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
+import { chipUpdates, DROP_SETTLE_MS } from "../../net/chipUpdate";
 import { LampPath, type LampPathName } from "../../net/lampPath";
 import { deviceStore, isLocalName, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
@@ -60,6 +61,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
+import { MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
@@ -95,6 +97,7 @@ class AppState {
   /** Currently active device client (null = explicit offline). */
   client: LedMapperClient | null = null;
   private catchUpTimer: ReturnType<typeof setInterval> | null = null;
+  private newerLookTimer: ReturnType<typeof setInterval> | null = null;
   status: ConnStatus = { state: "offline", text: "offline", certUrl: null, error: null };
   /** id of the map selected in the workspace (drives Effects, deep links). */
   selectedMapId: string | null = null;
@@ -463,6 +466,7 @@ class AppState {
         gaveUp = false;
         unreachable = false;
         this.lostAt.delete(dev.id);
+        chipUpdates.seen(w);
         this.redialTrust.delete(dev.id);
         this.lastAddrAnswers.delete(dev.id);
         this.nameMissed.delete(dev.id);
@@ -500,7 +504,12 @@ class AppState {
         }).catch(() => undefined);
         // A lamp of this mesh that was off and is back gets the schedule changes it missed.
         meshCatchUp.use(client);
-        this.catchUpTimer ??= setInterval(() => void meshCatchUp.tick(), CATCH_UP_EVERY_MS);
+        // And the other way round: this lamp was away for a change the others have.
+        this.newerLook.use(client);
+        this.catchUpTimer ??= setInterval(() => {
+          void meshCatchUp.tick();
+        }, CATCH_UP_EVERY_MS);
+        this.newerLookTimer ??= setInterval(() => void this.newerLook.tick(), NEWER_LOOK_EVERY_MS);
         // The lamp's wall clock: this phone's UTC + zone on every (re)connection, after
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {
@@ -510,6 +519,10 @@ class AppState {
       },
       onDisconnected: () => {
         if (!this.lostAt.has(dev.id)) this.lostAt.set(dev.id, Date.now());
+        if (this.client === client) {
+          chipUpdates.seen(client.welcome); // until just now
+          chipUpdates.lost(client.welcome?.mac, DROP_SETTLE_MS);
+        }
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome
@@ -1025,6 +1038,8 @@ class AppState {
     };
   }
 
+  private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined));
+
   /** The lamp another client took last. */
   private comeBack: { key: string; back: ComeBack } | null = null;
 
@@ -1091,6 +1106,7 @@ class AppState {
     // Detach first: closing fires onDisconnected, which must not treat this
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;
+    if (old?.isConnected) chipUpdates.seen(old.welcome); // it may start as soon as we are gone
     if (old) connectionRegistry.unregister(old);
     old?.close(why);
     const wasActive = deviceStore.activeId();

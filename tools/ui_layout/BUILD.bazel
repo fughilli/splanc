@@ -47,3 +47,22 @@ py_test(
     srcs = ["layout_guard_test.py"],
     deps = [":layout_guard"],
 )
+
+# The screens that bring a lamp back open without internet (`bazel run` only: a browser).
+py_binary(
+    name = "offline_screens_check",
+    srcs = ["offline_screens_check.py"],
+    data = ["//web:dist"],
+    deps = [
+        ":layout_guard",
+        ":ui_layout_check",
+        requirement("playwright"),
+    ],
+)
+
+py_test(
+    name = "offline_list_test",
+    size = "small",
+    srcs = ["offline_list_test.py"],
+    data = ["//web:dist"],
+)

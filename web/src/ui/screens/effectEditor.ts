@@ -27,6 +27,7 @@
  */
 
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
+import { CreditsConsentDeclined } from "../../effects/ai/creditsConsent";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -2313,7 +2314,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       clearChatStatus();
       turnError = msg(e);
       turnEnd = "error";
-      replyText = `AI error: ${turnError}`;
+      replyText = e instanceof CreditsConsentDeclined ? turnError : `AI error: ${turnError}`;
       replyRow = appendChat("assistant", replyText);
       // Free-tier limit / revoked key: offer the tier picker right there.
       if (isFreeTierLimit(e) || (e instanceof OpenRouterError && e.kind === "auth")) {

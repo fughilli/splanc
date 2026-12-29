@@ -117,6 +117,16 @@ class FakeDevice implements OtaDevice {
     }
   }
 
+  /** The connection drops and is back after `ms`. `looksOpen`: only once the client gives it up. */
+  drop(ms: number, looksOpen = false): void {
+    if (looksOpen) {
+      this.stalled = true;
+      return;
+    }
+    this.welcome = null;
+    setTimeout(() => this.deliver(), ms);
+  }
+
   private deliver(): void {
     if (this.neverBack) return;
     queueMicrotask(() => {
@@ -549,6 +559,19 @@ test("the new firmware never coming back after install is a clear failure, not a
   });
 });
 
+test("a P4 lamp that isn't back in time: the message says it may still come back by itself", async () => {
+  const dev = FakeDevice.inAppDevice();
+  const real = dev.otaFinish.bind(dev);
+  dev.otaFinish = async () => {
+    const st = await real();
+    dev.neverBack = true;
+    return st;
+  };
+  await assert.rejects(updateFirmware(dev, pkg(image(30_000), 7, true, 16), fast), (e: unknown) => {
+    return e instanceof OtaError && e.code === "reboot_timeout" && /may still come back by itself/.test(e.message);
+  });
+});
+
 test("a stalled chunk (no reply, socket open) resumes on a fresh connection", async () => {
   const dev = new FakeDevice();
   dev.stallChunkAt = 40_000;
@@ -826,4 +849,54 @@ test("a refusal without a text of its own still shows its code", async () => {
   const dev = FakeDevice.inAppDevice();
   dev.otaBegin = async () => dev.status("STATE_FAILED", "bad_signature");
   await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /refused the image: bad_signature/);
+});
+
+/** Before the update starts nothing has happened to the lamp: a drop only means waiting. */
+test("an update started while the lamp is disconnected begins once it is back", async () => {
+  const dev = new FakeDevice();
+  dev.drop(30);
+  const said: string[] = [];
+  const r = await updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7), { ...fast, onProgress: (p) => said.push(p.message ?? "") });
+  assert.equal(r.outcome, "ok");
+  assert.equal(said[0], "Waiting for the lamp to reconnect…");
+});
+
+test("the connection drops during the questions before the update: they are asked again", async () => {
+  const dev = new FakeDevice();
+  const link = dev.updateLink.bind(dev);
+  let drops = 2;
+  dev.updateLink = () => {
+    if (drops-- <= 0) return link();
+    dev.drop(5);
+    return Promise.reject(new Error("socket closed"));
+  };
+  assert.equal((await updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7), fast)).outcome, "ok");
+});
+
+test("a dead connection that still looks open is replaced, once; then the user hears of it", async () => {
+  const dev = new FakeDevice();
+  const ask = dev.getOtaStatus.bind(dev);
+  let silent = 1;
+  let asked = 0;
+  dev.getOtaStatus = () => {
+    asked++;
+    if (silent-- <= 0) return ask();
+    dev.drop(5, true);
+    return Promise.reject(new Error("timed out after 8000 ms waiting for ota_status"));
+  };
+  assert.equal((await updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7), fast)).outcome, "ok");
+  silent = 99;
+  asked = 0;
+  await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 8), fast), /timed out/);
+  assert.equal(asked, 2);
+});
+
+test("a lamp that doesn't come back: the update never started, and says so", async () => {
+  const dev = new FakeDevice();
+  dev.welcome = null;
+  await assert.rejects(
+    updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7), { ...fast, reconnectMs: 20 }),
+    (e: unknown) => e instanceof OtaError && e.code === "not_connected",
+  );
+  assert.equal(dev.handoffs, 0);
 });
