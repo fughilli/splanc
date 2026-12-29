@@ -234,6 +234,10 @@ active reservation is ever preempted. Lower classes age: a `dev` reservation can
 overtaken only by CI arriving within 60 min of it (`pr-ci`: 20 min), so you always
 get a turn — but during a CI burst that turn can be an hour away.
 
+A booking keeps the class it was made with. When a merge train becomes the head, its
+tests that are still waiting book again as `merge-queue` on the same rig and give up the
+old place, unless the new one would start later (`[hitl] class merge-queue …` in the log).
+
 **Before reserving, check the queue (cheap, no reservation):**
 
 ```sh
