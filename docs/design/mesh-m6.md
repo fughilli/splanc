@@ -135,6 +135,21 @@ still takes it. The record survives a reboot (a re-read of the same fx.pb keeps 
 rebooted member no longer reverts to the gateway's look over its own newer one. Unknown
 times (an older gateway, mesh time not synced at either end) keep the old rule: it applies.
 
+**The group's look and a lamp's own.** A change counts as the group's only when it went to
+the whole mesh (`Targets::All`). An effect sent through the mesh to some lamps is their own, as
+if loaded on them directly: they record it as loaded here, the gateway does not count it as a
+scene change, and a lamp that fails to load it gets no catch-up. Each lamp keeps the last
+group change it knows (`GroupLook`: 8 bytes of id, when it changed) apart from what it shows,
+behind the 40 bytes of `mesh_look.bin` (52 now; older firmware reads the first 40, and a
+40-byte file loads as "no group change known"). The id covers the effect id and its program
+only: the app may load an effect on the gateway itself and share it with the others
+(`skip_gateway`) in a frame that differs. A gateway that shows its own effect sends no
+catch-up of it. Its catch-ups say that they carry the group's look (`SceneMsg::GROUP`, 32;
+ignored by older members); one without the flag (older gateways, which may send their own
+effect) applies as before but teaches a member nothing about the group. For the record this
+is one flash write per change, as before, except on a gateway that the app loaded itself
+(`skip_gateway`): one more.
+
 ### Firmware (firmware/player_app/mesh_blob.rs)
 
 - **Store**: three slots (receiving, complete, staged), heap buffers only while a blob is in
