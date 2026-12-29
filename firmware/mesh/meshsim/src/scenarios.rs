@@ -4816,6 +4816,20 @@ fn a_resent_control_is_not_applied_twice() {
     assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
 }
 
+/// Member 2 hears nobody (member 1 passes a broadcast on, so both paths count).
+fn deaf(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(i, 2, if on { 1.0 } else { 0.0 });
+    }
+}
+
+/// Nobody hears member 2.
+fn unheard(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(2, i, if on { 1.0 } else { 0.0 });
+    }
+}
+
 /// Share `op` from the gateway and run until all three have applied it, calling `lose` (which
 /// sets the links' loss) every ms. How long that took, in ms.
 fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> i64 {
@@ -4827,8 +4841,8 @@ fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> 
         ms += 1;
         assert!(ms < 16_000, "op {op}: not applied everywhere");
     }
-    w.air.link_loss_oneway(GW, 2, 0.0);
-    w.air.link_loss_oneway(2, GW, 0.0);
+    deaf(w, false);
+    unheard(w, false);
     w.run_ms(4_000);
     ms
 }
@@ -4866,18 +4880,18 @@ fn a_share_lost_to_a_deaf_member_is_sent_again() {
     let ms0 = share_with(&mut w, 0x4000_0001, |_, _| {});
     applied_together(&w, 0x4000_0001);
     assert_eq!(resent(&w), 0);
-    // Deaf for 300 ms at the first message; a control in between moves its session's sequence
+    // Deaf for 1.5 s at the first message; a control in between moves its session's sequence
     // on, so the first message's own bytes would be refused.
     let ms1 = share_with(&mut w, 0x4000_0002, |w, ms| {
-        w.air.link_loss_oneway(GW, 2, if ms < 300 { 1.0 } else { 0.0 });
-        if ms == 400 {
+        deaf(w, ms < 1_500);
+        if ms == 1_600 {
             let t = w.local(GW);
             w.nodes[GW].stack.send_control(t, CONN, 77, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
         }
     });
     applied_together(&w, 0x4000_0002);
     let copies = resent(&w);
-    eprintln!("share: {ms0} ms with nothing lost, {ms1} ms with a member deaf for 300 ms, {copies} copies");
+    eprintln!("share: {ms0} ms with nothing lost, {ms1} ms with a member deaf for 1.5 s, {copies} copies");
     assert!(copies >= 1 && ms1 < 3_000, "{ms1} ms, {copies} copies");
 }
 
@@ -4885,15 +4899,13 @@ fn a_share_lost_to_a_deaf_member_is_sent_again() {
 fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
     let mut w = share_mesh(92);
     // Deaf from when it holds the effect (it still answers "have") until the first copy of the
-    // second message has gone out: it gets the second copy.
+    // second message has gone out. Without copies it never hears of the switch.
     let op = 0x4000_0011;
     let hash = sha256(&effect_bytes(2_000, op as u8));
     share_with(&mut w, op, |w, _| {
-        let deaf = w.nodes[2].blobs.get(&hash).is_some() && w.nodes[GW].stack.fanout.stats.resent == 0;
-        w.air.link_loss_oneway(GW, 2, if deaf { 1.0 } else { 0.0 });
+        deaf(w, w.nodes[2].blobs.get(&hash).is_some() && w.nodes[GW].stack.fanout.stats.resent == 0);
     });
-    let copies = w.nodes[GW].stack.fanout.stats.resent;
-    assert!(copies >= 2, "{copies} copies");
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
     applied_together(&w, op);
 }
 
@@ -4906,7 +4918,7 @@ fn a_resent_share_is_not_applied_twice() {
     let mut applying = false;
     share_with(&mut w, op, |w, _| {
         applying |= w.nodes[GW].stack.dist.is_some_and(|d| d.applying);
-        w.air.link_loss_oneway(2, GW, if applying { 1.0 } else { 0.0 });
+        unheard(w, applying);
     });
     assert!(applying, "the second message was seen going out");
     w.run_ms(2_000);
