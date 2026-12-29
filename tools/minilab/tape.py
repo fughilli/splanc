@@ -535,6 +535,52 @@ def evaluate(folder: str) -> dict:
     return out
 
 
+TRIAL_MIN = (
+    30  # exchanges and responses in every direction of a 90 s walk (seen on the rig: hundreds)
+)
+
+
+def trial(d: str, given: dict) -> int:
+    """Does the whole chain deliver? Counts per direction; no distances, no rule."""
+    lamps = [read_lamp(os.path.join(d, "csi-lamp%d.bin" % i)) for i in (1, 2, 3)]
+    own, bad = owners(lamps), []
+    if None in own:
+        raise Unreadable("%s: not all three boards measured to each other (heard: %s)" % (d, own))
+    name = {o: given.get("%04x" % o, x) for o, x in zip(own, ("3", "A", "B"))}
+    if given and {"%04x" % o for o in own} != set(given):
+        raise Unreadable(
+            "%s: the boards are %s, not those in --ids" % (d, ["%04x" % o for o in own])
+        )
+    prod = products(lamps, own)
+    for i, (rec, ex) in enumerate(lamps):
+        with open(os.path.join(d, "lamp%d.json" % (i + 1))) as f:
+            saved = len(json.load(f)["exchanges"])
+        for o in own:
+            if o != own[i]:
+                sent = sum(e[0] == o for e in ex)
+                heard = sum(r[2] == o for r in rec)
+                print(
+                    "  %s to %s: %d exchanges; responses of %s's frames at %s: %d"
+                    % (name[own[i]], name[o], sent, name[o], name[own[i]], heard)
+                )
+                if min(sent, heard) < TRIAL_MIN:
+                    bad.append("%s-%s" % (name[own[i]], name[o]))
+        if saved == 0:
+            bad.append("lamp%d.json" % (i + 1))
+    for a in range(3):
+        for b in range(a):
+            n = len(prod.get(tuple(sorted((own[a], own[b]))), ()))
+            print("  %s-%s: %d visits with both directions" % (name[own[b]], name[own[a]], n))
+            if n < 10:
+                bad.append("%s-%s together" % (name[own[b]], name[own[a]]))
+    print(
+        "TRIAL NOT GOOD, don't start step 1: too little from " + ", ".join(bad)
+        if bad
+        else "TRIAL GOOD"
+    )
+    return 2 if bad else 0
+
+
 def cached(folder: str) -> dict:
     keep = os.path.join(folder, "tape.json")
     src = [os.path.join(folder, "csi-lamp%d.bin" % i) for i in (1, 2, 3)]
@@ -593,10 +639,15 @@ def main() -> int:
     ap.add_argument("--long", type=float, default=2.0)
     ap.add_argument("--sides", action="append", default=[], help="STEP=3A,AB,B3 in metres")
     ap.add_argument("--skip", type=int, action="append", default=[], help="leave a step out")
+    ap.add_argument(
+        "--trial", action="store_true", help="FOLDER is one short walk: does everything arrive?"
+    )
     a = ap.parse_args()
     os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))  # bazel run starts elsewhere
     real = {int(s.split("=")[0]): [float(x) for x in s.split("=")[1].split(",")] for s in a.sides}
     given = {v.lower(): k for k, v in (x.split("=") for x in a.ids.split(",") if x)}
+    if a.trial:
+        return trial(a.folder, {k.lower(): v for k, v in given.items()})
     steps, reads, missing, broken = {}, {}, [], 0
     for n in range(1, 7):
         d = os.path.join(a.folder, "tape-%d-hop" % n)

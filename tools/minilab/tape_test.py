@@ -112,6 +112,41 @@ class Tape(unittest.TestCase):
                 for i in (1, 2, 3):
                     open(os.path.join(w, "lamp%d.json" % i), "w").close()
                 self.assertRaises(Unreadable, tape.main)  # nothing in the datagrams
+                self.assertRaises(Unreadable, tape.trial, w, {})
+
+    def walk(self, silent=None):
+        """A short walk of three boards; silent: (board, peer) whose exchanges stop early."""
+        d, ids = tempfile.mkdtemp(), (0x11, 0x22, 0x33)
+        for i, me in enumerate(ids):
+            out = b""
+            for v in range(60):
+                frames = b""
+                for peer in (x for x in ids if x != me):
+                    head = bytearray(48)
+                    struct.pack_into("<H", head, 0, 128)
+                    head[2:4] = peer.to_bytes(2, "big")
+                    struct.pack_into("<H", head, 4, (v + 1) << 4)
+                    frames += bytes(head) + bytes(range(1, 129))
+                lc = b"LC" + struct.pack("<HHHBB", v, 0, len(frames), v % 11 + 1, 0) + frames
+                peers = [x for x in ids if x != me and ((me, x) != silent or v < 5)]
+                lx = b"LX" + bytes([len(peers), 0])
+                for p in peers:
+                    t = v * 400000 + ids.index(me) * 1000
+                    lx += struct.pack("<HHBBhIiIiII", p, v + 1, v % 11 + 1, 0, 0, t, 0, t, 0, 3, 4)
+                for g in (lc, lx):
+                    out += len(g).to_bytes(2, "little") + g
+            with open(os.path.join(d, "csi-lamp%d.bin" % (i + 1)), "wb") as f:
+                f.write(out)
+            with open(os.path.join(d, "lamp%d.json" % (i + 1)), "w") as f:
+                f.write('{"exchanges": [[1, 1, "0022", 5696]]}')
+        return d
+
+    def test_trial(self):
+        for silent, rc, word in ((None, 0, "TRIAL GOOD"), ((0x11, 0x22), 2, "3-A")):
+            o = io.StringIO()
+            with contextlib.redirect_stdout(o):
+                self.assertEqual(tape.trial(self.walk(silent), {}), rc, o.getvalue())
+            self.assertIn(word, o.getvalue())
 
 
 if __name__ == "__main__":
