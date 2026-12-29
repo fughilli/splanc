@@ -71,6 +71,52 @@ def _clean() -> Result:
     )
 
 
+def _hold(r: Result, blocks: list[tuple[int, int]]) -> None:
+    """Give the held blocks their (frames given up, level changes)."""
+    for p, (lost, changes) in zip(r.pairs, blocks, strict=True):
+        p.held_lost, p.held_changes = lost, changes
+    r.held.tx_fail = sum(b[0] for b in blocks)
+    r.held.changes = sum(b[1] for b in blocks)
+
+
+def test_level_changes_are_judged_per_disturbance():
+    """#1408: a lost frame is a disturbance the loop must answer, with a bounded recovery."""
+
+    def flap(blocks, converge_lost=0):
+        r = _clean()
+        r.converge.tx_fail = converge_lost
+        _hold(r, blocks)
+        return [w for w in verdict(r)[1] if "flapping" in w]
+
+    quiet = [(0, 0)]
+    # The recorded runs of the one-unit walk (52205038405, 52272102849, 52347717874) fail.
+    assert flap(quiet * 6 + [(1, 4), (0, 7)])
+    assert flap(quiet * 3 + [(1, 5), (0, 7), (0, 0), (2, 1), (0, 0)])
+    assert flap(quiet * 3 + [(2, 0), (1, 3), (0, 6), (0, 3), (0, 0)])
+    # Up, back, the failed level retried, up again: 4. A fifth is one too many.
+    assert not flap(quiet * 3 + [(1, 1), (0, 1), (0, 2), (0, 0), (0, 0)])
+    assert flap(quiet * 3 + [(1, 1), (0, 1), (0, 2), (0, 1), (0, 0)])
+    # Several real disturbances in one run: each has its own bound, whatever the total.
+    assert not flap([(1, 3), (0, 1), (1, 2), (0, 2), (0, 0), (1, 1), (0, 3), (0, 0)])
+    # A disturbance over two blocks is one: 4 for its first frame, 2 for each further one.
+    assert not flap(quiet * 3 + [(2, 1), (1, 7)] + quiet * 3)
+    assert flap(quiet * 3 + [(2, 1), (1, 8)] + quiet * 3)
+    # A recovery that starts at the end of the converge phase may end in the hold.
+    assert not flap([(0, 4), (0, 4)] + quiet * 6, converge_lost=1)
+    assert flap([(0, 4), (0, 5)] + quiet * 6, converge_lost=1)
+
+
+def test_a_link_sent_up_by_a_lost_frame_is_not_judged_as_settled():
+    r = _clean()
+    _hold(r, [(0, 0)] * 7 + [(1, 1)])
+    r.held.pwr_end = 0x14
+    ok, why = verdict(r)
+    assert ok, why
+    assert any("1 frame(s) given up with the loop on" in n for n in notes(r))
+    _hold(r, [(0, 0)] * 7 + [(0, 1)])
+    assert "settled above" in " ".join(verdict(r)[1])
+
+
 def test_verdict_fails_each_way():
     assert verdict(_clean())[0], verdict(_clean())[1]
     r = _clean()
@@ -87,8 +133,8 @@ def test_verdict_fails_each_way():
     r.ref, r.pairs = None, []
     assert "no interleaved" in " ".join(verdict(r)[1])
     r = _clean()
-    r.held.changes = 9
-    assert "flapping" in " ".join(verdict(r)[1])
+    _hold(r, [(0, 1)] * 5 + [(0, 0)] * 3)
+    assert "5 level changes with no frame lost, at most 4 (flapping)" in " ".join(verdict(r)[1])
     r = _clean()
     r.render_adaptive = {"fps_median": 40}
     assert "render" in " ".join(verdict(r)[1])
@@ -151,9 +197,9 @@ def test_no_rssi_room_holds_the_top_level():
     ok, why = verdict(r)
     assert ok, why
     assert any("no RSSI room" in n for n in notes(r))
-    r.held.changes = 9
+    _hold(r, [(0, 2)] * 8)
     assert "flapping" in " ".join(verdict(r)[1])
-    r.held.changes = 0
+    _hold(r, [(0, 0)] * 8)
     r.rssi = -65
     why = " ".join(verdict(r)[1])
     assert "never left the top" in why and "settled above" in why
