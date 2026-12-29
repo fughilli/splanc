@@ -456,7 +456,6 @@ inline const char *kind_name(uint8_t kind) {
     case kWifiLost: return "Wi-Fi lost";
     case kLoopStall: return "Loop stall";
     case kBootDied: return "Boot died";
-    case kStorageLost: return "Stored data lost";
     case kTest: return "Test";
     default: return "Incident";
   }

@@ -2371,11 +2371,11 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
     } else {
-      fs_replay_done(path, n, -1, ", read short");
+      fs_replay_done(path, n, -1, "");  // read short
     }
     rx_stage_put(buf);
   } else {
-    fs_replay_done(path, n, -1, ", not a stored file");  // a big map whose first bytes are damaged
+    fs_replay_done(path, n, -1, "");  // a big map whose first bytes are damaged
   }
   fclose(f);
   rx_len = 0;
