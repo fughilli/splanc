@@ -34,10 +34,9 @@ def _p4_flash_impl(ctx):
     tools = [f for f in tool_rf.files.to_list() if f.short_path.endswith("/bin/esptool")]
     if not tools:
         fail("no bin/esptool in the runfiles of %s" % ctx.attr.tool_from.label)
-    argv = ['"$(rlocation %s)"' % _rloc(ctx, tools[0])]
-    if ctx.attr.baud:
-        argv += ["'--baud'", "'%s'" % ctx.attr.baud]
-    argv += [
+    tool = tools[0]
+    baud = ["'--baud'", "'%s'" % ctx.attr.baud] if ctx.attr.baud else []
+    argv = ['"$(rlocation %s)"' % _rloc(ctx, tool)] + baud + [
         '"$@"',
         "'--chip'",
         "'esp32p4'",
@@ -55,7 +54,14 @@ def _p4_flash_impl(ctx):
         argv.append('"$(rlocation %s)"' % _rloc(ctx, f))
         files.append(f)
     out = ctx.actions.declare_file(ctx.label.name + ".sh")
-    ctx.actions.write(out, _RUNFILES_INIT + "exec " + " ".join(argv) + "\n", is_executable = True)
+    check = " ".join(["python3"] + ['"$(rlocation %s)"' % _rloc(ctx, f) for f in [
+        ctx.file._storage_check,
+        ctx.file._storage_rule,
+        ctx.file.partitions,
+        tool,
+    ]] + ["esp32p4"] + baud + ['"$@"'])
+    ctx.actions.write(out, _RUNFILES_INIT + check + "\nexec " + " ".join(argv) + "\n", is_executable = True)
+    files += [ctx.file._storage_check, ctx.file._storage_rule]
     runfiles = ctx.runfiles(files = files).merge(tool_rf)
     runfiles = runfiles.merge(ctx.attr._bash_runfiles[DefaultInfo].default_runfiles)
     return [DefaultInfo(executable = out, runfiles = runfiles)]
@@ -75,6 +81,9 @@ p4_flash = rule(
         "partitions": attr.label(mandatory = True, allow_single_file = True),
         # Any @embedded esptool_flash target: only its esptool is used.
         "tool_from": attr.label(mandatory = True),
+        # Clears a storage area that holds something other than a lamp's data (#2041).
+        "_storage_check": attr.label(default = "//firmware/loader:storage_check.py", allow_single_file = True),
+        "_storage_rule": attr.label(default = "//pi/hitl/harness:hitl_flash.py", allow_single_file = True),
         "_bash_runfiles": attr.label(default = "@bazel_tools//tools/bash/runfiles"),
     },
 )
