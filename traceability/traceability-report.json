@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6456,
+    "test_cases": 6466,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5325,
+    "test_cases_unowned": 5335,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -7615,6 +7615,14 @@
       },
       "//web:twisterSysex_test": {
         "cases": 12,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:updaterStart_test": {
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -74635,6 +74643,106 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/twisterSysex.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::a firmware that crashes again is reported, at once or within the check",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::a firmware that crashes again is reported, at once or within the check",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::a lost answer to the start doesn't matter: what comes back does",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::a lost answer to the start doesn't matter: what comes back does",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::a steady connection: 30 questions, all answered, no word to the user",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::a steady connection: 30 questions, all answered, no word to the user",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::a stopped transfer goes on whenever the lamp is back, past the usual wait",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::a stopped transfer goes on whenever the lamp is back, past the usual wait",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::an updater that can't start it says so, and nothing restarts",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::an updater that can't start it says so, and nothing restarts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::missing answers and a lost connection count as unsteady",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::missing answers and a lost connection count as unsteady",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::only an updater with a whole firmware offers to start it",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::only an updater with a whole firmware offers to start it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::the installed firmware starts and stays up",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the installed firmware starts and stays up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::the user can skip the check",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the user can skip the check",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::the wait ends when the app turns to another lamp",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the wait ends when the app turns to another lamp",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
     },
     {
       "case": "//web:vectorPicker_test#vectorPicker::2D direction dial keeps unit length; 3D sphere aims and orbits",
