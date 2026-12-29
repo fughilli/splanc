@@ -42,6 +42,7 @@ from typing import Callable
 import hitl_kiosk as hk
 import hitl_ws
 import kiosk_visitor_core as core
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 SECRET = "hitl-boo"
 TIMEOUT_S = 15
@@ -85,7 +86,7 @@ async def main():
 # The rig's adapter lock, as provisioning takes it (BlueZ refuses a second discovery:
 # org.bluez.Error.InProgress, which failed other runs' provisioning on the same rig).
 try:
-    with _adapter_lock(timeout=60):
+    with _adapter_lock(timeout=float(sys.argv[sys.argv.index("--lock-wait") + 1])):
         print(json.dumps(asyncio.run(main())))
 except Exception as e:
     print(json.dumps({"ok": False, "seen": False, "error": f"transport: {type(e).__name__}: {e}"}))
@@ -127,7 +128,8 @@ async def main():
         pass
     return {"ok": True, "replies_b64": replies, "released_after_s": dt}
 try:
-    with _adapter_lock(timeout=90):  # the scan and the link: as provisioning (above)
+    # Held for the scan and the link, as provisioning (above).
+    with _adapter_lock(timeout=float(argv[argv.index("--lock-wait") + 1])):
         print(json.dumps(asyncio.run(main())))
 except Exception as e:
     print(json.dumps({"ok": False, "error": f"transport: {type(e).__name__}: {e}"}))
@@ -543,9 +545,15 @@ def run(args) -> int:
         rt = r.tmp
 
         def _rig_json(cmd: str, timeout: float) -> dict:
+            """Run a rig-side BLE script (`timeout`: its own run). It first waits for the rig's
+            BLE adapter as long as a provisioning does: another test may hold it for minutes."""
             if "mac" not in dut:
                 return {"ok": False, "error": "transport: no DUT BLE MAC from the boot log"}
-            p = r.ssh(f"{cmd} --address {dut['mac']}", capture=True, timeout=timeout)
+            p = r.ssh(
+                f"{cmd} --address {dut['mac']} --lock-wait {PROVISION_LOCK_WAIT_S:g}",
+                capture=True,
+                timeout=timeout + PROVISION_LOCK_WAIT_S,
+            )
             out = (p.stdout or "").strip()
             _log(f"[kiosk_visitor] rig: {(p.stderr or '')[-600:]}")
             try:
