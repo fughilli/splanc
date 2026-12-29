@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Host player: Splanc on a Mac, driving WLED / DDP / Art-Net controllers" href="host-player.html"><link rel="prev" title="Splanc user guide" href="user-guide.html">
-        <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Set up a Splanc bridge on a Raspberry Pi - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -385,7 +385,7 @@ It runs with no keyboard or mouse, and it shows its pairing code and status on t
 <p>Setting one up takes about 10 minutes and <strong>no terminal</strong>: the <strong>Splanc Bridge Flasher</strong> app
 downloads the Splanc bridge system, asks for your Wi-Fi, and writes it all to a microSD card. You
 put the card in the Pi, power it on, and read the pairing code off its screen.</p>
-<p><img alt="The HDMI status page while the bridge waits to be paired" src="../images/hdmi-pairing.png" /></p>
+<p><img alt="The HDMI status page while the bridge waits to be paired" src="../../../shared/files/5bec48445cd3af8fe290.png" /></p>
 <section id="what-you-need">
 <h2>What you need<a class="headerlink" href="#what-you-need" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -468,13 +468,13 @@ tick <strong>Allow executing file as program</strong>, then double-click it.</p>
 <ol class="arabic">
 <li><p><strong>Pi</strong>: choose your Raspberry Pi model. The flasher always offers the newest Splanc bridge
 release.</p>
-<p><img alt="Choosing the Pi model" src="../images/flasher-board.png" /></p>
+<p><img alt="Choosing the Pi model" src="../../../shared/files/33ca48953f5130bd6b22.png" /></p>
 </li>
 <li><p><strong>WiFi</strong>: type your Wi-Fi name and password, and check the <strong>WiFi country</strong> (it sets which
 channels the Pi may use). Tick <strong>Hidden network</strong> if your network doesn’t broadcast its name,
 or <strong>No WiFi</strong> if you’ll plug in an Ethernet cable. You can also give the Pi a name; it then
 shows up on your network as <code class="docutils literal notranslate"><span class="pre">&lt;name&gt;.local</span></code> (the default is <code class="docutils literal notranslate"><span class="pre">splanc-bridge.local</span></code>).</p>
-<p><img alt="Wi-Fi and name" src="../images/flasher-wifi.png" /></p>
+<p><img alt="Wi-Fi and name" src="../../../shared/files/54fa55dab4295e156c5a.png" /></p>
 <p>The Wi-Fi details go only onto the card. On its first boot the Pi moves the password into its
 own protected storage and deletes it from the card.</p>
 </li>
@@ -482,13 +482,13 @@ own protected storage and deletes it from the card.</p>
 drive, and the flasher asks again if a disk looks too big to be an SD card. Click
 <strong>Erase and write</strong>, confirm, and enter your computer’s password when it asks (writing a card
 needs it).</p>
-<p><img alt="Choosing the card" src="../images/flasher-card.png" /></p>
+<p><img alt="Choosing the card" src="../../../shared/files/900f66fa3a131b5f85f0.png" /></p>
 </li>
 <li><p>The flasher downloads the image (about 450 MB, checked against its published checksum),
 writes the card, <strong>reads it back to check every byte</strong>, and saves your Wi-Fi settings onto it.
 This takes a few minutes. Keep the card in until it says it’s ready.</p>
-<p><img alt="Writing" src="../images/flasher-write.png" /></p>
-<p><img alt="Done" src="../images/flasher-done.png" /></p>
+<p><img alt="Writing" src="../../../shared/files/17d24ca1f3e8588a7d01.png" /></p>
+<p><img alt="Done" src="../../../shared/files/baaeb7b7b9003feb15fe.png" /></p>
 </li>
 </ol>
 <p>On Windows, a message may offer to format a drive on the card: choose <strong>Cancel</strong>. That drive is
@@ -533,7 +533,7 @@ when it is in use (a live session, or a call in the last 10 minutes) and how lon
 last used;</p></li>
 <li><p><strong>Network</strong>: the Pi’s address, the relay and the bridge ID.</p></li>
 </ul>
-<p><img alt="HDMI after pairing" src="../images/hdmi-paired.png" /></p>
+<p><img alt="HDMI after pairing" src="../../../shared/files/7dfa5db2b402afe3bd78.png" /></p>
 <p><strong>OLED HAT</strong>: from power-on it shows the Splanc logo animation and the loading progress
 (on the SD image; on Raspberry Pi OS a two-second logo when the screen service starts), then
 slides to five pages, which rotate every 8
@@ -556,7 +556,7 @@ live session open, or a call in the last 10 minutes) or ○ when it isn’t, and
 long ago it was last used: <code class="docutils literal notranslate"><span class="pre">now</span></code>, <code class="docutils literal notranslate"><span class="pre">40s</span></code>, <code class="docutils literal notranslate"><span class="pre">5m</span></code>, <code class="docutils literal notranslate"><span class="pre">2h</span></code>, <code class="docutils literal notranslate"><span class="pre">3d</span></code> or <code class="docutils literal notranslate"><span class="pre">never</span></code>. The title shows how many
 are in use out of how many are paired.</p></li>
 </ol>
-<p><img alt="OLED pages" src="../images/oled-pages.png" /></p>
+<p><img alt="OLED pages" src="../../../shared/files/aa512087da1700d72424.png" /></p>
 <p>On the <strong>Fixtures</strong> page, move the joystick up and down to pick a fixture and press it to open
 that fixture’s details:</p>
 <ul class="simple">
@@ -576,7 +576,7 @@ reports. “no data yet” means nothing has measured it since the bridge starte
 list. The details stay open while you look at them, and go back to the list after 5 minutes
 without a press. If the fixture disappears from the bridge’s list while it is open, the screen
 goes back to the list.</p>
-<p><img alt="The fixture list, a fixture's details, and an unreachable fixture" src="../images/oled-fixtures.png" /></p>
+<p><img alt="The fixture list, a fixture's details, and an unreachable fixture" src="../../../shared/files/fa425b4d93ab0c98afb6.png" /></p>
 <p>On the <strong>Clients</strong> page, move the joystick up and down to pick a client and press it to open its
 details: what kind of client it is, when it was last used and added, whether it is in use now,
 and its ID (the same ID <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">clients</span></code> prints). A name too long for the title is
@@ -594,7 +594,7 @@ revoking one client wait for the relay update.</p></li>
 <li><p><strong>offline</strong> in the title: the relay can’t be reached, so this is the last list it sent.
 Revoking a client needs the relay, so it fails until the bridge is back online.</p></li>
 </ul>
-<p><img alt="The client list, a client's details, and the confirm screen for revoking it" src="../images/oled-clients.png" /></p>
+<p><img alt="The client list, a client's details, and the confirm screen for revoking it" src="../../../shared/files/a746d21bc7305610e590.png" /></p>
 <p>Every change of screen slides: pages slide sideways, a fixture’s details slide in over the list
 and back out, and the highlight in the list glides. A press during a slide takes effect at once.</p>
 <p>To protect the OLED from burn-in, it behaves as follows:</p>
@@ -689,7 +689,7 @@ slowly around the screen, so the screen never looks switched off.</p></li>
 <p><strong>KEY1</strong> works from every screen: it goes to the home page so you can see the new code.</p>
 <p>After a joystick press, the pages stop rotating for 30 seconds. They don’t rotate while a
 fixture’s or client’s details are open.</p>
-<p><img alt="Holding KEY3, the revoke confirm screen, a button result, and the paired home page" src="../images/oled-overlays.png" /></p>
+<p><img alt="Holding KEY3, the revoke confirm screen, a button result, and the paired home page" src="../../../shared/files/bcc27f0826bbf8777533.png" /></p>
 </section>
 <section id="updates">
 <h2>Updates<a class="headerlink" href="#updates" title="Link to this heading">¶</a></h2>

@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh spike M3a: Splanc frames on our netstack (results) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -422,7 +422,7 @@ under <code class="docutils literal notranslate"><span class="pre">/workspace/.c
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">mesh_smoke</span></code>’s gate: ≥ 95 % both ways, idle and associated, for unicast and for broadcast
 with advertising off; timestamp validated; no DUT reset. <strong>r5 and r6: PASS.</strong></p>
-<p><img alt="one-hop delivery" src="../../images/mesh-m3a-delivery.png" /></p>
+<p><img alt="one-hop delivery" src="../../../../shared/files/9f7786ef44ae77bee876.png" /></p>
 </section>
 <section id="what-the-spike-found">
 <h2>What the spike found<a class="headerlink" href="#what-the-spike-found" title="Link to this heading">¶</a></h2>
@@ -448,11 +448,11 @@ advertising, but the connection’s own windows take its place: with a central a
 broadcast ran 96–97 % in r4 and 79–82 % in r5/r6 (in r5, every frame the gateway armed inside
 its BLE window, every 50 ms, was lost; the negotiated interval is not logged yet). Unicast
 retries recover every case.</p>
-<p><img alt="loss phase" src="../../images/mesh-m3a-loss-phase.png" /></p>
+<p><img alt="loss phase" src="../../../../shared/files/ea085cc0465901d8c100.png" /></p>
 <p><strong>High rates saturate at centimetre range.</strong> 11 and 24 Mb/s broadcasts lost up to 24 % at
 power byte 0x14 and RSSI −16 dBm; at 0x0C/0x04 (−24 to −39 dBm) they delivered 97–99 %. The
 field kit’s 24 Mb/s numbers at short range carry the same effect.</p>
-<p><img alt="rates and RTT" src="../../images/mesh-m3a-rates-rtt.png" /></p>
+<p><img alt="rates and RTT" src="../../../../shared/files/3bfcaea3189bf7e02abb.png" /></p>
 <p><strong>Latency.</strong> Ping (unicast, ACK + retries) RTT p50 6 ms at 1 Mb/s, 2–3 ms at 11/6/24 Mb/s;
 p90 7–12 ms idle, 14 ms with BLE connected, 23 ms associated. The estimated one-way (RTT minus
 the peer’s turnaround, halved) is 0.5–3 ms. Both loop tasks are inside these numbers.</p>
