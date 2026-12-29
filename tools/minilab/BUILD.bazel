@@ -126,3 +126,30 @@ py_test(
     ],
     imports = ["."],
 )
+
+py_binary(
+    name = "meshclock",
+    srcs = [
+        "meshclock.py",
+        "minilab.py",
+        "records.py",
+        "triangles.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)
+
+py_test(
+    name = "meshclock_test",
+    size = "small",
+    srcs = [
+        "meshclock.py",
+        "meshclock_test.py",
+        "records.py",
+    ],
+    imports = ["."],
+)
