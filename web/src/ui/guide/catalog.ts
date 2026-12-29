@@ -834,7 +834,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         heading: "Create a mesh",
         bullets: [
-          "Open a fixture's ⋮ device settings and tap **Create a mesh**.",
+          "On **Devices**, tap a fixture, then **Open device details**, then **Create a mesh**.",
           "Pick the fixtures to link (any you have added to the app), then name the mesh.",
           "The app makes the mesh's admin key and keeps it on this phone or browser, sets each " +
             "fixture up in turn over its Wi-Fi or Bluetooth connection, and shows them joining and " +
@@ -884,8 +884,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         body: [
           "Splanc can flash the player firmware onto a USB-connected board directly from " +
-            "the browser — no toolchain, no command line. The flash sheet (from the Device " +
-            "tab) writes the firmware image this build bundles over Web Serial, with live " +
+            "the browser — no toolchain, no command line. **Flash a new device** on the " +
+            "Devices screen (on a phone, in its menu) writes the firmware image this build bundles over Web Serial, with live " +
             "progress, a log, and a diagnostics panel.",
         ],
       },
