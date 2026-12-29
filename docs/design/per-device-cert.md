@@ -166,6 +166,14 @@ new certificate" action. The cryptographic check in the browser is its own
 per-certificate exception, which a changed cert re-triggers. The pins live in
 localStorage (`ledmapper.certPins`).
 
+**iOS app (`web/src/net/lampCert.ts`).** Its native socket reports the certificate the TLS
+handshake proved. The app compares it with the pin at the welcome, when only its hello has
+gone out, on every connection (updates and background reconnects too). A lamp with another
+certificate isn't used until the user accepts the new one; the app first looks for the lamp
+at another address and tries again every 15 s. A lamp not met before that answers at a
+saved lamp's address is asked about in the same way. Updates and the updater keep a lamp's
+certificate, so neither leads to the question.
+
 **Upgrades from shared-cert firmware.** The first boot of the new image finds no
 `/lfs/tls_id.bin` (the old image never wrote one) and generates. A client whose pin
 for that id is the legacy shared hash
