@@ -1186,6 +1186,26 @@ void boot() {
   memset(probe, 0, sizeof probe);
 }
 
+// A member's mesh block, set aside at boot before the saved driver loads (main.cpp
+// lm_mesh_reserve_boot): the driver took ~12 KB of the largest free block, and from 540+540
+// LEDs the 54 KB block no longer fitted in one piece, so the lamp left its mesh at every
+// restart (rig 4, 12-28). Held as the kept block (g_spare): boot()'s on() takes it. The
+// driver then loads into what is left, as it does into a running mesh's lamp.
+void reserve_boot() {
+#if defined(LM_MESH_SPIKE)
+  return;
+#endif
+  if (g_mesh || g_spare || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
+  if (lm_safe_start_active && lm_safe_start_active()) return;
+  if (!has_state()) return;
+  const uint32_t len = alloc_len();
+  g_spare = static_cast<uint8_t *>(heap_caps_calloc(1, len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+  Console().printf("[mesh] boot: %s the mesh's %lu-byte block before the saved driver (free %lu, largest %lu)\n",
+                   g_spare ? "set aside" : "no room for", (unsigned long)len,
+                   (unsigned long)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
+                   (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+}
+
 #if defined(LM_MESH_DEVKEY)
 // `MESH FORGE INV+` parts of an invite frame (dev images only).
 static uint8_t g_forge[160];
@@ -1524,6 +1544,9 @@ bool console(const char *line) {
 }
 
 }  // namespace lm_mesh
+
+// main.cpp: before the saved driver loads at boot (lm_mesh::reserve_boot).
+extern "C" void lm_mesh_reserve_boot() { lm_mesh::reserve_boot(); }
 
 // main.cpp poll_power: an invite held for a physical confirm claims the next touch (the lamp
 // does not toggle) and the touch confirms it (docs/design/mesh-discovery-invite.md §6.3).

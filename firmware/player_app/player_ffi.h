@@ -902,8 +902,12 @@ bool lm_sched_ramping(void);
 // The mesh's stored scenes live in /lfs/scenes.pb (<= LM_SCENE_FILE_CAP bytes); main.cpp
 // reads and writes it on the loop task and hands it in under the player mutex.
 #define LM_SCENE_FILE_CAP 1565  // scenes.rs FILE_CAP
-// Boot: the scenes file (this member's own entries, the scene shown last).
-void lm_scene_boot(const uint8_t *file, size_t len);
+// Boot: the scenes file (this member's own entries, the scene shown last). False: the file
+// holds scenes and there was no room for their state (heap, scene_ffi.rs SceneState).
+bool lm_scene_boot(const uint8_t *file, size_t len);
+// A store or cue (or the boot) found no room for the scene state since the last call: its
+// size in bytes (0: none).
+uint32_t lm_scene_take_no_room(void);
 // This member's mesh node and lamp sets (mesh groups).
 void lm_scene_set_member(uint16_t node, const uint8_t *groups, size_t n);
 // cue_scene / store_scene / get_scenes with the current file: the reply into out; a changed
