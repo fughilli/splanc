@@ -722,6 +722,11 @@ impl<const N: usize> Fanout<N> {
         Some((self.waiting(o), o.deadline_us))
     }
 
+    /// When operation `op_id` (open, from connection `conn`) was sent.
+    pub fn started(&self, conn: usize, op_id: u32) -> Option<i64> {
+        self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn).map(|o| o.started_us)
+    }
+
     /// Is operation `op_id` (open, from connection `conn`) still waiting for `node`?
     pub fn waits_for(&self, conn: usize, op_id: u32, node: NodeId) -> bool {
         self.ops.iter().flatten().find(|o| o.op_id == op_id && o.conn == conn).is_some_and(|o| (0..o.n).any(|k| o.nodes[k] == node && o.status[k] == Status::Missing && !self.is_away(node)))

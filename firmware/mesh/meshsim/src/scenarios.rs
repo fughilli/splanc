@@ -4816,6 +4816,109 @@ fn a_resent_control_is_not_applied_twice() {
     assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
 }
 
+/// Share `op` from the gateway and run until all three have applied it, calling `lose` (which
+/// sets the links' loss) every 10 ms. How long that took, in ms.
+fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> i64 {
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    let mut ms = 0;
+    while !(0..3).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == op)) {
+        lose(w, ms);
+        w.run_ms(10);
+        ms += 10;
+        assert!(ms < 16_000, "op {op}: not applied everywhere");
+    }
+    w.air.link_loss_oneway(GW, 2, 0.0);
+    w.air.link_loss_oneway(2, GW, 0.0);
+    w.run_ms(4_000);
+    ms
+}
+
+fn share_mesh(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("synced");
+    w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    report_status(&mut w, 1);
+    report_status(&mut w, 2);
+    w.run_ms(1_000);
+    w
+}
+
+/// Every node applied `op` once, on one instant, none late.
+fn applied_together(w: &World, op: u32) {
+    let a: Vec<Vec<&Applied>> = (0..3).map(|i| w.nodes[i].applied.iter().filter(|a| a.op_id == op).collect()).collect();
+    for (i, n) in a.iter().enumerate() {
+        assert_eq!(n.len(), 1, "op {op} node {i}: applied once");
+        assert!(!n[0].late && n[0].mesh_ms == a[0][0].mesh_ms, "op {op} node {i}: {:?}, gateway {:?}", n[0], a[0][0]);
+    }
+}
+
+/// #2332: both messages of a share were one unacked broadcast. A member deaf for longer than
+/// the link's retries at the first one never fetched, the gateway waited for it for
+/// FETCH_TIMEOUT_US, and the whole mesh switched 12 s late. The gateway now sends the message
+/// again to the members that have not answered.
+#[test]
+fn a_share_lost_to_a_deaf_member_is_sent_again() {
+    let mut w = share_mesh(91);
+    let resent = |w: &World| w.nodes[GW].stack.fanout.stats.resent;
+    // Nothing lost: no copy.
+    let ms0 = share_with(&mut w, 0x4000_0001, |_, _| {});
+    applied_together(&w, 0x4000_0001);
+    assert_eq!(resent(&w), 0);
+    // Deaf for 300 ms at the first message; a control in between moves its session's sequence
+    // on, so the first message's own bytes would be refused.
+    let ms1 = share_with(&mut w, 0x4000_0002, |w, ms| {
+        w.air.link_loss_oneway(GW, 2, if ms < 300 { 1.0 } else { 0.0 });
+        if ms == 400 {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control(t, CONN, 77, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
+        }
+    });
+    applied_together(&w, 0x4000_0002);
+    let copies = resent(&w);
+    eprintln!("share: {ms0} ms with nothing lost, {ms1} ms with a member deaf for 300 ms, {copies} copies");
+    assert!(copies >= 1 && ms1 < 3_000, "{ms1} ms, {copies} copies");
+}
+
+#[test]
+fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
+    let mut w = share_mesh(92);
+    // Deaf for 60 ms from the second message on.
+    let op = 0x4000_0011;
+    let mut from = None;
+    share_with(&mut w, op, |w, ms| {
+        if from.is_none() && w.nodes[GW].stack.dist.is_some_and(|d| d.applying) {
+            from = Some(ms);
+        }
+        w.air.link_loss_oneway(GW, 2, if from.is_some_and(|f| ms < f + 60) { 1.0 } else { 0.0 });
+    });
+    assert!(from.is_some());
+    applied_together(&w, op);
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1);
+}
+
+/// Answers lost, not messages: the copies reach a member that has them already. It applies
+/// the effect once, and does not fetch it again.
+#[test]
+fn a_resent_share_is_not_applied_twice() {
+    let mut w = share_mesh(93);
+    let op = 0x4000_0021;
+    let mut from = None;
+    share_with(&mut w, op, |w, ms| {
+        if from.is_none() && w.nodes[GW].stack.dist.is_some_and(|d| d.applying) {
+            from = Some(ms);
+        }
+        w.air.link_loss_oneway(2, GW, if from.is_some() { 1.0 } else { 0.0 });
+    });
+    w.run_ms(2_000);
+    let got = w.nodes[2].stack.blobs.stats.chunks_in;
+    let one = effect_bytes(2_000, 0).len().div_ceil(splanc_mesh::blob::CHUNK) as u32;
+    applied_together(&w, op);
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
+    assert!(got < 2 * one, "{got} chunks for an effect of {one}");
+}
+
 /// 1225-424 mesh_invite (`control to c: 7/8`): a member the gateway lists (its status was
 /// heard) but whose session handshake has not run yet, because the gateway broadcasts its grant
 /// every GRANT_EVERY_US, so up to 5 s after a join. The gateway waits for that member's answer, but

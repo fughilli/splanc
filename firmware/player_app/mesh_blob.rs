@@ -1305,7 +1305,7 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1381,7 +1381,7 @@ pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1484,7 +1484,7 @@ pub fn visitor_share(m: &mut Mesh, conn: usize, op: u32, inner: &[u8], targets: 
     if unsafe { lm_fx_check_effect(inner.as_ptr(), inner.len(), false) } != 0 || inner.len() > blob::BLOB_MAX {
         return Ok(());
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() {
         return Err(SendError::QueueFull);
     }
     let Some(i) = m.blobs.put(inner, false) else { return Err(SendError::QueueFull) };

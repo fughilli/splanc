@@ -376,17 +376,52 @@ pub use scene_fail as SceneFail;
 struct PendingScene {
     origin: NodeId,
     msg: SceneMsg,
+    /// Handed over already. Kept so that a copy of it ([`APPLY_AGAIN_US`]) is known for one.
+    done: bool,
 }
 
-/// A gateway's two-phase share (M6): fetch everywhere, then apply on one frame.
+/// When a share's first message (fetch) goes out again to the members that have not answered,
+/// after the first send (#2332). It is one unacked broadcast like any control ([`RESENDS`]),
+/// and a member that missed it left the whole mesh waiting for [`FETCH_TIMEOUT_US`]. Fetching
+/// an effect takes 0.3 s; a member still at it when a copy comes just goes on.
+const FETCH_AGAIN_US: [i64; 4] = [600_000, 1_500_000, 3_500_000, 7_000_000];
+/// The same for the second message (apply): twice before the switch, which comes 250 ms after
+/// the send unless the app asks for another time, and once after it (late, but not lost).
+const APPLY_AGAIN_US: [i64; 3] = [80_000, 160_000, 600_000];
+
+/// A gateway's two-phase share (M6): fetch everywhere, then apply on one frame. It is kept
+/// through the second phase for its copies ([`MeshStack::share_again`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Distribution {
     pub conn: usize,
     pub op_id: u32,
-    pub fetch_op: u32,
+    /// Second phase: the time sent (`None`: at once), in the first phase unused.
+    pub apply_at: u32,
     pub targets: Targets,
     pub blob: (Hash, u16),
     pub fetched: bool,
+    /// Second phase: every target was told to apply; only copies may follow.
+    pub applying: bool,
+    pub now: bool,
+    /// Copies of this phase's message sent so far.
+    pub again: u8,
+}
+
+impl Distribution {
+    /// The operation of the first phase.
+    pub fn fetch_op(&self) -> u32 {
+        self.op_id ^ 0x8000_0000
+    }
+
+    /// This phase's message.
+    fn msg(&self) -> Option<SceneMsg> {
+        let (op, flags) = match (self.applying, self.now) {
+            (false, _) => (self.fetch_op(), SceneMsg::WANT_REPLY),
+            (true, false) => (self.op_id, SceneMsg::WANT_REPLY | SceneMsg::APPLY),
+            (true, true) => (self.op_id, SceneMsg::WANT_REPLY | SceneMsg::APPLY | SceneMsg::NOW),
+        };
+        SceneMsg::new(op, flags, self.apply_at, self.targets, &[self.blob])
+    }
 }
 
 /// Catch-ups a gateway queues (members that synced after a scene change).
@@ -1660,6 +1695,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         self.fanout.poll(now_us);
         self.resend_due(now_us);
+        self.share_again(now_us);
         self.keep_inviting(now_us);
         if let Some(read) = self.devlog.poll(now_us) {
             on(Event::DevLogTimeout { read });
@@ -1674,14 +1710,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         // 8. Scenes (M6): the member's blobs, the gateway's share and its catch-ups.
         self.scene_step(now_us, store, on);
-        if let Some(d) = self.dist.as_mut().filter(|d| !d.fetched) {
-            if let Some(r) = self.fanout.take_done_op(d.fetch_op) {
+        if let Some(d) = self.dist.as_mut().filter(|d| !d.fetched && !d.applying) {
+            if let Some(r) = self.fanout.take_done_op(d.fetch_op()) {
                 d.fetched = true;
                 let have = r.status[..r.n].iter().filter(|s| **s == gateway::Status::Ok).count();
                 on(Event::Fetched { op_id: d.op_id, have, of: r.n });
             }
         }
-        if self.dist.is_none() {
+        if !self.distributing() {
             if let Some(node) = self.catchup.iter_mut().find_map(|c| c.take()) {
                 self.catchups += 1;
                 self.catchup_last = (node, self.scene_gen, OptUs::some(now_us));
@@ -1702,14 +1738,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     fn on_blob_done(&mut self, d: BlobDone, on: &mut dyn FnMut(Event<'_>)) {
         on(Event::Blob(d));
         let (BlobDone::BadHash(h) | BlobDone::Stalled(h)) = d else { return };
-        if self.scene.is_some_and(|p| p.msg.blobs().iter().any(|b| b.0 == h)) {
+        if self.scene.is_some_and(|p| !p.done && p.msg.blobs().iter().any(|b| b.0 == h)) {
             let code = if matches!(d, BlobDone::BadHash(_)) { SceneFail::BAD_HASH } else { SceneFail::STALLED };
             self.fail_scene(code, on);
         }
     }
 
     fn fail_scene(&mut self, code: u16, on: &mut dyn FnMut(Event<'_>)) {
-        let Some(p) = self.scene.take() else { return };
+        let Some(p) = self.scene.take_if(|p| !p.done) else { return };
         self.scenes_failed += 1;
         if p.msg.want_reply() {
             let _ = self.reply(p.origin, &ReplyMsg { op_id: p.msg.op_id, status: gateway::Status::Failed, arm: gateway::arm::SUBMIT_EFFECT as u8, code });
@@ -1719,7 +1755,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// The member's scene: fetch the first blob it lacks; once all are held, hand it over.
     fn scene_step(&mut self, now_us: i64, store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
-        let Some(p) = self.scene else { return };
+        let Some(p) = self.scene.filter(|p| !p.done) else { return };
         // A member that reaches the origin only through its BLE link asks the link's peer
         // (one hop, paced to the link) instead of pulling every chunk across the mesh.
         let parent = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).and_then(|b| b.peer());
@@ -1735,13 +1771,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 Fetch::NoRoom => return self.fail_scene(SceneFail::NO_ROOM, on),
             }
         }
-        self.scene = None;
+        self.scene = Some(PendingScene { done: true, ..p });
         on(Event::Scene { origin: p.origin, msg: p.msg });
     }
 
     /// The scene this member is fetching blobs for: (op id, blobs held, blobs named).
     pub fn scene_pending(&self) -> Option<(u32, usize)> {
-        self.scene.map(|p| (p.msg.op_id, p.msg.n as usize))
+        self.scene.filter(|p| !p.done).map(|p| (p.msg.op_id, p.msg.n as usize))
     }
 
     /// Gateway: send scene `msg` under connection `conn`'s session to its targets (all synced
@@ -1778,10 +1814,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// [`MeshStack::distribute_apply`] tells every target to apply it then, so all switch on
     /// one frame. A member that had no blob by then applies it as soon as it does (late).
     pub fn distribute(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, blob: (Hash, u16), fetch_timeout_us: i64) -> Result<usize, SendError> {
-        let fetch_op = op_id ^ 0x8000_0000;
-        let msg = SceneMsg::new(fetch_op, SceneMsg::WANT_REPLY, 0, targets, &[blob]).ok_or(SendError::TooBig)?;
-        let n = self.share(now_us, conn, &msg, fetch_timeout_us)?;
-        self.dist = Some(Distribution { conn, op_id, fetch_op, targets, blob, fetched: false });
+        let d = Distribution { conn, op_id, apply_at: 0, targets, blob, fetched: false, applying: false, now: false, again: 0 };
+        let n = self.share(now_us, conn, &d.msg().ok_or(SendError::TooBig)?, fetch_timeout_us)?;
+        self.dist = Some(d);
         if matches!(targets, Targets::All) {
             self.scene_changed(now_us); // (a change for some fixtures is theirs)
         }
@@ -1791,11 +1826,56 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Gateway: the second phase: apply at `apply_at` on the show clock (None: at once),
     /// collecting answers for `timeout_us`. The share is over (its result is `op_id`'s).
     pub fn distribute_apply(&mut self, now_us: i64, apply_at: Option<u32>, timeout_us: i64) -> Result<SceneMsg, SendError> {
-        let d = self.dist.take().ok_or(SendError::NoRecipients)?;
-        let flags = SceneMsg::APPLY | SceneMsg::WANT_REPLY | if apply_at.is_none() { SceneMsg::NOW } else { 0 };
-        let msg = SceneMsg::new(d.op_id, flags, apply_at.unwrap_or(0), d.targets, &[d.blob]).ok_or(SendError::TooBig)?;
+        let d = self.dist.take().filter(|d| !d.applying).ok_or(SendError::NoRecipients)?;
+        let d = Distribution { apply_at: apply_at.unwrap_or(0), applying: true, now: apply_at.is_none(), again: 0, ..d };
+        let msg = d.msg().ok_or(SendError::TooBig)?;
         self.share(now_us, d.conn, &msg, timeout_us)?;
+        self.dist = Some(d);
         Ok(msg)
+    }
+
+    /// Gateway: a share is in its first phase (targets fetch, or its second is about to go).
+    pub fn distributing(&self) -> bool {
+        self.dist.is_some_and(|d| !d.applying)
+    }
+
+    /// Gateway: send this phase's message of the share again when a copy is due, only to the
+    /// targets that have not answered (#2332). Sealed anew: a member that missed it may have
+    /// taken a later control since, and refuses the old sequence. One that took it but whose
+    /// answer was lost knows the copy ([`PendingScene::done`]).
+    fn share_again(&mut self, now_us: i64) {
+        let Some(d) = self.dist else { return };
+        if d.fetched && !d.applying {
+            return; // the device picks the time
+        }
+        let op = if d.applying { d.op_id } else { d.fetch_op() };
+        let Some(started) = self.fanout.started(d.conn, op) else {
+            if d.applying {
+                self.dist = None; // answered, or out of time
+            }
+            return;
+        };
+        let after: &[i64] = if d.applying { &APPLY_AGAIN_US } else { &FETCH_AGAIN_US };
+        if after.get(d.again as usize).is_none_or(|&t| now_us - started < t) {
+            return;
+        }
+        let mut wait = [0 as NodeId; R];
+        let n = self.fanout.waiting_nodes(d.conn, op, &mut wait);
+        let Some(msg) = d.msg().filter(|_| n > 0) else { return };
+        let mut b = [0u8; SceneMsg::MAX_LEN];
+        let Some(len) = msg.encode(&mut b) else { return };
+        match self.send_admin(now_us, d.conn, Port::Scene, &b[..len], Some(&wait[..n])) {
+            Ok(_) => {
+                self.fanout.stats.resent += 1;
+                if let Some(d) = self.dist.as_mut() {
+                    d.again += 1;
+                }
+            }
+            // Listed, but its session handshake is still to come: it goes out as soon as it did.
+            Err(SendError::NoRecipients) => self.prompt_grant(now_us),
+            // No room in the outbox (or the session is over): the next tick looks again.
+            Err(_) => {}
+        }
     }
 
     /// Gateway: the look changed through this session (a share, or relayed control that is
@@ -2069,15 +2149,21 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Scene if admin => {
                 // The admin session's scene (M6): authoritative; one at a time, the newest.
+                let msg = SceneMsg::decode(body).map(|m| SceneMsg { flags: m.flags & !SceneMsg::VISITOR, ..m });
+                // A copy of the one this member works on, or has applied: its answer, which
+                // repeats by itself, was lost. (A finished fetch is answered again; catch-ups
+                // use one op id for all.)
+                if self.scene.is_some_and(|p| p.origin == origin && Some(p.msg) == msg && p.msg.flags & SceneMsg::CATCH_UP == 0 && (!p.done || p.msg.flags & SceneMsg::APPLY != 0)) {
+                    return None;
+                }
                 if let Some(c) = cmd {
                     // An effect share takes the decks: older relayed uniforms mean nothing now.
                     self.late.note_scene(c.session, c.seq);
                 }
-                if let Some(mut msg) = SceneMsg::decode(body) {
-                    msg.flags &= !SceneMsg::VISITOR;
+                if let Some(msg) = msg {
                     if msg.targets.includes(self.me(), &self.membership.groups()) {
                         self.scenes_in += 1;
-                        self.scene = Some(PendingScene { origin, msg });
+                        self.scene = Some(PendingScene { origin, msg, done: false });
                     }
                 }
             }
@@ -2761,7 +2847,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     if msg.targets.includes(me, &groups) {
                         msg.flags |= SceneMsg::VISITOR;
                         self.scenes_in += 1;
-                        self.scene = Some(PendingScene { origin, msg });
+                        self.scene = Some(PendingScene { origin, msg, done: false });
                     }
                 }
             }
@@ -3120,7 +3206,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// (controls, replies, acks, status), no live update is pending, no relayed control or
     /// share still collects answers.
     pub fn control_queue_idle(&self) -> bool {
-        self.node.net.mesh.outbox_used() == 0 && self.live.is_empty() && self.fanout.pending() == 0 && self.dist.is_none()
+        self.node.net.mesh.outbox_used() == 0 && self.live.is_empty() && self.fanout.pending() == 0 && !self.distributing()
     }
 
     /// Gateway: read member `ask.node`'s device log for app connection `conn`
