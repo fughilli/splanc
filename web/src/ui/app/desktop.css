@@ -47,7 +47,8 @@
     --rail-item-size: 2.75rem;
     --rail-link-height: var(--rail-item-size);
     --rail-collapsed-width: calc(var(--rail-item-size) + 0.5rem);
-    --details-full-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
+    --details-home-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
+    --details-full-width: var(--details-home-width);
     --library-gutter: 1.25rem;
     --desktop-control-height: 2.5rem;
     --desktop-bar-height: calc(var(--desktop-control-height) + 2 * var(--library-gutter));
@@ -544,6 +545,16 @@
   }
   .shell--desktop-nav.shell--details-slim > .shell-page {
     --details-collapse: 1;
+  }
+  /* On a small window (an open foldable, an upright tablet) the column widens for
+     a selected item or an open map tool, whose sliders and names need the room.
+     Narrow enough to keep a slider under its name (app.css, "uniforms"). From 907px
+     on the column is wider anyway. */
+  .shell--desktop-nav:is(
+    :has(.desktop-details-selection:not(:empty)),
+    :has(.desktop-details-home .detail-tools [aria-expanded="true"])
+  ) > .shell-page {
+    --details-full-width: max(var(--details-home-width), min(42vw, 17rem));
   }
   @media (prefers-reduced-motion: no-preference) {
     .shell--desktop-nav > .shell-page {
