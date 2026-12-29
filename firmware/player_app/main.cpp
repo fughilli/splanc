@@ -8697,6 +8697,13 @@ void loop() {
                  stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  meshtick);
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+    // The driver belongs in low-power RAM, where it takes nothing the radios can use; on main an
+    // order of allocations put it in the main heap unnoticed and starved the BLE controller (#2225).
+    if (g_drv_main_heap_bytes != 0)
+      Log().printf("[drv] main heap: %u B held (%u allocations went there; low-power RAM had no room)\n",
+                   (unsigned)g_drv_main_heap_bytes, (unsigned)g_drv_main_heap_events);
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),

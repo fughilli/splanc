@@ -9,6 +9,7 @@
 #include <soc/uart_periph.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -24,6 +25,11 @@
 // main.cpp: whether the board itself drives `pin` (board_id.h). Weak so an image without
 // it links; null there, and every pin stays as before.
 extern "C" bool lm_board_gpio_reserved(int pin) __attribute__((weak));
+
+// Driver memory in the main heap now (bytes; a free takes it off) and allocations that ever
+// went there, on the C6 netstack (sensor_bus.h).
+volatile uint32_t g_drv_main_heap_bytes = 0;
+volatile uint32_t g_drv_main_heap_events = 0;
 
 namespace {
 
@@ -443,12 +449,27 @@ void *drv_alloc(size_t n) {
 #if CONFIG_IDF_TARGET_ESP32P4
   return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #elif defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
-  return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  void *p = heap_caps_malloc_prefer(n, 2, MALLOC_CAP_RTCRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  // Counted when it had to go to the main heap: an order of allocations that fills low-power
+  // RAM first put the driver there unnoticed on main (#2225). No printf here (driver lock).
+  if (p != nullptr && !esp_ptr_in_rtc_dram_fast(p)) {
+    g_drv_main_heap_bytes += heap_caps_get_allocated_size(p);
+    g_drv_main_heap_events++;
+  }
+  return p;
 #else
   return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #endif
 }
-void drv_free(void *p) { heap_caps_free(p); }
+void drv_free(void *p) {
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  if (p != nullptr && !esp_ptr_in_rtc_dram_fast(p)) {
+    const size_t n = heap_caps_get_allocated_size(p);
+    g_drv_main_heap_bytes = g_drv_main_heap_bytes > n ? g_drv_main_heap_bytes - n : 0;
+  }
+#endif
+  heap_caps_free(p);
+}
 
 bool make_bus(int sda, int scl) {
   BusLock l;
@@ -762,6 +783,10 @@ void drv_task(void *) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         continue;
       }
+      {  // the heap task (drv_started's fallback) gives its stack and TCB back
+        const uint32_t n = kDrvTaskStack + sizeof(StaticTask_t);
+        g_drv_main_heap_bytes = g_drv_main_heap_bytes > n ? g_drv_main_heap_bytes - n : 0;
+      }
 #endif
       vTaskDelete(nullptr);
     }
@@ -816,6 +841,10 @@ void drv_started() {
   if (g_drv_task) return;
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
   if (drv_task_lp()) return;
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK)
+  g_drv_main_heap_bytes += kDrvTaskStack + sizeof(StaticTask_t);  // the heap task (#2225);
+  g_drv_main_heap_events++;                                        // drv_task takes it off
 #endif
   if (xTaskCreate(drv_task, "drv", kDrvTaskStack, nullptr, kDrvTaskPrio, &g_drv_task) != pdPASS) {
     g_drv_task = nullptr;
