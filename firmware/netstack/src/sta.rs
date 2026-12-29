@@ -213,12 +213,9 @@ impl Sta {
         // 802.11 addr1 (the receiver address) starts at byte 4; its LSB is the I/G bit.
         let group = frame.len() > 4 && frame[4] & 0x01 != 0;
         if group {
-            let gtk = self.sup.gtk();
-            if gtk.len() < 16 {
-                return None; // no CCMP group key yet (not installed / TKIP-length)
-            }
-            let mut gk = [0u8; 16];
-            gk.copy_from_slice(&gtk[..16]);
+            // The key the AP sent it under: during a group key change both the old and the
+            // new id are in use. An id we hold no key for is dropped (the link stays up).
+            let gk = *self.sup.group_key(crate::ccmp::ccmp_key_id(frame)?)?;
             return ccmp_decap(frame, &gk, out).map(|(n, _pn)| n);
         }
         let tk = self.sup.ptk().tk;
@@ -286,6 +283,55 @@ mod tests {
         let mut dec = [0u8; 128];
         let plen = sta.decrypt_data(&enc[..n], &mut dec).unwrap();
         assert_eq!(&dec[..plen], &payload[..]);
+    }
+
+    /// An AP that changes its group key installs the new one under the other key id and may
+    /// keep sending under the old one for a while (or switch before we have the new one):
+    /// group frames under both ids decrypt until the next change replaces the older one.
+    #[test]
+    fn group_frames_decrypt_under_old_and_new_key_during_a_group_key_change() {
+        let mut sta = Sta::new(b"testnet", b"password12", AP, STA, [0xc0; 32]);
+        sta.have_keys = true;
+        let group = |key: &[u8; 16], id: u8| {
+            let mut hdr = [0u8; 24];
+            hdr[0] = 0x08;
+            hdr[1] = 0x02; // FromDS
+            hdr[4..10].copy_from_slice(&[0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb]); // multicast
+            hdr[10..16].copy_from_slice(&AP);
+            let mut f = [0u8; 128];
+            let n = crate::ccmp::ccmp_encap(&hdr, key, 1, id, b"mdns query", &mut f);
+            (f, n)
+        };
+        let ok = |sta: &Sta, key: &[u8; 16], id: u8| {
+            let (f, n) = group(key, id);
+            let mut out = [0u8; 128];
+            sta.decrypt_data(&f[..n], &mut out).map(|l| &out[..l] == b"mdns query") == Some(true)
+        };
+        let (k1, k2, k3) = ([0x11u8; 16], [0x22u8; 16], [0x33u8; 16]);
+        sta.sup.set_gtk(1, &k1); // message 3
+        assert!(ok(&sta, &k1, 1));
+        // The AP changes its key: the new one under id 2, the old one still in use.
+        sta.sup.set_gtk(2, &k2);
+        assert!(ok(&sta, &k1, 1), "the old key, during the change");
+        assert!(ok(&sta, &k2, 2), "the new key");
+        // The next change, under id 1 again: it replaces the oldest.
+        sta.sup.set_gtk(1, &k3);
+        assert!(!ok(&sta, &k1, 1));
+        assert!(ok(&sta, &k3, 1));
+        assert!(ok(&sta, &k2, 2));
+        // The same key again (a repeated handshake) moves nothing.
+        sta.sup.set_gtk(1, &k3);
+        assert!(ok(&sta, &k2, 2) && ok(&sta, &k3, 1));
+        // An AP that reuses the same id for a new key: the new key replaces it.
+        sta.sup.set_gtk(1, &k1);
+        assert!(ok(&sta, &k1, 1) && !ok(&sta, &k3, 1));
+        assert!(ok(&sta, &k2, 2));
+        // A key id we hold no key for: dropped, nothing else changes.
+        assert!(!ok(&sta, &k2, 3));
+        // A key shorter than 16 bytes is refused.
+        sta.sup.set_gtk(3, &[0x44u8; 8]);
+        assert!(ok(&sta, &k1, 1) && ok(&sta, &k2, 2));
+        assert_eq!(sta.sup.group_key(3), None);
     }
 
     /// KRACK (CVE-2017-13077): a replayed message 3 must not install the key again, which
