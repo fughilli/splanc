@@ -98,8 +98,8 @@ async def direct(host: str, port: int, change: bool) -> str:
     try:
         await lamp.open(time.monotonic() + 20)
         m = await oc.rpc(lamp, oc.client(get_mesh=pb.GetMesh()), "mesh", timeout=8)
-        if m.node != N3:
-            return "this lamp is %04x, not board 3 (%04x)" % (m.node, N3)
+        if m.state.node != N3:
+            return "this lamp is %04x, not board 3 (%04x)" % (m.state.node, N3)
         if change:
             # Exactly this name: with one of 4 letters the tap count no longer fits the packet.
             p = pb.TopicPublish(set=True, hz=20, mesh_scope=False, prefix="rock/")

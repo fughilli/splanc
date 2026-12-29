@@ -21,7 +21,7 @@ class FakeLamp:
         m = pb.ClientMessage.FromString(frame)
         type(self).got.append(m)
         if m.WhichOneof("msg") == "get_mesh":
-            self.out.append(pb.ServerMessage(mesh=pb.MeshInfo(node=self.node, admin_key=True)).SerializeToString())
+            self.out.append(pb.ServerMessage(mesh=pb.MeshInfo(state=pb.MeshState(node=self.node, admin_key=True))).SerializeToString())
 
     async def recv(self, timeout):
         if not self.out:
