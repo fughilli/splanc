@@ -4,8 +4,12 @@
 //! - **Where scenes live.** One file, `/lfs/scenes.pb` (//firmware/schedule scenes.rs: up
 //!   to 8 Scene bodies and the scene shown last), read and written by main.cpp on the loop
 //!   task with the mutex released (temp + fsync + rename), only on a change. RAM keeps this
-//!   member's own entry of each stored scene ([`OWN`], for schedule rules and loop entries
-//!   that cue one) and the scene cued last ([`CUED`], what a gateway's catch-up sends).
+//!   member's own entry of each stored scene (`own`, for schedule rules and loop entries
+//!   that cue one) and the scene cued last (`cued`, what a gateway's catch-up sends), in a
+//!   [`SceneState`] on the heap (ram.rs) that exists only while a scene is stored, shown or
+//!   cued: a lamp with no scenes keeps those ~600 B for MESH ON's block (static RAM is paid
+//!   before it at every boot). It is made at boot when the file holds a scene, and by a
+//!   store or a cue; without room the store or cue answers busy (`[scene] no room`).
 //! - **A cue** (`cue_scene`, relayed to every member): this member's entry is the first
 //!   that names it (its node, a lamp set it is in, or every member). Its stored effect goes
 //!   onto the deck that is not showing and the crossfade glides to it from the cue's anchor
@@ -64,8 +68,6 @@ impl Own {
     }
 }
 
-/// Own entries of the stored scenes (None: no entry names this member, or no scene).
-static mut OWN: [Option<Own>; MAX_SCENES] = [None; MAX_SCENES];
 
 /// What shows: the scene (its id), this member's entry in it (-1: none names it), the
 /// effect, the cue's anchor (UTC ms, 0 = at once).
@@ -77,11 +79,65 @@ struct Current {
     effect_len: u8,
     anchor_ms: i64,
 }
-static mut CUR: Current = Current { id: [0; MAX_ID], id_len: 0, entry: -1, effect: [0; MAX_ID], effect_len: 0, anchor_ms: 0 };
+const NO_CURRENT: Current = Current { id: [0; MAX_ID], id_len: 0, entry: -1, effect: [0; MAX_ID], effect_len: 0, anchor_ms: 0 };
 
-/// The scene cued last, whole (a gateway's catch-up sends it); cleared by a manual change.
-static mut CUED: [u8; MAX_SCENE] = [0; MAX_SCENE];
-static mut CUED_LEN: u8 = 0;
+/// The scenes' RAM state, while a scene is stored, shown or cued (null otherwise).
+struct SceneState {
+    /// Own entries of the stored scenes (None: no entry names this member, or no scene).
+    own: [Option<Own>; MAX_SCENES],
+    cur: Current,
+    /// The scene cued last, whole (a gateway's catch-up sends it); cleared by a manual change.
+    cued: [u8; MAX_SCENE],
+    cued_len: u8,
+}
+static mut ST: *mut SceneState = core::ptr::null_mut();
+/// A store or cue found no room for the state: its size, for main.cpp's line (0: none).
+static mut NO_ROOM: u32 = 0;
+
+/// The state, if it exists.
+unsafe fn st() -> Option<&'static mut SceneState> {
+    ST.as_mut()
+}
+
+/// The state, made now if it does not exist yet (None: no room; noted for main.cpp).
+unsafe fn ensure() -> Option<&'static mut SceneState> {
+    if ST.is_null() {
+        let p = super::ram::alloc_of::<SceneState>();
+        if p.is_null() {
+            NO_ROOM = core::mem::size_of::<SceneState>() as u32;
+            return None;
+        }
+        // Field by field: no SceneState-sized temporary on loopTask's stack.
+        let own = addr_of_mut!((*p).own) as *mut Option<Own>;
+        for i in 0..MAX_SCENES {
+            own.add(i).write(None);
+        }
+        addr_of_mut!((*p).cur).write(NO_CURRENT);
+        addr_of_mut!((*p).cued).write_bytes(0, 1);
+        addr_of_mut!((*p).cued_len).write(0);
+        ST = p;
+    }
+    ST.as_mut()
+}
+
+/// Free the state once nothing needs it: no stored scene, none shown, none cued.
+unsafe fn release_if_idle(file: &[u8]) {
+    let Some(s) = st() else { return };
+    if scenes::bodies(file).next().is_none() && s.cur.id_len == 0 && s.cued_len == 0 {
+        super::ram::free_of(ST);
+        ST = core::ptr::null_mut();
+    }
+}
+
+/// A store or cue refused for want of room since the last call: the state's size (0: none).
+/// main.cpp logs `[scene] no room`.
+///
+/// # Safety
+/// Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_scene_take_no_room() -> u32 {
+    core::mem::replace(&mut *addr_of_mut!(NO_ROOM), 0)
+}
 
 fn fnv1a(b: &[u8]) -> u32 {
     b.iter().fold(0x811c_9dc5u32, |h, &x| (h ^ u32::from(x)).wrapping_mul(0x0100_0193))
@@ -113,9 +169,13 @@ pub unsafe extern "C" fn lm_scene_set_member(node: u16, groups: *const u8, n: us
     GROUPS_N = k as u8;
 }
 
-/// Recompute [`OWN`] from the scenes file.
-unsafe fn index(file: &[u8]) {
-    let own = &mut *addr_of_mut!(OWN);
+/// Recompute the own entries from the scenes file (the state is made if the file holds a
+/// scene; false: it does, and there is no room).
+unsafe fn index(file: &[u8]) -> bool {
+    let has = scenes::bodies(file).next().is_some();
+    let s = if has { ensure() } else { st() };
+    let Some(s) = s else { return !has };
+    let own = &mut s.own;
     *own = [None; MAX_SCENES];
     for (slot, v) in scenes::bodies(file).filter_map(|b| SceneView::decode(b).ok()).enumerate().take(MAX_SCENES) {
         own[slot] = v.own(ME, groups()).map(|(_, e)| {
@@ -124,26 +184,33 @@ unsafe fn index(file: &[u8]) {
             Own { id_hash: fnv1a(v.id), effect, effect_len: e.effect_id.len() as u8, fade_ms: e.transition_ms, level: e.brightness }
         });
     }
+    true
 }
 
 /// Boot: the scenes file (null: none). The scene shown last becomes the current one (its
-/// effect is already the boot effect) and the cued one a gateway would send.
+/// effect is already the boot effect) and the cued one a gateway would send. False: the file
+/// holds scenes and there was no room for their state (main.cpp logs it; a later store or cue
+/// tries again).
 ///
 /// # Safety
 /// `file` valid for `len` bytes (or null). Loop task, under the player mutex.
 #[no_mangle]
-pub unsafe extern "C" fn lm_scene_boot(file: *const u8, len: usize) {
+pub unsafe extern "C" fn lm_scene_boot(file: *const u8, len: usize) -> bool {
     let file = file_of(file, len);
-    index(file);
+    if !index(file) {
+        return false;
+    }
     let c = scenes::current(file);
     if let Some(v) = scenes::find(file, c.id) {
         set_current(&v, c.anchor_ms);
     }
+    true
 }
 
 /// Make `v` the current (and cued) scene, cued at `anchor_ms`.
 unsafe fn set_current(v: &SceneView<'_>, anchor_ms: i64) {
-    let cur = &mut *addr_of_mut!(CUR);
+    let Some(s) = ensure() else { return };
+    let cur = &mut s.cur;
     cur.id[..v.id.len()].copy_from_slice(v.id);
     cur.id_len = v.id.len() as u8;
     cur.anchor_ms = anchor_ms;
@@ -155,8 +222,8 @@ unsafe fn set_current(v: &SceneView<'_>, anchor_ms: i64) {
         cur.effect_len = e.effect_id.len() as u8;
     }
     let body = v.body();
-    (*addr_of_mut!(CUED))[..body.len()].copy_from_slice(body);
-    CUED_LEN = body.len() as u8;
+    s.cued[..body.len()].copy_from_slice(body);
+    s.cued_len = body.len() as u8;
 }
 
 /// This member's entry of stored scene `id`, without making it current (a loop entry).
@@ -165,7 +232,7 @@ unsafe fn set_current(v: &SceneView<'_>, anchor_ms: i64) {
 /// Loop task, under the player mutex.
 pub(crate) unsafe fn peek(id: &[u8]) -> Option<Own> {
     let h = fnv1a(id);
-    (*addr_of!(OWN)).iter().flatten().find(|o| o.id_hash == h).copied()
+    st()?.own.iter().flatten().find(|o| o.id_hash == h).copied()
 }
 
 /// This member's entry of stored scene `id` (a schedule rule or loop entry cues it at device
@@ -175,7 +242,7 @@ pub(crate) unsafe fn peek(id: &[u8]) -> Option<Own> {
 /// Loop task, under the player mutex.
 pub(crate) unsafe fn own(id: &[u8], _due_ms: i64) -> Option<Own> {
     let o = peek(id)?;
-    let cur = &mut *addr_of_mut!(CUR);
+    let cur = &mut st()?.cur;
     let n = id.len().min(MAX_ID);
     cur.id[..n].copy_from_slice(&id[..n]);
     cur.id_len = n as u8;
@@ -190,12 +257,13 @@ pub(crate) unsafe fn own(id: &[u8], _due_ms: i64) -> Option<Own> {
 /// Out of line: lm_player_handle's frame is on loopTask's deepest path.
 #[inline(never)]
 pub(crate) unsafe fn note_frame(frame: &[u8]) {
-    if CUED_LEN == 0 && (*addr_of!(CUR)).id_len == 0 {
+    let Some(s) = st() else { return };
+    if s.cued_len == 0 && s.cur.id_len == 0 {
         return;
     }
     if super::loop_ffi::shows(frame) {
-        CUED_LEN = 0;
-        let cur = &mut *addr_of_mut!(CUR);
+        s.cued_len = 0;
+        let cur = &mut s.cur;
         cur.id_len = 0;
         cur.entry = -1;
         cur.effect_len = 0;
@@ -252,7 +320,7 @@ pub unsafe extern "C" fn lm_scene_handle(
     *new_len = usize::MAX;
     let file = file_of(file, flen);
     let nf = core::slice::from_raw_parts_mut(new_file, new_cap);
-    index(file);
+    let room = index(file);
     let mut shown = file;
     let mut detail: &[u8] = &[];
     let result = match client_arm(file_of(frame, len)) {
@@ -266,31 +334,39 @@ pub unsafe extern "C" fn lm_scene_handle(
                     _ => {}
                 }
             }
+            // A stored scene needs the state: without room the store is refused (busy) and
+            // the file stays as it was.
+            let room = room && (scene.is_none() || ensure().is_some());
             let r = match (fs.bad, scene, del) {
-                (false, Some(s), None) => scenes::store(file, s, nf),
-                (false, None, Some(id)) => scenes::delete(file, id, nf),
-                _ => Err(StoreError::Bad(scenes::SceneError::Malformed)),
+                _ if !room => None,
+                (false, Some(s), None) => Some(scenes::store(file, s, nf)),
+                (false, None, Some(id)) => Some(scenes::delete(file, id, nf)),
+                _ => Some(Err(StoreError::Bad(scenes::SceneError::Malformed))),
             };
             match r {
-                Ok(n) => {
+                None => RES_BUSY,
+                Some(Ok(n)) => {
                     *new_len = n;
                     shown = &nf[..n];
                     index(shown);
                     // The cued scene changed under the cue: the catch-up sends the new one.
                     let c = scenes::current(shown);
-                    match scenes::find(shown, c.id) {
-                        Some(v) => {
-                            let body = v.body();
-                            (*addr_of_mut!(CUED))[..body.len()].copy_from_slice(body);
-                            CUED_LEN = body.len() as u8;
+                    if let Some(s) = st() {
+                        match scenes::find(shown, c.id) {
+                            Some(v) => {
+                                let body = v.body();
+                                s.cued[..body.len()].copy_from_slice(body);
+                                s.cued_len = body.len() as u8;
+                            }
+                            None => s.cued_len = 0,
                         }
-                        None => CUED_LEN = 0,
                     }
+                    release_if_idle(shown);
                     RES_OK
                 }
-                Err(StoreError::Full) => RES_FULL,
-                Err(StoreError::NotFound) => RES_NOT_FOUND,
-                Err(_) => RES_BAD,
+                Some(Err(StoreError::Full)) => RES_FULL,
+                Some(Err(StoreError::NotFound)) => RES_NOT_FOUND,
+                Some(Err(_)) => RES_BAD,
             }
         }
         Some(CArm::CueScene(m)) => {
@@ -309,6 +385,8 @@ pub unsafe extern "C" fn lm_scene_handle(
             } else {
                 match scenes::find(file, id) {
                     None => RES_NOT_FOUND,
+                    // A cue needs the state (what shows, what a gateway's catch-up sends).
+                    Some(_) if ensure().is_none() => RES_BUSY,
                     Some(v) => {
                         let r = cue(&v, anchor, fade, now_ms);
                         if r == RES_OK {
@@ -377,7 +455,7 @@ unsafe fn write_state(w: &mut PbOut, file: &[u8], result: u8) {
     for v in scenes::bodies(file).filter_map(|b| SceneView::decode(b).ok()) {
         w.bytes(1, v.id);
     }
-    let cur = &*addr_of!(CUR);
+    let cur = st().map_or(&NO_CURRENT, |s| &s.cur);
     if cur.id_len > 0 {
         w.bytes(2, &cur.id[..cur.id_len as usize]);
         // int32: a negative one is ten bytes, sign-extended.
@@ -412,11 +490,12 @@ unsafe fn write_state(w: &mut PbOut, file: &[u8], result: u8) {
 /// `out` writable for `cap` bytes. Loop task (the mesh tick), between messages.
 #[no_mangle]
 pub unsafe extern "C" fn lm_scene_catch_up(out: *mut u8, cap: usize) -> u32 {
-    let n = CUED_LEN as usize;
+    let Some(s) = st() else { return 0 };
+    let n = s.cued_len as usize;
     if n == 0 {
         return 0;
     }
-    let scene = &(*addr_of!(CUED))[..n];
+    let scene = &s.cued[..n];
     let Ok(v) = SceneView::decode(scene) else { return 0 };
     let buf = core::slice::from_raw_parts_mut(out, cap);
     let mut o = 0usize;
@@ -462,7 +541,7 @@ pub unsafe extern "C" fn lm_scene_status_line(out: *mut u8, cap: usize) -> usize
     if out.is_null() || cap == 0 {
         return 0;
     }
-    let cur = &*addr_of!(CUR);
+    let cur = st().map_or(&NO_CURRENT, |s| &s.cur);
     let mut l = sched_ffi::Line { buf: core::slice::from_raw_parts_mut(out, cap), n: 0 };
     let id = core::str::from_utf8(&cur.id[..cur.id_len as usize]).unwrap_or("?");
     let fx = core::str::from_utf8(&cur.effect[..cur.effect_len as usize]).unwrap_or("?");
@@ -472,19 +551,25 @@ pub unsafe extern "C" fn lm_scene_status_line(out: *mut u8, cap: usize) -> usize
     n
 }
 
+/// Host tests: whether the scene state exists (on the heap).
+///
+/// # Safety
+/// Single test thread.
+#[cfg(not(target_arch = "riscv32"))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_scene_test_has_state() -> bool {
+    !ST.is_null()
+}
+
 /// Host tests: forget every scene's RAM state.
 ///
 /// # Safety
 /// Single test thread.
 #[no_mangle]
 pub unsafe extern "C" fn lm_scene_test_reset() {
-    *addr_of_mut!(OWN) = [None; MAX_SCENES];
-    CUED_LEN = 0;
-    let cur = &mut *addr_of_mut!(CUR);
-    cur.id_len = 0;
-    cur.entry = -1;
-    cur.effect_len = 0;
-    cur.anchor_ms = 0;
+    super::ram::free_of(ST);
+    ST = core::ptr::null_mut();
+    NO_ROOM = 0;
     ME = 0;
     GROUPS_N = 0;
 }
