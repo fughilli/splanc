@@ -4272,3 +4272,17 @@ rust_test(
         "@crates//:micropb",
     ],
 )
+
+# The storage mounts but map.pb / fx.pb hold the wrong bytes: the start goes on (#2041).
+rust_test(
+    name = "damaged_files_test",
+    srcs = ["tests/damaged_files.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
