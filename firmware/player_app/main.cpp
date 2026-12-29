@@ -980,6 +980,15 @@ static void fs_map_reply_push();
 // stdio buffer (malloc'd on first I/O, freed at fclose) was pure heap churn: the heap
 // census (#271) caught a 4 KB allocation on every open. A read of a path with a write
 // still queued (C13) sees that write.
+// The flash only (no queued write seen): writes, and the writer's own opens. The writer path
+// (fs_wq_apply) must use this, not fs_open: fs_open's read may wait for (or do) a queued
+// write, which would make fs_open reach itself (stack_bound's recursion check).
+static FILE *fs_open_flash(const char *path, const char *mode) {
+  FILE *f = fopen(path, mode);
+  if (f != nullptr) setvbuf(f, nullptr, _IONBF, 0);
+  return f;
+}
+
 static FILE *fs_open(const char *path, const char *mode) {
   if (mode[0] == 'r') {
     FILE *q = nullptr;
@@ -990,9 +999,7 @@ static FILE *fs_open(const char *path, const char *mode) {
       return nullptr;
     }
   }
-  FILE *f = fopen(path, mode);
-  if (f != nullptr) setvbuf(f, nullptr, _IONBF, 0);
-  return f;
+  return fs_open_flash(path, mode);
 }
 
 // Atomically persist `data` to `path`, power-loss safe: write the bytes to a
@@ -1074,7 +1081,7 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
     Log().printf("littlefs: path too long for %s\n", path);
     return false;
   }
-  FILE *f = fs_open(tmp, "wb");
+  FILE *f = fs_open_flash(tmp, "wb");
   if (f == nullptr) {
     Log().printf("littlefs: open %s for write failed\n", tmp);
     return false;
@@ -9450,7 +9457,7 @@ static void fs_commit_apply(const fs_wq::Op &op) {
   if (c.f != nullptr) {
     if (ok) {
       Log().printf("[fs] wrote %s (commit) us=%lu\n", op.path, (unsigned long)(esp_timer_get_time() - t0));
-      FILE *e = fs_open(tmp, "wb");  // the next upload's first window opens it without a create
+      FILE *e = fs_open_flash(tmp, "wb");  // the next upload's first window opens it without a create
       if (e != nullptr) fclose(e);
     } else {
       remove(tmp);  // (flash full: give its blocks back)
