@@ -433,6 +433,23 @@ bool rest_untouched(const Lamp &l) {
   return a == b;
 }
 
+// "unconfirmed" at a later start.
+void later_starts() {
+  using lm_trial::Later;
+  const Health good{kHealthyAfterMs, true, true, false, true};
+  auto with = [&](auto f) { Health h = good; f(h); return poll_later(h); };
+  assert(poll_later(good) == Later::kPassed);
+  assert(with([](Health &h) { h.uptime_ms = kHealthyAfterMs - 1; }) == Later::kWait);
+  assert(with([](Health &h) { h.uptime_ms = kDeadlineMs - 1; }) == Later::kPassed);
+  for (uint32_t t : {kHealthyAfterMs, kDeadlineMs - 1, kDeadlineMs}) {
+    const Later want = t < kDeadlineMs ? Later::kWait : Later::kNotThisStart;
+    assert(with([&](Health &h) { h.uptime_ms = t, h.render_alive = false; }) == want);
+    assert(with([&](Health &h) { h.uptime_ms = t, h.safe_start = true; }) == want);
+    // Reachable in no way: a trial would go to the loader here; this only ends the look.
+    assert(with([&](Health &h) { h.uptime_ms = t, h.reachable = false; }) == want);
+  }
+}
+
 Lamp bad(void (*what)(Lamp &), Wifi w) {
   Lamp l;
   l.v9 = true;
@@ -537,6 +554,7 @@ int main() {
   assert(poll({kDeadlineMs, false, false, false, false}) == Verdict::kProvenUnmet);
   assert(poll({kDeadlineMs, false, false, false, true}) == Verdict::kToLoader);
   rows();
+  later_starts();
   bad_updates();
   every_order();
   std::puts("trial_test: ok");

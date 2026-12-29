@@ -118,6 +118,7 @@ app (firmware/player_app/ota_app.cpp):
         -> proven, disarm the watchdog, NVS last_result="ok".
         At 120 s: reachable -> kept, last_result="unconfirmed"; not reachable at all and
         Wi-Fi stored -> the loader, last_result="rolled_back".
+        "unconfirmed" and healthy like that at a later start -> last_result="ok".
         Hung -> the watchdog resets at 150 s, which safe start counts as a crash.
   ota_begin: check the manifest's shape, size and version order, write NVS
         handoff=update, reply STATE_REBOOTING, select the factory app, restart.

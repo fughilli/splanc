@@ -20,6 +20,7 @@
 //    lease with TLS ready). The network is not required.
 //  - At 120 s: reachable -> kept, "unconfirmed" for the clients; not reachable at all -> the
 //    loader, "rolled_back" for the clients. The loader returns to the app after 5 minutes.
+//    An "unconfirmed" image that is healthy at a later start becomes "ok".
 // Pure logic, host-tested (trial_test.cc); ota_app.cpp is the glue.
 #pragma once
 
@@ -129,6 +130,19 @@ void note_hand_over(Prefs &p, bool on_trial) {
   p.putString("last", "rolled_back");
   p.putUInt("pending", 0);
   p.putUInt("app_ver", 0);
+}
+
+// An "unconfirmed" image can still pass, at a later start: healthy within the same time as a
+// trial (with the user's settings), it becomes "ok". This is no trial: missing it costs
+// nothing, and the next start tries again.
+enum class Later : uint8_t { kWait, kPassed, kNotThisStart };
+
+inline Later poll_later(const Health &h) {
+  switch (poll(h)) {
+    case Verdict::kWait: return Later::kWait;
+    case Verdict::kProven: return Later::kPassed;
+    default: return Later::kNotThisStart;
+  }
 }
 
 // What was unmet at the deadline, for the log.

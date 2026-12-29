@@ -22,6 +22,11 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
 // the app's own trial).
 bool ota_app_pending();
 
+// This image passed its trial start: no trial is running and the last result is "ok" (not
+// "unconfirmed", which was kept with something missing). "ok" is written at once for a lamp
+// without stored Wi-Fi. False on a legacy layout and before ota_app_boot. Not on the P4.
+bool ota_app_proven();
+
 // For safe start (safe_start.h): there is a loader to fall back to, and the hand-over to it
 // (does not return). Not on the P4 (ota_p4.cpp), which has none.
 bool ota_app_has_loader();

@@ -44,6 +44,7 @@ constexpr const char *kOtaNs = "splanc_ota";
 // after selecting the loader failed: stays in the app and doesn't try again this start.
 enum : uint8_t { kNotPending = 0, kOldRule = 1, kTrial = 2, kTrialStay = 3 };
 uint8_t g_pending = kNotPending;
+bool g_later = false;            // "unconfirmed" from an earlier start: may still pass in this one
 bool g_network_required = false; // the loader was online when it booted us
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
@@ -238,6 +239,23 @@ void trial_poll(uint32_t now, bool render_alive, bool reachable) {
                ok ? "-" : lm_trial::unmet(h));
 }
 
+void later_poll(uint32_t now, bool render_alive, bool reachable) {
+  const lm_trial::Later v = lm_trial::poll_later(
+      {now, render_alive, reachable, lm_safe_start_active && lm_safe_start_active(), true});
+  if (v == lm_trial::Later::kWait) return;
+  g_later = false;
+  if (v != lm_trial::Later::kPassed) return;
+  Preferences p;
+  bool wrote = false;
+  if (p.begin(kOtaNs, false)) {
+    wrote = p.putString("last", "ok") > 0;
+    p.end();
+  }
+  if (!wrote) return;  // the settings store is full: the next start tries again
+  strcpy(g_last, "ok");
+  Log().printf("[ota] trial: ok at a later start, after %lu ms\n", (unsigned long)now);
+}
+
 }  // namespace
 
 int ota_app_stand_in_status(uint8_t *out, size_t cap) {
@@ -287,6 +305,7 @@ void ota_app_boot() {
     g_pending = still ? kOldRule : on_trial ? kTrial : kNotPending;
   }
   if (g_pending) arm_health_deadline(OTA_WATCHDOG_MS);
+  g_later = ota_layout() && !g_pending && strcmp(g_last, "unconfirmed") == 0;
 
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
@@ -332,6 +351,10 @@ void ota_app_to_loader() {
 
 bool ota_app_pending() { return g_pending != kNotPending; }
 
+bool ota_app_proven() {
+  return ota_layout() && !ota_app_pending() && strcmp(g_last, "ok") == 0;
+}
+
 void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable) {
   uint32_t now = millis();
   if (g_handoff_at != 0 && (int32_t)(now - g_handoff_at) >= 0) {
@@ -342,6 +365,7 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     if (g_loader) esp_ota_set_boot_partition(g_loader);
     esp_restart();
   }
+  if (g_later) later_poll(now, render_alive, reachable);
   if (!g_pending) return;
   if (g_pending >= kTrial) return trial_poll(now, render_alive, reachable);
   OtaHealthC h = {now, render_alive, tls_ready, g_network_required, leased};
