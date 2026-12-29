@@ -5214,3 +5214,130 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     let t = w.local(2);
     assert!(w.nodes[2].stack.camp_step(t, true).is_none());
 }
+
+/// Lamps that hear each other but are out of touch with the router get back to the mesh (§18.5):
+/// they met off it, or stayed behind together when the gateway's router moved it, with one, two
+/// or four of them beside the gateway. Every run must end on the gateway's channel.
+/// `SEARCH_SEEDS` runs a case (default 3).
+#[test]
+fn lamps_that_hear_each_other_still_find_the_mesh() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let mut bad = Vec::new();
+    for lost in [2usize, 3, 5] {
+        for beside in [false, true] {
+            for loss in [0u32, 10, 30] {
+                let (mut times, mut off) = (Vec::new(), 0);
+                for seed in 0..seeds {
+                    let mut w = room(lost + 1, 7_000 + seed);
+                    let c = creds(&w);
+                    let all: Vec<usize> = (0..=lost).collect();
+                    w.nodes[0].stack.on_router = true;
+                    form(&mut w, &all, &c, 300, 15_000);
+                    for from in 0..=lost {
+                        for to in 0..=lost {
+                            w.air.0.borrow_mut().loss[from][to] = f64::from(loss) / 100.0;
+                        }
+                    }
+                    let gw = if beside { 11 } else { 6 };
+                    for i in 0..=lost {
+                        let ch = match (i, beside) {
+                            (0, _) => gw,
+                            (_, true) => 6,
+                            _ => [1u8, 11, 3, 13, 9][i - 1],
+                        };
+                        w.nodes[i].radio_ch = ch;
+                        w.nodes[i].stack.set_channel(ch);
+                        w.nodes[i].stack.search = i > 0;
+                    }
+                    let there = |w: &World| (1..=lost).all(|i| w.nodes[i].stack.membership.state.unwrap().channel == gw && !w.nodes[i].stack.camp.sweeping());
+                    match w.run_until(400_000, there) {
+                        Some(ms) => times.push(ms / 1000),
+                        None => off += 1,
+                    }
+                }
+                times.sort();
+                let q = |p: usize| times.get(times.len().saturating_sub(1) * p / 100).copied().unwrap_or(-1);
+                eprintln!("{lost} lost, beside {beside}, {loss} % lost: {off}/{seeds} never on the mesh's channel; p50/p95/max {}/{}/{} s", q(50), q(95), q(100));
+                if off > 0 || q(100) > 300 {
+                    bad.push((lost, beside, loss, off));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "not back in 300 s (lamps, beside, loss %, runs): {bad:?}");
+}
+
+/// The router goes and comes back on the old channel: nobody leaves. A mesh that never had a
+/// router never looks around, however long it runs.
+#[test]
+fn looking_around_leaves_a_working_mesh_alone() {
+    for lamps in [2usize, 3, 5] {
+        for router in [true, false] {
+            let mut w = room(lamps, 7_100);
+            let c = creds(&w);
+            let all: Vec<usize> = (0..lamps).collect();
+            w.nodes[0].stack.on_router = router;
+            form(&mut w, &all, &c, 300, 15_000);
+            // (On the channel the mesh has: a lamp moved by hand would follow its neighbour's
+            // last advert back.)
+            let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+            for n in w.nodes.iter_mut() {
+                n.radio_ch = ch;
+                n.stack.search = true;
+            }
+            w.nodes[0].stack.on_router = false;
+            let stays = |w: &mut World, s: i64| {
+                for k in 0..s {
+                    w.run_ms(1_000);
+                    for (i, n) in w.nodes.iter().enumerate() {
+                        let now = (n.stack.membership.state.unwrap().channel, n.stack.camp.sweeping());
+                        assert_eq!(now, (ch, false), "{lamps} lamps, router {router}: lamp {i} after {k} s");
+                    }
+                }
+            };
+            stays(&mut w, 400);
+            let looks: u32 = w.nodes.iter().map(|n| u32::from(n.stack.camp.stats.scouts)).sum();
+            assert_eq!(looks > 0, router, "{lamps} lamps, router {router}: {looks} looks");
+            w.nodes[0].stack.on_router = router;
+            w.nodes[0].stack.search = !router;
+            stays(&mut w, 20);
+            if router {
+                assert!(w.nodes.iter().all(|n| n.stack.camp.contact_age(w.local(n.index), n.stack.on_router) < 4), "in touch again");
+            }
+        }
+    }
+}
+
+/// One lamp of 1.19.5 and one new lamp stayed behind together: the old one says nothing about the
+/// router and never looks, and must not hold the new one there. Both get to the gateway.
+#[test]
+fn an_older_lamp_does_not_hold_a_new_one_off_the_mesh() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    for old in [1usize, 2] {
+        for loss in [0u32, 10, 30] {
+            let mut times = Vec::new();
+            for seed in 0..seeds {
+                let mut w = room(3, 7_200 + seed);
+                let c = creds(&w);
+                w.nodes[0].stack.on_router = true;
+                w.nodes[old].old = true;
+                form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+                for from in 0..3 {
+                    for to in 0..3 {
+                        w.air.0.borrow_mut().loss[from][to] = f64::from(loss) / 100.0;
+                    }
+                }
+                for (i, ch) in [(0, 11u8), (1, 6), (2, 6)] {
+                    w.nodes[i].radio_ch = ch;
+                    w.nodes[i].stack.set_channel(ch);
+                    w.nodes[i].stack.search = i > 0;
+                }
+                let there = |w: &World| (1..3).all(|i| w.nodes[i].stack.membership.state.unwrap().channel == 11 && !w.nodes[i].stack.camp.sweeping());
+                let ms = w.run_until(1_200_000, there);
+                times.push(ms.unwrap_or_else(|| panic!("old {old}, {loss} % lost, seed {seed}: never back")) / 1000);
+            }
+            times.sort();
+            eprintln!("old {old}, {loss} % lost: {times:?} s");
+        }
+    }
+}

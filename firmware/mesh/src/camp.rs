@@ -17,6 +17,16 @@
 //! The same search serves a lamp that has no AP although it may join one (the transport says
 //! so, [`crate::MeshStack::search`]): no Wi-Fi credentials, or its router has been away.
 //!
+//! Lamps that hear each other are not lost, but the mesh may have moved without them: their
+//! router took another channel and nobody heard the gateway go. So every advert says how old
+//! its sender's last **contact** with a lamp on a router is, straight or through others
+//! ([`CONTACT_UNIT_US`]). A lamp that has known a router in this mesh and whose contact is
+//! [`STALE_US`] old looks around ([`Camp::scout`]): one dwell on another channel, then home
+//! again, in its own slot, so one lamp of the group is away at a time and together they cover
+//! the channels: for four minutes on end ([`FIRST_US`]), then once every ten minutes. The one
+//! that finds fresher contact comes back first, announces the channel ([`TELL_US`]), and the
+//! others follow. A mesh that never had a router never does any of this.
+//!
 //! Only time the radio listens counts (train 1227-485 mesh_invite: a camped member's own
 //! Bluetooth connects kept it deaf for 7 s, it swept off the mesh's channel, and the sweep
 //! cost every control for the rest of the phase): while this lamp's own Bluetooth connect
@@ -34,6 +44,72 @@ pub const STAY_US: i64 = 13 * SWEEP_DWELL_US;
 /// Sweep order after home: the non-overlapping channels first (home skipped).
 pub const SWEEP_ORDER: [u8; 13] = [1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13];
 
+/// The age of a lamp's contact: 0 = on a router itself, then this much a step, rounded up (so
+/// it only grows from lamp to lamp).
+pub const CONTACT_UNIT_US: i64 = 4_300_000;
+/// The age that says: older than any step, or never.
+pub const NO_CONTACT: u8 = 14;
+/// A lamp that doesn't say (up to 1.19.5). It must not keep the others from looking, and gets no
+/// answer ([`answer`]).
+pub const NOT_SAID: u8 = 15;
+/// A lamp on a look says so this often: five or six adverts a dwell, each of which may be
+/// answered (an answer comes instead of the next regular advert, so one alone gains little).
+pub const ASK_US: i64 = 200_000;
+/// The longest wait of an answer, by chance, so that not all of a mesh answer at once.
+pub const ANSWER_US: i64 = 80_000;
+/// Taken off a contact at every hop, for the time an advert waits before it is sent: so what a
+/// lamp takes from another is always older than what that one has, and lamps out of touch can't
+/// keep each other's contact fresh.
+pub const HOP_US: i64 = 500_000;
+/// Contact older than this: look around.
+pub const STALE_US: i64 = NO_CONTACT as i64 * CONTACT_UNIT_US;
+/// One lamp's turn to look around: a dwell, and time to be back.
+pub const SLOT_US: i64 = 1_500_000;
+/// At least this many turns to a cycle, so a lamp is home three quarters of the time.
+pub const MIN_CYCLE: i64 = 4;
+/// The search after the last contact: three rounds of all channels even for one lamp whose
+/// partner never looks (six for two lamps), since a look can miss the mesh. Then a short one
+/// every [`AGAIN_US`], in which two lamps cover 12 of the 13 channels, another 12 each time.
+pub const FIRST_US: i64 = 3 * SWEEP_ORDER.len() as i64 * MIN_CYCLE * SLOT_US;
+pub const PASS_US: i64 = 6 * MIN_CYCLE * SLOT_US;
+pub const AGAIN_US: i64 = 600_000_000;
+/// How long the finder announces the channel at home before it goes there: one advert at once
+/// and four more, since the next lamp may be away on its own look for the first ones.
+pub const TELL_US: i64 = 4_000_000;
+
+/// The newest advert of the mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Near {
+    pub at_us: i64,
+    pub channel: u8,
+    /// Its sender's contact ([`CONTACT_UNIT_US`]).
+    pub contact: u8,
+}
+
+/// Whose turn it is ([`Camp::scout`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turn {
+    /// The clock the group shares (mesh time; its own until synced).
+    pub clock_us: i64,
+    /// This lamp's place among the lamps that hear each other, and how many they are.
+    pub rank: u8,
+    pub of: u8,
+    /// Not now: an app is connected here, a timed change is close, or the radio is busy.
+    pub hold: bool,
+}
+
+/// A lamp in contact answers one that says it has none with its next advert at once: it may be
+/// here for one dwell only, and the regular advert may be lost. `next_in_us`: until that advert,
+/// at least 0.75 s after the last. Not within the first moments after one.
+pub fn answer(mine: u8, theirs: u8, next_in_us: i64) -> bool {
+    mine < NO_CONTACT && theirs == NO_CONTACT && (ANSWER_US..850_000).contains(&next_in_us)
+}
+
+/// Whether to look around, `t` after the last contact.
+fn in_burst(t: i64) -> bool {
+    (STALE_US..STALE_US + FIRST_US).contains(&t) || t >= AGAIN_US && t % AGAIN_US < PASS_US
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CampStats {
     /// Sweeps started (the mesh was lost).
@@ -44,6 +120,9 @@ pub struct CampStats {
     pub followed: u16,
     /// Channels dwelt on while sweeping.
     pub dwells: u16,
+    /// Looks at another channel while the group is at home, and those that found the mesh.
+    pub scouts: u16,
+    pub scouted: u16,
 }
 
 /// No time yet ([`Camp`]'s packed `Option<i64>`s: this state lives in MESH ON's block,
@@ -67,11 +146,21 @@ pub struct Camp {
     sweep_i: u8,
     /// Full rounds swept since the mesh was lost (wraps).
     round: u8,
+    /// Looking around: the channel the radio is on ([`NOWHERE`]: at home). Telling: home still.
+    out: u8,
+    telling: bool,
+    /// Last contact with a lamp on a router ([`NEVER`]).
+    contact_us: i64,
+    /// When this look, or the telling, began; at home: the burst of the last look, its start.
+    leg_us: i64,
 }
+
+/// [`Camp::out`]: at home.
+const NOWHERE: u8 = 0;
 
 impl Default for Camp {
     fn default() -> Camp {
-        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP, round: 0 }
+        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP, round: 0, out: NOWHERE, telling: false, contact_us: NEVER, leg_us: NEVER }
     }
 }
 
@@ -102,6 +191,113 @@ impl Camp {
         self.started_us = NEVER;
         self.since_us = NEVER;
         self.sweep_i = NO_SWEEP;
+        self.end_look(NEVER);
+    }
+
+    fn end_look(&mut self, leg_us: i64) {
+        self.out = NOWHERE;
+        self.telling = false;
+        self.leg_us = leg_us;
+    }
+
+    /// A lamp whose contact is `age` steps old was heard (0: this lamp is on its router now).
+    pub fn contact(&mut self, now_us: i64, age: u8) {
+        if age < NO_CONTACT {
+            let hop = if age == 0 { 0 } else { HOP_US };
+            self.contact_us = self.contact_us.max(now_us - i64::from(age) * CONTACT_UNIT_US - hop);
+        }
+    }
+
+    /// This lamp's contact, as its adverts say it.
+    pub fn contact_age(&self, now_us: i64, on_router: bool) -> u8 {
+        match self.contact_us {
+            _ if on_router => 0,
+            NEVER => NO_CONTACT,
+            t => ((now_us - t + CONTACT_UNIT_US - 1) / CONTACT_UNIT_US).clamp(1, i64::from(NO_CONTACT)) as u8,
+        }
+    }
+
+    /// As a lamp of 1.19.5 or older, which knows no contact (the simulator's mixed mesh).
+    #[doc(hidden)]
+    pub fn forget_contact(&mut self) {
+        self.contact_us = NEVER;
+    }
+
+    /// On a look at another channel ([`ASK_US`]).
+    pub fn looking(&self) -> bool {
+        self.out != NOWHERE && !self.telling
+    }
+
+    /// The channel this lamp is about to leave for, announced at home.
+    pub fn telling(&self) -> bool {
+        self.telling
+    }
+
+    /// Look around while the group is at home but out of touch with the router. Some: the radio
+    /// is this one's. `near`: the newest advert; `home`: where the group is (while telling: where
+    /// it goes).
+    pub fn scout(&mut self, now_us: i64, home: u8, near: Option<Near>, listening: bool, turn: Turn) -> Option<CampStep> {
+        if self.sweeping() {
+            self.end_look(NEVER);
+            return None;
+        }
+        if self.telling {
+            if now_us - self.leg_us < TELL_US {
+                return Some(CampStep { channel: self.out, home: None });
+            }
+            self.end_look(NEVER);
+            self.started_us = now_us; // (nothing heard there yet)
+            return None;
+        }
+        // Remembered over a start: the clock runs from then.
+        if self.contact_us == NEVER {
+            self.contact_us = now_us - STALE_US;
+        }
+        if self.out != NOWHERE {
+            let ch = self.out;
+            if let Some(n) = near.filter(|n| n.at_us >= self.leg_us) {
+                let to = if valid(n.channel) { n.channel } else { ch };
+                // Fresher contact, or another group without: the lower channel gathers them.
+                if to != home && (n.contact < NO_CONTACT || to < home) {
+                    self.stats.scouted = self.stats.scouted.saturating_add(1);
+                    self.out = home;
+                    self.telling = true;
+                    self.leg_us = now_us;
+                    return Some(CampStep { channel: home, home: Some(to) });
+                }
+            }
+            if !listening && !turn.hold {
+                self.leg_us = now_us.min(self.leg_us + SLOT_US - SWEEP_DWELL_US);
+            }
+            if !turn.hold && now_us - self.leg_us < SWEEP_DWELL_US {
+                return Some(CampStep { channel: ch, home: None });
+            }
+            self.end_look(now_us);
+            // The time away is not time without the mesh.
+            self.started_us = now_us;
+            return None;
+        }
+        let t = now_us - self.contact_us;
+        if !(in_burst(t) && listening && turn.of >= 2 && near.is_some_and(|n| now_us - n.at_us < CAMP_LOST_US / 2)) {
+            return None;
+        }
+        let of = i64::from(turn.of).max(MIN_CYCLE);
+        if turn.hold || (turn.clock_us.div_euclid(SLOT_US)).rem_euclid(of) != i64::from(turn.rank) || turn.clock_us.rem_euclid(SLOT_US) > SLOT_US - SWEEP_DWELL_US - 100_000 {
+            return None;
+        }
+        // By the clock they share, not by a count of their own: a turn missed here or there would
+        // set two lamps on the same channels. All 13, home too (then this turn is not used): the
+        // odd number moves the list on by itself, so one lamp sees every channel though its
+        // partner never looks, and no channel is left out where one round meets the next.
+        let k = turn.clock_us.div_euclid(SLOT_US * of) * i64::from(turn.of) + i64::from(turn.rank);
+        let to = SWEEP_ORDER[k.rem_euclid(SWEEP_ORDER.len() as i64) as usize];
+        if to == home {
+            return None;
+        }
+        self.leg_us = now_us;
+        self.out = to;
+        self.stats.scouts = self.stats.scouts.saturating_add(1);
+        Some(CampStep { channel: to, home: None })
     }
 
     pub fn sweeping(&self) -> bool {
@@ -380,5 +576,149 @@ mod tests {
         assert_eq!(c.step(t1 + 1_000_000, 7, 1, None, None, false).channel, 6);
         assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US - 1, 7, 1, None, None, true).channel, 6);
         assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US, 7, 1, None, None, true).channel, 11);
+    }
+
+    fn turn(clock_us: i64, rank: u8, of: u8) -> Turn {
+        Turn { clock_us, rank, of, hold: false }
+    }
+
+    fn near(at_us: i64, channel: u8, contact: u8) -> Option<Near> {
+        Some(Near { at_us, channel, contact })
+    }
+
+    /// Lamps out of touch tell each other their contact in a ring, each advert up to 0.4 s late:
+    /// all of them are stale on time, none is kept fresh.
+    #[test]
+    fn a_ring_of_stale_lamps_cannot_refresh_itself() {
+        let mut c = [Camp::default(); 5];
+        c.iter_mut().for_each(|c| c.contact(1, 0));
+        let mut late: Vec<(i64, usize, u8)> = Vec::new();
+        for k in 1..4_000i64 {
+            let now = 1 + k * 20_000;
+            for i in 0..5usize {
+                if (k + i as i64 * 7) % 40 == 0 {
+                    late.push((now + (k * 37 % 21) * 20_000, (i + 1) % 5, c[i].contact_age(now, false)));
+                }
+            }
+            late.retain(|&(at, to, age)| {
+                if at <= now {
+                    c[to].contact(now, age);
+                }
+                at > now
+            });
+            let real = now - 1;
+            for l in &c {
+                assert!(l.contact_us <= 1, "{} us newer than the last real contact, after {} s", l.contact_us - 1, real / 1_000_000);
+                assert!(real <= STALE_US || l.contact_age(now, false) == NO_CONTACT);
+            }
+        }
+    }
+
+    /// A gateway that loses its router ages like any other lamp.
+    #[test]
+    fn a_gateway_without_its_router_ages() {
+        let mut c = Camp::default();
+        c.contact(5_000_000, 0);
+        assert_eq!(c.contact_age(5_000_000, true), 0);
+        assert_eq!(c.contact_age(6_000_000, false), 1);
+        assert_eq!(c.contact_age(5_000_000 + STALE_US, false), NO_CONTACT);
+    }
+
+    /// Runs `c` at home on 6 with a neighbour as stale as itself; the looks begun, with their times.
+    fn looks(c: &mut Camp, from: i64, to: i64, of: u8, hold: impl Fn(i64) -> bool) -> Vec<(i64, u8)> {
+        let (mut v, mut out) = (Vec::new(), false);
+        let mut now = from;
+        while now < to {
+            let t = Turn { hold: hold(now), ..turn(now, 0, of) };
+            let s = c.scout(now, 6, near(now - 500_000, 6, NO_CONTACT).filter(|_| !out), true, t);
+            if s.is_some() && !out {
+                v.push((now, s.unwrap().channel));
+            }
+            out = s.is_some();
+            now += 20_000;
+        }
+        v
+    }
+
+    /// Bursts get rarer down to one in ten minutes; an hour costs under 2 % of the time.
+    #[test]
+    fn looks_get_rarer_while_the_router_stays_away() {
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        let v = looks(&mut c, 1, 3_600_000_000, 2, |_| false);
+        assert!(v[0].0 >= STALE_US, "first look after {} us", v[0].0);
+        assert!(v.len() as i64 * SWEEP_DWELL_US < 3_600_000_000 / 50, "{} looks", v.len());
+        assert!(v.iter().all(|x| x.0 < STALE_US + FIRST_US + 2 || (x.0 - 1) % AGAIN_US < PASS_US));
+        // Contact again, and lost again: it looks again as soon as the first time.
+        c.contact(3_600_000_000, 0);
+        let v = looks(&mut c, 3_600_020_000, 3_700_000_000, 2, |_| false);
+        assert!((STALE_US..STALE_US + 10_000_000).contains(&(v[0].0 - 3_600_000_000)));
+    }
+
+    /// Every group covers all other channels in the first passes, and so does one lamp whose
+    /// partner never looks.
+    #[test]
+    fn the_looks_cover_every_channel() {
+        for (of, lookers) in [(2u8, 2u8), (3, 3), (5, 5), (8, 8), (2, 1), (3, 1), (4, 1)] {
+            let mut seen = [0u8; 14];
+            for rank in 0..lookers {
+                let mut c = Camp::default();
+                c.contact(1, 0);
+                let (mut now, mut out) = (1, false);
+                while now < STALE_US + FIRST_US {
+                    now += 20_000;
+                    let s = c.scout(now, 6, near(now - 500_000, 6, NO_CONTACT).filter(|_| !out), true, turn(now, rank, of));
+                    if let Some(s) = s.filter(|_| !out) {
+                        seen[usize::from(s.channel)] += 1;
+                    }
+                    out = s.is_some();
+                }
+            }
+            let least = (1..14).filter(|&c| c != 6).map(|c| seen[c]).min().unwrap();
+            assert!(least >= if lookers == of { 4 } else { 1 }, "{lookers} of {of} look: {seen:?}");
+            assert_eq!(seen[6], 0);
+        }
+    }
+
+    /// An app connected or a timed change close: none begins, and one that is on ends at once.
+    #[test]
+    fn no_look_while_held() {
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        assert!(looks(&mut c, 1, 300_000_000, 2, |_| true).is_empty());
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        let first = looks(&mut c, 1, 200_000_000, 2, |_| false)[0].0;
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        let _ = looks(&mut c, 1, first + 40_000, 2, |_| false);
+        assert!(c.scout(first + 60_000, 6, None, true, Turn { hold: true, ..turn(first + 60_000, 0, 2) }).is_none());
+    }
+
+    /// The finder comes home and announces the channel before it goes there itself.
+    #[test]
+    fn the_finder_tells_the_others_first() {
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        let mut now = 1;
+        let ch = loop {
+            now += 20_000;
+            if let Some(s) = c.scout(now, 6, near(now - 500_000, 6, NO_CONTACT), true, turn(now, 0, 2)) {
+                break s.channel;
+            }
+        };
+        let s = c.scout(now + 100_000, 6, near(now + 90_000, ch, 2), true, turn(now, 0, 2)).unwrap();
+        assert_eq!(s, CampStep { channel: 6, home: Some(ch) });
+        assert_eq!(c.scout(now + 1_000_000, ch, None, true, turn(now, 0, 2)), Some(CampStep { channel: 6, home: None }));
+        assert_eq!(c.scout(now + 100_000 + TELL_US, ch, None, true, turn(now, 0, 2)), None);
+        assert!(!c.telling());
+    }
+
+    /// Alone it is lost, not out of touch: the sweep's business.
+    #[test]
+    fn a_lone_lamp_does_not_look_around() {
+        let mut c = Camp::default();
+        c.contact(1, 0);
+        assert!(looks(&mut c, 1, 300_000_000, 1, |_| false).is_empty());
     }
 }

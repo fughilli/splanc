@@ -1077,6 +1077,7 @@ pub unsafe extern "C" fn ns_mesh_set_ap(m: *mut Mesh, bssid: *const u8) {
 fn camp_pass(m: &mut Mesh, now_us: i64) {
     let was = m.camp_ch;
     let sweeping = m.stack.camp.sweeping();
+    let before = m.stack.camp.stats;
     let Some(step) = m.stack.camp_step(now_us, m.pause_since.is_none()) else {
         if was != 0 {
             m.camp_ch = 0;
@@ -1088,7 +1089,9 @@ fn camp_pass(m: &mut Mesh, now_us: i64) {
     if let Some(h) = step.home {
         m.dirty = true;
         let st = m.stack.camp.stats;
-        m.log(format_args!("[mesh] camp: home ch {h} ({}; sweeps={} found={} followed={})", if sweeping { "found by sweep" } else { "followed the mesh" }, st.sweeps, st.found, st.followed));
+        m.log(format_args!("[mesh] camp: home ch {h} ({}; sweeps={} found={} followed={})", if sweeping { "found by sweep" } else if st.scouted != before.scouted { "found by a look" } else { "followed the mesh" }, st.sweeps, st.found, st.followed));
+    } else if m.stack.camp.stats.scouts != before.scouts {
+        m.log(format_args!("[mesh] camp: no contact with a router: a look at ch {}", step.channel));
     } else if !sweeping && m.stack.camp.sweeping() {
         m.log(format_args!("[mesh] camp: no frame of the mesh for {} s: sweeping", splanc_mesh::camp::CAMP_LOST_US / 1_000_000));
     } else if was == 0 {
@@ -1444,6 +1447,7 @@ type CtlIn = (NodeId, u32, u8, bool, u8, [u8; P]);
 pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, ap_ch: u8) {
     let m = &mut *m;
     let t0 = now_us;
+    m.stack.on_router = ap_ch != 0;
     // Channel (§4.2, AP-anchored).
     if radio_ch == 0 {
         m.pause_since.get_or_insert(now_us);
@@ -1906,6 +1910,9 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // 32: no AP to be on now (no credentials, or the router has been away): look for the
         // mesh's channel in between (design §18.5).
         32 => m.stack.search = v != 0,
+        // 33: don't look around for the mesh now (§18.5): a timed change is close. (An app
+        // connected here counts too.)
+        33 => m.stack.stay = v != 0 || m.conns != 0,
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
         // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
@@ -2755,6 +2762,32 @@ mod tests {
             (*m).persist = true;
             assert!(!invited_unsaved(&*m));
             ns_mesh_destroy(m);
+        }
+    }
+
+    /// §18.5: what the look-around rule takes from the firmware: the router, an app's
+    /// connection, a timed change.
+    #[test]
+    fn the_look_around_rule_hears_of_the_router_and_of_holds() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            ns_mesh_tick(m, 5_000, 6, 0);
+            assert!(!(*m).stack.on_router && !(*m).stack.membership.state.unwrap().knows_router);
+            ns_mesh_tick(m, 10_000, 6, 6);
+            assert!((*m).stack.on_router && (*m).stack.membership.state.unwrap().knows_router);
+            ns_mesh_tick(m, 15_000, 6, 0);
+            let s = (*m).stack.membership.state.unwrap();
+            assert!(!(*m).stack.on_router && s.knows_router, "gone, but known");
+            assert!(splanc_mesh::membership::MeshState::decode(&s.encode()).unwrap().knows_router, "kept over a restart");
+            for (close, conns, stay) in [(0, 0, false), (1, 0, true), (0, 1, true), (0, 2, true), (0, 0, false)] {
+                (*m).conns = conns;
+                ns_mesh_set(m, 33, close);
+                assert_eq!((*m).stack.stay, stay, "close {close}, conns {conns}");
+            }
         }
     }
 

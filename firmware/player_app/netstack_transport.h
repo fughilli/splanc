@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+
 #include "session_takeover.h"  // lm_takeover::Busy
 
 // Before a PLANNED restart (an OTA handoff / install, a resize or console restart): leave
@@ -100,6 +102,8 @@ struct NsRxStamps {
   volatile uint32_t decoded_us;     // mbedtls_ssl_read last returned a record
 };
 extern NsRxStamps g_ns_rx_stamps;
+// A timed change is due within a few seconds (the player's, for the mesh).
+extern std::atomic<bool> g_lm_change_close;
 // Called after each WS message dispatch's reply: 1 = sent, 2 = dropped (best-effort reply
 // on a full send window), 0 = no reply. nullptr = nobody listening (the default).
 extern void (*g_ns_reply_hook)(int outcome);

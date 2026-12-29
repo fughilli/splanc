@@ -311,6 +311,9 @@ pub struct MeshState {
     /// Mesh-only ("camp", design §18): never associate with an AP; the radio sits on
     /// `channel`. Set for an invited lamp; persisted (flags bit 4).
     pub camp: bool,
+    /// A lamp of this mesh was on a router (persisted with the next change of the rest, flags
+    /// bit 5): only then may this one look for the mesh while it hears others ([`crate::camp`]).
+    pub knows_router: bool,
 }
 
 /// Bytes of [`MeshState::encode`].
@@ -348,7 +351,8 @@ impl MeshState {
             | ((self.admin_key.is_some() as u8) << 1)
             | ((self.pairwise.is_some() as u8) << 2)
             | ((self.owner_key.is_some() as u8) << 3)
-            | ((self.camp as u8) << 4);
+            | ((self.camp as u8) << 4)
+            | ((self.knows_router as u8) << 5);
         let (pw_peer, pw_key) = self.pairwise.unwrap_or((0, [0; 16]));
         let mut w = msg::W::new(b);
         w.u8(STATE_VERSION).u32(self.mesh_id).u8(self.channel).u8(self.mode as u8).u32(self.generation).u8(self.epoch);
@@ -410,6 +414,7 @@ impl MeshState {
             owner_key: (flags & 8 != 0).then_some(owner),
             source,
             camp: flags & 16 != 0,
+            knows_router: flags & 32 != 0,
         })
     }
 }
@@ -664,6 +669,7 @@ impl Membership {
             source,
             // An invited lamp never needs the router (§18): it camps on the mesh channel.
             camp: source == ProvisionSource::Invited,
+            knows_router: false,
         });
         self.best = None;
         self.request = None;
@@ -746,9 +752,10 @@ impl Membership {
     /// The advert this member sends with each beacon (a fresh join nonce each time).
     /// `epoch` is the epoch this node sends under (during a rotation, the old one until the
     /// switch, so members without the new key don't take the advert for a newer mesh).
-    /// `on`: the channel the radio is on while it searches for the mesh (None: the mesh's).
+    /// `on`: the channel the radio is on while it searches for the mesh, else the mesh's;
+    /// `contact`: [`Advert::contact`].
     #[allow(clippy::too_many_arguments)]
-    pub fn advert(&mut self, rng: &mut dyn Entropy, members: u8, mtu: u16, capacity: Capacity, epoch: u8, diameter: u8, on: Option<u8>, out: &mut [u8]) -> Option<usize> {
+    pub fn advert(&mut self, rng: &mut dyn Entropy, members: u8, mtu: u16, capacity: Capacity, epoch: u8, diameter: u8, on: u8, contact: u8, out: &mut [u8]) -> Option<usize> {
         let s = self.state.as_ref()?;
         if self.phase != Phase::Member {
             return None;
@@ -757,7 +764,7 @@ impl Membership {
         self.nonces[self.nonce_i] = nonce;
         self.nonce_i = (self.nonce_i + 1) % NONCES;
         let epoch = if epoch == 0 { s.epoch } else { epoch };
-        Advert { epoch, mode: s.mode, nonce, members, mtu, channel: on.unwrap_or(s.channel), capacity, diameter }.encode(out)
+        Advert { epoch, mode: s.mode, nonce, members, mtu, channel: on, contact, capacity, diameter }.encode(out)
     }
 
     /// Timers: the end of the search, join retries, forwarding pending joins. Call each tick
@@ -929,6 +936,7 @@ impl Membership {
             owner_key: None,
             source: ProvisionSource::Discovered,
             camp: false,
+            knows_router: false,
         });
         self.best = Some(HeardAdvert { from: h.src, advert: a });
         self.request = None;
@@ -1275,7 +1283,7 @@ mod tests {
         }
         fn advert(&mut self) -> Vec<u8> {
             let mut out = [0u8; 64];
-            let n = self.m.advert(&mut self.rng, 2, 250, Capacity::default(), 0, 1, None, &mut out).unwrap();
+            let n = self.m.advert(&mut self.rng, 2, 250, Capacity::default(), 0, 1, 6, 0, &mut out).unwrap();
             out[..n].to_vec()
         }
         fn hear(&mut self, now: i64, from: NodeId, body: &[u8]) -> (Option<Vec<u8>>, Note) {

@@ -1028,13 +1028,32 @@ Such a lamp now uses the same search (§18.2), and stays a lamp that may join a 
 
 - **When it searches** (`mesh_search_wanted`, `wifi_scan.h`): it is in a mesh, not associated, and either has no Wi-Fi details, or its router has been unseen for `kMeshSearchAfterS` = 60 s and the last router sweep missed it too. Never while an Improv client waits for a join.
 - **The router keeps its place.** Its background sweeps go on as scheduled, and the first one that sees it ends the search; the lamp then joins as always. Time a router sweep takes the radio away does not count as time without the mesh.
-- **A lamp that hears its mesh never leaves the channel.** Lamps that lost one router together stay where they are.
+- **A lamp that hears its mesh is not lost**, but it may be out of touch: see "Lamps that hear each other" below.
 - **When every lamp searches.** Lamps that sweep in the same order at the same pace could miss each other for ever. Two rules prevent it:
   - After a full round without the mesh, a lamp either sweeps again or stays on its home channel for one round (14.3 s), by a coin of its own. As soon as one stays while another sweeps, they meet.
   - While it sweeps, its adverts announce the channel it is on, not the one it left.
 - **The first round always sweeps**, so a mesh on an AP's channel is found within the bound of §18.2.
+
+**Lamps that hear each other.** Two lamps next to each other never count as lost, even when the mesh has moved without them. That happens in two ways: a router changes its channel and the gateway follows it, or two searching lamps meet on a third channel. Camped lamps (§18.2) are affected as well. In a model without the rule below, lamps left behind stayed there in nearly every run.
+
+- **Contact.** Every advert says how old its sender's last contact with a lamp on a router is, direct or through others. It takes the top four bits of the advert's MTU field, which no firmware reads, in steps of 4.3 s: 1 is on a router now, 15 is a minute or more, or never. Ages are rounded up and lose another 0.5 s per hop, so stale lamps cannot keep each other's contact fresh. A gateway that loses its router ages like the rest.
+- **Looking around** (`Camp::scout`). A lamp that hears others but has had no contact for 60 s visits one other channel for 1.1 s, then goes home.
+  - Lamps take turns by node id on mesh time, and split the channels between them. One is away at a time, and each is home at least three quarters of the time.
+  - Two or more lamps cover all channels in about 40 s. They look for four minutes on end, from 60 s after the last contact, because a look can miss the mesh when adverts are lost. After that they look for 36 s every 10 minutes. Any new contact starts this over.
+  - Whose turn it is and which channel follow from mesh time alone, so missed turns never set two lamps on the same channels. One lamp still gets round all of them if its partner never looks (older firmware, or an app connected).
+- **Asking and answering.** A lamp on a look sends its advert every 0.2 s. A lamp in contact answers one from a lamp without contact with its own next advert, within 80 ms. Lamps of 1.19.5 or older are not answered.
+- **What counts as found.** Only a lamp with fresher contact, or another group without contact on a lower channel. So two stale groups gather on one channel and cannot swap.
+- **The finder tells the others.** It goes home first and announces the new channel for 4 s; the others follow, and then it goes too.
+- **When it never looks.** While an app is connected to this lamp, when a timed change is due within 2.5 s (`ns_mesh_set(33)`), or if no lamp of this mesh was ever known to be on a router (`knows_router`, saved with the next change of the mesh state). A mesh without Wi-Fi loses nothing.
+- **Back on a router**, a lamp sends an advert at once instead of at the next regular time.
+- **How long it takes** (model, 2 to 5 lamps, up to 30 % of adverts lost): lamps left behind are back within 131 s. If the router was away for more than about five minutes and returns on another channel, it takes up to 10 minutes, rarely 20.
+- **The price** with the router gone for an hour: each lamp misses 1.6 to 2.0 % of the messages.
+- **Older firmware** (up to 1.19.5) sends 0 there, which counts as no contact, so an old lamp never keeps a new one from looking. It reads nothing new itself, and follows the channel the finder announces.
+
+**Wiring and tests**
+
 - **Firmware:** `ns_mesh_set(32)` says a search is wanted, `ns_mesh_get(20)` is the channel to be on. `g_chan` follows it, so a router sweep comes back there.
-- **Tests:** `two_lamps_that_both_sweep_meet` (crate), `a_lamp_without_a_router_finds_the_mesh_on_its_channel` and `lamps_that_all_lost_their_router_find_each_other` (meshsim), `a_lamp_without_a_router_looks_for_the_mesh` (FFI), `mesh_search_waits_for_the_router` (Wi-Fi policy).
+- **Tests:** `two_lamps_that_both_sweep_meet` (crate), `a_lamp_without_a_router_finds_the_mesh_on_its_channel` and `lamps_that_all_lost_their_router_find_each_other`, `lamps_that_hear_each_other_still_find_the_mesh` and `looking_around_leaves_a_working_mesh_alone` (meshsim), `a_lamp_without_a_router_looks_for_the_mesh` (FFI), `mesh_search_waits_for_the_router` (Wi-Fi policy).
 
 ## 19. Member firmware updates over the mesh
 

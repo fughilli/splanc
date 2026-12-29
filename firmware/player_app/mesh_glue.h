@@ -789,6 +789,7 @@ void service(bool assoc) {
   ns_mesh_set(g_mesh, 32, !assoc && !g_silent &&
                               lm_wifi_scan::mesh_search_wanted(g_creds_ready, g_authenticating, g_scan_matched,
                                                                g_improv_scan.armed(), unseen_s()));
+  ns_mesh_set(g_mesh, 33, g_lm_change_close.load(std::memory_order_relaxed));
   ns_mesh_stage(g_mesh, now, radio, assoc ? g_chan : 0);
   esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
   // Mesh-only (§18): the tick says where a camped radio belongs (0: not camping).

@@ -5333,6 +5333,9 @@ static uint32_t render_once() {
       lm_perf_push(perf_seq, perf_update_c, perf_shade_c, perf_frame_c, show_c,
                    perf_led_count, overran);
     }
+    // The mesh doesn't look at another channel right before a timed change (§18.5).
+    constexpr uint32_t kCloseMs = 2500;
+    g_lm_change_close.store(lm_sched_wake_ms((int64_t)millis(), kCloseMs) < kCloseMs, std::memory_order_relaxed);
     xSemaphoreGive(player_mutex);
   }
   // Wake for the blink's next on/off edge (an idle board otherwise sleeps 100 ms).
