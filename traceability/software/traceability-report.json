@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6372,
+    "test_cases": 6374,
     "test_cases_owned": 1099,
-    "test_cases_unowned": 5273,
+    "test_cases_unowned": 5275,
     "test_cases_quarantined": 0,
     "gaps": 158
   },
@@ -6986,6 +6986,15 @@
         "owners": [
           "PR-11"
         ],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:mapWithoutFrame_test": {
+        "cases": 2,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true,
         "in_lane": true
@@ -64079,6 +64088,26 @@
       "level": "simulation",
       "declared": [],
       "file": "web/dist-test/tests/mapTransform.test.js"
+    },
+    {
+      "case": "//web:mapWithoutFrame_test#mapWithoutFrame::a map its sender says is not levelled stays that way",
+      "target": "//web:mapWithoutFrame_test",
+      "path": "mapWithoutFrame::a map its sender says is not levelled stays that way",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapWithoutFrame.test.js"
+    },
+    {
+      "case": "//web:mapWithoutFrame_test#mapWithoutFrame::a map without units and frame reads as firmware up to 1.19.5 reported it",
+      "target": "//web:mapWithoutFrame_test",
+      "path": "mapWithoutFrame::a map without units and frame reads as firmware up to 1.19.5 reported it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/mapWithoutFrame.test.js"
     },
     {
       "case": "//web:mapview_test#mapview::flipping the default does not reach into already-constructed views",
