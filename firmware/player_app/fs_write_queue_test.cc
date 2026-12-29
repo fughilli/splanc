@@ -719,6 +719,56 @@ int main() {
     assert(commits == 1 && kept == 1);
     assert(g_returned.size() == 1 && g_returned[0] == 2);  // the lent half came back once
   }
+  {  // a new map's LED groups and group modules go only once it is committed (#2177): queued
+     // kIfCommitted after the commit. A failed commit keeps them for the map the lamp goes back
+     // to; a groups upload meanwhile (a synchronous write: drop()) takes the queued drop out, so
+     // it never removes the newer groups.
+    const char *MAP = "/lfs/map.pb", *GROUPS = "/lfs/groups.pb", *GM = "/lfs/gm";
+    for (int ok = 0; ok < 2; ok++) {
+      for (int regroup = 0; regroup < 2; regroup++) {
+        Queue<8> q;
+        Op *gone = nullptr;
+        Op *save = w(MAP, "rec");
+        save->flags = fs_wq::kCommit;
+        assert(q.put(save, &gone) && gone == nullptr);
+        Op *drop_groups = rm(GROUPS);
+        drop_groups->flags = fs_wq::kIfCommitted;
+        assert(q.put(drop_groups, &gone) && gone == nullptr);
+        Op *drop_gm = rm(GM);
+        drop_gm->flags = fs_wq::kIfCommitted;
+        assert(q.put(drop_gm, &gone) && gone == nullptr);
+        if (regroup) {  // the app sends the new map's groups (and a module) before the writer ran
+          release(q.drop(GROUPS));
+          release(q.drop(GM));
+        }
+        std::vector<std::string> order;
+        bool committed = false;
+        auto ap = [&](const Op &op) {
+          if (op.flags & fs_wq::kCommit) {
+            committed = ok != 0;
+            order.push_back(std::string(committed ? "commit " : "failed ") + op.path);
+          } else if ((op.flags & fs_wq::kIfCommitted) && !committed) {
+            order.push_back(std::string("kept ") + op.path);
+          } else {
+            order.push_back(std::string("rm ") + op.path);
+          }
+        };
+        auto nolock = [] {};
+        while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {
+        }
+        if (regroup) {
+          assert(order.size() == 1);  // the newer groups and module are never removed
+        } else if (ok) {
+          assert(order.size() == 3 && order[0] == "commit /lfs/map.pb" && order[1] == "rm /lfs/groups.pb" &&
+                 order[2] == "rm /lfs/gm");
+        } else {
+          assert(order.size() == 3 && order[0] == "failed /lfs/map.pb" && order[1] == "kept /lfs/groups.pb" &&
+                 order[2] == "kept /lfs/gm");
+        }
+        assert(q.idle());
+      }
+    }
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;

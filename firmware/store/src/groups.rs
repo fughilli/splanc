@@ -143,6 +143,38 @@ pub fn parse_submit_groups(frame: &[u8]) -> Result<Option<SubmitGroupsView>, Sto
     Ok(Some(v))
 }
 
+/// The ClientMessage field the player appends to a stored groups.pb (outside the
+/// submit_groups message, so a reader that only takes that message, 1.19.5's
+/// included, skips it): fixed32, the position hash of the map the groups were stored
+/// with. A groups.pb that carries another map's hash is that map's, whatever its
+/// map_id says. Never sent by an app.
+pub const GROUPS_MAP_TAG_FIELD: u32 = 2001;
+
+/// The trailer the player appends to a stored submit_groups frame for map
+/// position hash `hash`.
+pub fn groups_map_tag(hash: u32) -> [u8; 6] {
+    let t = (GROUPS_MAP_TAG_FIELD << 3) | 5;
+    let h = hash.to_le_bytes();
+    [(t as u8 & 0x7f) | 0x80, (t >> 7) as u8, h[0], h[1], h[2], h[3]]
+}
+
+/// The map position hash a stored submit_groups frame carries (groups_map_tag), or
+/// None: a frame without one (an app's, or a groups.pb from before 1.20.0).
+pub fn stored_groups_map(frame: &[u8]) -> Option<u32> {
+    let mut p = 0usize;
+    let end = frame.len();
+    while p < end {
+        let tag = read_varint(frame, &mut p).ok()?;
+        let (field, wt) = ((tag >> 3) as u32, (tag & 0x7) as u8);
+        if field == GROUPS_MAP_TAG_FIELD && wt == 5 {
+            let b = frame.get(p..p + 4)?;
+            return Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        }
+        skip(frame, &mut p, wt, end).ok()?;
+    }
+    None
+}
+
 /// One path segment: `[a-z0-9_]{1,24}`.
 fn segment_ok(s: &[u8]) -> bool {
     !s.is_empty() && s.len() <= MAX_SEGMENT && s.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')

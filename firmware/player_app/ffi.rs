@@ -3978,6 +3978,35 @@ unsafe fn groups_forget() {
     }
 }
 
+/// The last submit_groups was refused as another map's (map_mismatch).
+static mut GROUPS_MISMATCH: bool = false;
+
+/// Whether the last submit_groups was refused as another map's (map_mismatch), and clears
+/// it: main.cpp removes a groups.pb that was (groups_replay), never one that failed for any
+/// other reason.
+///
+/// # Safety
+/// Loop task only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_map_mismatch() -> bool {
+    core::mem::take(&mut *addr_of_mut!(GROUPS_MISMATCH))
+}
+
+/// The trailer main.cpp appends to a stored groups.pb: the live map's position hash
+/// (groups::groups_map_tag), so the file only ever loads onto that map. False when no map.
+///
+/// # Safety
+/// Loop task only; `out` points to 6 writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_map_tag(out: *mut u8) -> bool {
+    if (*addr_of!(MAP_META)).is_none() || out.is_null() {
+        return false;
+    }
+    let t = groups::groups_map_tag(MAP_POS_HASH);
+    core::ptr::copy_nonoverlapping(t.as_ptr(), out, t.len());
+    true
+}
+
 /// Whether groups are stored (main.cpp: after a submit_groups that answered
 /// result_ready, false means it was a clear, so the file goes).
 ///
@@ -4019,6 +4048,7 @@ pub unsafe extern "C" fn lm_groups_hash() -> u32 {
 /// result_ready{map_id}, or error no_map / map_mismatch / bad_groups /
 /// groups_too_large (the stored groups are kept on an error).
 unsafe fn handle_submit_groups(frame: &[u8]) -> pb::ServerMessage {
+    GROUPS_MISMATCH = false;
     let v = match groups::parse_submit_groups(frame) {
         Ok(Some(v)) => v,
         _ => return dump_error("bad_groups", "malformed submit_groups"),
@@ -4036,8 +4066,17 @@ unsafe fn handle_submit_groups(frame: &[u8]) -> pb::ServerMessage {
     let Some((map_id, led_count)) = map else {
         return dump_error("no_map", "store a map before its groups");
     };
+    // A stored groups.pb names the map it was stored with by its positions (main.cpp appends
+    // the tag): groups for another map with the same map_id (a power cut between a new map's
+    // commit and its groups' drop) never load onto this one.
+    if groups::stored_groups_map(frame).is_some_and(|h| h != MAP_POS_HASH) {
+        GROUPS_MISMATCH = true;
+        return dump_error("map_mismatch", "these groups were stored with another map");
+    }
     let body = &frame[v.body_off..v.body_off + v.body_len];
-    match groups::check_groups(body, led_count, map_id.as_str()) {
+    let checked = groups::check_groups(body, led_count, map_id.as_str());
+    GROUPS_MISMATCH = matches!(checked, Err(groups::GroupsError::MapMismatch));
+    match checked {
         Ok(info) => {
             #[cfg(feature = "host_store")]
             {
