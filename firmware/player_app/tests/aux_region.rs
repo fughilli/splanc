@@ -7,7 +7,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_aux_half, lm_aux_lend, lm_aux_lent, lm_aux_owner, lm_aux_return, lm_aux_rule, lm_aux_stage, lm_aux_unstage,
+    lm_aux_both_free, lm_aux_half, lm_aux_lend, lm_aux_lent, lm_aux_owner, lm_aux_return, lm_aux_rule, lm_aux_stage, lm_aux_unstage,
     lm_fx_clear_deck_b, lm_fx_last_deck, lm_fx_load, lm_fx_set_active, lm_fx_take_cut_note, lm_player_handle,
     lm_player_init, lm_upload_stage, lm_upload_stage_size, lm_upload_touch, lm_upload_unstage,
 };
@@ -187,9 +187,11 @@ fn two_halves_carry_an_upload_and_a_save() {
     setup();
     reset();
     let t = 200_000u32;
+    assert!(unsafe { lm_aux_both_free() }, "an idle region: a store save may take a half");
     let a = unsafe { lm_upload_stage(4608, t) };
     assert!(!a.is_null());
     assert_eq!((owner(), half(0), half(1)), (HALVES, H_UPLOAD, H_FREE));
+    assert!(!unsafe { lm_aux_both_free() }, "one half busy: the other stays for the next upload");
     assert!(unsafe { lm_upload_stage(4608, t) }.is_null(), "one upload at a time");
     // Its frame is lent to the writer: the half is the writer's, the upload's release is a no-op.
     assert_eq!(unsafe { lm_aux_lend(a.add(16), 4011) }, 1);
@@ -224,6 +226,7 @@ fn two_halves_carry_an_upload_and_a_save() {
     lm_aux_return(2);
     lm_aux_return(2); // a second return is a no-op
     assert_eq!(owner(), FREE);
+    assert!(unsafe { lm_aux_both_free() });
     // A lent half isn't taken by deck B; once given back, deck B gets the region.
     let d = unsafe { lm_upload_stage(4608, t + 3000) };
     assert_eq!(unsafe { lm_aux_lend(d, 100) }, 1);

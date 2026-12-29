@@ -144,12 +144,13 @@ class Queue {
   }
   bool in_flight(const char *path) const { return flight_ != nullptr && strcmp(flight_->path, path) == 0; }
 
-  // A queued (not in-flight) op lent under `tag`, taken out to be freed (its lender gets the
-  // buffer back), or nullptr. A newer write of the same path must follow (its file is then
-  // the newest one; the flash keeps the older whole file until then, never a torn one).
-  Op *drop_lent(uint8_t tag) {
+  // A queued (not in-flight) op of `path` lent under `tag`, taken out to be freed (its lender
+  // gets the buffer back), or nullptr. A newer write of the same path must follow (its file is
+  // then the newest one; the flash keeps the older whole file until then, never a torn one),
+  // so only the caller's own path: other lent saves (a store entry, a keypoint) have none.
+  Op *drop_lent(uint8_t tag, const char *path) {
     for (int i = 0; i < n_; i++) {
-      if (q_[i]->lent == tag) {
+      if (q_[i]->lent == tag && strcmp(q_[i]->path, path) == 0) {
         Op *op = q_[i];
         for (int j = i; j + 1 < n_; j++) q_[j] = q_[j + 1];
         n_--;

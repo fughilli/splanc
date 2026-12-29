@@ -9344,9 +9344,32 @@ static bool fs_wq_ready() {
   return true;
 }
 
+static constexpr size_t kFsLendMin = 1024;  // fs_wq_put: from here a save goes through an aux half
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op, bool next) {
   if (!fs_wq_ready()) return false;
+  // A save of 1 KB or more is copied into a free FX aux half and lent to the writer (as an
+  // upload's own save is), not into a heap block of its size: the 2 KB copies (the effect
+  // store, selections) were among the heap's peaks at its lowest (#1991 census). Only with
+  // both halves free, so the next upload still finds one (the queue drops only fx.pb's lent
+  // saves for it). The halves' bookkeeping is loopTask's; elsewhere, the heap as before.
+  const size_t total = a_len + b_len;
+  if (!remove_op && total >= kFsLendMin && strcmp(pcTaskGetName(nullptr), "loopTask") == 0 && lm_aux_both_free()) {
+    if (uint8_t *h = lm_aux_stage(total, (uint32_t)millis())) {
+      if (a_len) memcpy(h, a, a_len);
+      if (b_len) memcpy(h + a_len, b, b_len);
+      const uint32_t tag = lm_aux_lend(h, total);
+      fs_wq::Op *lop = tag != 0 ? fs_wq::make_lent(fs_wq_alloc, path, h, total, (uint8_t)tag) : nullptr;
+      if (lop != nullptr && fs_wq_put_op(lop, path, next)) return true;
+      if (lop != nullptr) {
+        fs_wq_free(lop);  // returns the half
+      } else if (tag != 0) {
+        lm_aux_return(tag);
+      } else {
+        lm_aux_unstage();
+      }
+    }
+  }
   fs_wq::Op *op = fs_wq::make(fs_wq_alloc, path, a, a_len, b, b_len, remove_op);
   if (op == nullptr) return false;
   if (!fs_wq_put_op(op, path, next)) {
@@ -9441,7 +9464,7 @@ static bool fs_wq_drop_lent_save() {
   for (uint8_t tag = 1; tag <= 2; tag++) {
     if (!(lent & (1u << (tag - 1)))) continue;
     fs_wq_lock();
-    fs_wq::Op *op = g_fs_wq.drop_lent(tag);
+    fs_wq::Op *op = g_fs_wq.drop_lent(tag, kEffectPath);
     fs_wq_unlock();
     if (op != nullptr) {
       Log().printf("[fs] a queued effect save dropped for a newer upload (half %u)\n", (unsigned)tag);

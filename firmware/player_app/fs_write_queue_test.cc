@@ -332,9 +332,11 @@ int main() {
     assert(val(q.find("/lfs/fx.pb")) == "effect-B");
     // In flight it can't be dropped (the writer reads the half); queued it can.
     Op *fl = q.begin();
-    assert(q.drop_lent(2) == nullptr);
+    assert(q.drop_lent(2, "/lfs/fx.pb") == nullptr);
     put(q, lent(half1, 1));
-    Op *d = q.drop_lent(1);
+    // Only the caller's path: a lent save of another file (no newer write follows) stays.
+    assert(q.drop_lent(1, "/lfs/fxs_0.pb") == nullptr);
+    Op *d = q.drop_lent(1, "/lfs/fx.pb");
     assert(d && d->lent == 1);
     release(d);
     Flash f;

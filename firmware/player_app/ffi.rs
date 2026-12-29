@@ -1337,6 +1337,21 @@ pub unsafe extern "C" fn lm_aux_lent() -> u32 {
     (h[0] == Half::Save) as u32 | (((h[1] == Half::Save) as u32) << 1)
 }
 
+/// Both halves free (the region in halves, neither staged, uploading nor lent): a save that
+/// isn't an upload's own may then take one and still leave one for the next upload.
+#[no_mangle]
+pub unsafe extern "C" fn lm_aux_both_free() -> bool {
+    aux_settle();
+    match FX_AUX_OWNER {
+        AuxOwner::Free => true,
+        AuxOwner::Halves => {
+            let h = halves();
+            h[0] == Half::Free && h[1] == Half::Free
+        }
+        _ => false,
+    }
+}
+
 /// A half's size: the most an upload or a read-back staged there can hold.
 #[no_mangle]
 pub extern "C" fn lm_upload_stage_size() -> usize {

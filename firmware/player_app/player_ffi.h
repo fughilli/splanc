@@ -190,6 +190,7 @@ void lm_aux_unstage(void);
 uint32_t lm_aux_lend(const uint8_t *p, size_t len);
 void lm_aux_return(uint32_t tag);
 uint32_t lm_aux_lent(void);
+bool lm_aux_both_free(void);  // a non-upload save may take a half and leave one
 uint32_t lm_aux_owner(void);
 uint32_t lm_aux_half(uint32_t i);
 size_t lm_upload_stage_size(void);
