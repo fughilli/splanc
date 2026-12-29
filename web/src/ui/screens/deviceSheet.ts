@@ -404,6 +404,16 @@ function storageLostSlot(name: string): HTMLElement {
   return slot;
 }
 
+/** After a lamp wasn't reached by its name on a phone or tablet (#2168). */
+export const NAME_LOST_TEXT = "If the lamp is on, turn your phone's Wi-Fi off and on, then try again.";
+function nameLostHint(): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "device-name-lost";
+  el.textContent = NAME_LOST_TEXT;
+  el.style.marginTop = "var(--sp-2)";
+  return el;
+}
+
 /** A card's buttons: side by side, or below each other with room between them on a phone. */
 function buttonRow(...buttons: HTMLElement[]): HTMLElement {
   const row = document.createElement("div");
@@ -459,6 +469,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
       second.style.marginTop = "var(--sp-2)";
       p.append(second);
     }
+    if (appState.nameLost()) p.append(nameLostHint());
     const other = appState.trustAlternative();
     if (other) {
       const alt = document.createElement("div");
@@ -532,6 +543,7 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     e.style.color = "var(--err)";
     e.style.marginBottom = "var(--sp-3)";
     e.textContent = lan === "prompt" ? `${LAN_PROMPT_TEXT} ${status.error}` : status.error;
+    if (appState.nameLost()) e.append(nameLostHint());
     wrap.append(e);
   }
 }
