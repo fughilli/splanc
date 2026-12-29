@@ -5230,8 +5230,8 @@ fn older_firmware_in_the_mesh_changes_nothing() {
 
 /// #2383: more lamps than a lamp has slots for neighbours' clocks ([`splanc_mesh::meshtime::PEERS`]).
 /// One room of `m` lamps switched on `stagger` ms apart, or two such rooms that don't hear each
-/// other, joined a minute later by `between` lamps that hear both. All on one time 30 s after the
-/// last was switched on (two rooms: 90 s), nobody more than 5 ms from another, no step after it.
+/// other, joined a minute later by `between` lamps that hear both. All on one time after what the
+/// rules allow (below), nobody more than 5 ms from another, no step after it.
 fn many_lamps_share_one_time(m: usize, between: usize, stagger: i64, seed: u64) {
     let mut w = World::new(RadioModel::default(), 2383 + seed);
     let n = if between > 0 { 2 * m + between } else { m };
@@ -5253,7 +5253,15 @@ fn many_lamps_share_one_time(m: usize, between: usize, stagger: i64, seed: u64) 
     if between > 0 {
         form(&mut w, &both, &c, 300, 60_000);
     }
-    w.run_ms(if between > 0 { 90_000 } else { 30_000 });
+    // The rules one after the other (meshtime's `settle_us`): the lamp between gets the last slot,
+    // which goes round among those without one of their own (VISIT_US each); a first fit, and the
+    // hold before a group yields; a gap up to STEP_US is slewed, at MAX_SLEW_PPM less the 40 ppm
+    // two clocks here drift apart. Rooms of 10 and one between: 48 s + 9.5 s + 109 s = 166 s.
+    use splanc_mesh::meshtime::{BEACON_US, FIT_MIN, PEERS, VISIT_US, YIELD_GROUP_US};
+    use splanc_mesh::timesync::{MAX_SLEW_PPM, STEP_US};
+    let slot = if between > 0 { (m - 1 + between).saturating_sub(PEERS - 1) as i64 * VISIT_US } else { 0 };
+    let settle = slot + FIT_MIN as i64 * BEACON_US + YIELD_GROUP_US + STEP_US * 1_000_000 / (MAX_SLEW_PPM - 40);
+    w.run_ms(settle / 1_000);
     let steps: Vec<u32> = w.nodes.iter().map(|x| x.stack.time.stats.steps).collect();
     for s in 0..120 {
         w.run_ms(1_000);

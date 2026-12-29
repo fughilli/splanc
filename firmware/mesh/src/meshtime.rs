@@ -1325,8 +1325,8 @@ impl MeshTime {
                     let n = self.sources(now_us, SyncState::Synced, &mut s);
                     if n > 0 {
                         let mut e = combine(&s[..n], (n - 1) / 2);
-                        // No majority: the latest time, and not back from it; what is close, it
-                        // slews to. (The median of a room of lamps on 1.19, each on a time of its
+                        // No majority: the latest time, and not back from it. On about the latest
+                        // already, it holds; it slews only if the median is close. (The median of a room of lamps on 1.19, each on a time of its
                         // own, is another with every neighbour that gets or loses a slot.)
                         if n > 2 && e.confidence != Confidence::High {
                             let mine = self.clock.offset_us;
@@ -1973,6 +1973,17 @@ mod tests {
         }
     }
 
+    /// How long until lamps that hear up to `n` others share one time (µs), by the rules above, one
+    /// after the other: 1. the lamp between two rooms gets the last slot, which goes round among
+    /// the `n - (PEERS - 1)` without a slot of their own, [`VISIT_US`] each; 2. a first fit, and the
+    /// hold before a group yields; 3. a gap up to [`STEP_US`] is not stepped but slewed, at
+    /// [`MAX_SLEW_PPM`] less what two clocks at the ends of this test's +-20 ppm drift apart. For
+    /// 10 lamps a room: 48 s + 9.5 s + 109 s. (A larger gap is stepped: no third part.)
+    fn settle_us(n: usize, two_rooms: bool) -> i64 {
+        let slot = if two_rooms { n.saturating_sub(PEERS - 1) as i64 * VISIT_US } else { 0 };
+        slot + FIT_MIN as i64 * BEACON_US + YIELD_GROUP_US + STEP_US * 1_000_000 / (crate::timesync::MAX_SLEW_PPM - 40)
+    }
+
     /// #2383: with more neighbours than [`PEERS`] each beacon threw another one out, so none got a
     /// fit and every lamp ran on its own clock, "synced". One room of up to 33 lamps, and two rooms
     /// that only one or two lamps join, a minute later: one time, no steps after it, and the show
@@ -1998,10 +2009,12 @@ mod tests {
                 b.next = (0..n).map(on).collect();
                 let room = |i: usize| if i < a { 1 } else if i < a + z { 2 } else { 3 };
                 let hears = |g: i64, i: usize, j: usize| g >= on(j) && room(i) & room(j) != 0 && mix(g as u64 * 64 * 64 + (i * 64 + j) as u64) % 100 >= lost;
-                let (t0, end) = (if between > 0 { 180_000_000 } else { 40_000_000 }, 240_000_000);
-                b.run(0, 61_000_000.min(t0), &hears);
+                // (In a room each lamp hears the others of it, and those between.)
+                let t0 = on(n - 1) + settle_us(a - 1 + between, between > 0);
+                let (t0, end) = ((t0 / 1_000_000 + 1) * 1_000_000, t0 + 60_000_000);
+                b.run(0, 61_000_000, &hears);
                 let e = b.t[a - 1].originate(Some(5));
-                b.run(61_000_000.min(t0), t0, &hears);
+                b.run(61_000_000, t0, &hears);
                 let steps: Vec<u32> = b.t.iter().map(|t| t.stats.steps).collect();
                 for g in (t0..end).step_by(1_000_000) {
                     b.run(g, g + 1_000_000, &hears);
