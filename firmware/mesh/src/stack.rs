@@ -1781,7 +1781,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let msg = SceneMsg::new(fetch_op, SceneMsg::WANT_REPLY, 0, targets, &[blob]).ok_or(SendError::TooBig)?;
         let n = self.share(now_us, conn, &msg, fetch_timeout_us)?;
         self.dist = Some(Distribution { conn, op_id, fetch_op, targets, blob, fetched: false });
-        self.scene_changed(now_us);
+        if matches!(targets, Targets::All) {
+            self.scene_changed(now_us); // (a change for some fixtures is theirs)
+        }
         Ok(n)
     }
 
