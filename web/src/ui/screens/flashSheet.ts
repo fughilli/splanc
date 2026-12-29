@@ -785,7 +785,7 @@ async function wifiGoesOn(sheet: SheetHandle, index: FirmwareIndex, entry: Firmw
         note(problem),
         note(IMPROVE_WIFI_TEXT),
         Button({ label: "Check again", variant: "primary", block: true, onClick: () => resolve("again") }),
-        Button({ label: "Update anyway", block: true, onClick: () => resolve("go") }),
+        Button({ label: "Update anyway", variant: "quiet", block: true, onClick: () => resolve("go") }),
         Button({ label: "Back", variant: "quiet", block: true, onClick: () => resolve("back") }),
       );
     });
@@ -845,22 +845,22 @@ async function startOtaUpdate(
         void import("./recoverLamp").then((m) => m.openRecoverLamp(id));
       },
     });
-  let help: HTMLElement | null = null;
+  const help: { el: HTMLElement | null } = { el: null };
   const showStopped = (stopped: boolean): void => {
     if (!stopped) {
       if (stoppedAt === null) return;
       stoppedAt = null;
       keepOn.textContent = keepPoweredText(deviceBoard(client.welcome));
-      help?.remove();
-      help = null;
+      help.el?.remove();
+      help.el = null;
       return;
     }
     stoppedAt ??= Date.now();
     const lamp = lampId ? deviceStore.get(lampId) : undefined;
     keepOn.textContent = stoppedText(lamp?.unfinishedUpdate?.ssid ?? "");
-    if (!help && lamp?.unfinishedUpdate && Date.now() - stoppedAt >= OFFER_RECOVERY_MS) {
-      help = bringBack(lamp.id);
-      keepOn.after(help);
+    if (!help.el && lamp?.unfinishedUpdate && Date.now() - stoppedAt >= OFFER_RECOVERY_MS) {
+      help.el = bringBack(lamp.id);
+      keepOn.after(help.el);
     }
   };
   const settled = (): void => {
@@ -925,7 +925,7 @@ async function startOtaUpdate(
     appendLog(`\nError: ${msg}`);
     status.textContent = "Update failed.";
     status.classList.add("flash-status--err");
-    help?.remove();
+    help.el?.remove();
     fill.classList.add("flash-bar-fill--err");
     if (err instanceof OtaError && err.code === "needs_wifi") keepOn.remove(); // it never started
     sheet.body.append(note(err instanceof OtaError && err.code === "legacy_layout" ? legacyLayoutText("This device") : msg));

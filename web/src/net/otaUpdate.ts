@@ -341,7 +341,7 @@ export function unsteadyWifiText(r: WifiCheck, ssid: string): string | null {
   if (!r.dropped && r.missed === 0) return null;
   const found = r.dropped ? "The connection to the lamp broke off" : `The lamp didn't answer in time in ${r.missed} of ${r.asked} checks`;
   return (
-    `The Wi-Fi connection isn't steady. ${found}. An update needs about two minutes of good Wi-Fi. ` +
+    `${found}. An update needs about two minutes of good Wi-Fi. ` +
     `If it stops halfway, the lamp stays dark until ${ssid ? `it is back on “${ssid}”` : "it is back on its network"} and the update has finished.`
   );
 }
