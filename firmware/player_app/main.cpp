@@ -1026,6 +1026,10 @@ static bool fs_write_file(const char *path, const uint8_t *data, size_t len) {
 // fs_write_file of `data ++ more` (the effect store writes a record as its header
 // and the .fxb it came with, without staging them together).
 __attribute__((noinline)) static uint32_t self_cpu_us();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+extern "C" volatile uint32_t lm_fsft[9];  // fs_flash_time.cpp
+extern "C" void *volatile lm_fsft_task;
+#endif
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0);
 // Below the render task (PR-41): a littlefs write is mostly CPU around the flash operations
@@ -1049,6 +1053,11 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
   const uint32_t c0 = self_cpu_us();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  uint32_t ft0[9];
+  for (int i = 0; i < 9; i++) ft0[i] = lm_fsft[i];
+  lm_fsft_task = xTaskGetCurrentTaskHandle();
+#endif
   char tmp[64];
   int pn = snprintf(tmp, sizeof tmp, "%s.tmp", path);
   if (pn < 0 || (size_t)pn >= sizeof tmp) {
@@ -1082,8 +1091,20 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
   // frames to flash writes with it).
   // cpu=: the writing task's own CPU in it; the rest of us= it waited (for the flash, or for the
   // CPU: render, and loopTask at the writer's priority).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // fs_flash_time.cpp: littlefs's erase / program / read for this task: n/wall ms(cpu ms).
+  lm_fsft_task = nullptr;
+  uint32_t ft[9];
+  for (int i = 0; i < 9; i++) ft[i] = lm_fsft[i] - ft0[i];
+  Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu er=%lu/%lu(%lu) pr=%lu/%lu(%lu) rd=%lu/%lu(%lu)\n", path,
+               (unsigned)len, (unsigned long)(esp_timer_get_time() - t0), (unsigned long)(self_cpu_us() - c0),
+               (unsigned long)ft[0], (unsigned long)ft[1] / 1000, (unsigned long)ft[2] / 1000, (unsigned long)ft[3],
+               (unsigned long)ft[4] / 1000, (unsigned long)ft[5] / 1000, (unsigned long)ft[6],
+               (unsigned long)ft[7] / 1000, (unsigned long)ft[8] / 1000);
+#else
   Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0),
                (unsigned long)(self_cpu_us() - c0));
+#endif
   g_fs_usage_stale = true;
   return true;
 }

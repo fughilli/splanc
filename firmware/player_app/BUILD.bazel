@@ -1314,6 +1314,23 @@ cc_test(
     ],
 )
 
+# Diagnostic: littlefs's flash operations timed for the fs writer ("[fs] wrote ... er= pr= rd=").
+cc_library(
+    name = "fs_flash_time",
+    srcs = ["fs_flash_time.cpp"],
+    linkopts = [
+        "-Wl,--wrap=esp_partition_erase_range",
+        "-Wl,--wrap=esp_partition_write",
+        "-Wl,--wrap=esp_partition_read",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 cc_library(
     name = "task_stacks",
     srcs = ["task_stacks.cpp"],
@@ -2241,6 +2258,7 @@ cc_library(
         # The mesh (the C6 players and the P4's C6 front end: the backhaul is the C6 MAC's).
         "@embedded//platforms:is_esp32c6": [
             ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459)
+            ":fs_flash_time",  # diagnostic: littlefs flash op times in "[fs] wrote"
             ":incident",  # the incident ring (docs/design/device-log.md)
             ":mesh_ffi",
             ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
