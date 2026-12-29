@@ -1025,6 +1025,7 @@ static bool fs_write_file(const char *path, const uint8_t *data, size_t len) {
 
 // fs_write_file of `data ++ more` (the effect store writes a record as its header
 // and the .fxb it came with, without staging them together).
+__attribute__((noinline)) static uint32_t self_cpu_us();
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0);
 // Below the render task (PR-41): a littlefs write is mostly CPU around the flash operations
@@ -1047,6 +1048,7 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
 
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
+  const uint32_t c0 = self_cpu_us();
   char tmp[64];
   int pn = snprintf(tmp, sizeof tmp, "%s.tmp", path);
   if (pn < 0 || (size_t)pn >= sizeof tmp) {
@@ -1078,7 +1080,10 @@ static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, c
   }
   // Every power-loss-safe write, timed (PR-41: the HITL flash_render gate attributes late
   // frames to flash writes with it).
-  Log().printf("[fs] wrote %s %u B us=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0));
+  // cpu=: the writing task's own CPU in it; the rest of us= it waited (for the flash, or for the
+  // CPU: render, and loopTask at the writer's priority).
+  Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0),
+               (unsigned long)(self_cpu_us() - c0));
   g_fs_usage_stale = true;
   return true;
 }
@@ -1104,6 +1109,9 @@ static void loop_slow_note(const char *what, int64_t t0) {
 static const char *const kNvsNameOp = "nvs:name";
 static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
+// A message waits for the fs writer (#2142, fs_dispatch_later): esp_timer low 32 bits | 1; 0 = none.
+static volatile uint32_t g_fs_loop_wants_us = 0;  // esp_timer low 32 bits | 1; 0 = none
+static volatile bool g_fs_writing = false;  // an op is being applied (the lock is the writer's)
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
@@ -8955,7 +8963,10 @@ void loop() {
       if (g_modules[i]->status) g_modules[i]->status();
     }
   }
-  delay(1);
+  // The fs writer is busy (an op, or a message waiting for one, #2142): a longer pause per pass
+  // hands the writer the CPU it shares with this task (same priority), so its op ends sooner
+  // (v5: 4-9 s saves without it); still a pass every ~5 ms.
+  delay(g_fs_writing || g_fs_loop_wants_us != 0 ? 5 : 1);
 }
 
 // Littlefs writes off loopTask (ctrldrop C13, fs_write_queue.h). A littlefs write takes
@@ -9117,8 +9128,6 @@ static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t
 // handled: the transport keeps it and offers it again next pass (kWsDispatchLater), the loop
 // runs on. g_fs_loop_wants_us holds the writer off its NEXT op until that message ran (at
 // most kFsHoldOffUs, so a client that went away never parks the writer).
-static volatile bool g_fs_writing = false;
-static volatile uint32_t g_fs_loop_wants_us = 0;  // esp_timer low 32 bits | 1; 0 = none
 static constexpr uint32_t kFsHoldOffUs = 500000;
 static uint32_t g_fs_later_n = 0, g_fs_later_since_us = 0, g_fs_later_max_us = 0;
 
