@@ -1039,13 +1039,15 @@ static void fs_write_async(const char *path, const uint8_t *data, size_t len);
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op, bool next = false, uint8_t flags = 0);
+                      bool remove_op, bool next = false, uint8_t flags = 0, uint32_t after = 0);
 static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len);
 static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n);
 static void fs_map_restore_run();
-// The last commit failed (kIfCommitted ops after it are skipped), and whether for want of room.
-// Whoever applies ops (one at a time: the queue has one op in flight).
-static bool g_commit_failed = false;
+// Each save's result by number (kIfCommitted ops run on their own save's success only), under
+// fs_wq_lock; and whether the last one failed for want of room.
+static fs_wq::CommitLog g_commit_log;
+// Each kind's last save's number (fs_map_save queued, fs_map_answer in place: map_reply::take_seq).
+static uint32_t g_map_seq[2] = {};
 static bool g_commit_full = false;
 static bool fs_wq_wait_path(const char *path, uint32_t max_ms);
 static void fs_wq_write_now(const char *path);
@@ -2182,14 +2184,17 @@ static void gm_seed() {
 
 // A new map: its LED groups (and their modules) no longer apply (D-704). The player
 // dropped them already (handle_map_upload); the files go once the map is on the flash:
-// queued after its commit, kIfCommitted, so a failed save keeps them for the map the lamp goes
+// queued after its commit, kIfCommitted on exactly that save (commit_id), so a failed save keeps them for the map the lamp goes
 // back to (fs_map_restore replays them). A groups upload or a module stored meanwhile
 // supersedes the queued drop (fs_write_parts / gm_persist). Queue full: they stay; groups.pb
 // names its map (lm_groups_map_tag), so a new map refuses it (groups_replay removes it). Not
 // for the stored map again (lm_map_kept_fixture, #1453).
-static void groups_files_drop() {
-  fs_wq_put(kGroupsPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted);
-  fs_wq_put(kModuleDir, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted);
+static void map_files_drop() {
+  const uint32_t after = fs_wq::commit_id(0, g_map_seq[0]);  // (this map's save: fs_map_save / _answer)
+  // The previous topology no longer matches this map either; kept if the flash didn't take it.
+  if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted, after)) fs_remove(kTopoPath);
+  fs_wq_put(kGroupsPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted, after);
+  fs_wq_put(kModuleDir, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted, after);
 }
 
 static void groups_replay();
@@ -2239,9 +2244,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     const bool queued = g_can_hold_reply && fs_map_save(0, nullptr, req, req_len);
     g_persist_answer = fs_map_answer(0, queued, queued || fs_write_file(kMapPath, req, req_len), (int32_t)reply_len);
     if (!lm_map_kept_fixture()) {
-      // The previous topology no longer matches this map; kept if the flash didn't take it.
-      if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
-      groups_files_drop();  // ...nor do its LED groups (D-704), once the map is committed
+      map_files_drop();  // its topology and LED groups (D-704) go, once the map is committed
     }  // the stored map again keeps them (#1453)
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) {
     // New groups (or a clear): the stored frame IS what get_stored_map reads the
@@ -3086,15 +3089,12 @@ static int32_t upload_fixture_last(FILE *f) {
     const bool closed = fclose(f) == 0;
     saved = closed && rename(tmp, dest) == 0;
     if (!saved) Log().printf("littlefs: commit %s -> %s failed\n", tmp, dest);
-    g_commit_failed = !saved;
     g_commit_full = !saved && errno == ENOSPC;
     fs_changed(dest);
   }
   n = fs_map_answer(upload_kind, queued, saved, n);
   if (upload_kind == 0 && !lm_map_kept_fixture()) {
-    // The previous topology no longer matches this map; kept if the flash didn't take it.
-    if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
-    groups_files_drop();  // ...nor do its LED groups (D-704); the stored map again keeps them (#1453)
+    map_files_drop();  // its topology and LED groups (D-704); the stored map again keeps them (#1453)
   }
 #if defined(LM_SENSORS)
   if (upload_kind == 0) lm_map_replaced();
@@ -9027,7 +9027,6 @@ struct MapCommitDone {
 };
 static map_reply::Slot g_map_reply[2];
 static MapCommitDone g_map_done[2] = {};
-static uint32_t g_map_seq[2] = {};  // the number fs_map_save gave each kind's last queued save
 // A failed save the lamp plays from RAM: it goes back to the stored one (fs_map_restore_run)
 // unless a newer upload came meanwhile (map_reply::restore_due). loopTask.
 struct MapRestore {
@@ -9063,7 +9062,6 @@ static void fs_commit_apply(const fs_wq::Op &op) {
     ok = fs_write_parts_(op.path, frame, op.len - sizeof c, nullptr, 0, t0);
   }
   const bool full = !ok && errno == ENOSPC;
-  g_commit_failed = !ok;
   g_commit_full = full;
   g_fs_usage_stale = true;
   if (c.f != nullptr) {
@@ -9081,6 +9079,7 @@ static void fs_commit_apply(const fs_wq::Op &op) {
     Log().printf("[fs] %s NOT stored (%s): the previous one is kept\n", op.path, full ? "storage full" : "write failed");
   }
   fs_wq_lock();
+  g_commit_log.done(fs_wq::commit_id(c.kind, c.seq), ok);
   MapCommitDone &m = g_map_done[c.kind == 1 ? 1 : 0];
   m.ok = ok;
   m.full = full;
@@ -9106,8 +9105,11 @@ static void fs_wq_apply(const fs_wq::Op &op) {
     fs_commit_apply(op);
     return;
   }
-  if ((op.flags & fs_wq::kIfCommitted) && g_commit_failed) {
-    Log().printf("[fs] %s kept: the commit before it failed\n", op.path);
+  fs_wq_lock();
+  const bool runs = g_commit_log.runs(op);
+  fs_wq_unlock();
+  if (!runs) {
+    Log().printf("[fs] %s kept: its map was not stored\n", op.path);
     return;
   }
   if (strcmp(op.path, kNvsNameOp) == 0) {  // a rename's NVS write (poll_device_rename)
@@ -9265,7 +9267,7 @@ static void fs_remove(const char *path) {
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op, bool next, uint8_t flags) {
+                      bool remove_op, bool next, uint8_t flags, uint32_t after) {
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -9279,6 +9281,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   fs_wq::Op *op = fs_wq::make(fs_wq_alloc, path, a, a_len, b, b_len, remove_op);
   if (op == nullptr) return false;
   op->flags = flags;
+  op->after = after;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
   const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
@@ -9426,13 +9429,17 @@ static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n) {
     return 0;
   }
   // Saved here, in place: it takes a number too (a newer save than any queued one).
-  uint32_t seq = 0;
+  uint32_t seq;
   if (g_fs_wq_mtx != nullptr) {
     fs_wq_lock();
     seq = map_reply::take_seq(g_map_reply[k]);
+    g_commit_log.done(fs_wq::commit_id(k, seq), ok);  // (its topology / groups drop: kIfCommitted)
     fs_wq_unlock();
+  } else {  // (no writer yet: loopTask alone)
+    seq = map_reply::take_seq(g_map_reply[k]);
+    g_commit_log.done(fs_wq::commit_id(k, seq), ok);
   }
-  g_commit_failed = !ok;  // (the kIfCommitted ops after it: a new map's topology / groups drop)
+  g_map_seq[k] = seq;
   if (ok) return n;
   if (g_fs_wq_mtx != nullptr) g_map_restore[k] = {true, seq};  // the lamp plays it: go back
   const int32_t en = lm_encode_map_not_saved(g_commit_full, false, tx, sizeof tx);
