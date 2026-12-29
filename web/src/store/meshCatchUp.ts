@@ -59,14 +59,19 @@ export class MeshCatchUp {
     try {
       const todo = await this.outstanding((c.meshState.meshId ?? 0) >>> 0, c.meshState.node ?? 0);
       if (!todo.length) return;
-      const heard = new Set(meshPeers(await c.getMesh()).map((m) => m.node));
+      const peers = new Map(meshPeers(await c.getMesh()).map((m) => [m.node, m]));
       for (const t of todo) {
-        if (!heard.has(t.node)) {
+        const peer = peers.get(t.node);
+        if (!peer) {
           this.tried.delete(t.deviceId);
           continue;
         }
+        // The mesh lists a lamp for another 30 s after its last word: it is back only once
+        // heard since the change it missed.
+        const missedAt = Math.max(...t.events.map((e) => e.at));
+        if (this.now() - (peer.seenMsAgo ?? 0) <= missedAt) continue;
         const last = this.tried.get(t.deviceId);
-        if (last !== undefined && this.now() - last < RETRY_MS) continue;
+        if (last !== undefined && last > missedAt && this.now() - last < RETRY_MS) continue;
         this.tried.set(t.deviceId, this.now());
         await this.lamp(c, t.node, t.events, false).catch(() => undefined);
       }

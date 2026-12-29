@@ -16,13 +16,13 @@ beforeEach(async () => {
     await meshStore.putMember(meshId, { deviceId, label: deviceId, node, keyHash: `0${node}` });
     await deviceEvents.clear(deviceId);
   }
-  t = 0;
+  t = 100_000;
 });
 
 /** Lamp 1 (connected) and lamp 2: rule id to fingerprint; null: firmware that can't tell. */
 function mesh(here: Record<number, number> | null, there: Record<number, number> | null) {
   const sums = { 0: here, 2: there } as Record<number, Record<number, number> | null>;
-  const s = { heard: true, sent: [] as string[], asked: 0, status: undefined as string | undefined };
+  const s = { heard: true, seenMsAgo: 0, sent: [] as string[], asked: 0, status: undefined as string | undefined };
   const row = (r: Record<number, number>): Uint8Array => {
     const b = new Uint8Array(40);
     const e = Object.entries(r);
@@ -34,7 +34,7 @@ function mesh(here: Record<number, number> | null, there: Record<number, number>
     });
     return b;
   };
-  const state = () => ({ on: true, member: true, node: 1, meshId, members: [{ node: 1 }, ...(s.heard ? [{ node: 2 }] : [])] });
+  const state = () => ({ on: true, member: true, node: 1, meshId, members: [{ node: 1 }, ...(s.heard ? [{ node: 2, seenMsAgo: s.seenMsAgo }] : [])] });
   const client = {
     isConnected: true,
     meshAll: true,
@@ -86,6 +86,19 @@ test("back with the version from before: it gets the current rule, once, and the
   assert.deepEqual(await entries(), []);
   await cu.tick();
   assert.equal(s.sent.length, 1);
+});
+
+test("just gone and still listed: left alone, and served at the first look after it is back", async () => {
+  await missed([{ id: 3, before: 1 }]);
+  const { cu, s } = mesh({ 3: 2 }, { 3: 1 });
+  t = 5_000;
+  s.seenMsAgo = 12_000;
+  await cu.tick();
+  assert.deepEqual(s.sent, []);
+  t += 60_000;
+  s.seenMsAgo = 18_000;
+  await cu.tick();
+  assert.deepEqual(s.sent, ["set_schedule to 2"]);
 });
 
 test("a missed deletion is deleted there", async () => {
