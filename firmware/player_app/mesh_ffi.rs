@@ -461,6 +461,12 @@ pub extern "C" fn ns_mesh_size() -> u32 {
     (core::mem::size_of::<Mesh>() + ALIGN) as u32
 }
 
+/// [`ns_mesh_size`] as data in the image, for the boot-heap gate's MESH ON check
+/// (tests/test_boot_heap_budget.py reads it from the ELF: MESH ON's block at 580+580).
+#[no_mangle]
+#[used]
+pub static NS_MESH_SIZE_BYTES: u32 = (core::mem::size_of::<Mesh>() + ALIGN) as u32;
+
 /// The most MESH ON's block may be on the riscv32 players: `ns_mesh_size()` rounded to 16
 /// (mesh_glue.h's block_len), without the tick stack. The block is the allocation a re-form
 /// fails on: after MESH OFF it must come fresh from a fragmented heap. The limit is a policy,

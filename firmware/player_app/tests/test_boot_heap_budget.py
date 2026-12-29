@@ -88,6 +88,39 @@ def read_elf(path, hp=SRAM, lp=LP_SRAM):
     return sections, syms, abs_syms
 
 
+def elf_u32(path, sym):
+    """The u32 a data symbol holds in the ELF (from its section's file bytes)."""
+    f = open(path, "rb").read()
+    shoff = struct.unpack_from("<I", f, 0x20)[0]
+    shentsize, shnum, _ = struct.unpack_from("<HHH", f, 0x2E)
+    secs = [struct.unpack_from("<10I", f, shoff + i * shentsize) for i in range(shnum)]
+    symtab = next(s for s in secs if s[1] == 2)
+    strtab = secs[symtab[6]]
+    for o in range(symtab[4], symtab[4] + symtab[5], 16):
+        st_name, value, _size, _info, _other, shndx = struct.unpack_from("<IIIBBH", f, o)
+        off = strtab[4] + st_name
+        if f[off : f.index(b"\0", off)] == sym.encode():
+            sec = secs[shndx]  # sh_name, type, flags, addr, offset, size, ...
+            return struct.unpack_from("<I", f, sec[4] + value - sec[3])[0]
+    raise AssertionError("%s not in the ELF" % sym)
+
+
+def class_ceil(n):
+    """The heap (ESP-IDF TLSF) size class a request of n heap bytes searches from
+    (mesh_block_class.h: 32 classes per power of two above 128 B)."""
+    if n < 128:
+        return n
+    step = 1 << (n.bit_length() - 1 - 5)
+    return (n + step - 1) & ~(step - 1)
+
+
+def mesh_block_heap(ns_mesh_size, tick_stack=14 * 1024, lock=96, overhead=12):
+    """MESH ON's whole allocation in heap bytes (mesh_glue.h alloc_len, sized to a class
+    start, plus heap poisoning's 12): the block a largest_free_block must reach."""
+    block_len = (ns_mesh_size + 15) & ~15
+    return class_ceil(block_len + tick_stack + lock + overhead)
+
+
 def stable_name(name):
     # Rust's `.llvm.<hash>` / `h<hash>E` suffixes and anon.<hash> change every build.
     name = re.sub(r"\.llvm\.\d+$", "", name)
@@ -177,6 +210,62 @@ class BootHeapBudgetTest(unittest.TestCase):
                 "that sizes the LED buffers. Shrink the growth above, or reclaim elsewhere "
                 "(docs/design/ram-budget.md)."
                 % (margin - headroom, summary, growth_report(manifest, sections, syms))
+            )
+
+
+class MeshAt580Test(unittest.TestCase):
+    """MESH ON's block fits at 580+580 LEDs, with a margin (coordinator 2026-12-27).
+
+    The 1024+1024 budget above never looked at the mesh: main went from 1.19.6's zero
+    margin to failing MESH ON at 580+580 on a C6 (largest block 53,236 B, the block 54,272
+    heap bytes) while that test stayed green, because ~2 KB of new statics still left the
+    1024+1024 headroom. This predicts, from the ELF, the largest block before MESH ON and the
+    heap left after it on the calibration board (`mesh_580` in boot_heap_budget.json: one
+    measured HITL boot at 580+580 with the mesh on), and requires:
+
+    - the largest block at least `block_margin` (1 KB) above MESH ON's block (reported
+      largest blocks are class starts - 12; the block is a class start), and
+    - the free heap after MESH ON no lower than `min_after_on` (1.19.6's measured
+      after_on free on the same board).
+
+    Static RAM moves both one for one (it comes out of the region the block is cut from); a
+    bigger mesh moves the block a whole heap class at a time. Heap drawn before MESH ON is
+    not in the ELF: re-calibrate after a change to what boots before it.
+    """
+
+    def test_mesh_on_fits_at_580_per_channel(self):
+        manifest = json.load(open(runfile(os.environ["MANIFEST"])))
+        cal = manifest["mesh_580"]
+        elf = runfile(os.environ["ELF"])
+        heap_start, rtc_end, _, _ = layout(elf)
+        # Boot heap moves with static RAM (HP and LP) against the calibration image.
+        delta = -(heap_start - int(cal["heap_start"], 16)) - (
+            rtc_end - int(cal["rtc_static_end"], 16)
+        )
+        block = mesh_block_heap(elf_u32(elf, "NS_MESH_SIZE_BYTES"))
+        largest = cal["before_on_largest"] + 12 + delta  # heap bytes of the largest block
+        after = cal["after_on_free"] + delta - (block - cal["block_heap"])
+        summary = (
+            "580+580 on %s: MESH ON's block %d heap bytes; predicted largest block before it "
+            "%d (+%d B over the block, %d needed); free after it %d (%d needed)"
+            % (
+                cal["board"],
+                block,
+                largest,
+                largest - block,
+                cal["block_margin"],
+                after,
+                cal["min_after_on"],
+            )
+        )
+        print(summary)
+        if largest - block < cal["block_margin"] or after < cal["min_after_on"]:
+            self.fail(
+                "MESH ON at 580+580 no longer fits with its margin: %s\n"
+                "Static RAM comes out of the region MESH ON's block is cut from; state a lamp "
+                "needs only with a feature on belongs on the heap while it is (ram.rs, "
+                "mesh_heap.rs HeapBox), and the Mesh struct under its heap class "
+                "(mesh_ffi.rs BLOCK_MAX ledger)." % summary
             )
 
 

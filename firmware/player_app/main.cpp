@@ -1206,6 +1206,8 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
 
 // mesh_glue.h: run `fn` on the mesh's tick stack (14 KB, idle between ticks), under its lock.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) __attribute__((weak));
+// mesh_glue.h: a member's mesh block, set aside before the saved driver loads at boot.
+extern "C" void lm_mesh_reserve_boot() __attribute__((weak));
 // mesh_glue.h: that stack's fewest free bytes since MESH ON (UINT32_MAX with the mesh off).
 extern "C" uint32_t lm_mesh_tick_stack_free() __attribute__((weak));
 
@@ -8032,6 +8034,8 @@ void setup() {
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
+    // A member's mesh block first, so the saved driver can't take its one piece (mesh_glue.h).
+    if (lm_mesh_reserve_boot) lm_mesh_reserve_boot();
     if (fs_ok && safe_start_active()) {
       safe_start_left_off("driver");
     } else if (fs_ok) {
