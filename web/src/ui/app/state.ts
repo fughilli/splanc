@@ -60,7 +60,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
-import { MeshNewerLook } from "../../store/meshNewerLook";
+import { MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
@@ -96,6 +96,7 @@ class AppState {
   /** Currently active device client (null = explicit offline). */
   client: LedMapperClient | null = null;
   private catchUpTimer: ReturnType<typeof setInterval> | null = null;
+  private newerLookTimer: ReturnType<typeof setInterval> | null = null;
   status: ConnStatus = { state: "offline", text: "offline", certUrl: null, error: null };
   /** id of the map selected in the workspace (drives Effects, deep links). */
   selectedMapId: string | null = null;
@@ -505,8 +506,8 @@ class AppState {
         this.newerLook.use(client);
         this.catchUpTimer ??= setInterval(() => {
           void meshCatchUp.tick();
-          void this.newerLook.tick();
         }, CATCH_UP_EVERY_MS);
+        this.newerLookTimer ??= setInterval(() => void this.newerLook.tick(), NEWER_LOOK_EVERY_MS);
         // The lamp's wall clock: this phone's UTC + zone on every (re)connection, after
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {

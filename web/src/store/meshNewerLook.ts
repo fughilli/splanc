@@ -25,14 +25,19 @@ export interface LookPeer {
 }
 export type OpenPeer = (dev: { id: string; wssUrl: string }) => LookPeer | null;
 
-/** The same look has to be missing this long. */
-export const SETTLE_MS = 90_000;
+export const NEWER_LOOK_EVERY_MS = 10_000;
+/** The same look has to be missing this long: an app on that lamp settles it at this one's next
+ * announcement (every 45-60 s), and must not lose its connection to this one. */
+export const SETTLE_MS = 70_000;
 /** The other lamp passes it on at this one's next announcement (every 45-60 s); two of them. */
 export const PASS_ON_MS = 150_000;
 const CONNECT_MS = 20_000;
 const POLL_MS = 5_000;
 /** The next try for a look that didn't come. */
 export const TRY_AGAIN_MS = 10 * 60_000;
+/** Then it is left alone until the next change or connection: the other lamp may refuse for
+ * good, as when this one shows an effect picked for it since. */
+export const MAX_TRIES = 2;
 
 /** A lamp that shows an effect of its own can't pass the group's on; another may be named in
  * its place within this. */
@@ -45,7 +50,7 @@ const SAME_S = 2;
 
 export class MeshNewerLook {
   private client: LookClient | null = null;
-  private seen: { id: string; atS: number; since: number; tried: number | null; told: boolean } | null = null;
+  private seen: { id: string; atS: number; since: number; tried: number | null; tries: number; told: boolean } | null = null;
   private busy = false;
 
   constructor(
@@ -79,9 +84,9 @@ export class MeshNewerLook {
       }
       const id = look.id ?? "";
       const atS = look.atS ?? 0;
-      if (this.seen?.id !== id) this.seen = { id, atS, since: this.now(), tried: null, told: false };
+      if (this.seen?.id !== id) this.seen = { id, atS, since: this.now(), tried: null, tries: 0, told: false };
       const seen = this.seen;
-      if (atS > seen.atS + SAME_S) Object.assign(seen, { tried: null, told: false });
+      if (atS > seen.atS + SAME_S) Object.assign(seen, { tried: null, tries: 0, told: false });
       seen.atS = Math.max(seen.atS, atS);
       if (this.now() - seen.since < SETTLE_MS) return;
       if (seen.tried !== null && this.now() - seen.tried < TRY_AGAIN_MS) return;
@@ -89,6 +94,8 @@ export class MeshNewerLook {
         if (this.now() - seen.since >= OWN_WAIT_MS) await this.tell(me, seen);
         return;
       }
+      if (seen.tries >= MAX_TRIES) return;
+      seen.tries++;
       seen.tried = this.now();
       if (await this.passOn(c, s, look)) {
         this.seen = null;

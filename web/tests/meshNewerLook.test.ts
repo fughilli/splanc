@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { deviceEvents } from "../src/store/deviceEvents";
-import { MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
+import { MAX_TRIES, MeshNewerLook, OWN_WAIT_MS, PASS_ON_MS, SETTLE_MS, TRY_AGAIN_MS, type LookClient, type LookPeer } from "../src/store/meshNewerLook";
 import { MemoryMeshBackend, meshStore } from "../src/store/meshStore";
 
 let meshId = 0;
@@ -166,4 +166,20 @@ test("after a failed try, the other lamp's earlier time is no new change; a late
   at = 900;
   await look.tick();
   assert.equal(s.opened.length, 2);
+});
+
+test("a lamp that never sends it on isn't asked for ever; a newer change is", async () => {
+  const { look, s } = lamps(null);
+  let at = 5;
+  s.at = () => at;
+  await look.tick();
+  t += SETTLE_MS;
+  for (let i = 0; i < 5; i++) {
+    await look.tick();
+    t += TRY_AGAIN_MS;
+  }
+  assert.equal(s.opened.length, MAX_TRIES);
+  at = 900;
+  await look.tick();
+  assert.equal(s.opened.length, MAX_TRIES + 1);
 });
