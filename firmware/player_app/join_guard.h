@@ -210,6 +210,56 @@ class AssocWatch {
   uint32_t tries_ = 0;
 };
 
+// --- The key exchange's first message ------------------------------------------------------
+// The AP answered our Association Request, but starts the key exchange only once it has seen
+// our ACK of that answer. If it hasn't, it repeats the answer (retry flag) and then gives
+// the association up, while we wait: 4 s until the join restarts (#2185, on two kinds of
+// AP). So a repeated answer that no key message follows is asked about at once, and silence
+// after kKeySilentMs: the Association Request again, without a goodbye, which an AP that did
+// see the ACK takes as a new start of the same exchange. The restart after 4 s stays.
+constexpr uint32_t kKeyRepeatMs = 200;    // after the last repeated answer
+constexpr uint32_t kKeySilentMs = 1500;   // an AP repeats a lost first key message within 1 s
+constexpr uint32_t kKeyRestartMs = 4000;  // since the association, however often we asked
+constexpr uint32_t kKeyAsks = 2;
+
+class KeyWatch {
+ public:
+  enum class Action : uint8_t { kWait, kAssociate, kRestart };
+  // The first association answer of this attempt.
+  void start(uint32_t now) {
+    since_ = last_ = now;
+    asks_ = 0;
+    repeated_ = key_ = false;
+  }
+  // Another association answer while we wait for the key exchange: a repeat of one we have
+  // (`retry`), or the answer to our second request.
+  void on_answer(uint32_t now, bool retry) {
+    last_ = now;
+    repeated_ = retry;
+  }
+  // A key message: the AP counts us in; from here only the restart applies.
+  void on_key() { key_ = true; }
+  Action poll(uint32_t now) {
+    if (at_or_after(now, since_ + kKeyRestartMs + 1)) return Action::kRestart;
+    if (key_ || asks_ >= kKeyAsks) return Action::kWait;
+    if (!at_or_after(now, last_ + (repeated_ ? kKeyRepeatMs : kKeySilentMs))) return Action::kWait;
+    asks_++;
+    last_ = now;
+    was_repeat_ = repeated_;
+    repeated_ = false;
+    return Action::kAssociate;
+  }
+  bool was_repeat() const { return was_repeat_; }  // why the last kAssociate was given
+
+ private:
+  uint32_t since_ = 0;
+  uint32_t last_ = 0;
+  uint32_t asks_ = 0;
+  bool repeated_ = false;
+  bool was_repeat_ = false;
+  bool key_ = false;
+};
+
 // --- An AP that vanishes without a word --------------------------------------------------
 // A router that is unplugged, or whose name comes back under another radio address (a new
 // router, another mesh node), sends no deauth: the link looked up for as long as the board

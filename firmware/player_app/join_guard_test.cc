@@ -199,6 +199,68 @@ static void test_assoc_resends_then_restarts() {
   assert(a.poll(10000 + lm_join::kAssocResendMs) == AssocWatch::Action::kResend);
 }
 
+using lm_join::KeyWatch;
+
+static KeyWatch::Action key_run(KeyWatch &w, uint32_t &now, uint32_t ms) {
+  for (uint32_t end = now + ms; now != end;) {
+    now += 20;
+    const KeyWatch::Action a = w.poll(now);
+    if (a != KeyWatch::Action::kWait) return a;
+  }
+  return KeyWatch::Action::kWait;
+}
+
+static void test_a_repeated_association_answer_is_asked_about_at_once() {
+  KeyWatch w;
+  uint32_t now = 0xffffff00u;  // across the wrap
+  const uint32_t t0 = now;
+  w.start(now);
+  // the seven repeats of the train's stall, a few ms apart
+  for (int i = 0; i < 7; i++) {
+    now += 4;
+    w.on_answer(now, true);
+    assert(w.poll(now) == KeyWatch::Action::kWait);
+  }
+  const uint32_t last = now;
+  assert(key_run(w, now, 1000) == KeyWatch::Action::kAssociate && w.was_repeat());
+  assert(now - last == lm_join::kKeyRepeatMs);
+  // the AP answers and starts the key exchange: nothing more until the restart
+  w.on_answer(now + 5, false);
+  w.on_key();
+  assert(key_run(w, now, 3000) == KeyWatch::Action::kWait);
+  // the exchange itself stalls: the restart comes when it always did
+  assert(key_run(w, now, 5000) == KeyWatch::Action::kRestart);
+  assert(now - t0 > lm_join::kKeyRestartMs && now - t0 <= lm_join::kKeyRestartMs + 20);
+}
+
+static void test_a_lost_ack_that_the_ap_got_over_changes_nothing() {
+  // one repeat, our second ACK arrives, the key message follows
+  KeyWatch w;
+  uint32_t now = 1000;
+  w.start(now);
+  w.on_answer(now + 3, true);
+  assert(key_run(w, now, 100) == KeyWatch::Action::kWait);
+  w.on_key();
+  assert(key_run(w, now, 3800) == KeyWatch::Action::kWait);
+}
+
+static void test_silence_after_the_association_is_asked_about_twice() {
+  KeyWatch w;
+  uint32_t now = 1000;
+  w.start(now);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kAssociate && !w.was_repeat());
+  assert(now == 1000 + lm_join::kKeySilentMs);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kAssociate);
+  assert(now == 1000 + 2 * lm_join::kKeySilentMs);
+  assert(key_run(w, now, 4000) == KeyWatch::Action::kRestart);
+  assert(now <= 1000 + lm_join::kKeyRestartMs + 20);
+  // a slow AP, its first key message after 1.4 s: left alone
+  w.start(now);
+  assert(key_run(w, now, 1400) == KeyWatch::Action::kWait);
+  w.on_key();
+  assert(key_run(w, now, 2500) == KeyWatch::Action::kWait);
+}
+
 using lm_join::ApWatch;
 
 // Polls every 20 ms from `from` until something other than kWait, at most `ms`.
@@ -507,6 +569,12 @@ int main(int argc, char **argv) {
                           {"alternate_mac_is_stable_laa_unicast_and_differs",
                            test_alternate_mac_is_stable_laa_unicast_and_differs},
                           {"mac_ladder", test_mac_ladder},
+                          {"a_repeated_association_answer_is_asked_about_at_once",
+                           test_a_repeated_association_answer_is_asked_about_at_once},
+                          {"a_lost_ack_that_the_ap_got_over_changes_nothing",
+                           test_a_lost_ack_that_the_ap_got_over_changes_nothing},
+                          {"silence_after_the_association_is_asked_about_twice",
+                           test_silence_after_the_association_is_asked_about_twice},
                           {"answered_auth_never_resends_or_falls_back",
                            test_answered_auth_never_resends_or_falls_back},
                           {"unanswered_auth_resends_every_period", test_unanswered_auth_resends_every_period},

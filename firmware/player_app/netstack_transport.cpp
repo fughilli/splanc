@@ -239,6 +239,7 @@ lm_join::TsfWatch g_tsfw;    // an AP that restarted ...
 lm_join::LinkProof g_proof;  // ... or forgot us without saying so
 bool g_prov_check = false;   // a wired PROV for the network we are on waits for its verdict
 lm_join::AssocWatch g_assocw;
+lm_join::KeyWatch g_keyw;
 lm_join::MacStep g_mac_step = lm_join::MacStep::kFactory;
 uint8_t g_factory_mac[6];
 bool g_goodbye_sent = false;  // this MAC's first disassoc + deauth of the boot went out
@@ -4091,7 +4092,14 @@ void netstack_loop() {
     } else if (rx[0] == 0x10 && st == ASSOC) { // assoc resp
       uint16_t status = rx[26] | (rx[27] << 8);
       Console().printf("assoc status=%u\n", status);
-      if (status == 0) { st = FOURWAY; t = millis(); Console().println("ASSOCIATED -> 4-way"); }
+      if (status == 0) {
+        st = FOURWAY;
+        t = millis();
+        g_keyw.start((uint32_t)t);
+        Console().println("ASSOCIATED -> 4-way");
+      }
+    } else if (rx[0] == 0x10 && st == FOURWAY) {  // again: join_guard.h KeyWatch
+      g_keyw.on_answer((uint32_t)millis(), (rx[1] & 0x08) != 0);
     } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st == AUTH) {
       // The AP tearing down (its view of) our old association while we try to re-auth:
       // log it (rate-limited) — it says the AP heard us and dropped the stale station.
@@ -4132,6 +4140,7 @@ void netstack_loop() {
     } else if ((rx[0] & 0x0c) == 0x08 && st == FOURWAY) { // EAPOL data
       const uint8_t *eb; int el = eapol_body(rx, n, &eb);
       if (el > 4) {
+        g_keyw.on_key();
         if (!inited) {
           if (!ns_pmk_ready()) {
             // The PMK (PBKDF2 c=4096) is still deriving off the hot path (ns_pmk_step above).
@@ -4836,7 +4845,18 @@ void netstack_loop() {
                        acked ? "" : ", not ACKed");
     }
   }
-  if (assoc_stalled || (st == FOURWAY && millis() - t > 4000)) {
+  bool key_stalled = false;
+  if (st == FOURWAY) {
+    const lm_join::KeyWatch::Action ka = g_keyw.poll((uint32_t)millis());
+    key_stalled = ka == lm_join::KeyWatch::Action::kRestart;
+    if (ka == lm_join::KeyWatch::Action::kAssociate) {
+      int a = build_assoc(f);
+      const bool acked = mgmt_send_acked(f, (uint32_t)a, 3);
+      Console().printf("[t=%lu] [join] %s, no key message: associating again%s\n", (unsigned long)millis(),
+                       g_keyw.was_repeat() ? "the AP repeated its answer" : "silence", acked ? "" : " (not ACKed)");
+    }
+  }
+  if (assoc_stalled || key_stalled) {
     Console().printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
                   st == ASSOC ? "assoc" : "4-way");
     if (st == FOURWAY) psk_reject_act(g_psk_watch.on_session_end(false, (uint32_t)millis()));
