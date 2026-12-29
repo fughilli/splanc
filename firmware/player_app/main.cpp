@@ -1206,6 +1206,8 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
 
 // mesh_glue.h: run `fn` on the mesh's tick stack (14 KB, idle between ticks), under its lock.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) __attribute__((weak));
+// mesh_glue.h: a member's mesh block, set aside before the saved driver loads at boot.
+extern "C" void lm_mesh_reserve_boot() __attribute__((weak));
 // mesh_glue.h: that stack's fewest free bytes since MESH ON (UINT32_MAX with the mesh off).
 extern "C" uint32_t lm_mesh_tick_stack_free() __attribute__((weak));
 
@@ -3283,8 +3285,10 @@ __attribute__((noinline)) static int scene_message(const uint8_t *in, size_t len
   int32_t n = lm_scene_handle(msg, len, file, flen, next, LM_SCENE_FILE_CAP, &nlen, (int64_t)millis(), tx, sizeof tx);
   const bool cue = lm_envelope_arm(msg, len) == kArmCueScene;
   if (cue && line != nullptr) lm_scene_status_line(reinterpret_cast<uint8_t *>(line), 128);
+  const uint32_t scene_no_room = lm_scene_take_no_room();
   xSemaphoreGive(player_mutex);
   fs_prefetch_drop();
+  if (scene_no_room != 0) Log().printf("[scene] no room for the scene state (%u B): refused, busy\n", (unsigned)scene_no_room);
   if (cue && line != nullptr) Log().printf("%s\n", line);
   free(line);
   if (nlen != SIZE_MAX) {
@@ -5963,8 +5967,10 @@ static void schedule_begin() {
   uint8_t *scenes = fs_ok ? scene_read_file(&slen) : nullptr;
   if (scenes != nullptr && slen > 0) {
     xSemaphoreTake(player_mutex, portMAX_DELAY);
-    lm_scene_boot(scenes, slen);
+    const bool room = lm_scene_boot(scenes, slen);
+    const uint32_t need = lm_scene_take_no_room();
     xSemaphoreGive(player_mutex);
+    if (!room) Log().printf("[scene] boot: no room for the scene state (%u B): scenes unavailable until a store or cue\n", (unsigned)need);
   }
   free(scenes);
 }
@@ -7728,6 +7734,29 @@ static void boot_mark_poll() {
   }
 }
 
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+// The saved driver loads after the first join, not in setup(): with the mesh's block set aside
+// first, a driver loaded at boot left the Wi-Fi 1.2-1.8 KB of DMA-capable heap at its start, and
+// the boot scan's probe requests were refused (45 x 236 B at 580+580). The boot scan runs in
+// setup() (wifi_scan_cache), so it is done by the first pass. The driver loads at the first
+// lease, at once when no network is stored, and at the latest kDrvBootWaitMs after setup:
+// a touch sensor may be the only way to operate a lamp that never gets a network (offline, a
+// wrong password, the router gone), so it never waits for the join to give up.
+static uint32_t g_drv_boot_at = 0;  // when setup() deferred it (| 1), 0: nothing pending
+constexpr uint32_t kDrvBootWaitMs = 5000;
+static void drv_boot_poll() {
+  if (g_drv_boot_at == 0) return;
+  const bool due = netstack_leased() || !netstack_creds_ready() || millis() - g_drv_boot_at >= kDrvBootWaitMs;
+  if (!due || xSemaphoreTake(player_mutex, 0) != pdTRUE) return;  // (render busy: next pass)
+  const uint32_t waited = millis() - g_drv_boot_at;
+  g_drv_boot_at = 0;
+  fs_replay(kDriverPath);
+  xSemaphoreGive(player_mutex);
+  Log().printf("[drv] saved driver loaded %lu ms after boot's setup (%s)\n", (unsigned long)waited,
+               netstack_leased() ? "joined" : netstack_creds_ready() ? "join not finished" : "no network stored");
+}
+#endif
+
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
@@ -8042,12 +8071,18 @@ void setup() {
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
+    // A member's mesh block first, so the saved driver can't take its one piece (mesh_glue.h).
+    if (lm_mesh_reserve_boot) lm_mesh_reserve_boot();
     if (fs_ok && safe_start_active()) {
       safe_start_left_off("driver");
     } else if (fs_ok) {
+#if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+      g_drv_boot_at = millis() | 1;  // loaded after the first join (drv_boot_poll)
+#else
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
+#endif
     }
   }
 #endif
@@ -8501,6 +8536,9 @@ void loop() {
   // full pass only: a persist writes flash, which must not land inside a render frame.
   // Until its outcome is taken the next held load can't come due (staged_due).
   LOOP_TIMED("held_load", poll_held_load());
+#if defined(LM_SENSORS) && defined(CONFIG_IDF_TARGET_ESP32C6)
+  drv_boot_poll();
+#endif
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
   // publishes what it staged, for a lamp that isn't rendering (render publishes at each
@@ -8673,6 +8711,13 @@ void loop() {
                  stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  meshtick);
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+    // The driver belongs in low-power RAM, where it takes nothing the radios can use; on main an
+    // order of allocations put it in the main heap unnoticed and starved the BLE controller (#2225).
+    if (g_drv_main_heap_bytes != 0)
+      Log().printf("[drv] main heap: %u B held (%u allocations went there; low-power RAM had no room)\n",
+                   (unsigned)g_drv_main_heap_bytes, (unsigned)g_drv_main_heap_events);
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),

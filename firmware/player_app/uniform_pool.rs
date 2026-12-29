@@ -178,9 +178,17 @@ pub const MAILBOX: usize = 8;
 /// Latest value per topic (mesh_ffi.rs posts on the loop task, the render task drains it
 /// at the frame boundary). A try-lock, never a wait: a busy post is retried at the next
 /// mesh tick, a busy drain at the next frame.
+///
+/// On the heap (ram.rs), only while a loaded effect reads a topic from the mesh
+/// ([`TOPIC_READS`]): made and freed by [`bind`] (effect load, loop task under the player
+/// mutex), never on the frame path. Null: no reader (a post is dropped: no entry would take
+/// it), or no room (every post counted as dropped, `MESH TOPICS` mb_full; the effect's topic
+/// uniforms keep their values, as with no publisher; the next effect load tries again).
 static MB_LOCK: AtomicBool = AtomicBool::new(false);
-static mut MB: [Posted; MAILBOX] = [NO_POST; MAILBOX];
+static mut MB: *mut [Posted; MAILBOX] = core::ptr::null_mut();
 static mut MB_LEN: usize = 0;
+/// A reader wanted the mailbox and there was no room for it (cleared when made or unneeded).
+static MB_NO_ROOM: AtomicBool = AtomicBool::new(false);
 /// The mesh went off: drop its values at the next drain (age reads [`AGE_NONE`]).
 static FORGET_MESH: AtomicBool = AtomicBool::new(false);
 /// Mailbox counters (console `MESH TOPICS`): posted, replaced in place, dropped full.
@@ -313,6 +321,7 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
     });
     (*addr_of_mut!(BIND_N))[d] = n as u8;
     TOPIC_READS[d].store(reads, Ordering::Relaxed);
+    mailbox_sync();
     (*addr_of_mut!(BINDS_SENSOR))[d] = sensor;
     (*addr_of_mut!(BINDS_CLOCK))[d] = clock;
     if clock {
@@ -320,6 +329,41 @@ pub(crate) unsafe fn bind(d: usize, manifest: &[u8]) {
         clock_ffi::pool_refresh();
     }
     ANY_BOUND = (*addr_of!(BIND_N)).iter().any(|&k| k > 0);
+}
+
+/// Make the topic mailbox when a loaded effect reads the mesh's topics, free it when none
+/// does ([`MB`]). Loop task, under the player mutex (the render task's drain also runs under
+/// it); the post on the loop task is this task. The lock is taken anyway, so a post or drain
+/// can never see the pointer change under it.
+unsafe fn mailbox_sync() {
+    let want = TOPIC_READS.iter().any(|r| r.load(Ordering::Relaxed) != 0);
+    if want == !MB.is_null() {
+        if !want {
+            MB_NO_ROOM.store(false, Ordering::Relaxed);
+        }
+        return;
+    }
+    let made = if want { super::ram::alloc_of::<[Posted; MAILBOX]>() } else { core::ptr::null_mut() };
+    if want && made.is_null() {
+        MB_NO_ROOM.store(true, Ordering::Relaxed);
+        return;
+    }
+    if !made.is_null() {
+        // Element by element: no 832-byte temporary on loopTask's stack.
+        let first = made as *mut Posted;
+        for i in 0..MAILBOX {
+            first.add(i).write(NO_POST);
+        }
+    }
+    while MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
+    }
+    let old = MB;
+    MB = made;
+    MB_LEN = 0;
+    MB_LOCK.store(false, Ordering::Release);
+    MB_NO_ROOM.store(false, Ordering::Relaxed);
+    super::ram::free_of(old);
 }
 
 /// The pool index of the dynamic entry named `name`.
@@ -634,10 +678,17 @@ pub unsafe extern "C" fn lm_topic_post(name: *const u8, name_len: usize, vals: *
     if v.iter().any(|x| !x.is_finite()) {
         return true;
     }
+    if MB.is_null() {
+        // No loaded effect reads it (or no room for the mailbox: counted as dropped).
+        if MB_NO_ROOM.load(Ordering::Relaxed) {
+            MB_FULL.fetch_add(1, Ordering::Relaxed);
+        }
+        return true;
+    }
     if MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         return false;
     }
-    let mb = &mut *addr_of_mut!(MB);
+    let mb = &mut *MB;
     let k = match mb[..MB_LEN].iter().position(|p| &p.name[..p.name_len as usize] == name) {
         Some(k) => Some(k),
         None if MB_LEN < MAILBOX => {
@@ -732,14 +783,14 @@ unsafe fn drain_topics() {
             e.live = false;
         }
     }
-    if core::ptr::read_volatile(addr_of!(MB_LEN)) == 0 {
+    if MB.is_null() || core::ptr::read_volatile(addr_of!(MB_LEN)) == 0 {
         return;
     }
     if MB_LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         return;
     }
     let now = clock_ffi::raw_mono_us();
-    for p in &(*addr_of!(MB))[..MB_LEN] {
+    for p in &(*MB)[..MB_LEN] {
         let name = &p.name[..p.name_len as usize];
         let Some(e) = dyn_[..DYN_LEN].iter_mut().find(|e| &e.name[..e.name_len as usize] == name) else {
             continue;

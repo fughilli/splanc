@@ -104,6 +104,10 @@ pub use gm::*;
 pub mod loop_ffi;
 // Scenes: the mesh's stored scenes and their cues (scene_ffi.rs, mesh-messaging.md §4).
 pub mod scene_ffi;
+// Feature state on the heap while the feature is in use, not in static RAM (ram.rs).
+mod ram;
+#[cfg(not(target_arch = "riscv32"))]
+pub use ram::lm_ram_test_refuse;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
 pub use live_move::lm_live_move;
