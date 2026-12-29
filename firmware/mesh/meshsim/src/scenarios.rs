@@ -3258,7 +3258,7 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
 fn what_a_lamp_states_holds_however_late_the_packets_are() {
     use splanc_mesh::meshtime::SyncReport;
     // Each setting: the first 24 seeds and those that once failed in it. MESHSIM_SEEDS: more, by
-    // hand and with -c opt (CI builds without it and is many times slower).
+    // hand.
     let more = std::env::var("MESHSIM_SEEDS").map_or(24, |v| v.parse().unwrap());
     let mut bad = Vec::new();
     let settings: [(i64, _, _, &[u64]); 6] = [
