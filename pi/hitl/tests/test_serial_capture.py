@@ -73,27 +73,18 @@ class WrapTests(unittest.TestCase):
         )
 
 
-def _holds_open(d: str, tty: str, timeout: float) -> bool:
-    """The capture daemon (pid in d/pid) has `tty` open: from /proc/<pid>/fd, or lsof on
-    macOS."""
+def _logged(path: str, text: str, timeout: float, send=lambda: None) -> bool:
+    """`text` is in the capture's log; `send` is called before each look."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            pid = int(open(os.path.join(d, "pid")).read().strip())
-            if sys.platform == "darwin":
-                out = subprocess.run(
-                    ["/usr/sbin/lsof", "-p", str(pid), "-Fn"], capture_output=True, text=True
-                ).stdout
-                if f"n{tty}" in out.splitlines():
-                    return True
-                time.sleep(0.05)
-                continue
-            fds = os.listdir(f"/proc/{pid}/fd")
-            if any(os.path.realpath(f"/proc/{pid}/fd/{fd}") == tty for fd in fds):
-                return True
-        except (OSError, ValueError):
-            pass
+        send()
         time.sleep(0.05)
+        try:
+            with open(path, encoding="utf-8") as f:
+                if text in f.read():
+                    return True
+        except FileNotFoundError:
+            pass
     return False
 
 
@@ -114,16 +105,16 @@ class LoggerTests(unittest.TestCase):
                 [sys.executable, path, "start", d], env=env, capture_output=True, text=True
             )
             self.assertIn("serial-capture: " + os.ttyname(slave), start.stdout)
-            # Write only once the logger holds the tty open: pyserial's open() flushes
-            # pending input (reset_input_buffer), so the old fixed 0.5 s sleep lost the
-            # boot lines whenever the logger started slowly (a loaded full-suite run,
-            # 2026-12-20). Bounded: 15 s, then the asserts below fail.
-            self.assertTrue(_holds_open(d, os.ttyname(slave), timeout=15))
+            # pyserial's open() flushes pending input after it has the tty open, so what is
+            # written before that is lost, and nothing outside shows when it is done. Send a
+            # line until one is in the log: from then on nothing gets lost.
+            log = os.path.join(d, "dut0.log")
+            self.assertTrue(_logged(log, "[probe]", 30, lambda: os.write(master, b"[probe]\r\n")))
             os.write(
                 master,
                 b'[boot] reset_reason=USB (11)\r\n[ble] advertising "HITL Test 1"\r\npartial',
             )
-            time.sleep(1.2)  # > the 0.5s partial-line flush
+            self.assertTrue(_logged(log, "partial", 30))  # written after 0.5 s without more
             dump = subprocess.run(
                 [sys.executable, path, "dump", d], env=env, capture_output=True, text=True
             ).stdout

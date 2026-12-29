@@ -83,7 +83,7 @@ async def main():
                 return {"ok": True, "seen": True, "improv": SVC.lower() in u, "uuids": u, "name": dev.name}
     return {"ok": False, "seen": False, "error": "DUT not seen in 3 scans"}
 try:
-    with _adapter_lock(timeout=60):
+    with _adapter_lock(timeout=float(sys.argv[sys.argv.index("--lock-wait") + 1])):
         print(json.dumps(asyncio.run(main())))
 except Exception as e:
     print(json.dumps({"ok": False, "seen": False, "error": f"transport: {type(e).__name__}: {e}"}))
@@ -578,9 +578,15 @@ def run(args) -> int:
         rt = r.tmp
 
         def _rig_json(cmd: str, timeout: float) -> dict:
+            """Run a rig-side BLE script (`timeout`: its own run). It first waits for the rig's
+            BLE adapter as long as a provisioning does: another test may hold it for minutes."""
             if "mac" not in dut:
                 return {"ok": False, "error": "transport: no DUT BLE MAC from the boot log"}
-            p = r.ssh(f"{cmd} --address {dut['mac']}", capture=True, timeout=timeout)
+            p = r.ssh(
+                f"{cmd} --address {dut['mac']} --lock-wait {PROVISION_LOCK_WAIT_S:g}",
+                capture=True,
+                timeout=timeout + PROVISION_LOCK_WAIT_S,
+            )
             out = (p.stdout or "").strip()
             _log(f"[kiosk] rig: {(p.stderr or '')[-600:]}")
             try:
@@ -606,8 +612,8 @@ def run(args) -> int:
                 ir = _rig_json(
                     f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision "
                     f"--ssid {shlex.quote(ssid)} --pass {shlex.quote(pw or '')} --timeout 30 "
-                    f"--deadline 170 --lock-wait {PROVISION_LOCK_WAIT_S:g}",
-                    200 + PROVISION_LOCK_WAIT_S,
+                    "--deadline 170",
+                    200,
                 )
             except subprocess.TimeoutExpired as e:
                 tail = (

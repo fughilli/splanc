@@ -419,6 +419,57 @@ void test_panic_dispatch() {
   CHECK(ring.stored() == 1 && ring.at(0) && ring.at(0)->kind == kPanic && ring.at(0)->arg == (int32_t)pc);
 }
 
+// What lm_incident_storage_lost does with the ring: a record per file and cause, once.
+bool storage_lost(Ring &ring, RateLimit &rate, const char *file, int32_t what, uint32_t now_ms) {
+  if (holds(ring, kStorageLost, file, what)) return false;
+  return capture(ring, rate, kStorageLost, file, what, 0, now_ms, true, [](Record &) {});
+}
+
+void test_storage_lost() {
+  static Store s;
+  memset(&s, 0, sizeof s);
+  {
+    Ring ring(&s);
+    ring.boot();
+    RateLimit rate;
+    // Every file of one start gets its record: the 10 s limit per kind doesn't apply.
+    CHECK(storage_lost(ring, rate, "map.pb", kNotLoaded, 100));
+    CHECK(storage_lost(ring, rate, "fx.pb", kNotLoaded, 101));
+    CHECK(storage_lost(ring, rate, "tls_id.bin", kNotLoaded, 102));
+    // The same file, another cause.
+    CHECK(storage_lost(ring, rate, "fx.pb", kNotSaved, 103));
+    CHECK(!storage_lost(ring, rate, "fx.pb", kNotSaved, 60000));
+    CHECK(ring.stored() == 4);
+  }
+  // The files stay broken for 30 starts: still one record each.
+  for (int boot = 0; boot < 30; boot++) {
+    Ring ring(&s);
+    ring.boot();
+    RateLimit rate;
+    CHECK(!storage_lost(ring, rate, "map.pb", kNotLoaded, 100));
+    CHECK(!storage_lost(ring, rate, "fx.pb", kNotLoaded, 101));
+    CHECK(!storage_lost(ring, rate, "tls_id.bin", kNotLoaded, 102));
+    CHECK(ring.stored() == 4);
+  }
+  // Newer records pushed it out: it is said again.
+  Ring ring(&s);
+  ring.boot();
+  RateLimit rate;
+  for (uint32_t i = 0; i < kSlots; i++) {
+    Record r = make(kSessionClose, "close", (int32_t)i);
+    ring.commit(r);
+  }
+  CHECK(storage_lost(ring, rate, "map.pb", kNotLoaded, 100));
+  // A power cycle empties the ring: it is said again too.
+  memset(&s, 0xa5, sizeof s);
+  Ring cold(&s);
+  cold.boot();
+  CHECK(storage_lost(cold, rate, "map.pb", kNotLoaded, 100));
+  // A tag longer than the field matches itself.
+  CHECK(storage_lost(cold, rate, "a-long-file-name.bin", kNotLoaded, 100));
+  CHECK(!storage_lost(cold, rate, "a-long-file-name.bin", kNotLoaded, 100));
+}
+
 }  // namespace
 
 int main() {
@@ -434,6 +485,7 @@ int main() {
   test_encode_incidents();
   test_boot_died_round_trip();
   test_panic_dispatch();
+  test_storage_lost();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

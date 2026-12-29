@@ -922,6 +922,16 @@ class AppState {
     return last && this.lastAddrAnswers.has(devId) ? certApprovalUrl(last) : null;
   }
 
+  /** The active lamp worked here before and isn't where it was saved: nothing there refuses the
+   * connection (that would be a lamp that is busy, or forgot its certificate), or it is saved
+   * under its name and that isn't found. It may be on with a new address. */
+  mayHaveMoved(): boolean {
+    const dev = deviceStore.active();
+    const kind = this.status.trustKind;
+    if (!dev || !this.status.certUrl || isBleUrl(dev.wssUrl)) return false;
+    return kind === "moved" || (kind === "again" && (isLocalName(dev.wssUrl) || !this.savedRefused.has(dev.id)));
+  }
+
   /** The other page the active lamp's certificate can be trusted at, while a trust prompt
    * stands: its saved address or its own name. A browser can't tell a name this network
    * doesn't look up (many phones) from an untrusted certificate, so neither page is sure

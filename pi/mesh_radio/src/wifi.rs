@@ -305,6 +305,7 @@ impl<R: RawRadio> Backhaul for WifiBackhaul<R> {
                 len: p.mesh.len(),
                 rssi_dbm: raw.rssi_dbm.unwrap_or(self.cfg.default_rssi_dbm),
                 rx_us: self.now_us,
+                air_us: 0,
                 src_mac: p.sa,
                 backhaul: self.cfg.backhaul,
             });

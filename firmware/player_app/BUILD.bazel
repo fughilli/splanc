@@ -2417,6 +2417,7 @@ cc_library(
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
+        "mdns_schedule.h",
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
@@ -3663,6 +3664,18 @@ cc_library(
     hdrs = ["psk_reject.h"],
 )
 
+# When the lamp announces its mDNS records: a burst on every (re)join, then once a minute (#2213).
+cc_library(
+    name = "mdns_schedule",
+    hdrs = ["mdns_schedule.h"],
+)
+
+cc_test(
+    name = "mdns_schedule_test",
+    srcs = ["mdns_schedule_test.cc"],
+    deps = [":mdns_schedule"],
+)
+
 # A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
 cc_library(
     name = "ap_drop",
@@ -4344,6 +4357,20 @@ cc_test(
 rust_test(
     name = "boot_replay_test",
     srcs = ["tests/boot_replay.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The storage mounts but map.pb / fx.pb hold the wrong bytes: the start goes on (#2041).
+rust_test(
+    name = "damaged_files_test",
+    srcs = ["tests/damaged_files.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

@@ -458,26 +458,43 @@ test("a once-trusted device that refuses (busy with another client) is not sent 
   assert.equal(appState.status.error, null);
 });
 
-test("a once-trusted device that keeps refusing offers trust-again and Bluetooth, and still reconnects on its own (#444)", async () => {
-  const player = await trustedOnce("10.0.0.61", 0x61, "Big Lamp");
-  player.mode = "refuse";
-  appState.connect("wss://10.0.0.61/ws");
-  await advance(20_000); // past the warm budget
+for (const bluetooth of [true, false]) test(`a once-trusted device that keeps refusing offers trust-again${bluetooth ? " and Bluetooth" : ", and no Bluetooth button in a browser without Bluetooth"}, and still reconnects on its own (#444)`, async () => {
+  // The user closes the browser's Bluetooth list again: nothing about the lamp changes.
+  const bt = bluetooth
+    ? installBluetooth(() => {
+        throw new DOMException("cancelled", "NotFoundError");
+      })
+    : null;
+  try {
+    const host = bluetooth ? "10.0.0.61" : "10.0.0.62";
+    const player = await trustedOnce(host, bluetooth ? 0x61 : 0x62, "Big Lamp");
+    player.mode = "refuse";
+    appState.connect(`wss://${host}/ws`);
+    await advance(20_000); // past the warm budget
 
-  assert.equal(appState.status.text, "not reachable", "a lamp that is only off asks nobody to trust anything");
-  assert.equal(appState.status.trustKind, "again");
-  openDeviceSheet();
-  const text = all(".device-trust-text")[0]?.textContent ?? "";
-  assert.match(text, /^Big Lamp isn't reachable over Wi-Fi\. It may be switched off/);
-  assert.match(text, /certificate may need confirming again.*$/, "second, under it");
-  assert.match(text, /one Wi-Fi connection at a time/);
-  assert.ok(button("Trust again & connect"));
-  assert.ok(button("Connect over Bluetooth"), "the fallback that needs neither");
+    assert.equal(appState.status.text, "not reachable", "a lamp that is only off asks nobody to trust anything");
+    assert.equal(appState.status.trustKind, "again");
+    openDeviceSheet();
+    const text = all(".device-trust-text")[0]?.textContent ?? "";
+    assert.match(text, /^Big Lamp isn't reachable over Wi-Fi\. It may be switched off/);
+    assert.match(text, /certificate may need confirming again.*$/, "second, under it");
+    assert.match(text, /one Wi-Fi connection at a time/);
+    assert.ok(button("Trust again & connect"));
+    if (bt) {
+      button("Connect over Bluetooth").click(); // the fallback that needs neither
+      await advance(500, 100);
+      assert.equal(bt.requests.length, 1, "it opens the browser's Bluetooth list");
+    } else {
+      assert.throws(() => button("Connect over Bluetooth"), /no button/, "it could only fail here");
+    }
 
-  player.mode = "answer";
-  await advance(20_000); // one slow retry (GAVE_UP_RETRY_MS)
-  assert.equal(appState.status.state, "connected", "not wedged at the trust card");
-  assert.equal(appState.status.certUrl, null);
+    player.mode = "answer";
+    await advance(20_000); // one slow retry (GAVE_UP_RETRY_MS)
+    assert.equal(appState.status.state, "connected", "not wedged at the trust card");
+    assert.equal(appState.status.certUrl, null);
+  } finally {
+    bt?.restore();
+  }
 });
 
 test("a lamp that loses power while connected is not reachable, with how long; trust is never asked for", async () => {
