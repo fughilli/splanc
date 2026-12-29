@@ -103,4 +103,38 @@ constexpr uint8_t glow_at(uint32_t ms) {
   return (uint8_t)((p < 1000 ? p : 2000 - p) * kGlow / 1000);
 }
 
+// The count of a start whose setup() is still busy comes from a small task, on memory that the
+// render task owns later (main.cpp rhythm_task). This settles who may use it, and the Rhythm:
+// the task between take() and done(), everybody else once stop() has said true.
+class Handover {
+ public:
+  void ready() { __atomic_store_n(&s_, kDue, __ATOMIC_RELEASE); }  // before the task is created
+  // The task, when it is time: true = it counts now. False: it came too late, somebody else does.
+  bool take() { return step(kDue, kBusy); }
+  void done() { __atomic_store_n(&s_, kDone, __ATOMIC_RELEASE); }
+  // From now on the task does nothing any more. False: it is in the middle of it, ask again.
+  bool stop() { return step(kDue, kDone) || __atomic_load_n(&s_, __ATOMIC_ACQUIRE) != kBusy; }
+
+ private:
+  enum : uint8_t { kIdle, kDue, kBusy, kDone };
+  bool step(uint8_t from, uint8_t to) {
+    return __atomic_compare_exchange_n(&s_, &from, to, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+  }
+  uint8_t s_ = kIdle;
+};
+// How long the render task's start waits for a count that is being written. One takes a few ms, or
+// one flash sector erase (up to 400 ms, when nothing could be drawn either).
+constexpr uint32_t kHandoverMs = 500;
+// Take the memory back: true once the task is known to be gone. `wait` sleeps a millisecond,
+// `end` deletes the task and says whether the scheduler has really let go of it. False after
+// `limit_ms`, or if it has not: the memory is still in use, take other memory.
+template <class Wait, class End>
+bool take_back(Handover &h, uint32_t limit_ms, Wait wait, End end) {
+  for (uint32_t ms = 0; !h.stop(); ms++) {
+    if (ms >= limit_ms) return false;
+    wait();
+  }
+  return end();
+}
+
 }  // namespace lm_rhythm

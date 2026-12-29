@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 #include "firmware/player_app/safe_start_core.h"
 
@@ -71,9 +72,127 @@ struct Lamp {
     for (int i = 0; i < n; i++) run(kRstPowerOn, on_ms);
   }
 };
+
+// One start as main.cpp does it, millisecond by millisecond: the early task (if it could be
+// created) counts after kSaveMs and writes for `write_ms`, setup() wants the render task's memory
+// back at `ready_ms`, and loop() follows. What a start must never do is checked on the way.
+struct Start {
+  uint32_t ready_ms = 4300, write_ms = 3;
+  bool created = true, heap = true;
+  // What came of it.
+  uint32_t light_ms = 0, loop_ms = 0;
+  bool own_stack = false;  // the render task runs on the borrowed memory, as always
+  int counted = 0, passes = 0;
+
+  void run(uint32_t until = 20000) {
+    Handover h;
+    Rhythm r;
+    r.begin(kRstPowerOn, 0);
+    CHECK(r.due());
+    h.ready();
+    bool alive = created, task = created, busy = false;
+    uint32_t now = 0, busy_until = 0;
+    auto tick = [&] {  // the task, up to its next sleep
+      if (alive && !busy && now >= kSaveMs && busy_until == 0 && h.take()) {
+        CHECK(r.poll(now, true) == Act::kSave);
+        busy = true, busy_until = now + write_ms;
+      }
+      if (busy && now >= busy_until) busy = false, counted++, h.done();
+      now++;
+    };
+    auto gone = [&](uint32_t limit) {
+      if (!task) return true;
+      return take_back(h, limit, tick, [&] {
+        CHECK(!busy);  // never in the middle of a write
+        return alive = task = false, true;
+      });
+    };
+    auto launch = [&](uint32_t limit) {
+      const bool mine = gone(limit);
+      if (!mine && !heap) return;
+      CHECK(!mine || !alive);  // never two tasks on one stack
+      own_stack = mine, light_ms = now;
+    };
+    while (now < ready_ms) tick();
+    launch(kHandoverMs);
+    loop_ms = now;
+    for (; now < until; tick(), passes++) {
+      if (!light_ms) launch(0);
+      if (!gone(0)) continue;
+      const Act a = r.poll(now, true);
+      if (a == Act::kSave) counted++;
+    }
+  }
+};
 }  // namespace
 
 int main() {
+  for (uint32_t ready : {200u, 990u, 999u, 1000u, 1001u, 1002u, 1005u, 1400u, 2900u, 4300u})
+    for (uint32_t write : {0u, 3u, 60u, 400u, 499u, 501u, 900u, 5000u, 1000000u})
+      for (int k = 0; k < 4; k++) {
+        Start s;
+        s.ready_ms = ready, s.write_ms = write;
+        s.created = k & 1, s.heap = k & 2;
+        s.run();
+        const bool stuck = write == 1000000u;
+        // It is counted once, by the task or by loop(), unless the write itself never ends.
+        const bool by_task = s.created && ready > kSaveMs;
+        CHECK(s.counted == (by_task && stuck ? 0 : 1));
+        // setup() is over in time, whatever the task does, and loop() runs.
+        CHECK(s.loop_ms <= ready + kHandoverMs && s.passes > 10000);
+        if (!by_task) CHECK(s.loop_ms == ready);  // no task, or not its time yet: no wait at all
+        // Light: at once, or after the wait; with no memory left, as soon as the task has ended.
+        if (s.heap) CHECK(s.light_ms && s.light_ms <= ready + kHandoverMs);
+        const uint32_t end = kSaveMs + 1 + write;
+        if (!s.heap) CHECK(by_task && stuck ? !s.light_ms : s.light_ms <= (end > ready ? end : ready) + 1);
+        // The usual case takes no other memory.
+        if (!by_task || end <= ready + kHandoverMs - 2) CHECK(s.own_stack);
+      }
+  // The same with two real threads: what the task touches is never touched by the other side.
+  for (int i = 0; i < 3000; i++) {
+    Handover h;
+    int shared = 0;  // plain on purpose
+    bool took = false;
+    h.ready();
+    std::thread task([&] {
+      if (!h.take()) return;
+      took = true;
+      for (int k = 0; k < i % 50; k++) shared = shared + 1;
+      h.done();
+    });
+    for (int k = 0; k < i % 7; k++) std::this_thread::yield();
+    CHECK(take_back(h, 1u << 30, [] { std::this_thread::yield(); }, [] { return true; }));
+    const int seen = shared;
+    shared = -1;
+    task.join();
+    CHECK(shared == -1 && seen == (took ? i % 50 : 0));
+  }
+  {  // the task that would not end: its memory is not given back
+    Handover h;
+    CHECK(!take_back(h, 0, [] {}, [] { return false; }));
+  }
+  // The power goes in the middle of a write: the store then holds the old count or the new one
+  // (NVS's own promise). At each of the seven steps, both ways: the lock never goes without a
+  // whole rhythm, and a new one always works.
+  for (int at = 0; at < 7; at++)
+    for (int kept = 0; kept < 2; kept++) {
+      Lamp l;
+      l.in_setup = true;
+      for (int i = 0; i < 7; i++) {
+        const uint8_t before = l.nvs;
+        l.run(kRstPowerOn, i == at ? 1010 : i == 5 ? 30000 : 5000);
+        if (i == at && kept) l.nvs = before;
+      }
+      if (!l.locked) CHECK(!kept && at < 5);  // seven whole ones all the same
+      for (int i = 0; i < 2; i++) l.run(kRstPowerOn, 130000);  // left alone: nothing stays behind
+      CHECK(l.nvs == 0);
+      l.locked = true;
+      l.rhythm(5, 5000);
+      l.run(kRstPowerOn, 30000);
+      CHECK(l.locked);
+      l.run(kRstPowerOn, 5000);
+      CHECK(!l.locked);
+    }
   {  // the way in: six short power-ons, on for half a minute, off and on
     Lamp l;
     l.rhythm(5);

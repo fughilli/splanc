@@ -5149,6 +5149,12 @@ static uint32_t render_once() {
     const uint8_t w = lm_rhythm::glow_at((uint32_t)millis());
     leds[0] = Rgb(w, w, w);
   }
+#if defined(LM_MESH_DEVKEY)
+  if (static bool s_first = true; s_first && show) {
+    s_first = false;
+    Log().printf("[boot] first light at %u ms\n", (unsigned)millis());
+  }
+#endif
   s_identify.wake_ms = 0;  // read again at the frame pacing below
   if (g_identify_start_ms != 0) {
     identify_blink_frame();
@@ -6446,6 +6452,12 @@ static void kiosk_return(uint32_t now) {
 static const char kRhythmKey[] = "pwr_rhythm";
 static lm_rhythm::Rhythm g_rhythm;
 static bool g_rhythm_blink = false;  // owed to the first call from loop()
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+static lm_rhythm::Handover g_rhythm_handover;
+static TaskHandle_t g_rhythm_task = nullptr;
+static bool g_rhythm_stack_lost = false;  // it would not end: its memory is never used again
+static bool rhythm_task_gone(uint32_t limit_ms);
+#endif
 static void rhythm_save(lm_rhythm::Act a, uint32_t now, bool starting) {
   const unsigned n = g_rhythm.count();
   const bool saved = prefs.putUChar(kRhythmKey, (uint8_t)n) == 1;
@@ -6462,6 +6474,9 @@ static void rhythm_save(lm_rhythm::Act a, uint32_t now, bool starting) {
 // the first call from loop().
 static void poll_power_rhythm(bool starting = false) {
   static bool s_begun = false;
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  if (!rhythm_task_gone(0)) return;  // still writing the count: the detector is the task's
+#endif
   const uint32_t now = millis();
   if (g_rhythm_blink && !starting) {
     g_rhythm_blink = false;
@@ -6525,41 +6540,41 @@ extern "C" void lm_link_waiting(void) { poll_power_rhythm(/*starting=*/true); }
 // must not wait for that. If this start may count, a task of its own does it after a second: only
 // on a lamp with a lock the rhythm may take off, and only after the power was gone. Anything else
 // starts exactly as without it. The switch-off that confirms the rhythm is loop()'s.
-enum : uint8_t { kRhythmIdle, kRhythmDue, kRhythmBusy, kRhythmDone };
-static uint8_t g_rhythm_task_state = kRhythmIdle;
-static TaskHandle_t g_rhythm_task = nullptr;
-static bool rhythm_task_step(uint8_t from, uint8_t to) {
-  return __atomic_compare_exchange_n(&g_rhythm_task_state, &from, to, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-}
 static void rhythm_task(void *) {
   while (millis() < lm_rhythm::kSaveMs) vTaskDelay(1);
-  if (rhythm_task_step(kRhythmDue, kRhythmBusy)) {
+  if (g_rhythm_handover.take()) {
     const uint32_t now = millis();
     const lm_rhythm::Act a = g_rhythm.poll(now, true);
     if (a != lm_rhythm::Act::kNone) rhythm_save(a, now, /*starting=*/true);
-    __atomic_store_n(&g_rhythm_task_state, kRhythmDone, __ATOMIC_RELEASE);
+    g_rhythm_handover.done();
   }
-  for (;;) vTaskDelay(portMAX_DELAY);  // rhythm_task_end() ends it
+  for (;;) vTaskDelay(portMAX_DELAY);  // rhythm_task_gone() ends it
 }
-// Early in setup(), once the settings are readable.
+// Early in setup(), once the settings are readable. If the task can't be created, loop() counts.
 static void rhythm_task_start() {
   poll_power_rhythm(/*starting=*/true);
   if (!g_rhythm.due() || !lm_kiosk_power_unlock_on()) return;
   constexpr size_t kTcb = (sizeof(StaticTask_t) + 15) & ~(size_t)15;
   static_assert(kTcb + kRhythmTaskStack <= sizeof g_render_stack);
-  g_rhythm_task_state = kRhythmDue;
+  g_rhythm_handover.ready();
   g_rhythm_task = xTaskCreateStatic(rhythm_task, "rhythm", kRhythmTaskStack, nullptr, 2,
                                     g_render_stack + kTcb / sizeof(StackType_t),
                                     reinterpret_cast<StaticTask_t *>(g_render_stack));
 }
-// Before the render task takes its stack. A start that has not counted yet: loop() counts it.
-static void rhythm_task_end() {
-  if (!g_rhythm_task) return;
-  if (!rhythm_task_step(kRhythmDue, kRhythmDone)) {
-    while (__atomic_load_n(&g_rhythm_task_state, __ATOMIC_ACQUIRE) != kRhythmDone) vTaskDelay(1);
-  }
-  vTaskDelete(g_rhythm_task);
-  g_rhythm_task = nullptr;
+// True: there is no such task (any more), and nothing runs on the front of g_render_stack.
+static bool rhythm_task_gone(uint32_t limit_ms) {
+  if (!g_rhythm_task) return true;
+  return lm_rhythm::take_back(g_rhythm_handover, limit_ms, [] { vTaskDelay(pdMS_TO_TICKS(1)); }, [] {
+    const TaskHandle_t t = g_rhythm_task;
+    g_rhythm_task = nullptr;
+    const unsigned unused = (unsigned)uxTaskGetStackHighWaterMark(t);
+    vTaskDelete(t);
+    const bool gone = eTaskGetState(t) == eDeleted;  // in none of the scheduler's lists
+    g_rhythm_stack_lost = !gone;
+    Log().printf("[rhythm] early task %s, %u of %u B stack used at most\n", gone ? "ended" : "NOT ENDED",
+                 (unsigned)kRhythmTaskStack - unused, (unsigned)kRhythmTaskStack);
+    return gone;
+  });
 }
 #endif
 
@@ -7917,6 +7932,26 @@ static void drv_boot_poll() {
 }
 #endif
 
+#if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
+// Start the render task on g_render_stack, once the rhythm's early task has let go of it. If that
+// takes longer than `wait_ms`, light first: on a stack from the heap, for this start. Without
+// that memory either, loop() tries again: never two tasks on one stack, and never a hang.
+static bool g_render_launched = false;
+static void render_task_launch(uint32_t wait_ms) {
+  static StaticTask_t s_tcb;
+  StackType_t *stack = g_render_stack;
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  if (!rhythm_task_gone(wait_ms) || g_rhythm_stack_lost) {
+    stack = (StackType_t *)heap_caps_malloc(kRenderTaskStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (wait_ms || stack) Log().printf("[rhythm] render stack from the heap: %s\n", stack ? "ok" : "FAILED");
+    if (!stack) return;
+  }
+#endif
+  g_render_launched = true;
+  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio, stack, &s_tcb);
+}
+#endif
+
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
@@ -8308,14 +8343,9 @@ void setup() {
   // Drive the LEDs from a dedicated high-priority task so the pattern cadence
   // no longer rides on loop()'s cooperative WiFi/HTTP/BLE servicing.
   boot_step(lm_bootmark::kTasks);
-#if defined(LM_NETSTACK) && !defined(LM_LINK)
-  rhythm_task_end();
-#endif
-  static StaticTask_t render_tcb;
 #if LM_OTA_FAULT == 2
   // Fault-injection build (HITL OTA gate): never render, so the health check fails.
   Log().printf("[ota] LM_OTA_FAULT=2: render task not started (fault-injection build)\n");
-  (void)render_tcb;
 #else
   power_begin();
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -8325,11 +8355,11 @@ void setup() {
   // Render on core 0 and the dual-core worker on core 1 (fx_smp.rs): unpinned, the
   // two could land on the same core and take turns instead.
   smp_start();
+  static StaticTask_t render_tcb;
   xTaskCreateStaticPinnedToCore(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
                                 g_render_stack, &render_tcb, 0);
 #else
-  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
-                    g_render_stack, &render_tcb);
+  render_task_launch(lm_rhythm::kHandoverMs);
 #endif
 #endif
 #if !defined(LM_NETSTACK)
@@ -8602,6 +8632,9 @@ static void modules_publish() {
 
 void loop() {
   boot_mark_poll();
+#if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
+  if (!g_render_launched) render_task_launch(0);
+#endif
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
   {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
