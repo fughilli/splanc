@@ -6438,11 +6438,24 @@ static void kiosk_return(uint32_t now) {
 // The way back in when the owner secret is lost: the lamp switched off and on in a set rhythm
 // (power_rhythm_core.h) turns kiosk mode off, if its owner left that allowed. Everything else
 // on the lamp stays.
-static void poll_power_rhythm() {
+// `starting`: setup() still waits for something and nothing is drawn yet, so a blink is kept for
+// the first call from loop().
+static void poll_power_rhythm(bool starting = false) {
   static const char kKey[] = "pwr_rhythm";
   static lm_rhythm::Rhythm s_rhythm;
-  static bool s_begun = false;
+  static bool s_begun = false, s_blink = false;
   const uint32_t now = millis();
+  if (s_blink && !starting) {
+    s_blink = false;
+    player_identify_start();
+  }
+  const auto blink = [starting] {
+    if (starting) {
+      s_blink = true;
+    } else {
+      player_identify_start();
+    }
+  };
   if (!s_begun) {
     s_begun = true;
     static_assert(ESP_RST_POWERON == lm_rhythm::kRstPowerOn && ESP_RST_BROWNOUT == lm_rhythm::kRstBrownout);
@@ -6466,7 +6479,7 @@ static void poll_power_rhythm() {
     const bool saved = prefs.putUChar(kKey, (uint8_t)n) == 1;
     Log().printf("[rhythm] power-on %u of %u at %u ms%s\n", n, (unsigned)lm_rhythm::kArmed, (unsigned)now,
                  saved ? "" : ": could not be saved");
-    if (a == Act::kOpen) player_identify_start();
+    if (a == Act::kOpen) blink();
     return;
   }
   // The count goes first: one that can't be removed would turn a later kiosk off by itself.
@@ -6476,10 +6489,17 @@ static void poll_power_rhythm() {
   }
   s_rhythm.cleared();
   if (a != Act::kConfirm || !lm_kiosk_power_unlock()) return;
+  poll_kiosk_config();  // now: nobody may ever connect, and the next power cut would lock it again
   Log().printf("[rhythm] kiosk mode turned off\n");
   if (lm_incident_capture) lm_incident_capture(lm_incident::kKioskOff, "kiosk_off", 0, 0);
-  player_identify_start();
+  blink();
 }
+
+#if defined(LM_LINK)
+// netstack_setup() waits here for the front end (about 4 s, up to 15 s): a power-on counts after
+// a second all the same.
+extern "C" void lm_link_waiting(void) { poll_power_rhythm(/*starting=*/true); }
+#endif
 
 static void poll_kiosk() {
   uint32_t now = millis();

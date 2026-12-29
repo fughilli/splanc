@@ -45,6 +45,7 @@
 #include "player_ffi.h"
 
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
+extern "C" void lm_link_waiting(void);                                 // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
 // main.cpp: the front end's image (the first 4 bytes of its ELF SHA-256) and whether it is
@@ -987,6 +988,7 @@ void netstack_setup(void) {
       const int64_t t0 = esp_timer_get_time(), end = t0 + 15000 * 1000LL;
       while (!g_c6_sha_valid && esp_timer_get_time() < end) {
         sdio_rx();
+        lm_link_waiting();
         vTaskDelay(pdMS_TO_TICKS(10));
       }
       if (g_c6_sha_valid) printf("[link] C6 HELLO after %u ms\n", (unsigned)((esp_timer_get_time() - t0) / 1000));
