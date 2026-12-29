@@ -44,6 +44,9 @@
 
 #include "firmware/player_app/planned_restart.h"
 #include "p4_health.h"
+#if defined(LM_FLASH_SUSPEND)
+#include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
+#endif
 
 // link_transport.cpp: the link to the C6 front end (p4_health.h), and its image vs the one
 // this P4 carries (the first 4 bytes of each ELF SHA-256).
@@ -373,6 +376,68 @@ int refuse(const char *code, uint8_t *out, size_t cap) {
 
 // -- the arms ---------------------------------------------------------------------------
 
+// Each erase of the update, 64 KB at most (#1925): with flash auto-suspend on, an erase gives
+// way to every cache miss, and a render that misses all the time could starve it. If one
+// erase takes longer than this (about 5x a GD25Q128E's typical 64 KB erase, past its 1.2 s
+// datasheet maximum), the rest of this update's flash operations run with the cache off
+// again: one late frame per erase instead of an erase that never ends. Set before the
+// first P4 run with auto-suspend, not tuned to it.
+constexpr int64_t kStarvedEraseUs = 1500000;
+struct EraseStats {
+  uint32_t blocks;
+  int64_t longest_us;
+  uint32_t suspends_at_begin;
+  bool held;
+};
+static EraseStats g_es = {};
+
+uint32_t suspends_now() {
+#if defined(LM_FLASH_SUSPEND)
+  return lm_flash_suspends();
+#else
+  return 0;
+#endif
+}
+
+void erase_hold_release() {
+#if defined(LM_FLASH_SUSPEND)
+  lm_flash_auto_suspend_hold(0);
+#endif
+  g_es.held = false;
+}
+
+// Erases [at, at + len) in pieces that never cross a 64 KB boundary (one block erase each),
+// timing every piece (`[ota] erase` lines, set against the render's `[late]` intervals).
+// `erase(a, n)` erases one piece.
+template <class F>
+esp_err_t erase_timed(uint32_t at, uint32_t len, F erase) {
+  while (len > 0) {
+    uint32_t n = 0x10000 - (at & 0xFFFF);
+    if (n > len) n = len;
+    const uint32_t s0 = suspends_now();
+    const int64_t t0 = esp_timer_get_time();
+    const esp_err_t e = erase(at, n);
+    const int64_t us = esp_timer_get_time() - t0;
+    const uint32_t sus = suspends_now() - s0;
+    g_es.blocks++;
+    if (us > g_es.longest_us) g_es.longest_us = us;
+    log_line("erase at %lu %lu B us=%lld suspends=%lu%s", (unsigned long)at, (unsigned long)n, (long long)us,
+             (unsigned long)sus, g_es.held ? " held" : "");
+    if (e != ESP_OK) return e;
+#if defined(LM_FLASH_SUSPEND)
+    if (us > kStarvedEraseUs && lm_flash_auto_suspend_on() && !g_es.held) {
+      lm_flash_auto_suspend_hold(1);
+      g_es.held = true;
+      log_line("erase took %lld ms (> %lld): the rest of this update runs with the cache off", (long long)(us / 1000),
+               (long long)(kStarvedEraseUs / 1000));
+    }
+#endif
+    at += n;
+    len -= n;
+  }
+  return ESP_OK;
+}
+
 int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t cap) {
   if (!g_nvs || !g_next) return refuse("legacy_layout", out, cap);  // the one-time USB migration
   if (g_pending) return refuse("busy", out, cap);  // this image hasn't proved itself yet
@@ -400,6 +465,9 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
     return refuse("flash_error", out, cap);
   }
   route_begin(ota_session_offset());
+  erase_hold_release();
+  g_es = {};
+  g_es.suspends_at_begin = suspends_now();
   g_error = nullptr;
   // A new install: the last one's rollback reason no longer applies.
   g_rb_why[0] = 0;
@@ -454,6 +522,7 @@ bool work_take_inflate() {
 // again).
 void work_release_idle() {
   if (!g_work.used_ms || millis() - g_work.used_ms < 10000) return;
+  erase_hold_release();  // an update that stopped (a dropped link) doesn't keep the hold
   free(g_work.inflated);
   free(g_work.tinfl);
   free(g_work.bounce);
@@ -467,6 +536,7 @@ struct ChunkTimes {
   int64_t inflate_us, erase_us, write_us, first_us, last_us;
 };
 static ChunkTimes g_ct = {};
+
 
 // esp_flash_write takes a source outside internal RAM (the link's message buffer and
 // g_work.inflated are PSRAM) through a 32-byte stack buffer: a bus acquire + cache disable /
@@ -506,7 +576,9 @@ esp_err_t write_payload(uint32_t at, const uint8_t *src, size_t len) {
   while (g_route.area_erased < off + len) {
     const uint32_t n = fe_area::kAreaSize - g_route.area_erased < 0x10000 ? fe_area::kAreaSize - g_route.area_erased
                                                                           : 0x10000;
-    if (const esp_err_t e = esp_flash_erase_region(nullptr, g_route.area + g_route.area_erased, n); e != ESP_OK)
+    if (const esp_err_t e = erase_timed(g_route.area + g_route.area_erased, n,
+                                        [](uint32_t a, uint32_t k) { return esp_flash_erase_region(nullptr, a, k); });
+        e != ESP_OK)
       return e;
     g_route.area_erased += n;
   }
@@ -549,7 +621,8 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
   // area is erased as it is written, write_payload).
   const uint32_t erase_end = p.erase_off + p.erase_len < slot_part_end() ? p.erase_off + p.erase_len : slot_part_end();
   if (p.erase_len > 0 && erase_end > p.erase_off &&
-      esp_partition_erase_range(g_next, p.erase_off, erase_end - p.erase_off) != ESP_OK)
+      erase_timed(p.erase_off, erase_end - p.erase_off,
+                  [](uint32_t a, uint32_t k) { return esp_partition_erase_range(g_next, a, k); }) != ESP_OK)
     return refuse("flash_error", out, cap);
   const int64_t t2 = esp_timer_get_time();
   if (const esp_err_t e = write_payload(p.write_at, data, p.len); e != ESP_OK) {
@@ -575,8 +648,17 @@ int on_finish(uint8_t *out, size_t cap) {
              (unsigned long)g_ct.chunks, (unsigned long)g_ct.bytes, (long long)(span / 1000),
              (long long)(g_ct.inflate_us / 1000), (long long)(g_ct.erase_us / 1000), (long long)(g_ct.write_us / 1000),
              (long long)((span - g_ct.inflate_us - g_ct.erase_us - g_ct.write_us) / 1000));
+    log_line("erases: %lu, longest %lld ms, suspends %lu, auto-suspend %s%s", (unsigned long)g_es.blocks,
+             (long long)(g_es.longest_us / 1000), (unsigned long)(suspends_now() - g_es.suspends_at_begin),
+#if defined(LM_FLASH_SUSPEND)
+             lm_flash_auto_suspend_on() ? "on" : "off",
+#else
+             "off",
+#endif
+             g_es.held ? " (held after a starved erase)" : "");
     g_ct = {};
   }
+  erase_hold_release();
   uint8_t want[32], got[32];
   ota_session_sha256(want);
   const uint32_t size = ota_session_size(), v = ota_session_version(), t0 = millis();
