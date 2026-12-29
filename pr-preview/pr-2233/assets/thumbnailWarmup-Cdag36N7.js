@@ -1,0 +1,1 @@
+import{n as e}from"./thumbnail-runtime-BUkzAVha.js";location.hash.split(`?`)[0]===`#/effects`&&e();
