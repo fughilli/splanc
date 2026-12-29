@@ -49,7 +49,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "70/72 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "72/74 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -378,6 +378,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

@@ -20,11 +20,11 @@
     "risks_mitigated": 6,
     "mitigations": 16,
     "mitigations_verified": 6,
-    "test_cases": 6266,
-    "test_cases_owned": 1107,
-    "test_cases_unowned": 5159,
+    "test_cases": 6271,
+    "test_cases_owned": 1109,
+    "test_cases_unowned": 5162,
     "test_cases_quarantined": 0,
-    "gaps": 116
+    "gaps": 118
   },
   "attribution": {
     "mode": "model",
@@ -4125,8 +4125,8 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1815,
-        "owned": 207,
+        "cases": 1820,
+        "owned": 209,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -7671,6 +7671,24 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
         "entities": [
@@ -7968,7 +7986,7 @@
     ],
     "granularity": {
       "owned_by_literal": 263,
-      "owned_by_pattern": 811,
+      "owned_by_pattern": 813,
       "owned_by_whole": 33,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -32365,6 +32383,36 @@
       "file": "pi/hitl/tests/test_mesh_effect_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_effect_core::test_cue_is_judged_by_the_frame_the_lamps_logged",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_effect_core::test_cue_is_judged_by_the_frame_the_lamps_logged",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_effect_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_effect_core::test_cue_missing_or_off_grid_load_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_effect_core::test_cue_missing_or_off_grid_load_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_effect_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_effect_core::test_cue_same_frame_number_on_different_time_bases_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_effect_core::test_cue_same_frame_number_on_different_time_bases_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_effect_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_effect_core::test_gate",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_effect_core::test_gate",
@@ -40324,6 +40372,32 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_wifi_cadence_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_wifi_stations.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1]",
@@ -85283,8 +85357,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 72,
-        "passed": 70,
+        "members": 74,
+        "passed": 72,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -85831,6 +85905,24 @@
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_serial_noise_does_not_destroy_captured_diagnostics",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_wifi_stations::*",
           "via": "model",
           "state": "passed",
           "owned": true,
@@ -89343,7 +89435,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "70/72 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "72/74 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -89752,6 +89844,18 @@
       "kind": "unlocked-member",
       "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
