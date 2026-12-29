@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6150,
+    "test_cases": 6151,
     "test_cases_owned": 1059,
-    "test_cases_unowned": 5091,
+    "test_cases_unowned": 5092,
     "test_cases_quarantined": 0,
     "gaps": 113
   },
@@ -1407,6 +1407,15 @@
         "in_lane": true
       },
       "//firmware/player_app:clock_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:clock_user_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -10634,6 +10643,16 @@
     {
       "case": "//firmware/player_app:clock_test#[target]",
       "target": "//firmware/player_app:clock_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:clock_user_test#[target]",
+      "target": "//firmware/player_app:clock_user_test",
       "path": "[target]",
       "owner": null,
       "via": null,
