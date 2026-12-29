@@ -686,6 +686,10 @@ def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
     return [s for s in slots if not s.cordoned and s.capacity >= need and s.room >= need]
 
 
+# The rig AP's {"ssid", "psk"}, as a file in a reservation's container.
+WIFI_FILE = "/run/hitl/wifi.json"
+
+
 def serves_ap(status: dict) -> bool:
     """True if a rig's /status advertises a provisioning AP (ssid) for its DUTs."""
     p = status.get("provisioning") or {}
@@ -2057,15 +2061,28 @@ class Reservation:
     def wifi(self) -> tuple[str, str] | None:
         """The rig's provisioning-network creds as (ssid, psk), or None if it runs
         none. Lets the e2e provision the DUT onto the rig's own AP with no external
-        network — the daemon serves the creds via /status.provisioning."""
+        network. From /status if it has both, else from the file in the reservation's
+        container (WIFI_FILE)."""
         try:
-            st = _get(f"{self.server}/status")
+            p = _get(f"{self.server}/status").get("provisioning")
         except Exception:  # noqa: BLE001
             return None
-        p = st.get("provisioning")
         if not p or not p.get("ssid"):
             return None
-        return (p["ssid"], p.get("psk", ""))
+        if p.get("psk"):
+            return (p["ssid"], p["psk"])
+        r = self.ssh(f"cat {WIFI_FILE}", capture=True, timeout=60)
+        try:
+            w = json.loads(r.stdout) if r.returncode == 0 else {}
+        except ValueError:
+            w = {}
+        if not isinstance(w, dict) or not w.get("ssid") or not w.get("psk"):
+            # The network is there, so None ("runs none") would mislead.
+            raise ReserveError(
+                f"{self.host}: the rig serves {p['ssid']} but its container has no usable "
+                f"{WIFI_FILE} (exit {r.returncode})"
+            )
+        return (w["ssid"], w["psk"])
 
     def wifi_stations(self, dut_ip: str | None = None) -> dict:
         """The rig AP's per-station link stats for THIS reservation's DUT(s).

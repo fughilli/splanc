@@ -3,7 +3,8 @@
 The P4's C6 link and Ethernet each allocate from their own reserve (firmware/player_app/
 net_arena.h). A request a reserve can't serve goes to the shared heap and is counted in the
 `[ram] reserve link=free/size low= fb= eth=free/size low= fb=` status line. Through Ethernet
-cable pulls (the PHY powered down and up) and a C6 link reset, no reserve may run dry.
+cable pulls (the PHY powered down and up) and a C6 link reset, no reserve may run dry, and the
+C6 comes back from a second reset while the shared heap is used up.
 """
 
 from __future__ import annotations
@@ -14,6 +15,9 @@ from dataclasses import dataclass, field
 _RESERVE = re.compile(
     r"\[ram\] reserve link=(\d+)/(\d+) low=(\d+) fb=(\d+) eth=(\d+)/(\d+) low=(\d+) fb=(\d+)"
 )
+
+
+_HELD = re.compile(r"\[ram\] console: holding for \d+ s: (\d+) B free")
 
 
 @dataclass
@@ -29,13 +33,15 @@ class Faults:
     link_up_after: int = 0  # "[eth] link up" after the first PHY off
     c6_reset: bool = False  # the console's LINK RESET was taken
     c6_back: bool = False  # and the front end came back over SDIO
+    held_free: int = -1  # shared heap left during the second reset ("[ram] console: holding")
+    c6_back_held: bool = False  # the C6 came back from it before the memory was given back
     refused: str = ""  # the last "[ram] reserve <name> refused" line: the largest refused request
     failures: list[str] = field(default_factory=list)
 
 
 def read(console: str) -> Faults:
     f = Faults()
-    faulted = reset = False
+    faulted = reset = held = False
     for line in console.splitlines():
         m = _RESERVE.search(line)
         if m:
@@ -59,12 +65,19 @@ def read(console: str) -> Faults:
             f.link_up_after += 1
         elif "[link] console: resetting the front end" in line:
             f.c6_reset = reset = True
+        elif m := _HELD.search(line):
+            f.held_free, held, reset = int(m[1]), True, False
+        elif "[ram] hold over" in line:
+            held = False
         elif reset and "front end up over SDIO" in line:
-            f.c6_back = True
+            if f.held_free < 0:
+                f.c6_back = True
+            elif held:
+                f.c6_back_held = True
     return f
 
 
-def verdict(f: Faults, pulls: int) -> list[str]:
+def verdict(f: Faults, pulls: int, held_max: int = 2048) -> list[str]:
     why = []
     if f.reserve_lines == 0:
         why.append("no [ram] reserve status lines")
@@ -80,4 +93,8 @@ def verdict(f: Faults, pulls: int) -> list[str]:
         why.append(f"link down/up seen {f.link_down}/{f.link_up_after} of {pulls} pulls")
     if not f.c6_reset or not f.c6_back:
         why.append("the C6 link reset was not taken or the front end did not come back")
+    if not 0 <= f.held_free <= held_max:
+        why.append(f"the shared heap was not used up ({f.held_free} B free)")
+    elif not f.c6_back_held:
+        why.append("with the shared heap used up, the front end did not come back")
     return why

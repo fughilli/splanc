@@ -11,7 +11,10 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//firmware/loader:ota_flash.bzl", "ota_flash")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
+load("//firmware/p4:p4_flash.bzl", "p4_flash")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -118,4 +121,47 @@ genrule(
 filegroup(
     name = "partitions_p4_ota_bin",
     srcs = ["partitions_p4_ota.bin"],
+)
+
+# The USB launchers against a stand-in esptool: neither erases a lamp's storage, both clear
+# another firmware's (#2041). The images are placeholders; the partition tables are real.
+filegroup(
+    name = "fake_esptool",
+    testonly = True,
+    data = ["testdata/bin/esptool"],
+)
+
+p4_flash(
+    name = "flash_p4_fake",
+    testonly = True,
+    app = "hello.cpp",
+    baud = P4_FLASH_BAUD,
+    boot_app0 = "hello.cpp",
+    bootloader = "hello.cpp",
+    partitions = ":partitions_p4_ota_bin",
+    tool_from = ":fake_esptool",
+)
+
+ota_flash(
+    name = "flash_c6_fake",
+    testonly = True,
+    bootloader = "hello.cpp",
+    loader = "hello.cpp",
+    otadata = "hello.cpp",
+    partitions = "//firmware/loader:partitions_ota_bin",
+    tool_from = ":fake_esptool",
+)
+
+py_test(
+    name = "flash_launcher_test",
+    size = "small",
+    srcs = ["flash_launcher_test.py"],
+    data = [
+        ":flash_c6_fake",
+        ":flash_p4_fake",
+    ],
+    env = {
+        "C6_LAUNCHER": "$(rootpath :flash_c6_fake)",
+        "P4_LAUNCHER": "$(rootpath :flash_p4_fake)",
+    },
 )

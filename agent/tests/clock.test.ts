@@ -80,6 +80,8 @@ test("set_clock: an IANA zone and an explicit time", { skip }, async () => {
   assert.ok(Math.abs(Number(m["unixMs"]) - Date.parse("2027-07-01T12:00:00Z")) < 2000);
   assert.equal(r["local_time"], "14:00:00", "CEST");
   assert.equal(r["zone"], "Europe/Berlin (CEST)");
+  await s.setClock({ tz: "Asia/Tokyo" });
+  assert.equal(sent("set_wall_clock").at(-1)!["pushedBy"], "WALL_CLOCK_PUSHER_MANUAL", "a zone alone, too");
   await assert.rejects(s.setClock({ tz: "Mars/Olympus" }), /unknown time zone/);
   await assert.rejects(s.setClock({ time: "2027-07-01 12:00" }), /zone/);
   s.close();

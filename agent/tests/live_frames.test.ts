@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import { BridgeLiveClient, type LiveSocket } from "../../web/src/net/bridgeLive";
-import { bridgeSocketFactory } from "../../web/src/net/bridgeSocket";
+import { BridgeSocket } from "../../web/src/net/bridgeSocket";
 import { LedMapperClient, ServerErrorReply } from "../../web/src/net/client";
 import { encodeClient } from "../../web/src/net/proto";
 import { refusedFrame } from "../src/bridge/frames";
@@ -104,7 +104,7 @@ function app(name: string, old = false): BridgeLiveClient {
 
 function lamp(link: BridgeLiveClient, p: FakePlayer): LedMapperClient {
   const c = new LedMapperClient(`wss://${p.host}/ws`, {
-    socketFactory: bridgeSocketFactory(() => link, idOf(p)),
+    socketFactory: () => new BridgeSocket(link, idOf(p)),
     certTrustPossible: false,
     backoffMs: [30, 60, 100],
   });
@@ -302,4 +302,51 @@ test("the way to the bridge changes: the lamp stays connected and no answer is l
   stop = true;
   await work;
   assert.equal(down, 0);
+});
+
+for (const known of ["before the bridge started", "while the bridge knew it"]) test(`a lamp that was reset ${known}: listed as such, unused until the user confirms it`, async () => {
+  const pin = { players: {} as Record<string, unknown>, groups: {}, poses: {} };
+  const mac = "8C:FD:49:10:3A:13";
+  const mk = async (identity: 1 | 2, port = 0): Promise<FakePlayer> => {
+    const p = new FakePlayer({ name: "Porch", mac, identity });
+    p.bundle = yFixture();
+    p.features = ["effects", "decks", "crossfade"];
+    await p.start(port);
+    p.serveManifest();
+    return p;
+  };
+  const hubOf = (p: FakePlayer): Hub =>
+    new Hub({ hosts: [p.host], root: HOST_ROOT, mdns: false, config: pin as never, persist: () => undefined, registryDeps: { sweepHosts: () => [] } });
+  let p = await mk(1);
+  let h = hubOf(p);
+  assert.ok((await h.each("all", (s) => s.device())).every((r) => r.ok));
+  if (known === "before the bridge started") h.close();
+  else h.openSession(mac)!.release("idle");
+  const { port } = p;
+  await p.stop();
+  p = await mk(2, port);
+  const main = mux;
+  if (known === "before the bridge started") h = hubOf(p);
+  mux = new LiveMux({ hub: h, bridgeId: () => "bridge-test", pollMs: 50 });
+  try {
+    const link = app("reset");
+    await link.connect();
+    // The first attempt to use it finds the new certificate; the app keeps trying.
+    const c = lamp(link, p);
+    void c.connect().catch(() => undefined);
+    await until(() => link.players.some((x) => x.id === mac && x.new_identity === true), "the reset lamp in the list");
+    assert.equal(p.types().length, 0, "nothing was sent to it");
+    // Nobody confirms a reset of every lamp at once.
+    assert.equal((await link.query("trust", {})).ok, false);
+    const r = await link.query("trust", {}, [mac]);
+    assert.equal(r.results?.[0]?.ok, true, JSON.stringify(r));
+    await until(() => link.players.some((x) => x.id === mac && x.connected && !x.new_identity), "the lamp connected");
+    await until(() => c.isConnected, "the app connected through the bridge");
+  } finally {
+    for (const x of apps.splice(0)) x.close();
+    mux.close();
+    mux = main;
+    h.close();
+    await p.stop().catch(() => undefined);
+  }
 });

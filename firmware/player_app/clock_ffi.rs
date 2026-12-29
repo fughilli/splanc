@@ -82,7 +82,9 @@ const STATUS_EVERY_US: i64 = 600 * US_PER_SEC;
 /// `at_device_ms` further than this from receipt is not a sync result, ms.
 const MAX_AT_SKEW_MS: i64 = 60_000;
 /// The persisted zone record: [tz_len][tz][name_len][name].
-pub const TZ_RECORD_MAX: usize = 2 + 2 * 64;
+pub const TZ_RECORD_MAX: usize = 2 + 2 * 64 + USER_BYTES;
+/// The user's decisions behind the zone in the stored record: by, at (LE), for the zone and the time.
+const USER_BYTES: usize = 10;
 const STR_CAP: usize = 64;
 
 static mut CLOCK: WallClock = WallClock::new(Config::DEFAULT);
@@ -107,6 +109,107 @@ static mut FORCE_WB: bool = false;
 static mut RTC_CFG_REQ: Option<RtcConfig> = None;
 /// The loop task's RTC info, copied under the mutex for clock_state.
 static mut RTC_SHOWN: rtc_ffi::Info = rtc_ffi::Info::INIT;
+
+// -- what the user decided -------------------------------------------------------
+
+/// [`UserSet::by`] (`splanc_mesh::wallclock::By`): picked by the user, or back to the automatic one.
+pub const BY_PICKED: u8 = 1;
+pub const BY_AUTOMATIC: u8 = 2;
+
+/// The user's last decision about the time or the zone. `stamp`: a count, one more than the highest
+/// known here, in the upper 16 bits, and the id of the lamp it was made on in the lower 16 (0: this
+/// one, until the mesh asks). The later one wins on every lamp (`splanc_mesh::wallclock::Decision`);
+/// no clock is involved, since the user may just have changed it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UserSet {
+    pub by: u8,
+    pub stamp: u32,
+}
+
+static mut USER_TIME: UserSet = UserSet { by: 0, stamp: 0 };
+static mut USER_ZONE: UserSet = UserSet { by: 0, stamp: 0 };
+/// The clock runs on a time the user picked, here or through another lamp.
+static mut ON_PICKED: bool = false;
+/// A picked time further than this from the automatic one was meant to differ: the internet, the
+/// app's own sync and an RTC chip don't move it. Closer, it is the same time, and they keep it
+/// right (the lamp's crystal alone would be off by over a second a day).
+const PICKED_APART_US: i64 = 60 * US_PER_SEC;
+/// The error the mesh is told (at least) while the clock still runs on a time that was picked, and
+/// the user is back to automatic (`splanc_mesh::wallclock::LEFT_US`): no lamp takes it for one.
+/// Added to the error in the carry record too: nor does this one after a restart.
+const LEFT_ERR_US: i64 = 1 << 31;
+
+/// The stamp of a decision made here now. A count goes on from 65535 to 1.
+unsafe fn user_stamp() -> u32 {
+    let (a, b) = ((USER_TIME.stamp >> 16) as u16, (USER_ZONE.stamp >> 16) as u16);
+    let last = if a.wrapping_sub(b) as i16 > 0 { a } else { b };
+    u32::from(last.checked_add(1).unwrap_or(1)) << 16
+}
+
+/// Whether an automatic source's `offer` must leave the clock alone; drops a picked time that is
+/// no longer wanted.
+pub(crate) unsafe fn picked_holds(clock: &mut WallClock, offer: &Offer, now_us: i64) -> bool {
+    if !ON_PICKED {
+        return false;
+    }
+    if USER_TIME.by != BY_PICKED {
+        clock.invalidate();
+        ON_PICKED = false;
+        return false;
+    }
+    let there = offer.unix_us.saturating_add(now_us.saturating_sub(offer.at_mono_us));
+    clock.now_us(now_us).is_some_and(|t| (there - t).abs() > PICKED_APART_US)
+}
+
+/// An automatic source's time: [`WallClock::offer`], unless a picked one holds.
+unsafe fn offer_auto(offer: Offer, now_us: i64) -> Result<ledmapper_clock::Applied, Reject> {
+    if picked_holds(clock(), &offer, now_us) {
+        return Err(Reject::Disagrees { delta_us: PICKED_APART_US });
+    }
+    clock().offer(offer, now_us)
+}
+
+/// The user's decisions for the mesh (mesh_ffi.rs), on this lamp `me`: by and stamp of the time, by
+/// and stamp of the zone.
+///
+/// # Safety
+/// `out` writable for 4 words. Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_clock_user_get(me: u16, out: *mut u32) {
+    for u in [&mut *addr_of_mut!(USER_TIME), &mut *addr_of_mut!(USER_ZONE)] {
+        if u.by != 0 && u.stamp as u16 == 0 && me != 0 {
+            u.stamp |= u32::from(me);
+            TZ_GEN = TZ_GEN.wrapping_add(1); // stored with the zone
+        }
+    }
+    let o = [USER_TIME.by as u32, USER_TIME.stamp, USER_ZONE.by as u32, USER_ZONE.stamp];
+    core::ptr::copy_nonoverlapping(o.as_ptr(), out, 4);
+}
+
+/// Later decisions, made through another lamp of the mesh (as [`lm_clock_user_get`] gives them).
+/// A new one about the time (`time`) that was picked brings it along: in force at once, whatever its
+/// error. Back to automatic brings none: this lamp's own runs on until an automatic one comes.
+/// The zone itself comes by [`lm_clock_mesh_zone`].
+///
+/// # Safety
+/// `sets` readable for 4 words. Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_clock_user_mesh(sets: *const u32, time: bool, wall_minus_local_us: i64, err_us: i64) {
+    let s = core::slice::from_raw_parts(sets, 4);
+    USER_TIME = UserSet { by: s[0] as u8, stamp: s[1] };
+    USER_ZONE = UserSet { by: s[2] as u8, stamp: s[3] };
+    TZ_GEN = TZ_GEN.wrapping_add(1); // stored with the zone
+    let now = mono_now();
+    if time && USER_TIME.by != BY_PICKED {
+        super::sntp_ffi::sync_now(now);
+    } else if time {
+        clock().invalidate();
+        let o = Offer::new(Source::Mesh, now.saturating_add(wall_minus_local_us), now, err_us.max(0));
+        ON_PICKED = clock().offer(o, now).is_ok();
+        PUSHED_BY = PUSHER_NONE;
+        EVENT_GEN = EVENT_GEN.wrapping_add(1);
+    }
+}
 
 // -- the monotonic base ---------------------------------------------------------
 
@@ -166,6 +269,9 @@ pub unsafe extern "C" fn lm_clock_test_reset() {
     MODULE_SLOT_STATE.store(0, Ordering::Relaxed);
     MESH = None;
     MESH_OFFERED = None;
+    USER_TIME = UserSet { by: 0, stamp: 0 };
+    USER_ZONE = UserSet { by: 0, stamp: 0 };
+    ON_PICKED = false;
 }
 
 /// Reads esp_timer through the step guard: a step back moves the clock's anchors
@@ -308,7 +414,8 @@ pub unsafe extern "C" fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, e
     let st = (*addr_of!(CLOCK)).status(now);
     *at_us = now;
     *source = st.source.map_or(0, |s| s.to_u8());
-    *err_us = st.uncertainty_us;
+    let left = ON_PICKED && USER_TIME.by != BY_PICKED;
+    *err_us = st.uncertainty_us.max(if left { LEFT_ERR_US } else { 0 });
     match st.unix_us {
         Some(u) => {
             *unix_us = u;
@@ -375,9 +482,19 @@ pub unsafe extern "C" fn lm_clock_mesh(
         return 0;
     }
     MESH_OFFERED = Some((gen, origin, now));
+    let left = l.err_us >= LEFT_ERR_US;
+    if left && clock().is_valid() {
+        return 0; // no automatic time there either: this lamp's own runs on
+    }
+    if ON_PICKED && USER_TIME.by != BY_PICKED {
+        // Back to automatic: a picked time makes way, however certain.
+        clock().invalidate();
+        ON_PICKED = false;
+    }
     let offer = Offer::new(Source::Mesh, now.saturating_add(wall_minus_local_us), now, l.err_us);
     match clock().offer(offer, now) {
         Ok(_) => {
+            ON_PICKED |= left; // better than none, until an automatic one comes
             PUSHED_BY = PUSHER_NONE;
             EVENT_GEN = EVENT_GEN.wrapping_add(1);
             1
@@ -594,6 +711,21 @@ pub(crate) unsafe fn handle_set_clock_config(
         }
         if result == SET_ACCEPTED {
             super::sntp_ffi::set_config(cfg, now);
+            // Network time switched on: the user wants the automatic time and zone again; a round
+            // asked for: the time.
+            let on = m.ntp_enabled() == Some(true);
+            let time = USER_TIME.by == BY_PICKED && (on || m.sync_now() && cfg.enabled);
+            let place = USER_ZONE.by == BY_PICKED && on;
+            if time || place {
+                let back = UserSet { by: BY_AUTOMATIC, stamp: user_stamp() };
+                if time {
+                    USER_TIME = back;
+                }
+                if place {
+                    USER_ZONE = back;
+                }
+                TZ_GEN = TZ_GEN.wrapping_add(1);
+            }
             if m.sync_now() {
                 super::sntp_ffi::sync_now(now);
             }
@@ -636,7 +768,7 @@ pub(crate) unsafe fn handle_set_clock_config(
 /// [`lm_clock_offer_sntp`].
 unsafe fn offer_sntp(unix_us: i64, at_mono_us: i64, err_us: i64, now: i64) -> u8 {
     let offer = Offer::new(Source::Sntp, unix_us, at_mono_us, err_us.max(1000));
-    let r = match clock().offer(offer, now) {
+    let r = match offer_auto(offer, now) {
         Ok(_) => {
             PUSHED_BY = PUSHER_NONE;
             EVENT_GEN = EVENT_GEN.wrapping_add(1);
@@ -681,10 +813,16 @@ pub(crate) unsafe fn apply_set(req: &SetRequest, now_us: i64, recv_ms: i64, lock
     let mut result = SET_NONE;
     if let Some(rule) = req.tz {
         // A visitor may only fill in a zone the owner never set.
-        if !locked || TZ_LEN == 0 {
+        // The app's own sync brings its phone's zone along: that isn't a choice, and leaves
+        // one the user picked alone.
+        let picked = req.pushed_by == PUSHER_MANUAL && !locked;
+        if (!locked || TZ_LEN == 0) && (picked || USER_ZONE.by != BY_PICKED) {
             let name = req.tz_name.unwrap_or("").as_bytes();
             if !set_zone(rule, name) {
                 result = SET_BAD_TZ;
+            } else if picked {
+                USER_ZONE = UserSet { by: BY_PICKED, stamp: user_stamp() };
+                TZ_GEN = TZ_GEN.wrapping_add(1);
             }
         }
     }
@@ -709,12 +847,21 @@ pub(crate) unsafe fn apply_set(req: &SetRequest, now_us: i64, recv_ms: i64, lock
         return SET_IMPLAUSIBLE;
     }
     let offer = Offer::new(Source::App, unix_us, at_mono, err_us);
-    if req.pushed_by == PUSHER_MANUAL && !locked {
+    let manual = req.pushed_by == PUSHER_MANUAL && !locked;
+    if manual {
         // An explicit set replaces the time even when it is less certain.
         clock().invalidate();
+        ON_PICKED = false;
     }
-    let r = match clock().offer(offer, now_us) {
+    let r = match offer_auto(offer, now_us) {
         Ok(_) => {
+            if manual {
+                // One act of the user with the zone just set: one stamp.
+                let stamp = if req.tz.is_some() && result != SET_BAD_TZ { USER_ZONE.stamp } else { user_stamp() };
+                USER_TIME = UserSet { by: BY_PICKED, stamp };
+                ON_PICKED = true;
+                TZ_GEN = TZ_GEN.wrapping_add(1);
+            }
             PUSHED_BY = req.pushed_by;
             EVENT_GEN = EVENT_GEN.wrapping_add(1);
             if req.write_rtc && !locked {
@@ -1010,7 +1157,7 @@ unsafe fn tick_sources(now: i64) {
     if MODULE_SLOT_STATE.load(Ordering::Acquire) == 2 {
         let o = core::ptr::read_volatile(addr_of!(MODULE_SLOT));
         MODULE_SLOT_STATE.store(0, Ordering::Release);
-        if clock().offer(o, now).is_ok() {
+        if offer_auto(o, now).is_ok() {
             PUSHED_BY = PUSHER_NONE;
             EVENT_GEN = EVENT_GEN.wrapping_add(1);
         }
@@ -1052,24 +1199,47 @@ pub unsafe extern "C" fn lm_clock_boot(
             if m <= STR_CAP && r.len() >= 2 + n + m {
                 if let Ok(rule) = core::str::from_utf8(&r[1..1 + n]) {
                     set_zone(rule, &r[2 + n..2 + n + m]);
+                    if let Some(u) = r.get(2 + n + m..2 + n + m + USER_BYTES) {
+                        let at = |k: usize| u32::from_le_bytes([u[k], u[k + 1], u[k + 2], u[k + 3]]);
+                        USER_ZONE = UserSet { by: u[0], stamp: at(1) };
+                        USER_TIME = UserSet { by: u[5], stamp: at(6) };
+                    }
                     // Restored, not changed: nothing to persist.
                     TZ_GEN = 0;
                 }
             }
         }
     }
-    let now = mono_now();
-    if !soft || carry.is_null() {
-        return false;
+    let (ok, left) = if soft && !carry.is_null() { restore_carry(carry) } else { (false, false) };
+    if left {
+        ON_PICKED = ok;
+    } else if USER_TIME.by == BY_PICKED {
+        ON_PICKED = ok;
+        if !ok {
+            // The picked time went with the power: another lamp of the mesh may still have it.
+            // Its count stays: the next choice made here is a later one.
+            USER_TIME.by = 0;
+        }
     }
+    ok
+}
+
+/// The time carried over a soft reset: whether there is one, and whether it was left of a picked one
+/// ([`LEFT_ERR_US`]). `carry` readable for 28 bytes.
+unsafe fn restore_carry(carry: *const u8) -> (bool, bool) {
+    let now = mono_now();
     let mut b = [0u8; ledmapper_clock::carry::CARRY_BYTES];
     b.copy_from_slice(core::slice::from_raw_parts(
         carry,
         ledmapper_clock::carry::CARRY_BYTES,
     ));
-    let Some(rec) = CarryRecord::decode(&b) else {
-        return false;
+    let Some(mut rec) = CarryRecord::decode(&b) else {
+        return (false, false);
     };
+    let left = rec.err_us >= LEFT_ERR_US;
+    if left {
+        rec.err_us -= LEFT_ERR_US;
+    }
     // esp_timer restarts at the reset, so the carried instant sits at about mono 0;
     // the unknown part of the gap is in the error.
     let offer = rec.to_offer(0, CARRY_GAP_ERR_US);
@@ -1078,7 +1248,7 @@ pub unsafe extern "C" fn lm_clock_boot(
         PUSHED_BY = PUSHER_NONE;
         EVENT_GEN = EVENT_GEN.wrapping_add(1);
     }
-    ok
+    (ok, left)
 }
 
 /// The loop task, every pass (cheap: a timer read and a compare between the
@@ -1112,12 +1282,18 @@ pub unsafe extern "C" fn lm_clock_tick(carry: *mut u8) -> u32 {
     if LAST_CARRY_US == i64::MIN
         || now.saturating_sub(LAST_CARRY_US) >= CARRY_EVERY_US
         || LAST_CARRY_US > now
+        || TZ_GEN != SEEN_TZ_GEN // a decision is stored now: this goes with it
     {
         LAST_CARRY_US = now;
         if !carry.is_null() {
             let out = core::slice::from_raw_parts_mut(carry, ledmapper_clock::carry::CARRY_BYTES);
             match (*addr_of!(CLOCK)).carry_record(now) {
-                Some(rec) => out.copy_from_slice(&rec.encode()),
+                Some(mut rec) => {
+                    if ON_PICKED && USER_TIME.by != BY_PICKED {
+                        rec.err_us = rec.err_us.saturating_add(LEFT_ERR_US);
+                    }
+                    out.copy_from_slice(&rec.encode());
+                }
                 None => out.fill(0),
             }
         }
@@ -1150,7 +1326,8 @@ pub unsafe extern "C" fn lm_clock_save(carry: *mut u8) {
     lm_clock_tick(carry);
 }
 
-/// The zone record to persist (NVS "clk_tz"): `[len][rule][len][name]`. Returns
+/// The zone record to persist (NVS "clk_tz"): `[len][rule][len][name]`, then the
+/// user's decisions (firmware up to 1.19 ignores them). Returns
 /// its length.
 ///
 /// # Safety
@@ -1163,7 +1340,12 @@ pub unsafe extern "C" fn lm_clock_tz_record(out: *mut u8) -> usize {
     o[1..1 + r.len()].copy_from_slice(r);
     o[1 + r.len()] = n.len() as u8;
     o[2 + r.len()..2 + r.len() + n.len()].copy_from_slice(n);
-    2 + r.len() + n.len()
+    let u = &mut o[2 + r.len() + n.len()..][..USER_BYTES];
+    u[0] = USER_ZONE.by;
+    u[1..5].copy_from_slice(&USER_ZONE.stamp.to_le_bytes());
+    u[5] = USER_TIME.by;
+    u[6..].copy_from_slice(&USER_TIME.stamp.to_le_bytes());
+    2 + r.len() + n.len() + USER_BYTES
 }
 
 /// Small no_std formatter into a byte buffer.

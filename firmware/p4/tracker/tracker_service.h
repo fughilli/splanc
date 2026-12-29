@@ -43,8 +43,9 @@ struct TrackerPose {
 // Starts the USB host (its tasks at `usb_prio`, core 0) and the tracker task, pinned to
 // `core`: at `prio` while not tracking (a pose bootstrap there takes ~0.6 s and must not
 // starve anything), at `tracking_prio` while tracking (a report's work is tens of µs and
-// its light should reach the filter at once). Its queues go in PSRAM. False (logged, the
-// tracker off; the other calls here stay safe) when something couldn't be allocated.
+// its light should reach the filter at once). Its queues go in PSRAM. False (logged,
+// nothing of it running or taken; the other calls here stay safe) when its memory isn't there:
+// all of it is taken before anything starts. Call again to try again.
 bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core);
 // The bench (dev only): the tracker task and its solve worker on a synthetic tracker
 // (lh_synth.rs) instead of the USB port, with the task's stack in PSRAM (as released) or,

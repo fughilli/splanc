@@ -1807,6 +1807,38 @@ py_binary(
     ],
 )
 
+# #1925 visit: P4 flash auto-suspend against the image without it on one rig-4 board (SFDP
+# read first; the app's writers, 20 updates, resets inside erases, slot checksums).
+#   bazel run //pi/hitl/harness:p4_flash_stall -- --before-bundle ... --before-ota ... \
+#       --after-bundle ... --after-ota ... --server http://hitl-rig-4:8087
+py_binary(
+    name = "p4_flash_stall",
+    srcs = [
+        "fx_bench.py",
+        "hitl_effect_store.py",
+        "hitl_led_capture.py",
+        "hitl_map_upload.py",
+        "hitl_p4_big_lamp.py",
+        "hitl_p4_eth_ddp.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_p4_flash_stall.py",
+        "hitl_p4_frontend_area.py",
+    ],
+    data = [
+        "plasmaHueFixed.fxb",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_p4_flash_stall.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Ethernet stays on, and its DDP frames keep going out, at the LED counts lamps use
 # (hitl_p4_eth_ddp.py): 343 + 1277 over DDP, 810+810 and 1024+1024 on the strips. Seeded
 # esp32p4-c6 unit with the `ethernet` cap. Pure verdict in p4_eth_ddp_core.py.
@@ -4821,4 +4853,48 @@ py_test(
         ":harness",
         "@rules_python//python/runfiles",
     ],
+)
+
+# P4 + C6 release gate (hitl_p4_release_gate.py): 1620-LED field shape, OTA from the last
+# release, rollback, downgrade, DDP, control soak, on a seeded esp32p4-c6 unit. Packages
+# are passed in (test-trust builds of the old release, the candidate and a known-bad one).
+py_library(
+    name = "p4_release_gate_lib",
+    srcs = ["hitl_p4_release_gate.py"],
+    imports = ["."],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+py_binary(
+    name = "p4_release_gate",
+    srcs = ["hitl_p4_release_gate.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_release_gate.py",
+    tags = ["manual"],
+    deps = [":p4_release_gate_lib"],
+)
+
+# A P4 + C6 mesh member keeps an effect loaded on it directly through gateway catch-ups
+# (#1416): two esp32p4-c6 units of one rig, each bound to its own reservation.
+py_library(
+    name = "p4_mesh_member_lib",
+    srcs = ["hitl_p4_mesh_member.py"],
+    imports = ["."],
+    deps = [":p4_release_gate_lib"],
+)
+
+py_binary(
+    name = "p4_mesh_member",
+    srcs = ["hitl_p4_mesh_member.py"],
+    data = ["@hitl_reserve//cmd/hitl"],
+    imports = ["."],
+    main = "hitl_p4_mesh_member.py",
+    tags = ["manual"],
+    deps = [":p4_mesh_member_lib"],
 )

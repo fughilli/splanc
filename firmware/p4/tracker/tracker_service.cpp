@@ -71,8 +71,9 @@ size_t rec_len_at(size_t t) {
   return 5;  // 'D'
 }
 
+constexpr uint32_t kRecStack = 4608;  // stack_bound_p4.json "lhrec"
 void rec_sender(void *) {
-  static uint8_t batch[kBatchMax];
+  uint8_t batch[kBatchMax];
   uint32_t reported_drops = 0;
   TickType_t last = xTaskGetTickCount();
   for (;;) {
@@ -155,7 +156,13 @@ void rec_tick(int64_t now) {
       if (!g_ring) return;
       // Above the solve worker (g_prio - 1): at 2 it starved behind an 11 s solve and a
       // recording of a stuck lamp came out empty. It sleeps between sends.
-      xTaskCreatePinnedToCore(rec_sender, "lhrec", 3072, nullptr, g_prio > 2 ? g_prio : 2, nullptr, 1);
+      // Stack in PSRAM: it only sends, never touches flash (p4_stack_bound_test).
+      if (xTaskCreatePinnedToCoreWithCaps(rec_sender, "lhrec", kRecStack, nullptr, g_prio > 2 ? g_prio : 2, nullptr, 1,
+                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        heap_caps_free(g_ring);
+        g_ring = nullptr;
+        return;
+      }
     }
     g_recording = true;
     g_rec_sent = g_rec_unsent = 0;
@@ -418,10 +425,12 @@ constexpr uint32_t kWorkerStack = 32 * 1024;
 uint32_t g_stack_bytes = kTaskStack;    // kTaskStack, or the bench's reference size
 TaskHandle_t g_task_handle = nullptr;    // the tracker task, for its stack's low-water mark
 TaskHandle_t g_worker_handle = nullptr;  // the solve worker
-// What the USB host's two 4 KB tasks, its library and a connected tracker's endpoints and
-// transfers take from internal RAM (the tracker's 46,600 B forced on, less its 32 KB stack,
-// plus ~4.6 KB of transfers): checked before anything starts.
-constexpr size_t kInternalNeed = 20 * 1024, kInternalBlock = 8 * 1024;
+// Internal RAM beside the three stacks: the USB host library, and a connected tracker's
+// endpoints and transfers (p4_internal_ram_budget.json "tracker").
+constexpr size_t kUsbHostRest = 8 * 1024;
+// What must stay free for the rest of the lamp once all of that is taken
+// (p4_internal_ram_budget.json "running_needs" lists it; test_p4_reachable.py).
+constexpr size_t kLeaveFree = 8 * 1024;
 
 bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool internal_stack) {
   g_prio = prio;
@@ -442,20 +451,27 @@ bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool
       },
       [](void *h) { vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h)); });
   if (failed) {
-    printf("[tracker] no memory for the %s queue (PSRAM free %u): tracker off\n", failed,
+    printf("[tracker] no memory for the %s queue (PSRAM free %u): not started\n", failed,
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     return false;
   }
-  // Room in internal RAM for the USB host (and, on the bench, the stack if asked for there)
-  // before anything starts.
-  const size_t need = (synth ? 0 : kInternalNeed) + (internal_stack ? g_stack_bytes : 0);
-  const size_t block = internal_stack && g_stack_bytes > kInternalBlock ? g_stack_bytes : kInternalBlock;
-  if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < need ||
-      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < block) {
-    printf("[tracker] internal RAM short (largest block %u, free %u): tracker off\n",
-           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  // Everything it takes from internal RAM, before anything starts: the stacks themselves, then
+  // a look at what is left. All of it or nothing, so it never runs without a part of itself.
+  constexpr uint32_t kCaps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;  // (the USB host needs DMA memory)
+  static StaticTask_t task_tcb;
+  const size_t need = (internal_stack ? g_stack_bytes : 0) + (synth ? 0 : 2 * kUsbTaskStack + kUsbHostRest + kLeaveFree);
+  const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const bool room = heap_caps_get_free_size(kCaps) >= need;  // (nothing is taken for a moment either, if not)
+  void *stack = !room ? nullptr : heap_caps_malloc(g_stack_bytes, internal_stack ? kCaps : (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  void *usb[2] = {synth || !room ? nullptr : heap_caps_malloc(kUsbTaskStack, kCaps),
+                  synth || !room ? nullptr : heap_caps_malloc(kUsbTaskStack, kCaps)};
+  const size_t left = heap_caps_get_free_size(kCaps);
+  if (!stack || (!synth && (!usb[0] || !usb[1] || left < kUsbHostRest + kLeaveFree))) {
+    heap_caps_free(stack);
+    for (void *u : usb) heap_caps_free(u);
     for (void *h : q) vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h));
+    printf("[tracker] internal RAM short (free %u, largest block %u): not started\n",
+           (unsigned)heap_caps_get_free_size(kCaps), (unsigned)heap_caps_get_largest_free_block(kCaps));
     return false;
   }
   g_reports = static_cast<QueueHandle_t>(q[0]);
@@ -480,31 +496,16 @@ bool start(int prio, int tracking_prio, int usb_prio, int core, bool synth, bool
   } else {
     printf("[tracker] no memory for the solve worker; solving on the tracker task\n");
   }
-  if (!synth && !tracker_usb_start(g_reports, usb_prio)) {
-    printf("[tracker] USB host tasks not started (no memory): tracker off\n");
-    return false;
-  }
+  if (!synth) tracker_usb_start(g_reports, usb_prio, usb[0], usb[1]);  // (it has its stacks: it can't fail)
 #ifdef LM_TRACKER_BENCH
   if (synth) {
     g_synth = true;
     lh_synth_start(esp_timer_get_time());
   }
 #endif
-  const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  BaseType_t task_made;
-#ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
-  if (!internal_stack) {
-    task_made = xTaskCreatePinnedToCoreWithCaps(tracker_task, "tracker", g_stack_bytes, nullptr, prio, &g_task_handle, core,
-                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  } else
-#endif
-  {
-    task_made = xTaskCreatePinnedToCore(tracker_task, "tracker", g_stack_bytes, nullptr, prio, &g_task_handle, core);
-  }
-  if (task_made != pdPASS) {
-    printf("[tracker] no memory for the tracker task: tracker off\n");
-    return false;
-  }
+  g_task_handle = xTaskCreateStaticPinnedToCore(tracker_task, "tracker", g_stack_bytes, nullptr, prio,
+                                                static_cast<StackType_t *>(stack), &task_tcb, core);
+  // p4_tracker_bench_core.py reads this line.
   printf("[tracker] task started%s, stack %u B in %s (internal RAM %u -> %u B free)\n", synth ? " on the synthetic tracker" : "",
          (unsigned)g_stack_bytes, internal_stack ? "internal RAM" : "PSRAM", (unsigned)internal_before,
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
