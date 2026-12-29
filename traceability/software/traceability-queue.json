@@ -49,7 +49,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "72/74 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "94/96 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -89,7 +89,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "72/77 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "76/81 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -371,6 +371,30 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -383,7 +407,115 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -563,6 +695,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -575,7 +713,19 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -594,6 +744,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

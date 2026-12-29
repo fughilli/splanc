@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6285,
-    "test_cases_owned": 1072,
-    "test_cases_unowned": 5213,
+    "test_cases": 6330,
+    "test_cases_owned": 1098,
+    "test_cases_unowned": 5232,
     "test_cases_quarantined": 0,
-    "gaps": 127
+    "gaps": 153
   },
   "attribution": {
     "mode": "model",
@@ -4465,8 +4465,8 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1830,
-        "owned": 209,
+        "cases": 1861,
+        "owned": 231,
         "quarantined": 0,
         "owners": [
           "PR-10",
@@ -5016,6 +5016,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//tools/ui_layout:offline_list_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//tools/vive/demos:flashlight_effect_test": {
         "cases": 1,
         "owned": 0,
@@ -5180,6 +5189,15 @@
       },
       "//web:acidShake_test": {
         "cases": 5,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:adaptiveSupport_test": {
+        "cases": 1,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7270,6 +7288,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:openScreen_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:openaiProvider_test": {
         "cases": 11,
         "owned": 0,
@@ -7289,8 +7316,8 @@
         "in_lane": true
       },
       "//web:otaUpdate_test": {
-        "cases": 33,
-        "owned": 33,
+        "cases": 37,
+        "owned": 37,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -8076,7 +8103,7 @@
         "in_lane": true
       },
       "//web:updaterStart_test": {
-        "cases": 10,
+        "cases": 14,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8454,6 +8481,42 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
         "entities": [
@@ -8472,8 +8535,170 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False]",
+        "entities": [
+          "PR-36"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False]",
         "entities": [
           "PR-36"
         ]
@@ -8742,6 +8967,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked",
         "entities": [
@@ -8760,8 +8994,26 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back",
         "entities": [
           "PR-39"
         ]
@@ -8796,6 +9048,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:partitionTable_test#partitionTable::an install clears a storage area without a file system and keeps one that has it",
         "entities": [
@@ -8805,7 +9066,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 814,
+      "owned_by_pattern": 840,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -24941,6 +25202,46 @@
       "file": "pi/hitl/tests/test_device_cert_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_dut_console::test_a_bounded_command_ends_at_its_bound[no timeout]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_dut_console::test_a_bounded_command_ends_at_its_bound[no timeout]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_dut_console.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_dut_console::test_a_bounded_command_ends_at_its_bound[timeout]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_dut_console::test_a_bounded_command_ends_at_its_bound[timeout]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_dut_console.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_dut_console::test_a_bounded_command_runs_with_and_without_timeout[no timeout]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_dut_console::test_a_bounded_command_runs_with_and_without_timeout[no timeout]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_dut_console.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_dut_console::test_a_bounded_command_runs_with_and_without_timeout[timeout]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_dut_console::test_a_bounded_command_runs_with_and_without_timeout[timeout]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_dut_console.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_dut_console::test_no_line_writes_only_a_line_end",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_dut_console::test_no_line_writes_only_a_line_end",
@@ -36654,6 +36955,26 @@
       "file": "pi/hitl/tests/test_provision.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_stop_on_match_never_kills_a_capture_without_a_match",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_stop_on_match_never_kills_a_capture_without_a_match",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_stop_on_match_survives_a_capture_that_is_gone_before_the_kill",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_stop_on_match_survives_a_capture_that_is_gone_before_the_kill",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc",
@@ -36959,6 +37280,58 @@
       "file": "pi/hitl/tests/test_rejoin_loop_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
@@ -37102,6 +37475,19 @@
       "file": "pi/hitl/tests/test_reservation_queue_priority.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_hold_watchdog_terminates_after_hold_max",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_hold_watchdog_terminates_after_hold_max",
@@ -37118,6 +37504,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_interrupt_while_queued_releases_as_cancelled",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_interrupt_while_queued_releases_as_cancelled",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -37196,6 +37595,19 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_hold_watchdog_by_default",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_no_hold_watchdog_by_default",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -37297,9 +37709,74 @@
       "file": "pi/hitl/tests/test_reservation_queue_priority.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_unhealthy_rig_unreachable_or_no_unit",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_queue_priority::test_unhealthy_rig_unreachable_or_no_unit",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_queue_priority.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -37365,6 +37842,32 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_returns_only_once_the_daemon_reports_active",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_readiness::test_await_active_returns_only_once_the_daemon_reports_active",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True]",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -37479,9 +37982,113 @@
       "file": "pi/hitl/tests/test_reservation_readiness.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_serial_noise_does_not_destroy_captured_diagnostics",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_reservation_readiness::test_serial_noise_does_not_destroy_captured_diagnostics",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False]",
+      "owner": "PR-36",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [
+        "PR-36"
+      ],
+      "file": "pi/hitl/tests/test_reservation_readiness.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False]",
       "owner": "PR-36",
       "via": "model",
       "status": "passed",
@@ -38182,9 +38789,39 @@
       "file": "pi/hitl/tests/test_rig_lost.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_a_port_ci_cannot_reach_is_closed_only_while_the_host_is_up",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_a_port_ci_cannot_reach_is_closed_only_while_the_host_is_up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_code_with_closed_ports",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_exit_code_with_closed_ports",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_exit_codes",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_root_login::test_exit_codes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_root_login.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_root_login::test_no_ssh_server_is_not_a_closed_port",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_root_login::test_no_ssh_server_is_not_a_closed_port",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -44943,6 +45580,16 @@
       "synthetic": true
     },
     {
+      "case": "//tools/ui_layout:offline_list_test#[target]",
+      "target": "//tools/ui_layout:offline_list_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//tools/vive/demos:flashlight_effect_test#[target]",
       "target": "//tools/vive/demos:flashlight_effect_test",
       "path": "[target]",
@@ -45291,6 +45938,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/acidShake.test.js"
+    },
+    {
+      "case": "//web:adaptiveSupport_test#adaptiveSupport::gain and threshold show only when they do something",
+      "target": "//web:adaptiveSupport_test",
+      "path": "adaptiveSupport::gain and threshold show only when they do something",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/adaptiveSupport.test.js"
     },
     {
       "case": "//web:addDeviceFlow_test#addDeviceFlow::Blink sends Improv Identify to the picked fixture (D-259)",
@@ -65649,6 +66306,46 @@
       "file": "web/dist-test/tests/newFixture.test.js"
     },
     {
+      "case": "//web:openScreen_test#openScreen::a screen that throws while opening is not reported as not loaded",
+      "target": "//web:openScreen_test",
+      "path": "openScreen::a screen that throws while opening is not reported as not loaded",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/openScreen.test.js"
+    },
+    {
+      "case": "//web:openScreen_test#openScreen::code that can't be loaded: a message, and \"Not now\"",
+      "target": "//web:openScreen_test",
+      "path": "openScreen::code that can't be loaded: a message, and \"Not now\"",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/openScreen.test.js"
+    },
+    {
+      "case": "//web:openScreen_test#openScreen::code that can't be loaded: a message, and \"Reload the app\"",
+      "target": "//web:openScreen_test",
+      "path": "openScreen::code that can't be loaded: a message, and \"Reload the app\"",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/openScreen.test.js"
+    },
+    {
+      "case": "//web:openScreen_test#openScreen::the screen opens once its code is there, without a message",
+      "target": "//web:openScreen_test",
+      "path": "openScreen::the screen opens once its code is there, without a message",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/openScreen.test.js"
+    },
+    {
       "case": "//web:openaiProvider_test#openaiProvider::assistant tool-call-only turns use empty-string content (not null)",
       "target": "//web:openaiProvider_test",
       "path": "openaiProvider::assistant tool-call-only turns use empty-string content (not null)",
@@ -65843,6 +66540,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
@@ -65868,6 +66576,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a lamp that doesn't come back: the update never started, and says so",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -66019,6 +66738,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::an update started while the lamp is disconnected begins once it is back",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::by default only a device whose welcome says ota_pipeline and tls_rx16k gets them pipelined",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::by default only a device whose welcome says ota_pipeline and tls_rx16k gets them pipelined",
@@ -66099,6 +66829,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::the chunker: compressed slices fit the wire chunk; incompressible data goes plain",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::the chunker: compressed slices fit the wire chunk; incompressible data goes plain",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::the connection drops during the questions before the update: they are asked again",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -71961,6 +72702,16 @@
       "file": "web/dist-test/tests/updaterStart.test.js"
     },
     {
+      "case": "//web:updaterStart_test#updaterStart::a socket that is closing isn't a connection, though the welcome is still there",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::a socket that is closing isn't a connection, though the welcome is still there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
       "case": "//web:updaterStart_test#updaterStart::a steady connection: 30 questions, all answered, no word to the user",
       "target": "//web:updaterStart_test",
       "path": "updaterStart::a steady connection: 30 questions, all answered, no word to the user",
@@ -71991,6 +72742,16 @@
       "file": "web/dist-test/tests/updaterStart.test.js"
     },
     {
+      "case": "//web:updaterStart_test#updaterStart::disconnected when the update is started: it waits for the lamp and says so",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::disconnected when the update is started: it waits for the lamp and says so",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
       "case": "//web:updaterStart_test#updaterStart::missing answers and a lost connection count as unsteady",
       "target": "//web:updaterStart_test",
       "path": "updaterStart::missing answers and a lost connection count as unsteady",
@@ -72011,9 +72772,29 @@
       "file": "web/dist-test/tests/updaterStart.test.js"
     },
     {
+      "case": "//web:updaterStart_test#updaterStart::the app turned to another lamp: the wait ends",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the app turned to another lamp: the wait ends",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
       "case": "//web:updaterStart_test#updaterStart::the installed firmware starts and stays up",
       "target": "//web:updaterStart_test",
       "path": "updaterStart::the installed firmware starts and stays up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/updaterStart.test.js"
+    },
+    {
+      "case": "//web:updaterStart_test#updaterStart::the lamp doesn't come back: the update says it never started",
+      "target": "//web:updaterStart_test",
+      "path": "updaterStart::the lamp doesn't come back: the update says it never started",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -86534,8 +87315,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 74,
-        "passed": 72,
+        "members": 96,
+        "passed": 94,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -86719,6 +87500,42 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
@@ -86818,6 +87635,15 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_hold_watchdog_terminates_after_hold_max",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
@@ -86828,6 +87654,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_interrupt_while_queued_releases_as_cancelled",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
           "via": "model",
@@ -86882,6 +87717,15 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_hold_watchdog_by_default",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
           "via": "model",
@@ -86953,7 +87797,52 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_unhealthy_rig_unreachable_or_no_unit",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_queue_priority::*",
           "via": "model",
@@ -86999,6 +87888,24 @@
         },
         {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_returns_only_once_the_daemon_reports_active",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True]",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_readiness::*",
           "via": "model",
@@ -87079,7 +87986,79 @@
           "level": "simulation"
         },
         {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_serial_noise_does_not_destroy_captured_diagnostics",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False]",
+          "target": "//pi/hitl/tests:hitl_test",
+          "selector": "pi.hitl.tests.test_reservation_readiness::*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False]",
           "target": "//pi/hitl/tests:hitl_test",
           "selector": "pi.hitl.tests.test_reservation_readiness::*",
           "via": "model",
@@ -87590,8 +88569,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 77,
-        "passed": 72,
+        "members": 81,
+        "passed": 76,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -87994,6 +88973,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a device that never comes back fails with recovery text, ticking the wait",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -88013,6 +89001,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't answer the Wi-Fi question isn't updated",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -88138,6 +89135,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::by default only a device whose welcome says ota_pipeline and tls_rx16k gets them pipelined",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -88202,6 +89208,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::the chunker: compressed slices fit the wire chunk; incompressible data goes plain",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -90784,7 +91799,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "72/74 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "94/96 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -90833,7 +91848,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "72/77 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "76/81 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -91183,6 +92198,30 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc0] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_failure_half_way_keeps_only_the_old_place[exc1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_refused_new_booking_keeps_the_old_place is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_a_worse_place_is_not_tried_again_at_once is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_acquire_uses_the_class_at_request_time is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -91195,7 +92234,115 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_higher_class_order is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_keeps_an_old_place_that_just_started is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_no_upgrade_to_the_same_or_a_lower_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_priority_from_file_rules is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[60-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[600-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[601-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_swaps_unless_the_new_place_is_later[None-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_queue_priority::test_waiting_place_moves_to_the_higher_class is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_await_active_stops_when_its_booking_was_released[True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_queue_counters_sum_all_classes is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[None-now5-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before0-now0-20-True] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before1-now1-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before2-now2-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before3-now3-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before4-now4-700-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-36",
+      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_reservation_readiness::test_was_released[before6-None-20-False] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -91375,6 +92522,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a dead connection that still looks open is replaced, once; then the user hears of it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp already in its updater, and one that updates in its app, aren't asked is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -91387,7 +92540,19 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a lamp that doesn't come back: the update never started, and says so is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::an update started while the lamp is disconnected begins once it is back is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
@@ -91406,6 +92571,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::the app hears which network the lamp needs before it is sent to its updater is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::the connection drops during the questions before the update: they are asked again is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
