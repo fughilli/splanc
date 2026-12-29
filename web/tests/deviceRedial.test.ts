@@ -456,7 +456,7 @@ test("nobody at the last address any more: the name's page stays first", async (
   assert.equal(appState.trustAlternative(), `https://${OLD}/`);
 });
 
-test("another lamp at the last address is not adopted while the name isn't found; both pages can be opened", async () => {
+test("another lamp at the last address is not adopted while the name isn't found, and its page isn't offered", async () => {
   const name = await namedLamp();
   lan.players.get(name)!.mode = "refuse";
   lan.add(OLD, { mac: MAC_B, deviceName: "Hall Strip" });
@@ -465,7 +465,7 @@ test("another lamp at the last address is not adopted while the name isn't found
   assert.notEqual(appState.status.state, "connected");
   assert.equal(deviceStore.list().find((d) => d.bleMac === MAC_A)?.wssUrl, `wss://${name}/ws`);
   assert.equal(appState.status.certUrl, `https://${name}/`);
-  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+  assert.equal(appState.trustAlternative(), null);
 });
 
 /** Chrome was closed before it had written the device list to disk: only the selection,
