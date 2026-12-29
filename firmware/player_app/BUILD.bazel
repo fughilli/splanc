@@ -2417,6 +2417,7 @@ cc_library(
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
+        "mdns_schedule.h",
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
@@ -3661,6 +3662,18 @@ cc_test(
 cc_library(
     name = "psk_reject",
     hdrs = ["psk_reject.h"],
+)
+
+# When the lamp announces its mDNS records: a burst on every (re)join, then once a minute (#2213).
+cc_library(
+    name = "mdns_schedule",
+    hdrs = ["mdns_schedule.h"],
+)
+
+cc_test(
+    name = "mdns_schedule_test",
+    srcs = ["mdns_schedule_test.cc"],
+    deps = [":mdns_schedule"],
 )
 
 # A deauth / disassoc from our AP: a reserved reason is ignored, a group one re-checked (#1793).
