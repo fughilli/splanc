@@ -29,7 +29,7 @@ import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
 import { subscribeMeshTelemetry } from "../../net/meshTelemetry";
 import { deviceEvents } from "../../store/deviceEvents";
 import { memberRestartEvent } from "../../store/meshTelemetryEvents";
-import { frontEndOf } from "../../net/frontEnd";
+import { frontEndOf, type FrontEndInfo } from "../../net/frontEnd";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
@@ -134,7 +134,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (m.kind === "joining") return;
     if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
-    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(!!frontEndOf(client.welcome)?.stale));
+    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(frontEndOf(client.welcome)));
 
     el.append(h("div", "mesh-sub", "Fixtures in this mesh"));
     const list = h("ul", "mesh-members");
@@ -543,9 +543,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   // A lamp that can't pass changes on (an ESP32-P4 lamp on firmware before "mesh_gw"): no
   // switch that would do nothing; say why, and which lamps can.
-  // `stale`: the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts)
+  // `fe.stale`: the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts)
   // still runs older firmware the lamp couldn't update: say that, not "update the firmware".
-  const noGatewayRow = (stale: boolean): HTMLElement => {
+  const noGatewayRow = (fe: FrontEndInfo | null): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
     text.append(
@@ -553,8 +553,11 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       h(
         "span",
         "mesh-row-hint",
-        stale
-          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only until the chip is updated; the lamp tries that again by itself with the next firmware update."
+        fe?.stale
+          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only" +
+            (fe.usbOnly
+              ? ". The chip can only be updated over USB."
+              : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
           : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
       ),
     );

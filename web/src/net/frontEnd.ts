@@ -12,13 +12,15 @@ export interface FrontEndInfo {
   stale: boolean;
   /** The lamp is going to update it by itself once nobody is connected ("fe_update"). */
   updateDue: boolean;
+  /** Out of date, and the lamp has no way to update it: only USB does ("fe_usb"). */
+  usbOnly: boolean;
 }
 
 export function frontEndOf(w: { features?: string[] } | null | undefined): FrontEndInfo | null {
   const f = w?.features ?? [];
   const tag = f.find((x) => /^fe:[0-9a-f]{8}$/.test(x));
   if (!tag) return null;
-  return { image: tag.slice(3), stale: f.includes("fe_stale"), updateDue: f.includes("fe_update") };
+  return { image: tag.slice(3), stale: f.includes("fe_stale"), updateDue: f.includes("fe_update"), usbOnly: f.includes("fe_usb") };
 }
 
 /** The device sheet's row value: "8f1ef52f" or "e360d973 (out of date)". */
@@ -37,3 +39,14 @@ export const FRONT_END_STALE_NOTICE =
   "This lamp's Wi-Fi chip runs older firmware than the lamp. The lamp works, but fixes in that chip, such as " +
   "controlling the whole mesh from this lamp, don't apply yet. It will try again by itself with the next firmware " +
   "update.";
+
+/** The same, for a lamp that has found no way to update the chip itself. */
+export const FRONT_END_USB_NOTICE =
+  "This lamp's Wi-Fi chip can only be updated over USB. The lamp keeps working as it is.";
+
+/** What the device screens say about the front end, or null when it is current. */
+export function frontEndNotice(fe: FrontEndInfo | null): string | null {
+  if (fe?.updateDue) return FRONT_END_UPDATE_NOTICE;
+  if (!fe?.stale) return null;
+  return fe.usbOnly ? FRONT_END_USB_NOTICE : FRONT_END_STALE_NOTICE;
+}

@@ -3,18 +3,25 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FRONT_END_STALE_NOTICE, FRONT_END_UPDATE_NOTICE, frontEndLabel, frontEndOf } from "../src/net/frontEnd";
+import {
+  FRONT_END_STALE_NOTICE,
+  FRONT_END_UPDATE_NOTICE,
+  FRONT_END_USB_NOTICE,
+  frontEndLabel,
+  frontEndNotice,
+  frontEndOf,
+} from "../src/net/frontEnd";
 import { deviceCanGateway } from "../src/net/mesh";
 
 test("a current front end: its image, not stale", () => {
   const fe = frontEndOf({ features: ["ota", "ota_inapp", "mesh", "mesh_gw", "fe:8f1ef52f"] });
-  assert.deepEqual(fe, { image: "8f1ef52f", stale: false, updateDue: false });
+  assert.deepEqual(fe, { image: "8f1ef52f", stale: false, updateDue: false, usbOnly: false });
   assert.equal(frontEndLabel(fe!), "8f1ef52f");
 });
 
 test("an out-of-date front end is flagged", () => {
   const fe = frontEndOf({ features: ["ota", "ota_inapp", "mesh", "fe:e360d973", "fe_stale"] });
-  assert.deepEqual(fe, { image: "e360d973", stale: true, updateDue: false });
+  assert.deepEqual(fe, { image: "e360d973", stale: true, updateDue: false, usbOnly: false });
   assert.equal(frontEndLabel(fe!), "e360d973 (out of date)");
   assert.match(FRONT_END_STALE_NOTICE, /try again by itself with the next firmware update/);
   assert.doesNotMatch(FRONT_END_STALE_NOTICE, /USB/);
@@ -22,9 +29,19 @@ test("an out-of-date front end is flagged", () => {
 
 test("a front end the lamp is about to update is not called out of date", () => {
   const fe = frontEndOf({ features: ["ota", "ota_inapp", "mesh", "fe:e360d973", "fe_update"] });
-  assert.deepEqual(fe, { image: "e360d973", stale: false, updateDue: true });
+  assert.deepEqual(fe, { image: "e360d973", stale: false, updateDue: true, usbOnly: false });
   assert.equal(frontEndLabel(fe!), "e360d973 (update pending)");
   assert.match(FRONT_END_UPDATE_NOTICE, /once no phone is connected/);
+});
+
+test("the notice matches what the lamp can do about it", () => {
+  const notice = (...f: string[]) => frontEndNotice(frontEndOf({ features: ["fe:e360d973", ...f] }));
+  assert.equal(notice(), null);
+  assert.equal(notice("fe_stale"), FRONT_END_STALE_NOTICE);
+  assert.equal(notice("fe_update"), FRONT_END_UPDATE_NOTICE);
+  assert.equal(notice("fe_stale", "fe_usb"), FRONT_END_USB_NOTICE);
+  assert.doesNotMatch(FRONT_END_USB_NOTICE, /by itself/);
+  assert.equal(frontEndNotice(null), null);
 });
 
 test("lamps without a front end (a C6 player, older firmware) report none", () => {
