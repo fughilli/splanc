@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh messaging: topics, neighbours and scenes" href="mesh-messaging.html"><link rel="prev" title="Mesh networking: one app connection manages every fixture" href="mesh.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh discovery and invitations, over Wi-Fi or Bluetooth - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -1734,7 +1734,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <p><strong>Lamps that hear each other.</strong> Two lamps next to each other never count as lost, even when the mesh has moved without them. That happens in two ways: a router changes its channel and the gateway follows it, or two searching lamps meet on a third channel. Camped lamps (§18.2) are affected as well. In a model without the rule below, lamps left behind stayed there in nearly every run.</p>
 <ul class="simple">
 <li><p><strong>Contact.</strong> Every advert says how old its sender’s last contact with a lamp on a router is, direct or through others. It takes the top four bits of the advert’s MTU field, which no firmware reads, in steps of 4.3 s: 1 is on a router now, 15 is a minute or more, or never. Ages are rounded up and lose another 0.5 s per hop, so stale lamps cannot keep each other’s contact fresh. A gateway that loses its router ages like the rest.</p></li>
-<li><p><strong>Looking around</strong> (<code class="docutils literal notranslate"><span class="pre">Camp::scout</span></code>). A lamp that hears others but has had no contact for 60 s visits one other channel for 1.0 s, then goes home and sends an advert at once (a neighbour that streams stops sending to it after six misses, until it hears it again). The 1.0 s run on even if its radio is busy, so it is never still away in the next lamp’s turn.</p>
+<li><p><strong>Looking around</strong> (<code class="docutils literal notranslate"><span class="pre">Camp::scout</span></code>). A lamp that hears others but has had no contact for 60 s visits one other channel for 1.0 s, then goes home and sends its next beacon at once (a neighbour that streams stops sending to it after six misses, until it hears it again). The 1.0 s run on even if its radio is busy, so it is never still away in the next lamp’s turn.</p>
 <ul>
 <li><p>Lamps take turns by node id on mesh time, and split the channels between them. One is away at a time, and each is home at least three quarters of the time.</p></li>
 <li><p>Two or more lamps cover all channels in about 40 s. They look for four minutes on end, from 60 s after the last contact, because a look can miss the mesh when adverts are lost. After that they look for 36 s every 10 minutes. Any new contact starts this over.</p></li>
