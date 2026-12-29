@@ -49,6 +49,8 @@ class DroppingDevice {
   /** A wedged player: the socket stays open but stop_mapping is never answered
    * (its receive path stalled). Everything else still works. */
   silentStop = false;
+  /** The map upload's answer: an error reply (its storage is full). */
+  refusal: Error | null = null;
   readonly isConnected = true;
   readonly welcome = { codeParams: CODE_PARAMS };
   readonly pendingBatchCount = 0;
@@ -92,6 +94,10 @@ class DroppingDevice {
     return this.gone("stopMappingNoSolve");
   }
   submitMap(): Promise<unknown> {
+    if (this.refusal) {
+      this.calls.push("submitMap");
+      return Promise.reject(this.refusal);
+    }
     if (this.silentStop) {
       this.calls.push("submitMap");
       return Promise.resolve({ type: "result_ready", mapId: "pushed" });
@@ -163,6 +169,8 @@ async function captureWithDeviceDrop(opts: {
   frames?: number;
   /** Keep the device up but never answer stop_mapping (instead of dropping it). */
   silentStop?: boolean;
+  /** How the device answers the map upload, if it refuses it. */
+  refusal?: Error;
   /** Instead of the socket dying, another client takes the session over: the app
    * detaches its client (appState.client = null, as onTakenOver does). */
   takenOver?: boolean;
@@ -177,6 +185,7 @@ async function captureWithDeviceDrop(opts: {
   SolverWorkerStub.benchMs = opts.phoneBenchMs;
   const device = new DroppingDevice(opts.hostBenchMs);
   device.silentStop = opts.silentStop ?? false;
+  device.refusal = opts.refusal ?? null;
   appState.client = device as unknown as typeof appState.client;
   const saved: CreateInput[] = [];
   const store = mapStore as unknown as Record<string, unknown>;
@@ -307,4 +316,22 @@ test("Stop & finish solves and saves even when the device session was taken over
   assert.equal(run.saved[0]!.map.leds.length, LEDS);
   assert.deepEqual(run.navigations, ["/map/lib-1"]);
   assert.ok(run.toasts.some((t) => t.includes("device offline, not pushed")), run.toasts.join(" | "));
+});
+
+test("a map the device refused says why, not 'device offline', and stays in the library [rr:PR-31]", async () => {
+  const { ServerErrorReply } = await import("../src/net/client");
+  const why = "The lamp's storage is full: this upload was not saved and the stored map is unchanged";
+  const run = await captureWithDeviceDrop({
+    phoneBenchMs: 50,
+    hostBenchMs: null,
+    silentStop: true, // the link stays up
+    refusal: new ServerErrorReply("storage_full", why),
+  });
+
+  assert.ok(run.device.calls.includes("submitMap"));
+  assert.equal(run.saved.length, 1, "saved to the library all the same");
+  assert.deepEqual(run.navigations, ["/map/lib-1"]);
+  assert.deepEqual(run.toasts, [
+    `Saved ${LEDS} LEDs. The map is in this app, but not on the lamp. ${why}. You can send it again from the map.`,
+  ]);
 });

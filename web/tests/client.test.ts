@@ -161,7 +161,11 @@ test("setCountingPattern refuses more than 32 blocks before sending; a device re
   // A device refusal (this firmware's reply to an oversized pattern) surfaces as an error.
   const refused = client.setCountingPattern(blocks(3), 0);
   s.receive({ type: "error", code: "bad_message", message: "too many counting blocks (max 32)" });
-  await assert.rejects(refused, (e: unknown) => e instanceof ServerErrorReply && e.code === "bad_message");
+  // Screens show .message as it is, so the protocol's code stays out of it (#2170).
+  await assert.rejects(
+    refused,
+    (e: unknown) => e instanceof ServerErrorReply && e.code === "bad_message" && e.message === "too many counting blocks (max 32)",
+  );
 });
 
 test("rapid setUniforms are all sent (fire-and-forget, not dropped by single-flight)", () => {
@@ -683,7 +687,7 @@ test("a server error rejects the pending request", async () => {
 
   const stopP = client.stopMapping();
   s.receive({ type: "error", code: "no_session", message: "no active capture session" });
-  await assert.rejects(stopP, /no_session/);
+  await assert.rejects(stopP, { code: "no_session" });
 });
 
 test("detection batches survive a reconnect (M7 acceptance)", async () => {
@@ -1723,7 +1727,7 @@ test("a pipelined upload fails on an out-of-order ack and on a device error", as
   const b = client.submitEffect("fx-b", fxb, true);
   await tick();
   s.receive({ type: "error", code: "upload_failed", message: "no room" });
-  await assert.rejects(b, /upload_failed/);
+  await assert.rejects(b, { code: "upload_failed" });
 });
 
 test("a P4 lamp whose player failed to start: said once, and asked again until it is up", async () => {
