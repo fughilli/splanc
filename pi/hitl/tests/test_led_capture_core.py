@@ -75,3 +75,20 @@ def test_a_capture_the_broker_got_on_its_second_try_is_logged():
         "LIBUSB_ERROR_IO",
     ):
         assert want in note, (want, note)
+
+
+def test_the_note_keeps_the_end_of_sigroks_debug_log_and_the_reset():
+    from led_capture_core import reacquired_note
+
+    note = reacquired_note(
+        {
+            "reacquired": {
+                "exit_code": 0,
+                "stderr": "sr: start\n" + "sr: noise\n" * 200 + "sr: transfer status 5",
+                "reset": "reset, back on its port after 640 ms",
+            }
+        }
+    )
+    assert note.endswith("sr: transfer status 5")
+    assert "sr: start" not in note
+    assert "Before the second: reset, back on its port after 640 ms." in note
