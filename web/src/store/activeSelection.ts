@@ -28,6 +28,8 @@ export interface ActiveSelection {
   /** Its display name and address when chosen (for the log; never used to pick a lamp). */
   label: string;
   url: string;
+  /** The last address of a lamp saved under its own name (KnownDevice.lastAddr), "" else. */
+  lastAddr: string;
   at: number;
 }
 
@@ -104,7 +106,7 @@ function sanitize(v: unknown): ActiveSelection | null {
   if (typeof o["at"] !== "number" || !Number.isFinite(o["at"])) return null;
   if (o["id"] !== null && typeof o["id"] !== "string") return null;
   const str = (k: string): string => (typeof o[k] === "string" ? (o[k] as string) : "");
-  return { id: (o["id"] as string | null) || null, mac: str("mac"), label: str("label"), url: str("url"), at: o["at"] as number };
+  return { id: (o["id"] as string | null) || null, mac: str("mac"), label: str("label"), url: str("url"), lastAddr: str("lastAddr"), at: o["at"] as number };
 }
 
 function lsGet(key: string): string | null {
@@ -120,8 +122,8 @@ function lsGet(key: string): string | null {
  * at once) and, without waiting, durably to IndexedDB. The returned promise settles when
  * the durable write has completed (or failed: then only the localStorage copy remains).
  */
-export function saveSelection(s: { id: string | null; mac?: string; label?: string; url?: string }): Promise<void> {
-  const sel: ActiveSelection = { id: s.id, mac: s.mac ?? "", label: s.label ?? "", url: s.url ?? "", at: stamp() };
+export function saveSelection(s: { id: string | null; mac?: string; label?: string; url?: string; lastAddr?: string }): Promise<void> {
+  const sel: ActiveSelection = { id: s.id, mac: s.mac ?? "", label: s.label ?? "", url: s.url ?? "", lastAddr: s.lastAddr ?? "", at: stamp() };
   try {
     localStorage.setItem(SELECTION_KEY, JSON.stringify(sel));
   } catch {
@@ -164,7 +166,7 @@ export async function loadSelection(): Promise<{ sel: ActiveSelection | null; so
   }
   const local = currentSelection();
   const legacyId = lsGet(LEGACY_ACTIVE_KEY);
-  const legacy: ActiveSelection | null = legacyId ? { id: legacyId, mac: "", label: "", url: "", at: 0 } : null;
+  const legacy: ActiveSelection | null = legacyId ? { id: legacyId, mac: "", label: "", url: "", lastAddr: "", at: 0 } : null;
   let best: { sel: ActiveSelection | null; source: SelectionSource } = { sel: null, source: "none" };
   for (const [sel, source] of [
     [legacy, "legacy"],
