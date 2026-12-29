@@ -419,11 +419,9 @@ bool capture(Ring &ring, RateLimit &rate, uint8_t kind, const char *tag, int32_t
 // every start (a damaged file): one record says it, twelve would push everything else out.
 // Reads the ring only; a race with a commit costs one duplicate.
 inline bool holds(const Ring &ring, uint8_t kind, const char *tag, int32_t arg) {
-  char t[sizeof(Record::tag)];
-  put_str(t, sizeof t, tag);
   for (uint32_t i = 0; i < ring.stored(); i++) {
     const Record *r = ring.at(i);
-    if (r && r->kind == kind && r->arg == arg && memcmp(r->tag, t, sizeof t) == 0) return true;
+    if (r && r->kind == kind && r->arg == arg && strncmp(r->tag, tag, sizeof r->tag) == 0) return true;
   }
   return false;
 }

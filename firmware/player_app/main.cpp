@@ -2325,16 +2325,6 @@ static void upload_rewind(void *ctx) { fs_rewind(static_cast<FILE *>(ctx)); }
 //
 // Its reply says whether the lamp took it. A stored map or effect it refuses (littlefs checks
 // its own records, not a file's contents) is an incident: the lamp starts without it (#2041).
-static void fs_replay_done(const char *path, long n, int32_t reply, const char *how) {
-  const int32_t arm = reply > 0 ? lm_envelope_arm(tx, (size_t)reply) : kArmErrorReply;
-  const bool upload = path == kMapPath || path == kEffectPath;
-  const bool took = upload ? arm == kArmResultReady : arm != kArmErrorReply;
-  Log().printf("littlefs: %s %s (%ld B%s)\n", took ? "restored" : "REFUSED", path, n, how);
-  if (upload && !took && lm_incident_storage_lost) {
-    lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, 0);
-  }
-}
-
 static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = false) {
   FILE *f = fs_open(path, "rb");
   if (f == nullptr) return;
@@ -2350,9 +2340,10 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
   fseek(f, 0, SEEK_SET);
   const int32_t arm = lm_envelope_arm(hdr, hn);
   int64_t now = (int64_t)millis();
+  int32_t reply = -1;  // stays -1: read short, or too big to be anything but a damaged map
+  bool replayed = true;
   if (arm == kArmSubmitMap || arm == kArmSubmitTopology) {
-    fs_replay_done(path, n, lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, (size_t)n, tx, sizeof tx),
-                   ", streamed");
+    reply = lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, (size_t)n, tx, sizeof tx);
   } else if ((size_t)n <= kRxCap) {
     uint8_t *buf = rx_stage_get((size_t)n);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
@@ -2364,18 +2355,23 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
       // Made for another effect (a power cut between an effect save's two writes): its
       // values mean nothing to this one.
       Log().printf("littlefs: %s belongs to another effect: not restored\n", path);
+      replayed = false;
     } else if (got == (size_t)n) {
-      // (a stored hold loads)
-      fs_replay_done(path, n, lm_player_replay(buf + off, got - off, now, tx, sizeof tx),
-                     how == fx_sel_tag::Replay::kMatch ? ", tagged" : "");
+      reply = lm_player_replay(buf + off, got - off, now, tx, sizeof tx);  // (a stored hold loads)
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
-    } else {
-      fs_replay_done(path, n, -1, "");  // read short
+      replayed = false;
     }
     rx_stage_put(buf);
-  } else {
-    fs_replay_done(path, n, -1, "");  // a big map whose first bytes are damaged
+  }
+  if (replayed) {
+    const int32_t got = reply > 0 ? lm_envelope_arm(tx, (size_t)reply) : kArmErrorReply;
+    const bool upload = path == kMapPath || path == kEffectPath;
+    const bool took = upload ? got == kArmResultReady : got != kArmErrorReply;
+    Log().printf("littlefs: %s %s (%ld B)\n", took ? "restored" : "REFUSED", path, n);
+    if (upload && !took && lm_incident_storage_lost) {
+      lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, 0);
+    }
   }
   fclose(f);
   rx_len = 0;
