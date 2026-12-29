@@ -20,9 +20,9 @@
     "risks_mitigated": 6,
     "mitigations": 16,
     "mitigations_verified": 6,
-    "test_cases": 6263,
+    "test_cases": 6266,
     "test_cases_owned": 1107,
-    "test_cases_unowned": 5156,
+    "test_cases_unowned": 5159,
     "test_cases_quarantined": 0,
     "gaps": 116
   },
@@ -4125,7 +4125,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1812,
+        "cases": 1815,
         "owned": 207,
         "quarantined": 0,
         "owners": [
@@ -35975,6 +35975,26 @@
       "file": "pi/hitl/tests/test_provision.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_no_address_on_the_boards_serial_never_scans_by_name[(no MAC)\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_no_address_on_the_boards_serial_never_scans_by_name[(no MAC)\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_no_address_on_the_boards_serial_never_scans_by_name[serial1]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_no_address_on_the_boards_serial_never_scans_by_name[serial1]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_persistent_download_mode_reports_stuck_strap",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_persistent_download_mode_reports_stuck_strap",
@@ -36028,6 +36048,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_provision_dut_raises_after_exhausting_attempts",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_provision::test_provision_dut_raises_after_exhausting_attempts",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_provision.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_provision::test_provisioning_is_pinned_to_the_reserved_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_provision::test_provisioning_is_pinned_to_the_reserved_board",
       "owner": null,
       "via": null,
       "status": "passed",
