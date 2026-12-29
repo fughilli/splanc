@@ -2387,6 +2387,8 @@ pub(crate) mod test_fx {
         pub static GEN: Cell<u32> = const { Cell::new(0) };
         pub static LOOK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
+        /// The scene cued (lm_mesh_scene_cued's frames).
+        pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
@@ -2456,8 +2458,13 @@ mod stubs {
         -1
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_scene_cued(_: *mut u8, _: u32) -> u32 {
-        0
+    extern "C" fn lm_mesh_scene_cued(out: *mut u8, cap: u32) -> u32 {
+        crate::test_fx::CUED.with(|c| {
+            let c = c.borrow();
+            assert!(c.len() <= cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(c.as_ptr(), out, c.len()) };
+            c.len() as u32
+        })
     }
     #[no_mangle]
     extern "C" fn lm_scene_set_member(_: u16, _: *const u8, _: usize) {}
