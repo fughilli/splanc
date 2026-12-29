@@ -4667,6 +4667,94 @@ fn a_control_reaches_a_member_listed_before_its_session_handshake() {
     assert!(r.latency_ms[1] < 1_000, "c answered the copy at RESEND_US: {:?}", r.latency_ms);
 }
 
+/// bridge_app_e2e ai_send: an agent unlocks a gateway and sends its command at once, before
+/// any member has joined the session. Every member is listed, the roster is empty: the gateway
+/// applied the command itself and never answered. It now waits for the listed members, and
+/// sends them the command once they are in the session: more of them than one sealed copy for
+/// late members holds (RESEND_LATE).
+#[test]
+fn a_control_right_after_the_unlock_reaches_the_members_and_is_answered() {
+    use splanc_mesh::gateway::Status;
+    let mut w = World::new(RadioModel::default(), 84);
+    let n = 7;
+    for i in 0..n {
+        w.add(id(i), Placement::at(i as f64 * 1.5, 0.0));
+    }
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    for i in 1..n {
+        report_status(&mut w, i);
+    }
+    w.run_until(5_000, |w| (1..n).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+    let g = w.grant(GW, SESSION);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+    assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()), "nobody has joined the session yet");
+    let op = 9_031;
+    let mut upto: Vec<usize> = (0..n).map(|i| w.nodes[i].controls().len()).collect();
+    let t = w.local(GW);
+    let _ = w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 2_000_000);
+    let mut ms = 0;
+    let r = loop {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            break r;
+        }
+        assert!(ms < 5_000, "no answer in 5 s");
+    };
+    eprintln!("right after the unlock: {ms} ms, complete {} status {:?} latency {:?} ms", r.complete, &r.status[..r.n], &r.latency_ms[..r.n]);
+    assert!(r.complete && r.n == n - 1 && r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+    for i in 1..n {
+        assert_eq!(w.nodes[i].controls().iter().filter(|c| c.2 == op).count(), 1, "member {i} applied it once");
+    }
+}
+
+/// The same with one of the three lamps switched off a moment before: the answer comes when the
+/// caller's own time limit runs out (the app's schedule save asks for 4 s, the agent sends none:
+/// 2 s), inside what they wait, and names the lamp that didn't get the command.
+#[test]
+fn an_early_control_names_the_lamp_that_is_off() {
+    use splanc_mesh::gateway::Status;
+    for (seed, limit_ms) in [(85, 2_000i64), (86, 4_000)] {
+        let mut w = World::new(RadioModel::default(), seed);
+        for i in 0..3 {
+            w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+        }
+        let all: Vec<usize> = (0..3).collect();
+        let c = creds(&w);
+        form(&mut w, &all, &c, 300, 15_000);
+        report_status(&mut w, 1);
+        report_status(&mut w, 2);
+        w.run_until(5_000, |w| (1..3).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+        w.set_online(2, false);
+        let g = w.grant(GW, SESSION);
+        let t = w.local(GW);
+        w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+        assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()));
+        let op = 9_041;
+        let mut upto = vec![0, w.nodes[1].controls().len(), w.nodes[2].controls().len()];
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, limit_ms * 1_000).expect("kept");
+        let mut ms = 0;
+        let r = loop {
+            w.run_ms(10);
+            ms += 10;
+            answer_commits(&mut w, &mut upto, 0);
+            if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                break r;
+            }
+            assert!(ms < 5_000, "no answer in 5 s");
+        };
+        let of = |n: usize| (0..r.n).find(|&k| r.nodes[k] == id(n)).map(|k| r.status[k]);
+        eprintln!("one of three off, limit {limit_ms}: {ms} ms, complete {} nodes {:04x?} status {:?}", r.complete, &r.nodes[..r.n], &r.status[..r.n]);
+        assert!(!r.complete, "never reported as done");
+        assert_eq!((r.n, of(1), of(2)), (2, Some(Status::Ok), Some(Status::Missing)));
+        assert!(ms <= limit_ms + 50, "{ms} ms");
+    }
+}
+
 // ---- Mesh-only members, "camp" (docs/design/mesh-discovery-invite.md §18) ----
 
 /// Invite lamp `x` (fresh, on the mesh's channel) through the gateway and wait for it to join.
