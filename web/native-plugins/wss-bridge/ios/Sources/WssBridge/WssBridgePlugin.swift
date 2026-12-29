@@ -1,5 +1,7 @@
 import Capacitor
+import CryptoKit
 import Foundation
+import Security
 
 // print() lands on the process stdout, which `devicectl process launch --console`
 // streams back to the build server (tools/iosctl device-log) — so these show up
@@ -18,12 +20,10 @@ private func wlog(_ s: String) {
 /// device's cert, and relays frames to/from JS. `net/nativeSocket.ts` adapts it to
 /// the `SocketLike` seam that `LedMapperClient`'s injectable `SocketFactory` expects.
 ///
-/// Trust model: this accepts the server-presented cert for the sockets it opens —
-/// the native equivalent of the browser's "accept self-signed cert" step, scoped to
-/// this plugin's own URLSessions (the WebView's normal traffic is unaffected). A
-/// tighter trust-on-first-use pin (keyed by device MAC, matching the cert-rotation
-/// logic in net/client.ts) is a follow-up; for bring-up this restores parity with
-/// the web trust flow.
+/// Trust model: the `open` event carries the SHA-256 of the certificate the server proved it
+/// holds (`certSha256`), and JS compares it with the one remembered for the lamp
+/// (net/lampCert.ts). Scoped to this plugin's own
+/// URLSessions (the WebView's normal traffic is unaffected).
 @objc(WssBridge)
 public class WssBridge: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "WssBridge"
@@ -179,7 +179,33 @@ private final class CertTrustingDelegate: NSObject, URLSessionDelegate {
     }
 }
 
-/// One native WebSocket connection + its trust-accepting URLSession delegate.
+/// Every certificate each `host:port` presented since the app started. iOS may resume a TLS
+/// session within this process, and then doesn't ask about the server's trust again: which
+/// certificate it began with is known only if there was just one. (Lamps don't resume
+/// sessions, so theirs always ask.)
+private final class MetCerts {
+    static let shared = MetCerts()
+    private let lock = NSLock()
+    private var byHost: [String: Set<String>] = [:]
+
+    func add(_ host: String, _ sha: String) { lock.lock(); byHost[host, default: []].insert(sha); lock.unlock() }
+    /// The only one, "" if there were none or several.
+    func only(_ host: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        let met = byHost[host] ?? []
+        return met.count == 1 ? met.first! : ""
+    }
+}
+
+/// Lower-case hex SHA-256 of the server's own (leaf) certificate, "" if there is none.
+private func leafSha256(_ trust: SecTrust) -> String {
+    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+          let leaf = chain.first else { return "" }
+    let der = SecCertificateCopyData(leaf) as Data
+    return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+}
+
+/// One native WebSocket connection + its URLSession delegate.
 private class WssConnection: NSObject, URLSessionWebSocketDelegate {
     let id: String
     private let url: URL
@@ -187,6 +213,9 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
     private var session: URLSession!
     private var task: URLSessionWebSocketTask!
     private var closedEmitted = false
+    /// The certificate this connection's own handshake presented; nil: it was resumed.
+    /// Delegate calls of one session come one after another.
+    private var presented: String?
     private var closed = false  // set once the client asks to close, to mute the
     // receive loop's expected "Socket is not connected" after cancel.
     var onClosed: (() -> Void)?
@@ -264,7 +293,9 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                            didOpenWithProtocol protocol: String?) {
-        emit(["id": id, "type": "open"])
+        // The handshake is complete here: the certificate presented below is proven.
+        // "": no certificate is known for this connection.
+        emit(["id": id, "type": "open", "certSha256": presented ?? MetCerts.shared.only(hostKey)])
     }
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
@@ -282,9 +313,10 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
         emitClose(code: 1006, reason: error?.localizedDescription ?? "completed")
     }
 
-    // Trust the device's self-signed server certificate for this socket. This is
-    // the native counterpart of the browser's one-time cert accept — scoped to the
-    // sockets this plugin opens, so nothing else in the app is affected.
+    private var hostKey: String { "\(url.host?.lowercased() ?? ""):\(url.port ?? 443)" }
+
+    // Complete the handshake with the device's self-signed certificate and note which one
+    // it was: JS decides whether it is the lamp's (see the trust model above).
     public func urlSession(_ session: URLSession,
                            didReceive challenge: URLAuthenticationChallenge,
                            completionHandler: @escaping (URLSession.AuthChallengeDisposition,
@@ -295,6 +327,9 @@ private class WssConnection: NSObject, URLSessionWebSocketDelegate {
             completionHandler(.performDefaultHandling, nil)
             return
         }
+        let sha = leafSha256(trust)
+        presented = sha
+        MetCerts.shared.add(hostKey, sha)
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
