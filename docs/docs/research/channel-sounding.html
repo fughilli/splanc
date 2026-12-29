@@ -441,10 +441,10 @@ bursts for the carrier fix.</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>DUT A</p></td>
-<td><p>C6 <code class="docutils literal notranslate"><span class="pre">58:E6:C5:11:FC:B0</span></code> = catalog <code class="docutils literal notranslate"><span class="pre">c6-0</span></code>, host <code class="docutils literal notranslate"><span class="pre">/dev/ttyACM0</span></code></p></td>
+<td><p>ESP32-C6, catalog <code class="docutils literal notranslate"><span class="pre">c6-0</span></code>, host <code class="docutils literal notranslate"><span class="pre">/dev/ttyACM0</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>DUT B</p></td>
-<td><p>C6 <code class="docutils literal notranslate"><span class="pre">8C:FD:49:11:32:18</span></code>, host tty varies (<code class="docutils literal notranslate"><span class="pre">ttyACM1</span></code>, <code class="docutils literal notranslate"><span class="pre">ttyACM5</span></code> after a re-enumeration). <strong>Not in any catalog</strong>: the phone catalog calls it the “spare”. The privileged <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code> env sees every <code class="docutils literal notranslate"><span class="pre">/dev/ttyACM*</span></code>, so it is reachable while holding <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code>.</p></td>
+<td><p>ESP32-C6, host tty varies (<code class="docutils literal notranslate"><span class="pre">ttyACM1</span></code>, <code class="docutils literal notranslate"><span class="pre">ttyACM5</span></code> after a re-enumeration). <strong>Not in any catalog</strong>: the phone catalog calls it the “spare”. The privileged <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code> env sees every <code class="docutils literal notranslate"><span class="pre">/dev/ttyACM*</span></code>, so it is reachable while holding <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p>HackRF</p></td>
 <td><p>sees A’s transmissions strongly (CW at the strongest power: ~54 dB over the floor at LNA 8 / VGA 10) and <strong>none of B’s</strong>, at any power. This matches #166’s “directional TX tap”: the HackRF hangs off a coupler on A’s port.</p></td>
@@ -456,7 +456,7 @@ bursts for the carrier fix.</p></li>
 <td><p>the rig AP (<code class="docutils literal notranslate"><span class="pre">amd-rig-ap</span></code>, ch 6, 2437 MHz, 20 dBm) leaks into the conducted path: visible near −3 MHz at LO 2440, and enough to fire a plain power trigger.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Not on this bench</p></td>
-<td><p>the other two C6s (<code class="docutils literal notranslate"><span class="pre">c6-a</span></code> …FC:D8, <code class="docutils literal notranslate"><span class="pre">c6-b</span></code> …83:C8) belong to the phone bench (<code class="docutils literal notranslate"><span class="pre">:8088</span></code>); we don’t touch them.</p></td>
+<td><p>the other two C6s (<code class="docutils literal notranslate"><span class="pre">c6-a</span></code>, <code class="docutils literal notranslate"><span class="pre">c6-b</span></code>) belong to the phone bench (<code class="docutils literal notranslate"><span class="pre">:8088</span></code>); we don’t touch them.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1366,7 +1366,7 @@ settles for group-delay-only ranging at 1–2 cm after averaging.</p></li>
 <li><p>Exact rig wiring between A, B and the HackRF (attenuator values, coupler or splitter)?
 Can someone add a switchable cable or attenuator step (for example 0.5 m and 3 m) for a
 physical-delay check, and/or a second HackRF tap on B?</p></li>
-<li><p>Add DUT B (<code class="docutils literal notranslate"><span class="pre">8C:FD:49:11:32:18</span></code>) to the <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code> composite in <code class="docutils literal notranslate"><span class="pre">catalog-sdr.json</span></code>, so the
+<li><p>Add DUT B to the <code class="docutils literal notranslate"><span class="pre">c6-sdr</span></code> composite in <code class="docutils literal notranslate"><span class="pre">catalog-sdr.json</span></code>, so the
 ranging bench is a proper reservable unit?</p></li>
 <li><p>Is the target a P4+C6 front end (fits as is) or a C6 player (needs an SRAM layout change
 and a ranging mode)?</p></li>
