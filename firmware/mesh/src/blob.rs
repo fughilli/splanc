@@ -486,6 +486,10 @@ impl SceneMsg {
     /// the receiver, never trusted on `SCENE`). The member loads it under its own kiosk's
     /// visitor scope: never persisted, wiped on the return to the show.
     pub const VISITOR: u8 = 16;
+    /// A catch-up's effect is the group's look (its last change for the whole mesh). Firmware
+    /// before this flag may send whatever the gateway shows, its own effect too; a member that
+    /// doesn't know the flag ignores it.
+    pub const GROUP: u8 = 32;
     /// The largest encoded scene.
     pub const MAX_LEN: usize = 1 + 4 + 1 + 4 + 18 + 1 + SCENE_BLOBS * 34;
 

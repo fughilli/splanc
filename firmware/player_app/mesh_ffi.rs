@@ -526,6 +526,49 @@ const _: () = assert!(
     "MESH ON's block + tick stack no longer fits the re-form hole with BLOCK_MARGIN: see BLOCK_MAX"
 );
 
+/// The largest single piece of heap MESH ON may ask for: block + tick stack + mutex, sized to
+/// a heap class start (mesh_glue.h alloc_len). The classes are 1,024 B apart here, so the
+/// first byte past this one costs 1,024 B, and MESH ON needs a hole that much bigger.
+///
+/// The build fails above it. To get back under it, shrink the mesh state, or move a part of it
+/// to an allocation of its own that MESH ON makes too (that shrinks this piece, not the total;
+/// what the mesh needs to work is never first allocated in use). Lower this number when the
+/// piece gets smaller. RAISING IT NEEDS A MEASURED REASON IN THE PR TEXT: the lowest free heap
+/// and the largest free block with the mesh on at 580+580 LEDs, on a C6.
+/// mesh_block_budget_test prints the bytes left and checks the sum against the C++ side.
+#[cfg(any(target_arch = "riscv32", test))]
+const BLOCK_PIECE: usize = 54_260;
+/// The largest `ns_mesh_size()` that fits in a piece of `piece` bytes: the tick stack and the
+/// mutex's allowance off, down to block_len's 16 B.
+#[cfg(any(target_arch = "riscv32", test))]
+const fn state_max(piece: usize) -> usize {
+    (piece - 14 * 1024 - 96) & !15
+}
+/// `over` as text, for the build error (a const panic can't format a number).
+#[cfg(any(target_arch = "riscv32", test))]
+const fn over_text(mut over: usize) -> [u8; 59] {
+    let mut t = *b"the mesh state is 000000 B over its budget: see BLOCK_PIECE";
+    let mut i = 24;
+    while i > 18 {
+        i -= 1;
+        t[i] = b'0' + (over % 10) as u8;
+        over /= 10;
+    }
+    t
+}
+#[cfg(any(target_arch = "riscv32", test))]
+const fn check_state(size: usize) {
+    if size > state_max(BLOCK_PIECE) {
+        let t = over_text(size - state_max(BLOCK_PIECE));
+        match core::str::from_utf8(&t) {
+            Ok(s) => panic!("{}", s),
+            Err(_) => panic!("the mesh state is over its budget: see BLOCK_PIECE"),
+        }
+    }
+}
+#[cfg(target_arch = "riscv32")]
+const _: () = check_state(core::mem::size_of::<Mesh>() + ALIGN);
+
 /// The BLE leg's own allocation (small: any hole serves it), made when the mesh is built.
 unsafe fn alloc_leg() -> Option<&'static mut BleLeg> {
     let p = heap_caps_aligned_alloc(core::mem::align_of::<BleLeg>(), core::mem::size_of::<BleLeg>(), CAPS_INTERNAL) as *mut BleLeg;
@@ -1366,7 +1409,7 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
 }
 
 /// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
-type CtlIn = (NodeId, u32, u8, u8, [u8; P]);
+type CtlIn = (NodeId, u32, u8, bool, u8, [u8; P]);
 
 /// One loop pass: channel rule, the stack (RX, timers, beacons, the mesh slot, delivery),
 /// test traffic, the counter mark. `radio_ch`: the channel the radio is on (0: a background
@@ -1462,7 +1505,8 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     let mut b = [0u8; P];
                     let n = inner.len().min(P);
                     b[..n].copy_from_slice(&inner[..n]);
-                    *slot = Some((origin, header.op_id, header.flags, n as u8, b));
+                    let whole = matches!(header.targets, splanc_mesh::ports::Targets::All) && !header.visitor();
+                    *slot = Some((origin, header.op_id, header.flags, whole, n as u8, b));
                 }
             }
             Event::Packet { origin, port: Port::Topic, body, .. } => {
@@ -1564,7 +1608,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     m.controls += ctl;
     m.packets += pkt;
-    for (origin, op, flags, n, b) in ctl_in.into_iter().flatten() {
+    for (origin, op, flags, whole, n, b) in ctl_in.into_iter().flatten() {
+        if whole {
+            let a = splanc_mesh::gateway::client_arm(&b[..n as usize]).map_or(0, |a| a.0);
+            mesh_blob::note_group_control(m, a, now_us);
+        }
         let (want, visitor) = (flags & ControlHeader::WANT_REPLY != 0, flags & ControlHeader::VISITOR != 0);
         mesh_gw::on_control(m, origin, op, want, visitor, &b[..n as usize]);
     }
@@ -2605,6 +2653,17 @@ mod stubs {
 
 #[cfg(test)]
 mod tests {
+    /// The build check: a state exactly at the limit passes, one byte more does not.
+    #[test]
+    fn the_mesh_state_may_fill_its_piece_and_no_more() {
+        let max = super::state_max(super::BLOCK_PIECE);
+        assert_eq!(max % 16, 0);
+        super::check_state(max);
+        let e = std::panic::catch_unwind(|| super::check_state(max + 1)).unwrap_err();
+        assert_eq!(e.downcast_ref::<String>().unwrap(), "the mesh state is 000001 B over its budget: see BLOCK_PIECE");
+        assert_eq!(&super::over_text(1_032)[..], b"the mesh state is 001032 B over its budget: see BLOCK_PIECE");
+    }
+
     /// The test heap (stubs' heap_caps_*): allocations that fail on purpose, and frees
     /// counted. Per thread, as the tests run in parallel.
     pub(crate) mod heap {
@@ -3542,8 +3601,66 @@ mod tests {
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+            // The caller (want_reply) still gets the mesh's answer, though the session's roster
+            // is empty: at once with nobody listed; with a member listed that never joins the
+            // session, at the timeout, reporting it missing. It used to get none, so an agent's
+            // first command after its unlock failed after 5 s although it had been applied.
+            let mut t = 6_000_000i64;
+            let mut unanswered = vec![];
             unsafe {
-                mesh_gw::ns_mesh_gw_local_done(m, 0);
+                // The answers to the commands above.
+                let (mut out, mut conn) = ([0u8; 1024], 0u32);
+                while mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) > 0 {}
+            }
+            // 0x0cec_3000: apps and agents number their commands from the clock (28 bits), so any
+            // top byte below 0x10 comes up. The gateway kept such a result to itself.
+            for (op, listed) in [(0x0123_4567u32, false), (0x0cec_3000, false), (0x0123_4568, true), (0x0cec_3001, true)] {
+                if listed {
+                    unsafe { (*m).stack.fanout.on_status(t, 0x0203, Default::default()) };
+                }
+                let mut b = [0u8; 200];
+                let len = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        s.u(1, op.into());
+                        s.bytes(3, &brightness);
+                        s.u(4, 1);
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                let mut out = [0u8; 1024];
+                let (mut ip, mut il) = (core::ptr::null(), 0u32);
+                let start = t;
+                let answer = unsafe {
+                    let n = mesh_gw::ns_mesh_app(m, 1, b.as_ptr(), len as u32, t, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il);
+                    assert_eq!(n, -3, "applied on the gateway");
+                    mesh_gw::ns_mesh_gw_local_done(m, 0);
+                    loop {
+                        let mut conn = 0u32;
+                        let n = mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn);
+                        if n > 0 {
+                            assert_eq!(conn, 1);
+                            break Some(out[..n as usize].to_vec());
+                        }
+                        if t - start > 5_000_000 {
+                            break None;
+                        }
+                        t += 5_000;
+                        ns_mesh_tick(m, t, 1, 1);
+                    }
+                };
+                if answer.is_none() {
+                    unanswered.push((op, listed));
+                    continue;
+                }
+                assert_eq!(t - start > 1_000_000, listed, "waits for a listed member only");
+                let last = unsafe { (*m).stack.fanout.last.unwrap() };
+                assert_eq!((last.op_id, last.n, last.complete), (op, listed as usize, !listed));
+            }
+            assert!(unanswered.is_empty(), "delegate={by_delegate}: applied, but no answer within 5 s to (op, a member listed): {unanswered:x?}");
+            unsafe {
                 ns_mesh_destroy(m);
             }
         }

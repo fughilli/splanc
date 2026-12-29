@@ -3257,10 +3257,21 @@ fn a_link_lost_right_after_joining_leaves_no_wrong_clock() {
 #[test]
 fn what_a_lamp_states_holds_however_late_the_packets_are() {
     use splanc_mesh::meshtime::SyncReport;
+    // Each setting: the first 24 seeds and those that once failed in it. MESHSIM_SEEDS: more, by
+    // hand and with -c opt (CI builds without it and is many times slower).
+    let more = std::env::var("MESHSIM_SEEDS").map_or(24, |v| v.parse().unwrap());
     let mut bad = Vec::new();
-    for (interval_us, most, late) in [(50_000, 1, 0.5), (50_000, 2, 0.5), (50_000, 4, 0.5), (50_000, 8, 0.7), (100_000, 1, 0.5), (100_000, 4, 0.3)] {
+    let settings: [(i64, _, _, &[u64]); 6] = [
+        (50_000, 1, 0.5, &[41, 160, 364, 819]),
+        (50_000, 2, 0.5, &[95]),
+        (50_000, 4, 0.5, &[213]),
+        (50_000, 8, 0.7, &[407, 689]),
+        (100_000, 1, 0.5, &[419]),
+        (100_000, 4, 0.3, &[40, 63]),
+    ];
+    for (interval_us, most, late, failed) in settings {
         let (mut worst, mut kept, mut dropped) = (0, 0, 0);
-        for seed in 0..24 {
+        for seed in (0..more).chain(failed.iter().copied().filter(|&s| s >= more)) {
             let mut w = ble_world(seed);
             (w.ble.interval_us, w.ble.late_most) = (interval_us, most);
             let t = w.local(GW);
@@ -3286,9 +3297,9 @@ fn what_a_lamp_states_holds_however_late_the_packets_are() {
                 }
                 let (off, says) = (skew_us(&w, 3).abs(), time.report_err_us());
                 worst = worst.max(off);
-                assert!(off < 5_000 || time.report_last() != SyncReport::Synced, "{interval_us} {most} seed {seed}, {k}: synced, {off} us off");
-                if off > says {
-                    bad.push((interval_us / 1000, most, seed, k, off, says));
+                let synced = time.report_last() == SyncReport::Synced;
+                if off > says || synced && off >= 5_000 {
+                    bad.push((interval_us / 1000, most, seed, k, off, says, synced));
                     break;
                 }
             }
@@ -3299,7 +3310,7 @@ fn what_a_lamp_states_holds_however_late_the_packets_are() {
         }
         eprintln!("{} ms, up to {most} events missed: at most {worst} us off, {kept} beacons confirmed within an interval, {dropped} later", interval_us / 1000);
     }
-    assert!(bad.is_empty(), "{} runs (interval ms, events, seed, tenth, off, states): {:?}", bad.len(), &bad[..bad.len().min(12)]);
+    assert!(bad.is_empty(), "{} runs (interval ms, events, seed, tenth, off, states, synced): {:?}", bad.len(), &bad[..bad.len().min(12)]);
 }
 
 /// A synced lamp that is off and slewing back loses all its neighbours: it still says how far off
@@ -4022,6 +4033,66 @@ fn a_member_that_ran_alone_takes_the_mesh_time() {
     assert!(skew_us(&w, 3).abs() < 5_000);
 }
 
+/// A lamp heard another one once, too briefly to compare their clocks, and is alone for good (the
+/// other one was unplugged, sold or broke). It never claims to be in step, and nothing it does
+/// depends on that: its mesh time runs on without a jump, its clock (rules) and its show clock
+/// (beats, scheduled starts) work as in a lamp that never heard anyone. It is in step again as
+/// soon as it hears a lamp for long enough, which then gets its effects, or after a restart.
+#[test]
+fn a_lamp_left_alone_for_good_does_everything_but_claim_to_be_in_step() {
+    use splanc_mesh::meshtime::{SyncReport, SyncState};
+    use splanc_mesh::stack::EpochSource;
+    let utc0 = 1_790_000_000_000_000;
+    let unknown = i64::from(u32::MAX);
+    for heard in [false, true] {
+        let mut w = room(3, 91);
+        let c = creds(&w);
+        form(&mut w, &[0], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[], 1_000).expect("session");
+        w.run_until(30_000, |w| w.nodes[0].stack.time.state == SyncState::Synced).expect("synced on its own");
+        if heard {
+            w.power_on(1, Some((&c, ProvisionSource::Factory)));
+            w.run_until(30_000, |w| w.nodes[0].stack.time.peers.iter().flatten().any(|p| p.fit.len() > 0)).expect("heard");
+            w.power_off(1);
+            w.run_ms(5_000);
+        }
+        let start = (w.nodes[0].stack.time.clock.offset_us, w.nodes[0].stack.time.stats.steps);
+        for minute in 0..20u32 {
+            feed_wall(&mut w, GW, &[], utc0);
+            let t = w.local(GW);
+            let at = w.nodes[0].stack.time.mesh_us(t) + 1_000_000;
+            let epoch = w.nodes[0].stack.originate_epoch(EpochSource::Connection(CONN), Some(at)).and_then(|e| e.epoch_mesh_us) == Some(at);
+            w.run_ms(60_000);
+            let t = w.local(GW);
+            let st = &w.nodes[0].stack;
+            assert!(st.time.synced() && st.time.state == SyncState::Synced);
+            assert_eq!((st.time.clock.offset_us, st.time.stats.steps), start, "heard {heard}, minute {minute}: its time jumped");
+            let wall = st.wall_map(t).map(|m| (t + m.0 - (utc0 + w.now() + 3_000)).abs() < 60_000);
+            assert!(epoch && wall == Some(true), "heard {heard}, minute {minute}: epoch {epoch}, clock {wall:?}");
+            let says = (st.time.report(t), st.time.report_err_us() == unknown);
+            assert_eq!(says, if heard { (SyncReport::Degraded, true) } else { (SyncReport::Synced, false) }, "minute {minute}");
+        }
+        if heard {
+            // Another lamp takes the lost one's place: in step, and both say so.
+            w.power_on(2, Some((&c, ProvisionSource::Factory)));
+            let ms = w.run_until(30_000, |w| [0, 2].iter().all(|&i| w.nodes[i].stack.time.report(w.local(i)) == SyncReport::Synced)).expect("in step with the new one");
+            let (off, says) = (skew_us(&w, 2).abs(), w.nodes[0].stack.time.report_err_us());
+            eprintln!("with another lamp: synced after {ms} ms, {off} us off, says {says} us");
+            assert!(off <= says && says < 5_000, "{off} us off, says {says} us");
+            w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("the new one has the session");
+            w.share_effect(GW, 900, b"an effect for both", None).expect("shared");
+            w.run_until(15_000, |w| !w.nodes[2].applied.is_empty()).expect("applied");
+            let (a, b) = (w.nodes[0].applied.last().unwrap(), w.nodes[2].applied.last().unwrap());
+            assert!(!b.late && a.mesh_ms == b.mesh_ms, "both start it at once: {a:?}, {b:?}");
+            // And a restart alone: it knows of no one.
+            w.power_off(2);
+            w.reboot(0);
+            w.power_on(0, None);
+            w.run_until(30_000, |w| w.nodes[0].stack.time.report(w.local(0)) == SyncReport::Synced).expect("synced on its own after a restart");
+        }
+    }
+}
+
 /// Lamps that have been on for a while get their mesh and join, all in each other's Bluetooth
 /// and Wi-Fi range: none asks another for a link (mesh_ble_proof in trains 1226-455 and -456, and
 /// with a grace that ran from the key instead of the join, on rig-1).
@@ -4665,6 +4736,94 @@ fn a_control_reaches_a_member_listed_before_its_session_handshake() {
     assert_eq!((copies(&w, 1), copies(&w, 2)), (1, 1), "each member applied it once");
     assert_eq!(st.resealed, 1, "sealed anew for c once");
     assert!(r.latency_ms[1] < 1_000, "c answered the copy at RESEND_US: {:?}", r.latency_ms);
+}
+
+/// bridge_app_e2e ai_send: an agent unlocks a gateway and sends its command at once, before
+/// any member has joined the session. Every member is listed, the roster is empty: the gateway
+/// applied the command itself and never answered. It now waits for the listed members, and
+/// sends them the command once they are in the session: more of them than one sealed copy for
+/// late members holds (RESEND_LATE).
+#[test]
+fn a_control_right_after_the_unlock_reaches_the_members_and_is_answered() {
+    use splanc_mesh::gateway::Status;
+    let mut w = World::new(RadioModel::default(), 84);
+    let n = 7;
+    for i in 0..n {
+        w.add(id(i), Placement::at(i as f64 * 1.5, 0.0));
+    }
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 300, 15_000);
+    for i in 1..n {
+        report_status(&mut w, i);
+    }
+    w.run_until(5_000, |w| (1..n).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+    let g = w.grant(GW, SESSION);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+    assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()), "nobody has joined the session yet");
+    let op = 9_031;
+    let mut upto: Vec<usize> = (0..n).map(|i| w.nodes[i].controls().len()).collect();
+    let t = w.local(GW);
+    let _ = w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, 2_000_000);
+    let mut ms = 0;
+    let r = loop {
+        w.run_ms(10);
+        ms += 10;
+        answer_commits(&mut w, &mut upto, 0);
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            break r;
+        }
+        assert!(ms < 5_000, "no answer in 5 s");
+    };
+    eprintln!("right after the unlock: {ms} ms, complete {} status {:?} latency {:?} ms", r.complete, &r.status[..r.n], &r.latency_ms[..r.n]);
+    assert!(r.complete && r.n == n - 1 && r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+    for i in 1..n {
+        assert_eq!(w.nodes[i].controls().iter().filter(|c| c.2 == op).count(), 1, "member {i} applied it once");
+    }
+}
+
+/// The same with one of the three lamps switched off a moment before: the answer comes when the
+/// caller's own time limit runs out (the app's schedule save asks for 4 s, the agent sends none:
+/// 2 s), inside what they wait, and names the lamp that didn't get the command.
+#[test]
+fn an_early_control_names_the_lamp_that_is_off() {
+    use splanc_mesh::gateway::Status;
+    for (seed, limit_ms) in [(85, 2_000i64), (86, 4_000)] {
+        let mut w = World::new(RadioModel::default(), seed);
+        for i in 0..3 {
+            w.add(id(i), Placement::at(i as f64 * 3.0, 0.0));
+        }
+        let all: Vec<usize> = (0..3).collect();
+        let c = creds(&w);
+        form(&mut w, &all, &c, 300, 15_000);
+        report_status(&mut w, 1);
+        report_status(&mut w, 2);
+        w.run_until(5_000, |w| (1..3).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+        w.set_online(2, false);
+        let g = w.grant(GW, SESSION);
+        let t = w.local(GW);
+        w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+        assert!(w.nodes[GW].stack.gateway.as_ref().is_some_and(|g| g.is_empty()));
+        let op = 9_041;
+        let mut upto = vec![0, w.nodes[1].controls().len(), w.nodes[2].controls().len()];
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0), 23, limit_ms * 1_000).expect("kept");
+        let mut ms = 0;
+        let r = loop {
+            w.run_ms(10);
+            ms += 10;
+            answer_commits(&mut w, &mut upto, 0);
+            if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                break r;
+            }
+            assert!(ms < 5_000, "no answer in 5 s");
+        };
+        let of = |n: usize| (0..r.n).find(|&k| r.nodes[k] == id(n)).map(|k| r.status[k]);
+        eprintln!("one of three off, limit {limit_ms}: {ms} ms, complete {} nodes {:04x?} status {:?}", r.complete, &r.nodes[..r.n], &r.status[..r.n]);
+        assert!(!r.complete, "never reported as done");
+        assert_eq!((r.n, of(1), of(2)), (2, Some(Status::Ok), Some(Status::Missing)));
+        assert!(ms <= limit_ms + 50, "{ms} ms");
+    }
 }
 
 // ---- Mesh-only members, "camp" (docs/design/mesh-discovery-invite.md §18) ----

@@ -29,6 +29,7 @@ import time
 
 import hitl_ws
 from hitl_effect_store import _b64, _rlocation, compile_src, connect, line_map
+from log_time import stamped
 
 FX_A = """uniform float speed : 0.0 .. 4.0 = 1.0;
 void update() {}
@@ -50,7 +51,6 @@ _FS = re.compile(r"\[fs\] wrote (\S+) (\d+) B us=(\d+)(.*)")
 _LATE = re.compile(r"\[late\]")
 _KV = re.compile(r"(\w+)=(\d+)(?:/(\d+))?")
 # The serial capture stamps each line with the rig's UTC wall clock.
-_TS = re.compile(r"^(\d\d):(\d\d):(\d\d\.\d+)Z ")
 
 
 def _log(msg: str) -> None:
@@ -186,17 +186,9 @@ async def drive(url: str, fx: dict[str, bytes], leds: int, cycles: int, marks: l
     return stats
 
 
-def _stamp(line: str, day0: float) -> float | None:
-    """The capture's UTC time of day on `line`, as epoch seconds on the day starting at day0."""
-    m = _TS.match(line)
-    if not m:
-        return None
-    return day0 + int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
-
-
-def parse(text: str, day0: float = 0.0) -> tuple[list[dict], list[dict], int]:
+def parse(text: str, near_s: float | None = None) -> tuple[list[dict], list[dict], int]:
     """([net] windows with the [fs] writes logged since the previous one, writes, late lines).
-    A window's `at` is its line's capture time (epoch s, on the UTC day starting at day0)."""
+    A window's `at` is its line's capture time (epoch s, see log_time.stamped)."""
     windows: list[dict] = []
     writes: list[dict] = []
     cur: list[dict] = []
@@ -217,7 +209,7 @@ def parse(text: str, day0: float = 0.0) -> tuple[list[dict], list[dict], int]:
             windows.append(
                 {
                     "t": int(m.group(1)),
-                    "at": _stamp(line, day0),
+                    "at": next((t for t, _ in stamped(line, near_s)), None),
                     "gap_us": int(m.group(2)),
                     "writes": cur,
                 }
@@ -271,8 +263,7 @@ def run(args) -> int:
         r.release()
     text = "\n".join(r.serial_logs.values())
     t0 = marks[0][1] if marks else time.time()
-    day0 = t0 - t0 % 86400  # the UTC day the run started on (a run never spans midnight)
-    windows, writes, late = parse(text, day0)
+    windows, writes, late = parse(text, t0)
 
     def phase_of(at: float | None) -> str:
         """The drive phase a window closed in (5 s windows: the last mark before its line)."""

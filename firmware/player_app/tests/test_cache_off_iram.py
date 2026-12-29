@@ -26,18 +26,27 @@ import re
 import subprocess
 import unittest
 
-IRAM = (0x40800000, 0x40880000)  # HP SRAM (IRAM/DRAM, one address space on the C6)
-ROM = (0x40000000, 0x40050000)  # mask ROM
-FLASH = (0x42000000, 0x44000000)  # flash, I and D (cached)
+# CHIP: the image's target. The C6 player by default; the P4 player (#2082) with CHIP=esp32p4.
+CHIP = os.environ.get("CHIP", "esp32c6")
+if CHIP == "esp32p4":
+    IRAM = (0x4FF00000, 0x4FFC0000)  # HP L2MEM (IRAM/DRAM)
+    ROM = (0x4FC00000, 0x4FC20000)  # mask ROM
+    FLASH = (0x40000000, 0x44000000)  # flash, I and D (cached)
+else:
+    IRAM = (0x40800000, 0x40880000)  # HP SRAM (IRAM/DRAM, one address space on the C6)
+    ROM = (0x40000000, 0x40050000)  # mask ROM
+    FLASH = (0x42000000, 0x44000000)  # flash, I and D (cached)
 
 # The functions that open a cache-off window (spi1_start ... spi1_end) in
 # flash_suspend/spi_flash_os_func_app.c. A new window function must be added here; the
 # test also fails if a function that calls spi1_start is missing from this list.
 ROOTS = ("suspend_setup", "spi1_start", "spi1_end")
+if CHIP == "esp32p4":
+    ROOTS += ("sfdp_read",)  # the P4's SFDP reads before the switch-on (#2082)
 # Code that runs when the flash may be unreadable without opening a window itself: the
 # panic vector's wrapped stubs (panic_nest.c). Their only flash edge is the hand-over to the
 # stock handler on the first entry (EXEMPT); a fault there re-enters them and resets.
-NOFLASH = ("__wrap_xt_unhandled_exception", "__wrap_panicHandler")
+NOFLASH = ("__wrap_xt_unhandled_exception", "__wrap_panicHandler") if CHIP != "esp32p4" else ()
 # Code that interrupts a flash operation (#2109): a FreeRTOS tick hook, or an interrupt
 # allocated with ESP_INTR_FLAG_IRAM, runs while the flash can't be read (any read, write or
 # erase with the cache suspended, and the switch-on of auto-suspend). Everything it reaches
@@ -56,7 +65,14 @@ ISR_ROOTS = (
     "rtc_brownout_isr_handler",
     "suspend_isr",  # the P4's suspend-done counter (#2082), where present
 )
-OPTIONAL_ROOTS = ("suspend_isr",)
+# Roots an image may lack. The P4 player registers no tick hook of its own (the clock check is
+# the C6's) and has no panic wrap (panic_nest.c is C6-only); its suspend-done counter is
+# required there.
+OPTIONAL_ROOTS = (
+    ("suspend_isr",)
+    if CHIP != "esp32p4"
+    else tuple(r for r in ISR_ROOTS if r not in ("suspend_isr", "timer_alarm_isr"))
+)
 TICK_REGISTER = ("esp_register_freertos_tick_hook", "esp_register_freertos_tick_hook_for_cpu")
 # A flash call that happens only while the cache runs: (function, flash callee) -> the
 # upper bits (lui) of the hardware register the guard reads before the call, checked in the
@@ -99,6 +115,11 @@ EXEMPT = {
 # (function, flash callee) -> ("before"|"after", the call that turns the cache off/on).
 ORDERED = {
     ("spi_flash_disable_interrupts_caches_and_other_cpu", "spi_flash_op_lock"): (
+        "before",
+        "spi_flash_disable_cache",
+    ),
+    # Dual-core (the P4): the other CPU is parked through IPC while this one's cache is on.
+    ("spi_flash_disable_interrupts_caches_and_other_cpu", "esp_ipc_call_nonblocking"): (
         "before",
         "spi_flash_disable_cache",
     ),
@@ -359,6 +380,7 @@ class CacheOffIram(unittest.TestCase):
         self.assertEqual(problems, [], "\n".join(problems))
 
 
+@unittest.skipIf(CHIP != "esp32c6", "synthetic C6 addresses: run in cache_off_iram_test")
 class Selftest(unittest.TestCase):
     """The checker itself, on synthetic disassembly (no ELF needed)."""
 

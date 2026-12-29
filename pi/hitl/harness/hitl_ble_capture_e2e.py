@@ -220,8 +220,7 @@ def main() -> int:
             raise SystemExit("no flash bundle in runfiles; pass --bundle")
         hitl_e2e.flash(res, bundle, monitor_seconds=12)
         mac = reserved_board_ble_mac(res)
-        if mac:
-            print(f"[ble-capture] pinning scan to reserved board {mac}", flush=True)
+        print(f"[ble-capture] pinning scan to reserved board {mac}", flush=True)
         res.scp_to([_DRIVER, _IMPROV, _CODEC])
         cmd = (
             f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
@@ -229,8 +228,7 @@ def main() -> int:
             f"--lock-wait {PROVISION_LOCK_WAIT_S:g}"
         )
         cmd += f" --max-link-losses {args.max_link_losses} --upload-start {len(seq)}"
-        if mac:
-            cmd += f" --address {mac}"
+        cmd += f" --address {mac}"
         proc = res.ssh(
             cmd,
             capture=True,

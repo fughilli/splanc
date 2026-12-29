@@ -107,3 +107,36 @@ def test_an_unusable_file_is_an_error(monkeypatch, out, rc):
     with pytest.raises(ReserveError, match="no usable") as e:
         r.wifi()
     assert "half a pass" not in str(e.value)
+
+
+def _slow_status(monkeypatch, good_after):
+    """wifi() against a rig that leaves the first `good_after` queries unanswered (None =
+    all). Each runs into its timeout, on a fake clock. Returns (reservation, clock, tries)."""
+    r, _ = _wifi(monkeypatch, None)
+    clock, tries = [1000.0], []
+
+    def get(url, timeout=10.0):
+        tries.append(url)
+        if good_after is None or len(tries) <= good_after:
+            clock[0] += timeout
+            raise TimeoutError("timed out")
+        return {"provisioning": {"ssid": "n", "psk": "p"}}
+
+    monkeypatch.setattr(hitl_client, "_get", get)
+    monkeypatch.setattr(hitl_client.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hitl_client.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    return r, clock, tries
+
+
+def test_a_slow_status_is_asked_again(monkeypatch):
+    r, _, tries = _slow_status(monkeypatch, good_after=1)
+    assert r.wifi() == ("n", "p")
+    assert tries == ["http://hitl-rig-1:8087/status"] * 2
+
+
+def test_a_status_that_keeps_failing_is_the_error_not_a_missing_network(monkeypatch):
+    r, clock, tries = _slow_status(monkeypatch, good_after=None)
+    with pytest.raises(ReserveError, match="hitl-rig-1: GET /status failed .*timed out"):
+        r.wifi()
+    assert len(tries) > 1
+    assert clock[0] - 1000.0 <= hitl_client.STATUS_PATIENCE_S + 2

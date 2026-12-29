@@ -25,6 +25,7 @@ import math
 from dataclasses import dataclass, field
 
 import flash_render_core as frc
+from log_time import stamped
 
 WINDOW = 4096  # the app's upload window (sendChunked)
 PROBE_MAX_MS = 400.0  # loop gap budget (200 ms) + 200 ms for the air (rig-1 p99 ~100 ms)
@@ -102,12 +103,11 @@ class Cut:
 
 def gaps_in(text: str, uploads: list[Upload]) -> list[dict]:
     """Status windows overlapping an upload's span, each {a, b, gap_us, leds}."""
-    lines = frc.stamped(text)
+    lines = stamped(text, min((u.t0 for u in uploads), default=None))
     out = []
     for w in frc.loop_gaps(lines):
         for u in uploads:
-            a, b = frc.day_seconds(u.t0), frc.day_seconds(u.t1)
-            if w["a"] < b and w["b"] > a:
+            if w["a"] < u.t1 and w["b"] > u.t0:
                 out.append({**w, "leds": u.leds})
                 break
     return out
@@ -115,11 +115,11 @@ def gaps_in(text: str, uploads: list[Upload]) -> list[dict]:
 
 def late_in(text: str, uploads: list[Upload]) -> list[dict]:
     """Late frames that started inside an upload's span (lights: reported, A/B in the PR)."""
-    lines = frc.stamped(text)
+    lines = stamped(text, min((u.t0 for u in uploads), default=None))
     out = []
     for x in frc.late_frames(lines):
         for u in uploads:
-            if frc.day_seconds(u.t0) <= x["t"] <= frc.day_seconds(u.t1):
+            if u.t0 <= x["t"] <= u.t1:
                 out.append({**x, "leds": u.leds})
                 break
     return out
