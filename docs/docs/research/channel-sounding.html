@@ -462,7 +462,7 @@ bursts for the carrier fix.</p></li>
 </table>
 </div>
 <p>Open: the attenuator values and whether there is a splitter or a coupler. Ask the owner (§11).</p>
-<p><img alt="rig" src="docs/research/img/chsound/rig-topology-inferred.png" /></p>
+<p><img alt="rig" src="../../images/rig-topology-inferred.png" /></p>
 </section>
 <section id="what-the-c6-radio-offers-and-what-we-picked">
 <h2>3. What the C6 radio offers, and what we picked<a class="headerlink" href="#what-the-c6-radio-offers-and-what-we-picked" title="Link to this heading">¶</a></h2>
@@ -605,7 +605,7 @@ A’s CFO against the HackRF). LO leakage is −29 dBc. The same image plays thr
 <li><p><strong>Bandwidth</strong> (e08, e09): HT40 on both boards gives −22…+20 MHz at ±5 dB, about 30 dB over
 the floor per tone at gain index 20.</p></li>
 </ul>
-<p><img alt="spectrogram" src="docs/research/img/chsound/rx-spectrogram-preamble-to-comb.png" /></p>
+<p><img alt="spectrogram" src="../../images/rx-spectrogram-preamble-to-comb.png" /></p>
 </section>
 <section id="precision-one-lo">
 <h3>6.2 Precision, one LO<a class="headerlink" href="#precision-one-lo" title="Link to this heading">¶</a></h3>
@@ -643,7 +643,7 @@ the floor per tone at gain index 20.</p></li>
 </div>
 <p>The carrier phase two-way sum gave 13.2° circular std (slow exchange, n=29) and 15–23° per LO
 in the hop run. 2.9° appeared once, on a short run.</p>
-<p><img alt="hist" src="docs/research/img/chsound/2tau-histogram.png" /></p>
+<p><img alt="hist" src="../../images/2tau-histogram.png" /></p>
 </section>
 <section id="validation-with-known-delays">
 <h3>6.3 Validation with known delays<a class="headerlink" href="#validation-with-known-delays" title="Link to this heading">¶</a></h3>
@@ -682,7 +682,7 @@ after ~4 minutes shifted by +0.1 ns. The chain is linear to ~1–2 % (the slope 
 probably the filter group-delay ripple seen by a shifted waveform), with no offset jumps.
 This checks every step after the DAC, but not the physical propagation term. A real cable or
 attenuator change is still owed (§11).</p>
-<p><img alt="synthetic" src="docs/research/img/chsound/synthetic-delay-validation.png" /></p>
+<p><img alt="synthetic" src="../../images/synthetic-delay-validation.png" /></p>
 </section>
 <section id="lo-hopping">
 <h3>6.4 LO hopping<a class="headerlink" href="#lo-hopping" title="Link to this heading">¶</a></h3>
@@ -697,7 +697,7 @@ The carrier phase falls about 36° per
 4 MHz across the LOs. That slope is the RF phase delay (~25 ns round trip, dominated by the
 boards’ RF chains and filters, not the cable). With calibration it gives a third,
 independent range observable.</p>
-<p><img alt="hops" src="docs/research/img/chsound/hops-gd-carrier.png" /></p>
+<p><img alt="hops" src="../../images/hops-gd-carrier.png" /></p>
 </section>
 <section id="drift">
 <h3>6.5 Drift<a class="headerlink" href="#drift" title="Link to this heading">¶</a></h3>
@@ -737,15 +737,15 @@ drift to recalibrate against the group delay.</p></li>
 <li><p><strong>Fixing the carrier integer</strong> (absolute mm ranging) needs group delay at ~0.07 ns. That
 is below the 0.26 ns floor measured here. §8 says what would get there.</p></li>
 </ul>
-<p><img alt="drift" src="docs/research/img/chsound/drift-allan.png" /></p>
+<p><img alt="drift" src="../../images/drift-allan.png" /></p>
 </section>
 <section id="channel-impulse-response">
 <h3>6.6 Channel impulse response<a class="headerlink" href="#channel-impulse-response" title="Link to this heading">¶</a></h3>
-<p><img alt="cir" src="docs/research/img/chsound/cir.png" /></p>
+<p><img alt="cir" src="../../images/cir.png" /></p>
 <p>One conducted path. The −12 dB skirts come from the uncalibrated TX/RX filter response
 (magnitude ripple and the band edges). A per-LO calibration of H (divide by the
 zero-distance response) is the next step before using the CIR for multipath work.</p>
-<p><img alt="H" src="docs/research/img/chsound/channel-H-mag-phase.png" /></p>
+<p><img alt="H" src="../../images/channel-H-mag-phase.png" /></p>
 </section>
 </section>
 <section id="limits-with-evidence">
@@ -969,7 +969,7 @@ unbiased to ≲0.1 ns</strong>: calibrate the group-delay scale, or use more bur
 <li><p>Cost: ~50 bursts × 2.4 ms ≈ 0.12 s of airtime. Wall clock today is ~4 min, because each
 burst ships 8 × 24 KB over USB and the Python DSP is slow.</p></li>
 </ul>
-<p><img alt="integer" src="docs/research/img/chsound/carrier-integer-paired.png" /></p>
+<p><img alt="integer" src="../../images/carrier-integer-paired.png" /></p>
 </section>
 <section id="hop-stitching-80-mhz-and-multipath">
 <h3>12.3 Hop stitching (80 MHz) and multipath<a class="headerlink" href="#hop-stitching-80-mhz-and-multipath" title="Link to this heading">¶</a></h3>
@@ -982,7 +982,7 @@ a = 0.57, Δ = 17.5 ns (truth 0.6, 15 ns). The residual bias comes from per-side
 baseband) distortion of the reply: the edges of each 40 MHz segment step. The image/IQ
 imbalance of the TX path is the likely cause, and it needs a per-LO two-sided calibration
 before the stitched CIR is metrology-grade.</p>
-<p><img alt="stitch" src="docs/research/img/chsound/hop-stitch-echo-fit.png" /></p>
+<p><img alt="stitch" src="../../images/hop-stitch-echo-fit.png" /></p>
 </section>
 <section id="what-was-not-done-and-why">
 <h3>12.4 What was not done, and why<a class="headerlink" href="#what-was-not-done-and-why" title="Link to this heading">¶</a></h3>
@@ -1050,7 +1050,7 @@ one-way).</strong> The +9 ps offset of round 2 is gone. Bootstrap slip rate per 
 3 bursts, 27 % at 10, 12 % at 20, 3.9 % at 30, and 0 of 7 at 32–40.</p></li>
 <li><p>Integer fixing is limited only by the per-burst group-delay noise.</p></li>
 </ul>
-<p><img alt="campaign" src="docs/research/img/chsound/integer-resolution-campaign.png" /></p>
+<p><img alt="campaign" src="../../images/integer-resolution-campaign.png" /></p>
 </section>
 <section id="dac-restart-jitter-can-it-be-avoided">
 <h3>13.2 DAC restart jitter: can it be avoided?<a class="headerlink" href="#dac-restart-jitter-can-it-be-avoided" title="Link to this heading">¶</a></h3>
@@ -1133,7 +1133,7 @@ against 0.6. The injected two-path waveform has a higher crest factor and is
 peak-normalised, so the TX chain compresses the modulation depth. Spikes near each LO
 (DC/LO leakage) also remain. The delay is the robust parameter. Amplitude needs TX
 linearity calibration, or a lower injection level.</p>
-<p><img alt="stitch1s" src="docs/research/img/chsound/stitch-onesided-echo-fit.png" /></p>
+<p><img alt="stitch1s" src="../../images/stitch-onesided-echo-fit.png" /></p>
 </section>
 <section id="preamble-misses">
 <h3>13.5 Preamble misses<a class="headerlink" href="#preamble-misses" title="Link to this heading">¶</a></h3>

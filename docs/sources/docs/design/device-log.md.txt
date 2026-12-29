@@ -164,7 +164,7 @@ Measured from the `-c opt` ELFs, against main:
 A small ring of fixed-size records, each a snapshot of the device at the moment
 something went wrong. It survives a panic, a watchdog reset and `esp_restart`, and log
 spam can never evict it: only the triggers below write to it, and at most one record per
-trigger kind every 10 s. A power-on clears it.
+trigger kind every 10 s (kind 11: one per file and cause while the ring holds it). A power-on clears it.
 
 Code: `firmware/player_app/incident_ring.h` (the pure core: layout, CRCs, ring, rate
 limit, storm window), `incident_devlog.h` (the `get_device_log` part), `incident.cpp`
@@ -237,6 +237,7 @@ The snapshot sources:
 | 8 wifi_lost | our AP deauthenticated or disassociated us while joined | 802.11 reason | |
 | 9 loop_stall | one loopTask pass over 500 ms, unless excused (a TLS handshake's ECDHE step runs that long by design) | | ms |
 | 10 boot_died | the previous boot died before it finished (the boot mark, `boot_mark.h`): taken once, early in `setup()`; tag `boot@<step>` (6 chars of the step name; the decoder restores it: "Boot died at <step>") | `esp_reset_reason_t` | PC (the panic handler's, or the ROM's saved PC) |
+| 11 storage_lost | stored data was lost (`lm_incident_storage_lost`). Tag `storage` / `storage-c6`: the storage did not mount and was left untouched. Else the tag is the file: `map.pb` or `fx.pb` refused at start, `tls_id.bin` damaged and made again. No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start | 1 = the storage was full | 0 not loaded at start, 1 not saved |
 | 15 test | the console's `INCIDENT TEST` | | |
 
 The panic hook runs in IRAM. It takes a record only if the flash cache is on, because

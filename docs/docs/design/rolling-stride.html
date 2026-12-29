@@ -420,7 +420,7 @@ adjustment holds one rigid fixture together.</p></li>
 </section>
 <section id="design">
 <h2>Design<a class="headerlink" href="#design" title="Link to this heading">¶</a></h2>
-<p><img alt="Phased vs rolling on the same strip" src="docs/design/img/rolling-stride/phased-vs-rolling.svg" /></p>
+<p><img alt="Phased vs rolling on the same strip" src="../../images/phased-vs-rolling.svg" /></p>
 <p><em>The same 45-LED strip under the phased schedule (left: a global step every
 dwell, two bridge phases per period, a re-lock band after every step) and the
 rolling one (right). Drawn by <code class="docutils literal notranslate"><span class="pre">img/rolling-stride/make_figures.py</span></code> from the
@@ -442,7 +442,7 @@ class <code class="docutils literal notranslate"><span class="pre">k</span> <spa
 travelling toward LED 0. Any <code class="docutils literal notranslate"><span class="pre">D</span></code> neighbouring blocks spread their steps evenly
 over the dwell, so wherever the camera looks, one block in <code class="docutils literal notranslate"><span class="pre">D</span></code> is starting a
 dwell and the rest are mid-dwell.</p>
-<p><img alt="Each block's dwell schedule" src="docs/design/img/rolling-stride/block-clocks.svg" /></p>
+<p><img alt="Each block's dwell schedule" src="../../images/block-clocks.svg" /></p>
 <p>The draft proposed golden-ratio shifts (<code class="docutils literal notranslate"><span class="pre">frac(b·φ)·W</span></code>). Those spread the
 steps too, but they leave neighbouring blocks 0.38 or 0.62 of a dwell apart,
 which is what the boundary rule then has to pay for (next section). The
@@ -507,7 +507,7 @@ is never interrupted, so no live track is cut. Ties go to the lower index.
 The kernel evaluates the rule from both LEDs’ clocks, so it stays a pure
 function and the lamp and the phone agree. Only LEDs within <code class="docutils literal notranslate"><span class="pre">S−1</span></code> of a block
 boundary pay for the neighbour check.</p>
-<p><img alt="The later-started LED yields" src="docs/design/img/rolling-stride/boundary-yield.svg" /></p>
+<p><img alt="The later-started LED yields" src="../../images/boundary-yield.svg" /></p>
 <p>Cost: only the first LED of a block ever yields, by at most one own cycle,
 and only when its own-cycle phase overlaps (on the 90-LED strip, 4% of
 dwells). Every LED gets at least <code class="docutils literal notranslate"><span class="pre">D−1</span></code> whole own cycles per dwell except
@@ -515,7 +515,7 @@ those, which get at least <code class="docutils literal notranslate"><span class
 exhaustively over <code class="docutils literal notranslate"><span class="pre">S</span> <span class="pre">∈</span> <span class="pre">{2,3,4,6}</span></code>, <code class="docutils literal notranslate"><span class="pre">A</span> <span class="pre">∈</span> <span class="pre">{0,3,4}</span></code>, <code class="docutils literal notranslate"><span class="pre">D</span> <span class="pre">∈</span> <span class="pre">{3,4,5}</span></code>, v1 and v2.
 The kernel clamps <code class="docutils literal notranslate"><span class="pre">D</span></code> to at least 3: at <code class="docutils literal notranslate"><span class="pre">D</span> <span class="pre">=</span> <span class="pre">2</span></code> a staggered LED gets one
 whole cycle (no decode) and a yielding block-start LED none.</p>
-<p><img alt="Two periods of the rolling stride" src="docs/design/img/rolling-stride/spacetime.svg" /></p>
+<p><img alt="Two periods of the rolling stride" src="../../images/spacetime.svg" /></p>
 </section>
 <section id="dwell-length-d-4-d-174">
 <h3>Dwell length: D = 4 (D-174)<a class="headerlink" href="#dwell-length-d-4-d-174" title="Link to this heading">¶</a></h3>
@@ -524,7 +524,7 @@ always (87% of dwells at either D; the rest get <code class="docutils literal no
 The decoder (<code class="docutils literal notranslate"><span class="pre">cv/staggerDecoder.ts</span></code>) needs <strong>two</strong> agreeing cycles to confirm
 an id (<code class="docutils literal notranslate"><span class="pre">confirmCycles</span> <span class="pre">=</span> <span class="pre">2</span></code>), and holds the first record until the second
 arrives.</p>
-<p><img alt="Whole own cycles per dwell, D = 3 vs D = 4" src="docs/design/img/rolling-stride/dwell-choice.svg" /></p>
+<p><img alt="Whole own cycles per dwell, D = 3 vs D = 4" src="../../images/dwell-choice.svg" /></p>
 <ul class="simple">
 <li><p><strong>D = 3</strong> leaves exactly two cycles for 87% of dwells: one missed window
 (frame drops run at about 25% at 60 fps today, see #555’s handoff) loses the

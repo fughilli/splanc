@@ -680,7 +680,7 @@ on the player and the front end, and in the minimum free heap too.</p></li>
 <p>A small ring of fixed-size records, each a snapshot of the device at the moment
 something went wrong. It survives a panic, a watchdog reset and <code class="docutils literal notranslate"><span class="pre">esp_restart</span></code>, and log
 spam can never evict it: only the triggers below write to it, and at most one record per
-trigger kind every 10 s. A power-on clears it.</p>
+trigger kind every 10 s (kind 11: one per file and cause while the ring holds it). A power-on clears it.</p>
 <p>Code: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/incident_ring.h</span></code> (the pure core: layout, CRCs, ring, rate
 limit, storm window), <code class="docutils literal notranslate"><span class="pre">incident_devlog.h</span></code> (the <code class="docutils literal notranslate"><span class="pre">get_device_log</span></code> part), <code class="docutils literal notranslate"><span class="pre">incident.cpp</span></code>
 (the firmware half: storage, snapshot, panic and shutdown hooks), <code class="docutils literal notranslate"><span class="pre">incident.h</span></code> (the C ABI
@@ -858,7 +858,12 @@ thousands of captures, page reads and reply encodings: zero.</p>
 <td><p><code class="docutils literal notranslate"><span class="pre">esp_reset_reason_t</span></code></p></td>
 <td><p>PC (the panic handler’s, or the ROM’s saved PC)</p></td>
 </tr>
-<tr class="row-even"><td><p>15 test</p></td>
+<tr class="row-even"><td><p>11 storage_lost</p></td>
+<td><p>stored data was lost (<code class="docutils literal notranslate"><span class="pre">lm_incident_storage_lost</span></code>). Tag <code class="docutils literal notranslate"><span class="pre">storage</span></code> / <code class="docutils literal notranslate"><span class="pre">storage-c6</span></code>: the storage did not mount and was left untouched. Else the tag is the file: <code class="docutils literal notranslate"><span class="pre">map.pb</span></code> or <code class="docutils literal notranslate"><span class="pre">fx.pb</span></code> refused at start, <code class="docutils literal notranslate"><span class="pre">tls_id.bin</span></code> damaged and made again. No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start</p></td>
+<td><p>1 = the storage was full</p></td>
+<td><p>0 not loaded at start, 1 not saved</p></td>
+</tr>
+<tr class="row-odd"><td><p>15 test</p></td>
 <td><p>the console’s <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code></p></td>
 <td><p></p></td>
 <td><p></p></td>

@@ -186,6 +186,11 @@ slot, 32 B):
   is evidence that more power hurts (at the top, or the level above did worse), or on a
   strong link while its level is within 8 points of the best one known. A losing weak link
   never walks itself out of range.
+- A frame given up after every try fails its level at once, and the link goes up: to a level
+  known to hold, or to the highest one not known to fail. After about 42 clean attempts it
+  comes back in one move, to the lowest level not known to fail. If a level fails again while
+  the last failure is remembered, the link first stays up for 32 to 64 windows (64 to 96
+  after a third failure): delivery comes before a low level.
 - Estimates expire after 32 windows, so a changed link is re-learned. No traffic means no
   decisions.
 - Broadcasts go at the highest level any live neighbour uses.
@@ -775,7 +780,7 @@ every failure):
 | T3 control link unaffected | a gateway with a wss client | control RTT timed at the rig (`time_sync_ping`, 20 Hz, 3 interleaved blocks of 100 per condition) with discovery off vs. members scanning + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, median-block p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
 | T4 mixed Wi-Fi + BLE mesh | b on Wi-Fi, c BLE-only via b | `mesh_send{set_brightness}` to all: b and c OK in 8/8; topology shows c's leg as ble |
 | T5 BLE member's time | as T4 | `apply_at` skew c vs. a over the BLE leg: report; gate ≤ 5 ms |
-| T7 adaptive TX power (D-906, `//pi/hitl/harness:mesh_txpower`) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, the rig's DUT TX cap lifted for the test (`WIFI TXATTEN 0 temp`, restored on exit; under the cap every level goes out at 0x04), 500 ACKed unicasts a → b per phase | held no worse than fixed 0x14 measured in blocks interleaved with the held phase's (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down > 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648) |
+| T7 adaptive TX power (D-906, `//pi/hitl/harness:mesh_txpower`) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, the rig's DUT TX cap lifted for the test (`WIFI TXATTEN 0 temp`, restored on exit; under the cap every level goes out at 0x04), 500 ACKed unicasts a → b per phase | held no worse than fixed 0x14 measured in blocks interleaved with the held phase's (a gap over 2 points that the 8 block pairs show beyond noise, one-sided t at 1 %), no resets, render fps not down > 10 %; where 0x14 delivers ≥ 93 % per attempt, the loop also leaves the top, settles ≤ 0x12 and makes ≤ 4 level changes while held with no frame lost, plus ≤ 4 after a lost frame and ≤ 2 for each further one in the same disturbance (below that they are notes: no level holds the target, so the loop rightly searches); when neither 0x14 nor held reaches 90 %, the run FAILS as ungraded with the channel evidence, never a SKIP (D-648) |
 | T6 member-delivered invite | the gateway cannot hear c (c off-channel), b can over BLE | delivered by b, `heard_by = b` (this is T1's path, asserted explicitly) |
 
 ## 14. PR plan (stacked)

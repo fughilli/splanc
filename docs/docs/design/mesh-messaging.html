@@ -736,8 +736,9 @@ web <code class="docutils literal notranslate"><span class="pre">net/scenes.ts</
 <li><p><strong>Member records</strong>, a device-log part (<code class="docutils literal notranslate"><span class="pre">DEVICE_LOG_MEMBER</span> <span class="pre">=</span> <span class="pre">4</span></code>) read through the gateway
 like the member telemetry: fixed 40-byte records (firmware/player_app/member_record.rs,
 layout 1): IDENT (name, LED count, firmware word, capabilities), VERSION, one PROGRAM per
-loaded deck and the driver (effect id or driver name, hash), the PUBLISHER settings, and
-one TOPIC row per topic published, heard (rate, loss, latency median) or subscribed (the
+loaded deck and the driver (effect id or driver name, hash), the schedule’s RULES (per rule
+its id and a fingerprint, so an app can tell whether two lamps hold the same version; from
+firmware 1.20.0), the PUBLISHER settings, and one TOPIC row per topic published, heard (rate, loss, latency median) or subscribed (the
 decks that bind it, who set it, its age). A member answers 3 records per mesh page, so a
 typical member is 2-4 pages (about a second through a gateway behind controls). The P4
 front end does not serve it yet (it answers <code class="docutils literal notranslate"><span class="pre">unsupported</span></code>).</p></li>

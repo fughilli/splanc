@@ -520,6 +520,10 @@ same frame.
 - **Control the whole mesh** sends effects, sliders, brightness and crossfades through that fixture
   to all of them. Each change lands on every fixture on the same frame; a slider being dragged
   follows within a few milliseconds and settles on the same frame when you let go.
+- A lamp that is off while you save a schedule rule, a loop or a scene for the whole mesh says so in
+  its **Events**. A missed schedule rule reaches it once it is back on, while the app is open and
+  connected to another lamp of the mesh. If the rule was changed on that lamp in the meantime, its
+  Events ask first.
 - **Add a fixture to this mesh** runs the same set-up for more fixtures.
 - A fixture asking to join shows up with **Admit**. Admit only your own.
 - Tap a member to **Remove** it (it leaves and can be added again) or, for a lost or given-away

@@ -407,21 +407,24 @@ hear the gateway still gets them.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Create a mesh, add and remove pieces, control all of them, share effects</p></td>
-<td><p>Released: firmware 1.19.5, app 1.22.1</p></td>
+<td><p>Released: firmware 1.19.5, app 1.23.0</p></td>
 </tr>
 <tr class="row-odd"><td><p>An ESP32-P4 board as the gateway</p></td>
 <td><p>Released: firmware 1.19.5</p></td>
 </tr>
 <tr class="row-even"><td><p>See nearby pieces and invite them</p></td>
-<td><p>In firmware 1.19.5; the app has no screen for it yet</p></td>
+<td><p>Released: firmware 1.19.5, app 1.23.0</p></td>
 </tr>
-<tr class="row-odd"><td><p>Topics (pieces share values) and scenes (each piece plays its own part)</p></td>
+<tr class="row-odd"><td><p>Topics (pieces share values)</p></td>
 <td><p>On <code class="docutils literal notranslate"><span class="pre">main</span></code>, not released</p></td>
 </tr>
-<tr class="row-even"><td><p>Topics and scenes on an ESP32-P4 board</p></td>
+<tr class="row-even"><td><p>Scenes (each piece plays its own part)</p></td>
+<td><p>App 1.23.0 has the screens; the firmware part is on <code class="docutils literal notranslate"><span class="pre">main</span></code>, not released</p></td>
+</tr>
+<tr class="row-odd"><td><p>Topics and scenes on an ESP32-P4 board</p></td>
 <td><p>Not built</p></td>
 </tr>
-<tr class="row-odd"><td><p>Pieces that join and then never use your Wi-Fi</p></td>
+<tr class="row-even"><td><p>Pieces that join and then never use your Wi-Fi</p></td>
 <td><p>On <code class="docutils literal notranslate"><span class="pre">main</span></code>, not released</p></td>
 </tr>
 </tbody>
@@ -432,7 +435,7 @@ hear the gateway still gets them.</p>
 <h2>Try it<a class="headerlink" href="#try-it" title="Link to this heading">¶</a></h2>
 <p>You need two or more controllers that you have already set up in the app.</p>
 <ol class="arabic simple">
-<li><p>Open the ⋮ device settings of one piece and tap <strong>Create a mesh</strong>.</p></li>
+<li><p>In <strong>Devices</strong>, tap one piece, then <strong>Open device details</strong>, and tap <strong>Create a mesh</strong>.</p></li>
 <li><p>Pick the other pieces and give the mesh a name. The app sets each one up and
 shows them joining.</p></li>
 <li><p>In the <strong>Mesh</strong> section, turn on <strong>Control the whole mesh</strong>.</p></li>
@@ -459,7 +462,7 @@ the mesh. The <a class="reference internal" href="../docs/user-guide.html"><span
 <td><p>A piece without the secret asks to join. The app shows it, and you tap <strong>Admit</strong>.</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>Invited</strong></p></td>
-<td><p>The gateway sends a signed invitation to a piece nearby that is not in a mesh.</p></td>
+<td><p>The app lists pieces nearby that are in no mesh. You tap <strong>Join</strong>, and the mesh sends the piece a signed invitation.</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>Open mesh</strong></p></td>
 <td><p>While <strong>Open mesh (show mode)</strong> is on, any Splanc device nearby that is in no mesh joins by itself.</p></td>
@@ -467,6 +470,11 @@ the mesh. The <a class="reference internal" href="../docs/user-guide.html"><span
 </tbody>
 </table>
 </div>
+<p>To invite a piece, open the <strong>Mesh</strong> section of a piece that is already in the mesh, on
+the phone that created it. <strong>Nearby fixtures</strong> lists what the mesh hears; a new piece
+shows up within a minute. After you tap <strong>Join</strong>, it can take up to a minute and a half
+until the piece is in the mesh. The invitation comes from the mesh, not from your phone.
+If a piece isn’t ready to join, its row says what to do, such as switching it off and on.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>A device that joins an open mesh becomes a <strong>full member</strong>, the same as your own
@@ -575,7 +583,9 @@ no motion sensor.</p>
 <h2>Scenes: each piece plays its own part<a class="headerlink" href="#scenes-each-piece-plays-its-own-part" title="Link to this heading">¶</a></h2>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>On <code class="docutils literal notranslate"><span class="pre">main</span></code>, not in firmware 1.19.5. Set up through an agent; the app has no screen for it.</p>
+<p>App 1.23.0 has the screens: <strong>Effects</strong>, then <strong>Scenes</strong>, to make a scene, and
+<strong>Show mode</strong> to start one. The pieces need firmware that is on <code class="docutils literal notranslate"><span class="pre">main</span></code> but not released.
+With firmware 1.19.5, Show mode says that the lamp’s firmware doesn’t keep scenes yet.</p>
 </div>
 <p>A <strong>scene</strong> says which piece shows which effect. For example, the rock shows its
 own glow, the ring follows the rock, and everything else dims. Pieces store the scenes

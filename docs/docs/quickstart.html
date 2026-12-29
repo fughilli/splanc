@@ -435,9 +435,9 @@ ESP32-C6 GND     ──────┬───────   strip GND
 <strong>GPIO14</strong>; the two channels clock out in parallel.</p></li>
 <li><p><strong>Common ground</strong>: the board, the strip and the supply share GND.</p></li>
 <li><p><strong>Power the strip from the supply</strong>, not from the board.</p></li>
-<li><p>Pins are configurable later in the app (the device’s ⋮ menu ▸
-<strong>Hardware</strong>). Avoid the C6’s strapping pins (4/5/8/9/15), USB-JTAG (12/13)
-and, on the SuperMini, 18/19 (its internal flash).</p></li>
+<li><p>Pins are configurable later in the app (<strong>Devices</strong>, tap the device, <strong>Open
+device details</strong> ▸ <strong>Hardware</strong>). Avoid the C6’s strapping pins (4/5/8/9/15),
+USB-JTAG (12/13) and, on the SuperMini, 18/19 (its internal flash).</p></li>
 </ul>
 <p>Source: <a class="reference internal" href="#../firmware/player_app/led_config.h"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">firmware/player_app/led_config.h</span></code></span></a>.</p>
 </section>
@@ -447,8 +447,8 @@ and, on the SuperMini, 18/19 (its internal flash).</p></li>
 <li><p>Plug the board in over USB and open <strong><a class="reference external" href="https://splanc.io/app">https://splanc.io/app</a></strong> in Chrome or
 Edge on a computer (Mac, Windows or Linux), or in Chrome on Android. iPhone
 and iPad can’t flash, and the iPhone app can’t set up new hardware.</p></li>
-<li><p>On the <strong>Set up your device</strong> screen tap the chip icon, <strong>Flash new device
-(USB)</strong>. Later, it’s in the device sheet as <strong>Flash firmware (USB)</strong>.</p></li>
+<li><p>On the <strong>Set up your device</strong> screen tap <strong>Flash a new device</strong>. Later,
+it’s on the <strong>Devices</strong> screen (on a phone, in the menu, ☰).</p></li>
 <li><p>Leave <strong>Firmware source</strong> on <strong>GitHub releases</strong>. The newest release is
 picked for you.</p></li>
 <li><p>Tap <strong>Connect a board &amp; flash</strong>, pick the board in the browser’s port
@@ -460,9 +460,9 @@ More: <a class="reference internal" href="user-guide.html#flashing-firmware"><sp
 <section id="put-it-on-wi-fi">
 <h2>4. Put it on Wi-Fi<a class="headerlink" href="#put-it-on-wi-fi" title="Link to this heading">¶</a></h2>
 <ol class="arabic simple">
-<li><p>Tap the Bluetooth icon, <strong>Add device (Bluetooth)</strong>.</p></li>
+<li><p>Tap <strong>Connect a fixture</strong>, then <strong>Set up a new fixture</strong>.</p></li>
 <li><p>Enter your Wi-Fi name and password (the eye button shows the password), tap
-<strong>Scan for device</strong>, and pick the board in the Bluetooth chooser.</p></li>
+<strong>Connect</strong>, and pick the board in the Bluetooth chooser.</p></li>
 <li><p>The board joins your Wi-Fi and the app connects to it. The first time, your
 browser asks you to trust the device’s own security certificate; accept it
 once.</p></li>
@@ -472,17 +472,18 @@ rejoins by itself after a power cut, a reset or a firmware update. A board on an
 older release needs one last provision after updating.</p>
 <p>Do this step on the same computer (or Android phone) you flashed from: the
 iPhone app can’t set up new hardware. Once the board is on your Wi-Fi, an
-iPhone maps and controls it like any other phone: add it with <strong>Enter address
-manually</strong>. More: <a class="reference internal" href="user-guide.html#connecting-a-device"><span class="std std-ref">Connecting a device</span></a>.</p>
+iPhone maps and controls it like any other phone: tap <strong>Connect a
+fixture</strong>, then <strong>Connect by network address</strong>. More:
+<a class="reference internal" href="user-guide.html#connecting-a-device"><span class="std std-ref">Connecting a device</span></a>.</p>
 </section>
 <section id="map-it">
 <h2>5. Map it<a class="headerlink" href="#map-it" title="Link to this heading">¶</a></h2>
 <ol class="arabic simple">
-<li><p>Check the basics in the device’s ⋮ menu ▸ <strong>Hardware</strong> (the device sheet
-opens from the status pill at the top): the LED count on each channel,
-and <strong>Check color order</strong> if red doesn’t look red.</p></li>
-<li><p>In <strong>Maps</strong>, tap <strong>+ New</strong>, confirm the <strong>Number of LEDs on the fixture</strong>, and
-tap <strong>Start mapping</strong>.</p></li>
+<li><p>Check the basics in <strong>Devices</strong>: tap the device, then <strong>Open device
+details</strong> ▸ <strong>Hardware</strong>. Set the LED count on each channel,
+and use <strong>Check color order</strong> if red doesn’t look red.</p></li>
+<li><p>In <strong>Maps</strong>, tap <strong>New map</strong> (<strong>+</strong> on a phone), confirm the <strong>Number of
+LEDs on the fixture</strong>, and tap <strong>Start mapping</strong>.</p></li>
 <li><p>Frame the fixture and <strong>walk slowly around it</strong>. Views from several angles
 let the solver triangulate depth. Keep going until the live preview looks
 complete, then tap <strong>Stop &amp; finish</strong>.</p></li>
@@ -503,11 +504,13 @@ it to the device, or export it to TouchDesigner or Chromatik. More:
 <li><p><strong>Effects</strong>: pick one in the <strong>Effects</strong> tab, or write your own in the editor.
 The preview runs the same VM as the firmware, so what you see is what the
 fixture does. Push it to the device. (<a class="reference internal" href="../EFFECTS.html"><span class="std std-doc">Effects engine</span></a>)</p></li>
-<li><p><strong>Show mode</strong>: the <strong>Effects</strong> tab’s ⋯ menu, <strong>Show mode (cue +
-crossfade)</strong>, gives you two decks with a crossfader. <strong>⋯ ▸ Live via bridge</strong>
-drives every fixture on your bridge from one phone.</p></li>
-<li><p><strong>MIDI</strong>: <strong>Settings ▸ MIDI</strong> names your controller’s knobs. Bind them to an
-effect’s uniforms in the editor.</p></li>
+<li><p><strong>Show mode</strong>: open it from the sidebar (on a phone, from the menu in
+<strong>Effects</strong>). You get two decks with a crossfader, and it can play on several
+fixtures at once.</p></li>
+<li><p><strong>Bridge</strong>: a paired Splanc bridge is listed in <strong>Devices</strong> with its fixtures
+under it. <strong>Live via bridge</strong> in the menu drives all of them from one phone.</p></li>
+<li><p><strong>MIDI</strong>: <strong>MIDI controllers</strong> in the menu names your controller’s knobs.
+Bind them to an effect’s uniforms in the editor.</p></li>
 <li><p><strong>Effects AI</strong>: describe a change and the editor’s assistant drafts it. Use
 your own API key (Anthropic, OpenAI, Gemini, …), a local server (Ollama, LM
 Studio, llama.cpp), or a model that runs in the browser.</p></li>
@@ -555,7 +558,7 @@ and effects react through uniforms such as <code class="docutils literal notrans
 rooms, with a shared room frame and clock, and <strong>Live via bridge</strong> drives
 them all from the app.</p></li>
 <li><p><strong>Colour correction</strong>: per-device gamma and white balance
-(the device’s ⋮ menu ▸ <strong>Gamma</strong>).</p></li>
+(<strong>Open device details</strong> ▸ <strong>Color correction</strong>).</p></li>
 </ul>
 </section>
 <section id="troubleshooting">
@@ -567,12 +570,14 @@ flash).</p></li>
 <li><p><strong>No Bluetooth option</strong>: your browser has no Web Bluetooth (iPhone, Firefox),
 and the iPhone app can’t set up new hardware. Provision from Chrome or Edge
 on a computer, or Chrome on Android, then connect by address.</p></li>
-<li><p><strong>The app can’t reach the device after Wi-Fi setup</strong>: accept the device’s
-certificate when the browser asks (once per device). A certificate-changed
+<li><p><strong>The app can’t reach the device after Wi-Fi setup</strong>: if the browser asks
+about devices on your local network, choose <strong>Allow</strong>. Accept the device’s
+certificate when the browser asks (once per device). If the device got a new
+address, tap <strong>Find it over Bluetooth</strong>. A certificate-changed
 warning is expected only after a factory reset: tap <strong>I reset it — trust the
 new certificate</strong>.</p></li>
-<li><p><strong>Colours are wrong</strong>: the device’s ⋮ menu ▸ <strong>Hardware</strong> ▸ <strong>Check color
-order</strong>, then tap the swatch that matches what the strip shows.</p></li>
+<li><p><strong>Colours are wrong</strong>: <strong>Open device details</strong> ▸ <strong>Hardware</strong> ▸ <strong>Check
+color order</strong>, then tap the swatch that matches what the strip shows.</p></li>
 <li><p><strong>A map comes out wrong or empty</strong>: walk slower and cover more angles, and
 try <strong>Diffuse capture</strong> for diffused fixtures. Turn on <strong>Settings ▸ Behavior
 ▸ Developer ▸ Enable Debug Settings</strong> to save a capture bundle you can attach

@@ -60,18 +60,18 @@ install: **<https://splanc.io/app>**.
    WS2812/NeoPixel strip with its data on **GPIO20** (a second strip on
    GPIO14), and a 5 V supply for the strip with a common ground.
 2. **Flash it.** Open the app in Chrome or Edge on a computer (or Chrome on
-   Android; the iPhone app can't set up new hardware), tap **Flash new device
-   (USB)**, then **Connect a board & flash**. No toolchain needed.
-3. **Put it on Wi-Fi.** **Add device (Bluetooth)**: enter your Wi-Fi, pick the
-   board, and accept its certificate once. From firmware 1.10.0 it remembers
-   the network across reboots and updates.
-4. **Map it.** **Maps ▸ + New**, then walk slowly around the lit fixture with
+   Android; the iPhone app can't set up new hardware), tap **Flash a new
+   device**, then **Connect a board & flash**. No toolchain needed.
+3. **Put it on Wi-Fi.** **Connect a fixture ▸ Set up a new fixture**: enter
+   your Wi-Fi, pick the board, and accept its certificate once. From firmware
+   1.10.0 it remembers the network across reboots and updates.
+4. **Map it.** **Maps ▸ New map**, then walk slowly around the lit fixture with
    your phone until the live preview converges. You get a 3D map of every LED.
 5. **Play.** Pick or write an effect, perform in Show mode, bind MIDI knobs, or
    hand the lights to your AI agent (below).
-6. **Link a second piece.** Open the first one's ⋮ settings, tap **Create a
-   mesh** and pick the others. Turn on **Control the whole mesh**, and they
-   change together.
+6. **Link a second piece.** In **Devices**, tap the first one, then **Open
+   device details** and **Create a mesh**, and pick the others. Turn on **Control
+   the whole mesh**, and they change together.
 
 ## Ask an AI agent
 
