@@ -109,6 +109,7 @@ test("probeDevice multiplexes onto a live client — no parallel socket", async 
     fwGitCommit: "abc1234",
     fwGitDirty: true,
     fwVersion: "1.2.0",
+    features: [],
   });
   connectionRegistry.unregister(client);
 });
