@@ -83,6 +83,11 @@ jobs:
             bazel-bin/firmware/player_app/*splancmini_flashbundle.tar out/
           cd out && sha256sum *
 
+      - name: Build the agent
+        run: |
+          bazel build --disk_cache="$HOME/.cache/bazel-disk" //agent:mcp
+          cp -L bazel-bin/agent/dist-mcp/splanc-agent.mjs out/
+
       - name: Upload the image
         uses: actions/upload-artifact@v4
         with:

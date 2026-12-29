@@ -2590,6 +2590,12 @@ esptool_flash(
     tags = ["manual"],
 )
 
+flash_bundle(
+    name = "esp32c6_netstack_splancmini_flashbundle",
+    flash = ":flash_esp32c6_netstack_splancmini",
+    tags = ["manual"],
+)
+
 # splanc.mini in the OTA layout, 8 MiB (firmware/loader/partitions_ota_8mb.csv): the same
 # loader and everything below the app as the 4 MiB layout, with a 4992K app slot (the
 # mini's image has outgrown 2304K). From the legacy huge_app layout this is the same
