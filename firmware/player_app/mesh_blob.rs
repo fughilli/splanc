@@ -1927,7 +1927,7 @@ pub unsafe extern "C" fn ns_mesh_take_last(m: *mut Mesh, now_us: i64, l: *mut La
     // (No record: fx.pb may only have been unreadable, for want of memory.)
     l.seen = shows.or(late).is_none() && m.bs.look.is_some() && lm_mesh_fx_gen(&mut gen) != 0 && m.bs.look_gen == Some(gen);
     l.has_mesh_fx = late.is_none() && m.bs.mesh_fx.is_some();
-    l.mesh_fx = m.bs.mesh_fx.unwrap_or_default();
+    l.mesh_fx = m.bs.mesh_fx.map_or([0; 32], |f| f.hash);
     l.loaded = late.is_none();
     l.frame = core::ptr::null_mut();
     if let Some(i) = late.or(shows) {
@@ -2255,7 +2255,7 @@ mod tests {
         let i = m.blobs.put(&e2, false).expect("room");
         let hash = m.blobs.s[i].hash;
         let msg = SceneMsg::new(0x70, SceneMsg::APPLY | SceneMsg::NOW, 0, Targets::nodes(&[me]).unwrap(), &[(hash, e2.len() as u16)]).unwrap();
-        m.bs.work.scene = Some((7, msg));
+        m.bs.work.scene = Some((7, msg, i64::MAX));
         b.tick(1_000_000);
         assert_eq!(b.outcome().0, 1, "it loads");
         b.m().bs.dq_n = 0;
@@ -2309,7 +2309,7 @@ mod tests {
             let m = self.m();
             let i = m.blobs.put(fx, false).expect("room");
             let hash = m.blobs.s[i].hash;
-            m.bs.work.scene = Some((7, SceneMsg::new(0x90, SceneMsg::APPLY | SceneMsg::NOW | extra, at, targets, &[(hash, fx.len() as u16)]).unwrap()));
+            m.bs.work.scene = Some((7, SceneMsg::new(0x90, SceneMsg::APPLY | SceneMsg::NOW | extra, at, targets, &[(hash, fx.len() as u16)]).unwrap(), i64::MAX));
             self.tick(now_us);
             self.m().bs.dq_n = 0;
             test_fx::write(fx, true);
@@ -2630,7 +2630,7 @@ mod tests {
             self.at(s, |m, t| {
                 m.tick(t);
                 m.catch_up(&fx, g.at_s, 0x77);
-                if let Some((_, msg)) = m.m().bs.work.scene.as_mut() {
+                if let Some((_, msg, _)) = m.m().bs.work.scene.as_mut() {
                     msg.flags |= SceneMsg::GROUP;
                 }
                 m.tick(t + 1000);
@@ -3027,7 +3027,7 @@ mod tests {
             if case < 2 {
                 let m = b.m();
                 let i = m.blobs.put(&new, false).unwrap();
-                m.bs.mesh_fx = Some(m.blobs.s[i].hash);
+                m.bs.mesh_fx = Some(MeshFx { hash: m.blobs.s[i].hash, change_s: None, group: true });
                 if case == 0 {
                     frame = m.blobs.s[i].ptr;
                 } else {
@@ -3036,7 +3036,7 @@ mod tests {
                 assert_eq!(unsafe { ns_mesh_going(b.m, 0) }, case);
             } else {
                 if case == 3 {
-                    b.m().bs.mesh_fx = Some(sha256(&fx_pb(b'3', 0x40)));
+                    b.m().bs.mesh_fx = Some(MeshFx { hash: sha256(&fx_pb(b'3', 0x40)), change_s: None, group: true });
                 }
                 test_fx::write(&new, true);
                 if case == 4 {
