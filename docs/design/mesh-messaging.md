@@ -294,9 +294,9 @@ Built on two firmware pieces (feature `mesh_topics`):
   front end does not serve it yet (it answers `unsupported`).
 - **`set_topic`** (ClientMessage 170, relayed): `values` set a topic on the member as if
   heard (origin "control", never re-published; the next real value replaces it); `publish`
-  replaces the member's publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
-  past 4 bytes pushes the IMU's last topics out of its packet, and the records say which
-  were sent). The member keeps these settings across a restart. No reply.
+  replaces the member's publish settings (hz 0..50, scope, prefix ≤ 11 bytes). Topics that
+  don't fit one packet take turns, the one sent longest ago first; the records give each
+  topic's own rate and age. The member keeps these settings across a restart. No reply.
 - A gateway shares `mesh_send{inner: submit_driver}` to the named members as a blob, like
   a group module; each loads it on arrival and answers (`submit_driver.name` is what the
   records report).

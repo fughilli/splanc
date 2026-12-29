@@ -760,6 +760,8 @@ pub struct Compiler {
     // FUG-107: driver exports, and the poll() entry (stored in the shade slot
     // of the header with FLAG_DRIVER — no format-version bump).
     exports: Vec<ExportInfo>,
+    /// `export int`: (the int's state slot, the float copy's slot that is published).
+    int_exports: Vec<(u16, u16)>,
     /// `uniform trigger` name -> the hidden state slot holding the count
     /// `fired()` last saw.
     trigger_last: HashMap<String, u16>,
@@ -1214,6 +1216,7 @@ impl Compiler {
             uses_uv: false,
             uses_room: false,
             exports: Vec::new(),
+            int_exports: Vec::new(),
             trigger_last: HashMap::new(),
             phase_hidden: HashMap::new(),
             uses_phase_step: false,
@@ -1530,8 +1533,26 @@ impl Compiler {
         let slot = self.alloc_state(ty.width())?;
         self.note_sym("state", &name, slot, ty.width());
         self.syms.insert(name.clone(), Sym { kind: SymKind::State, slot, ty });
+        // The pool and the mesh's topics carry floats, a state slot an int's raw bits: an int
+        // export is published from a float copy, which poll() writes as it returns.
+        let slot = if ty == Ty::Int {
+            let copy = self.alloc_state(1)?;
+            self.int_exports.push((slot, copy));
+            copy
+        } else {
+            slot
+        };
         self.exports.push(ExportInfo { name, ty, slot, unit, topic });
         Ok(())
+    }
+
+    /// Before poll()'s RET: the float copies the int exports are published from.
+    fn emit_int_exports(&mut self) {
+        for (slot, copy) in self.int_exports.clone() {
+            self.emit_slot_op(fx_vm_op::LOAD_STATE, slot, 1);
+            self.emit(fx_vm_op::I2F);
+            self.emit_slot_op(fx_vm_op::STORE_STATE, copy, 1);
+        }
     }
 
     fn at_ident(&self, k: &str) -> bool {
@@ -2555,6 +2576,9 @@ impl Compiler {
         self.cur_fn_is_entry = is_entry; // (cur_fn was set at the top, before the params)
         self.block(want)?;
         if is_entry {
+            if name == "poll" {
+                self.emit_int_exports();
+            }
             self.emit(fx_vm_op::RET);
             self.emit(want.width());
         } else {
@@ -2625,6 +2649,9 @@ impl Compiler {
                 if *self.cur() == Tok::Sym(';') {
                     self.advance();
                     if self.cur_fn_is_entry {
+                        if self.cur_fn == "poll" {
+                            self.emit_int_exports();
+                        }
                         self.emit(fx_vm_op::RET);
                         self.emit(0);
                     } else {

@@ -269,6 +269,47 @@ impl Pacer {
     }
 }
 
+/// Whose turn it is when a publisher's topics don't all fit one packet: the topic sent longest
+/// ago goes first, so each of them goes out within as many packets as the values need. `N` is
+/// at most 16. Times are the low 32 bits of the uptime in ms.
+#[derive(Clone, Copy, Debug)]
+pub struct Turns<const N: usize> {
+    at_ms: [u32; N],
+    sent: u16,
+}
+
+impl<const N: usize> Default for Turns<N> {
+    fn default() -> Self {
+        Turns { at_ms: [0; N], sent: 0 }
+    }
+}
+
+impl<const N: usize> Turns<N> {
+    /// Time since topic `k` last went out; None when it never has.
+    pub fn age_ms(&self, k: usize, now_ms: u32) -> Option<u32> {
+        (self.sent & 1 << k != 0).then(|| now_ms.wrapping_sub(self.at_ms[k]))
+    }
+
+    /// Topic `k` is to go out even unchanged ([`KEEPALIVE_US`]).
+    pub fn overdue(&self, k: usize, now_ms: u32) -> bool {
+        self.age_ms(k, now_ms).is_none_or(|a| a >= (KEEPALIVE_US / 1000) as u32)
+    }
+
+    /// The next one of the topics in `left` (a bit each); None when it is empty.
+    pub fn next(&self, left: u16, now_ms: u32) -> Option<usize> {
+        // The lowest index of the oldest (never sent: the oldest of all).
+        (0..N).filter(|k| left & 1 << k != 0).min_by_key(|&k| u32::MAX - self.age_ms(k, now_ms).unwrap_or(u32::MAX))
+    }
+
+    /// The topics in `done` went out.
+    pub fn mark(&mut self, done: u16, now_ms: u32) {
+        self.sent |= done;
+        for k in (0..N).filter(|k| done & 1 << k != 0) {
+            self.at_ms[k] = now_ms;
+        }
+    }
+}
+
 /// The IMU as a publisher (design §2.2): the native sensor's values as topics.
 pub mod imu {
     /// Floats in the IMU's snapshot, in the order of [`TOPICS`].
@@ -538,6 +579,38 @@ mod tests {
         assert_eq!(p.hz, MAX_HZ);
         p.set_hz(0);
         assert!(!p.due(10_000_000, true), "off");
+    }
+
+    /// The IMU and a tap driver under `rock/` need two packets (#2369): every topic goes out
+    /// within two slots, whatever the clock's wrap.
+    #[test]
+    fn turns_reach_every_topic() {
+        let mut names: Vec<(&str, usize)> = imu::TOPICS.iter().map(|t| (t.0, t.2)).collect();
+        names.extend([("pad/taps", 1), ("pad/level", 1)]);
+        let all = (1u16 << names.len()) - 1;
+        let mut t = Turns::<11>::default();
+        let mut last = [0usize; 9];
+        for slot in 1..200usize {
+            let now = (u32::MAX - 5_000).wrapping_add(50 * slot as u32);
+            let mut b = [0u8; 192];
+            let mut w = Writer::new(&mut b, Header::new(slot as u16, None, Scope::Local, false)).unwrap();
+            let (mut left, mut done) = (all, 0u16);
+            while let Some(k) = t.next(left, now) {
+                left &= !(1 << k);
+                if w.push(format!("rock/{}", names[k].0).as_bytes(), &[1.0; 4][..names[k].1]) {
+                    done |= 1 << k;
+                }
+            }
+            t.mark(done, now);
+            for (k, l) in last.iter_mut().enumerate() {
+                if done & 1 << k != 0 {
+                    *l = slot;
+                }
+                assert!(slot - *l < 2, "topic {} waits more than two slots at {slot}", names[k].0);
+            }
+        }
+        assert!(!t.overdue(0, t.at_ms[0].wrapping_add(499)) && t.overdue(0, t.at_ms[0].wrapping_add(500)));
+        assert!(t.overdue(9, 0) && t.age_ms(9, 0).is_none(), "never sent");
     }
 
     #[test]
