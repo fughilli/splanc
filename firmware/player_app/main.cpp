@@ -7259,8 +7259,7 @@ static void safe_console(const char *a, size_t n) {
     unsigned why = 0, starts = 1, on_ms = 0;
     sscanf(a + 6, "%u %u %u", &why, &starts, &on_ms);
     prefs.putUInt("pwr_sims", (why & 0xff) | (starts & 0xff) << 8 | (on_ms & 0xffff) << 16);
-    delay(100);
-    esp_restart();
+    lm_planned_restart();
   }
   if (strncasecmp(a, "SSID ", 5) == 0) prefs.putString("ssid", a + 5);
   Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
