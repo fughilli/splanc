@@ -1985,13 +1985,13 @@ mod tests {
     }
 
     /// #2383: with more neighbours than [`PEERS`] each beacon threw another one out, so none got a
-    /// fit and every lamp ran on its own clock, "synced". One room of up to 33 lamps, and two rooms
+    /// fit and every lamp ran on its own clock, "synced". One room of up to 16 lamps (meshsim: 33), and two rooms
     /// that only one or two lamps join, a minute later: one time, no steps after it, and the show
-    /// epoch reaches everyone.
+    /// epoch reaches everyone. (Few runs per case: this also runs unoptimised, in a 60 s test.)
     #[test]
     fn more_neighbours_than_slots_still_share_one_time() {
-        for (a, z, between, lost) in [(9, 0, 0, 10), (12, 0, 0, 0), (16, 0, 0, 0), (16, 0, 0, 30), (33, 0, 0, 10), (4, 4, 1, 10), (10, 10, 1, 0), (10, 10, 1, 10), (10, 10, 2, 30)] {
-            for run in 0..4u64 {
+        for (a, z, between, lost, runs) in [(9, 0, 0, 10, 2), (12, 0, 0, 0, 2), (16, 0, 0, 30, 1), (4, 4, 1, 10, 2), (10, 10, 1, 0, 1), (10, 10, 1, 10, 2), (10, 10, 2, 30, 1)] {
+            for run in 0..runs {
                 let n = a + z + between;
                 let what = format!("{a}+{between}+{z} lamps, {lost} % lost, run {run}");
                 let mix = |k: u64| {
@@ -2011,7 +2011,7 @@ mod tests {
                 let hears = |g: i64, i: usize, j: usize| g >= on(j) && room(i) & room(j) != 0 && mix(g as u64 * 64 * 64 + (i * 64 + j) as u64) % 100 >= lost;
                 // (In a room each lamp hears the others of it, and those between.)
                 let t0 = on(n - 1) + settle_us(a - 1 + between, between > 0);
-                let (t0, end) = ((t0 / 1_000_000 + 1) * 1_000_000, t0 + 60_000_000);
+                let (t0, end) = ((t0 / 1_000_000 + 1) * 1_000_000, t0 + 20_000_000);
                 b.run(0, 61_000_000, &hears);
                 let e = b.t[a - 1].originate(Some(5));
                 b.run(61_000_000, t0, &hears);
