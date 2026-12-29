@@ -1757,15 +1757,20 @@ static void poll_capture_profile() {
 static uint32_t g_topic_pub_gen = 0;
 static constexpr size_t kTopicPubMax = 14;  // uniform_pool.rs PUB_RECORD_MAX
 static void poll_topic_pub() {
+  // A failed write is tried again with the first message a minute later, until it is stored.
+  static uint32_t failed_at = 0;
+  static bool failed = false;
   const uint32_t gen = lm_topic_pub_gen();
-  if (gen == g_topic_pub_gen) return;
+  if (gen == g_topic_pub_gen && !(failed && millis() - failed_at >= 60000)) return;
   g_topic_pub_gen = gen;
+  failed = false;
   uint8_t now[kTopicPubMax], old[kTopicPubMax];
   const size_t n = lm_topic_pub_record(now, sizeof now);
   const size_t was = prefs.isKey("topic_pub") ? prefs.getBytes("topic_pub", old, sizeof old) : 0;
   if (n == 0 || (n == was && memcmp(now, old, n) == 0)) return;
-  const bool ok = prefs.putBytes("topic_pub", now, n) == n;
-  Log().printf("[mesh] topic settings %s\n", ok ? "saved" : "NOT saved");
+  failed = prefs.putBytes("topic_pub", now, n) != n;
+  failed_at = millis();
+  Log().printf("[mesh] topic settings %s\n", failed ? "NOT saved" : "saved");
 }
 // setup(), before the mesh starts.
 static void topic_pub_begin() {
