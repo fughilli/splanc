@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6151,
+    "test_cases": 6154,
     "test_cases_owned": 1059,
-    "test_cases_unowned": 5092,
+    "test_cases_unowned": 5095,
     "test_cases_quarantined": 0,
     "gaps": 113
   },
@@ -2174,6 +2174,15 @@
         "in_lane": true
       },
       "//firmware/player_app:shade_smp_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:share_vs_loop_step_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4355,6 +4364,24 @@
           "PR-56"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:p4_mesh_member_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//pi/hitl/tests:p4_release_gate_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -13074,6 +13101,16 @@
     {
       "case": "//firmware/player_app:shade_smp_test#[target]",
       "target": "//firmware/player_app:shade_smp_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:share_vs_loop_step_test#[target]",
+      "target": "//firmware/player_app:share_vs_loop_step_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -40049,6 +40086,26 @@
         "PR-36"
       ],
       "file": "pi/hitl/tests/test_wifi_stations.py"
+    },
+    {
+      "case": "//pi/hitl/tests:p4_mesh_member_test#[target]",
+      "target": "//pi/hitl/tests:p4_mesh_member_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/tests:p4_release_gate_test#[target]",
+      "target": "//pi/hitl/tests:p4_release_gate_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//pi/hitl/tests:rig_keys_test#pi.hitl.tests.test_rig_keys::test_a_host_that_lets_anyone_in_proves_nothing",
