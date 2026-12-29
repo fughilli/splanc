@@ -1866,6 +1866,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// Mesh seconds on synced mesh time; None before this node is synced (its own clock then,
     /// which other nodes can't compare against).
+    /// Mesh time is one shared with another lamp ([`crate::meshtime::MeshTime::from_peers`]).
+    pub fn time_from_peers(&self) -> bool {
+        self.time.from_peers()
+    }
+
     pub fn synced_mesh_s(&self, now_us: i64) -> Option<u32> {
         self.time.synced().then(|| (self.time.mesh_us(now_us).max(0) / 1_000_000) as u32)
     }

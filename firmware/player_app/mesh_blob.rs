@@ -700,6 +700,9 @@ pub struct BlobState {
     pub look_synced: bool,
     /// The record's effect was loaded then, while mesh time was unknown (0: not so).
     pub look_unsynced_us: i64,
+    /// The record's times as read from the flash, not judged against mesh time yet: that waits
+    /// until mesh time is shared with another lamp ([`judge_kept_times`], #2401).
+    pub look_pending: bool,
     /// The effect the mesh last applied here for the whole group: when fx.pb turns into it,
     /// it is the group's look, not this fixture's own.
     pub mesh_fx: Option<MeshFx>,
@@ -1247,6 +1250,7 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         let mut b = [0u8; RECORD_LEN];
         let n = unsafe { lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) } as usize;
         (m.bs.look, m.bs.group) = decode_record(&b[..n.min(RECORD_LEN)]);
+        m.bs.look_pending = m.bs.look.is_some_and(|l| l.at_s != 0) || m.bs.group.at_s != 0;
     }
     let jump_s = core::mem::take(&mut m.stack.look_jump_s);
     if jump_s != 0 {
@@ -1257,6 +1261,9 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     } else if !m.bs.look_synced {
         m.bs.look_synced = true;
         first_sync(m, s, now_us);
+    }
+    if m.bs.look_pending && s != 0 && look_time_shared(m) {
+        judge_kept_times(m, s);
     }
     let mut gen = 0u32;
     let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
@@ -1345,6 +1352,15 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         return;
     }
     m.bs.look = rec;
+    if m.bs.look_pending {
+        // A change here: what stays of the kept times is judged now, on this lamp's own time (a
+        // new time is on it already and stays), not when another lamp's is shared.
+        let now_s = look_now_s(m, now_us);
+        if now_s != 0 {
+            judge_kept_times(m, now_s);
+        }
+    }
+    let rec = m.bs.look;
     let ok = match rec {
         Some(r) => {
             let b = encode_record(&r, &m.bs.group);
@@ -1357,21 +1373,49 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     }
 }
 
-/// Mesh time is known (again) at `s`: put the record's times right.
+/// Mesh time is known (again) at `s`. An effect loaded here while mesh time was unknown gets
+/// its time now, by how long ago that was. The other times are judged ([`judge_kept_times`])
+/// now, unless they are still the ones read from the flash at the start: those wait until mesh
+/// time is shared with another lamp.
+#[inline(never)]
+fn first_sync(m: &mut Mesh, s: u32, now_us: i64) {
+    let since = core::mem::take(&mut m.bs.look_unsynced_us);
+    if since != 0 {
+        if let Some(l) = m.bs.look.as_mut() {
+            let age_s = ((now_us - since) / 1_000_000).clamp(0, i64::from(u32::MAX)) as u32;
+            l.at_s = s.saturating_sub(age_s).max(1);
+            let at_s = l.at_s;
+            store_record(m);
+            m.log(format_args!("[mesh] look dated at sync s={s}: {at_s}"));
+        }
+    }
+    if !m.bs.look_pending {
+        judge_kept_times(m, s);
+    }
+}
+
+/// Put the record's times right against mesh time `s`.
 ///
 /// It starts near 0 again when every lamp lost power, while the records keep their old, large
 /// times: an effect from before would count as newer than every change for weeks. A time later
 /// than now is from before that: unknown (0). An earlier one needs nothing: every change from
-/// now on is later anyway. An effect loaded here while mesh time was unknown gets its time now,
-/// by how long ago that was.
+/// now on is later anyway.
+///
+/// The times read from the flash at the start are judged only once mesh time is shared with
+/// another lamp, or when this lamp changes its look (#2401). A lamp that restarts beside a running
+/// group may found a time of its own near 0 first, for the seconds until the link comes up:
+/// judged against that, every kept time would count as later than now, and the group would send
+/// this lamp its older look in place of a newer one the lamp knows. On the group's time, they are
+/// what they were. A lone lamp's own time is never the reference: what it keeps came from the mesh
+/// it meets, and it steps to that mesh's time unmoved
+/// ([`splanc_mesh::meshtime::MeshTime::take_yielded`]).
 #[inline(never)]
-fn first_sync(m: &mut Mesh, s: u32, now_us: i64) {
+fn judge_kept_times(m: &mut Mesh, s: u32) {
+    m.bs.look_pending = false;
     let (look0, group0) = (m.bs.look, m.bs.group);
-    let since = core::mem::take(&mut m.bs.look_unsynced_us);
     let old = |t: u32| if t > s.saturating_add(CLOCK_SLACK_S) { 0 } else { t };
     if let Some(l) = m.bs.look.as_mut() {
-        let age_s = ((now_us - since) / 1_000_000).clamp(0, i64::from(u32::MAX)) as u32;
-        l.at_s = if since != 0 { s.saturating_sub(age_s).max(1) } else { old(l.at_s) };
+        l.at_s = old(l.at_s);
     }
     m.bs.group.at_s = old(m.bs.group.at_s);
     let (look1, group1) = (m.bs.look, m.bs.group);
@@ -1382,6 +1426,17 @@ fn first_sync(m: &mut Mesh, s: u32, now_us: i64) {
     if m.stack.scene_s == 0 {
         m.stack.scene_s = m.bs.group.at_s;
     }
+}
+
+/// Mesh time is shared with another lamp ([`judge_kept_times`]). Host tests set it.
+fn look_time_shared(m: &Mesh) -> bool {
+    #[cfg(test)]
+    {
+        let _ = m;
+        crate::test_fx::SHARED.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    m.stack.time_from_peers()
 }
 
 /// This group of lamps took over another's running time, `jump_s` seconds from its own: the change
@@ -2499,6 +2554,7 @@ mod tests {
         test_fx::GEN.with(|g| g.set(0));
         test_fx::LOOK.with(|l| l.borrow_mut().clear());
         test_fx::MESH_S.with(|c| c.set(None));
+        test_fx::SHARED.with(|c| c.set(true));
         test_fx::UNREAD.with(|u| u.set(false));
         test_fx::CUED.with(|c| c.borrow_mut().clear());
         test_fx::COPY_FAILS.with(|c| c.set(0));
@@ -2733,6 +2789,114 @@ mod tests {
             b.caught_up_by(80, &mut a);
             assert_eq!(b.shows(), e2, "own={own}");
         }
+    }
+
+    /// #2401: a lamp restarts beside a running group. It hears nobody at first, founds its own
+    /// mesh time near 0, and reaches the group's time only when the link comes up 8 to 15 s
+    /// later. The look it picked itself, newer than the group's change, stays its own: the
+    /// gateway must not send it the group's older look.
+    #[test]
+    fn a_lamp_restarted_beside_a_running_group_keeps_its_newer_look() {
+        let (e1, _, e3) = effects();
+        for link_s in [8u32, 15] {
+            let (mut a, mut b) = pair(&e1);
+            b.own(400, &e3);
+            a.idle(410);
+            assert_eq!(sees(&mut a, &mut b), Verdict::Leave, "before the restart");
+            b.off();
+            b.now_us = 0;
+            b.idle(0);
+            // Its own time, founded alone, runs until the link comes up; then the group's.
+            test_fx::SHARED.with(|c| c.set(false));
+            b.idle(2);
+            b.idle(link_s - 4);
+            assert_eq!(b.m.as_mut().unwrap().m().bs.look.map(|r| r.at_s), Some(400), "link at {link_s} s: kept, not judged");
+            test_fx::SHARED.with(|c| c.set(true));
+            a.idle(430);
+            b.idle(432);
+            let v = sees(&mut a, &mut b);
+            assert_eq!(b.m.as_mut().unwrap().m().bs.look.map(|r| r.at_s), Some(400), "link at {link_s} s: on the group's time");
+            if v == Verdict::Missed {
+                b.caught_up_by(440, &mut a);
+            }
+            assert_eq!(b.shows(), &e3[..], "link at {link_s} s: the gateway saw {v:?}");
+            assert_eq!(v, Verdict::Leave, "link at {link_s} s");
+        }
+    }
+
+    /// #2401, the group's change: the restarted lamp knows a newer change of the group than the
+    /// gateway, which missed it. Its time must still win once the link is up.
+    #[test]
+    fn a_lamp_restarted_beside_a_running_group_keeps_its_newer_group_change() {
+        let (e1, e2, _) = effects();
+        for link_s in [8u32, 15] {
+            let (mut a, mut b) = pair(&e1);
+            b.pick_for_all(400, &e2);
+            a.idle(410);
+            assert_eq!(sees(&mut a, &mut b), Verdict::Behind, "before the restart: a missed it");
+            b.off();
+            b.now_us = 0;
+            b.idle(0);
+            test_fx::SHARED.with(|c| c.set(false));
+            b.idle(2);
+            b.idle(link_s - 4);
+            assert_eq!(b.announces().at_s, 400, "link at {link_s} s: kept while its time is its own");
+            test_fx::SHARED.with(|c| c.set(true));
+            a.idle(430);
+            b.idle(432);
+            let v = sees(&mut a, &mut b);
+            if v == Verdict::Missed {
+                b.caught_up_by(440, &mut a);
+            }
+            assert_eq!(b.shows(), &e2[..], "link at {link_s} s: the gateway saw {v:?}");
+            assert_eq!(v, Verdict::Behind, "link at {link_s} s: the gateway knows it missed the change");
+        }
+    }
+
+    /// #2401's limits. Every lamp lost power and each founds a time of its own first: the
+    /// records' old times are still caught once they share one, so a change from now on wins.
+    /// And a lamp that stays alone changes its look as ever, its kept times judged then.
+    #[test]
+    fn kept_times_are_judged_once_the_time_is_shared_or_the_look_changes() {
+        let (e1, e2, e3) = effects();
+        let (mut a, mut b) = (Lamp::new(), Lamp::new());
+        a.pick_for_all(900_000, &e1);
+        b.share(900_002, &e1, Targets::All, 900_000);
+        for l in [&mut a, &mut b] {
+            l.off();
+            l.now_us = 0;
+            l.idle(0);
+        }
+        test_fx::SHARED.with(|c| c.set(false));
+        for l in [&mut a, &mut b] {
+            l.idle(3);
+        }
+        assert_eq!(b.announces().at_s, 900_000, "alone: not judged yet");
+        test_fx::SHARED.with(|c| c.set(true));
+        for l in [&mut a, &mut b] {
+            l.idle(12);
+        }
+        assert_eq!(b.announces().at_s, 0, "on a shared time: later than now, so from before");
+        a.pick_for_all(60, &e2);
+        b.idle(75);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Missed);
+        b.caught_up_by(80, &mut a);
+        assert_eq!(b.shows(), e2);
+
+        // Alone for good: its own pick is recorded, and the kept time is judged with it.
+        let mut c = Lamp::new();
+        c.pick_for_all(900_000, &e1);
+        c.off();
+        c.now_us = 0;
+        c.idle(0);
+        test_fx::SHARED.with(|x| x.set(false));
+        c.idle(5);
+        c.own(20, &e3);
+        let r = c.m.as_mut().unwrap().m().bs.look;
+        assert!(r.is_some_and(|r| r.local && r.hash == sha256(&e3) && r.at_s == 20), "{r:?}");
+        assert_eq!(c.announces().at_s, 0, "the group's time from before: judged with the change");
+        assert!(!c.m.as_mut().unwrap().m().bs.look_pending);
+        test_fx::SHARED.with(|x| x.set(true));
     }
 
     /// An effect picked here before mesh time was known gets its real time once it is.

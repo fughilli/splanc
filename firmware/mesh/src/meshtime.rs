@@ -1099,6 +1099,13 @@ impl MeshTime {
         self.state == SyncState::Synced && (self.met || self.followed)
     }
 
+    /// Its time has agreed with another lamp's or came from one: not a lone founder's own, which
+    /// any running group it meets replaces (#2401: a time kept from before a restart is judged
+    /// against mesh time only from then on).
+    pub fn from_peers(&self) -> bool {
+        self.met || self.followed
+    }
+
     /// How far this node's mesh time jumped when it left the time it shared with others (once
     /// each; 0: not). A lone lamp's first step is not one: what it holds in mesh time came from
     /// the mesh it steps to.
