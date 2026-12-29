@@ -49,6 +49,9 @@ fn set_uniform(slot: u32, vals: &[f32], commit: Option<bool>) {
     let _ = handle(CMsg::SetUniforms(m));
 }
 
+/// The player is one per process and Rust runs a binary's tests in parallel: each test holds this.
+static PLAYER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn boot_with_effect() -> Vec<u8> {
     lm_player_init(64);
     unsafe {
@@ -96,6 +99,7 @@ fn submit(src: &str) -> Vec<u8> {
 
 #[test]
 fn the_agent_surface() {
+    let _player = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
     let fxb = boot_with_effect();
 
     // welcome: the explicit feature list + the .fxb format.
@@ -259,6 +263,7 @@ fn sliders(n: usize, doc: impl Fn(usize) -> String) -> String {
 /// byte over without the descriptions (every control still there), and past that refused.
 #[test]
 fn an_effect_uniforms_reply_that_outgrows_the_buffer() {
+    let _player = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
     boot_with_effect();
     // Descriptions with everything the manifest's JSON escapes, and one that looks like a key.
     let texts = ["plain words", "say \"hi\"", "a \\ in it", "x\",\"doc\":\"y", "ends in \\", "{}[],:", "caf\u{e9}"];
