@@ -546,7 +546,7 @@ const _: () = assert!(
 /// and the largest free block with the mesh on at 580+580 LEDs, on a C6.
 /// mesh_block_budget_test prints the bytes left and checks the sum against the C++ side.
 #[cfg(any(target_arch = "riscv32", test))]
-const BLOCK_PIECE: usize = 54_260;
+const BLOCK_PIECE: usize = 53_236;
 /// The largest `ns_mesh_size()` that fits in a piece of `piece` bytes: the tick stack and the
 /// mutex's allowance off, down to block_len's 16 B.
 #[cfg(any(target_arch = "riscv32", test))]
