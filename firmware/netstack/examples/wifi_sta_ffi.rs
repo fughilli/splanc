@@ -688,7 +688,17 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         let own = &*(own as *const [u8; 6]);
         let bssid = &*(bssid as *const [u8; 6]);
         rx_reap();
-        let junk = |buf: &[u8]| ledmapper_netstack::mac::is_junk(rx_frame(buf), own, bssid, keep_ap_beacons != 0);
+        let junk = |buf: &[u8]| {
+            let f = rx_frame(buf);
+            if f.get(10..16) == Some(&bssid[..]) {
+                if let (0x80 | 0x50, Some(t)) = (f[0], f.get(26..30)) {
+                    let t = u32::from_le_bytes([t[0], t[1], t[2], t[3]]);
+                    AP_TSF.store(t, core::sync::atomic::Ordering::Relaxed);
+                }
+                AP_HEARD.store(true, core::sync::atomic::Ordering::Release);
+            }
+            ledmapper_netstack::mac::is_junk(f, own, bssid, keep_ap_beacons != 0)
+        };
         let mut n = RX.shed_head(junk) as u32;
         // loopTask stalled, or falling behind (the ring half full: a reply burst services RX
         // one frame at a time while frames keep arriving): move the kept frame pinning the
@@ -738,6 +748,35 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         }
         n
     }
+}
+
+/// Whether [`ns_mac_rx_shed`] met a frame of our AP since the last call (it frees the AP's
+/// beacons before the RX path sees them; join_guard.h ApWatch).
+///
+/// A load and a store, not a swap: the ESP32-C3 has no atomic read-modify-write instruction
+/// (a swap is an illegal instruction there). One core, the 4 ms timer sets it and only the main
+/// loop calls this; cleared only after it read true, so no frame goes unreported.
+static AP_HEARD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[no_mangle]
+pub extern "C" fn ns_mac_ap_heard() -> bool {
+    let heard = AP_HEARD.load(core::sync::atomic::Ordering::Acquire);
+    if heard {
+        AP_HEARD.store(false, core::sync::atomic::Ordering::Relaxed);
+    }
+    heard
+}
+
+/// The timestamp >> 16 of the last beacon of our AP that [`ns_mac_rx_shed`] met since the last
+/// call (0: none). As above; a beacon that lands between the load and the store is skipped like
+/// any the main loop is too slow for, and the next one follows in 0.1 s.
+static AP_TSF: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+#[no_mangle]
+pub extern "C" fn ns_mac_ap_tsf() -> u32 {
+    let tsf = AP_TSF.load(core::sync::atomic::Ordering::Relaxed);
+    if tsf != 0 {
+        AP_TSF.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+    tsf
 }
 
 /// Frames freed by [`ns_mac_rx_shed`] since the last call (then reset); `side` (if
