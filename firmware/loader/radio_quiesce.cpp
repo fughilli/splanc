@@ -21,8 +21,10 @@
 #endif
 
 extern "C" void __real_esp_perip_clk_init(void);
+extern "C" void loader_count_start(void);  // start_guard.cpp
 
 extern "C" void __wrap_esp_perip_clk_init(void) {
+  loader_count_start();  // before anything that could fail
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // The modem's APB bus clock on, then its reset pulsed, then the MAC/baseband/coex blocks
   // reset through the modem's own system and LP controllers (as esp_restart does).

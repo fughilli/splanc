@@ -51,6 +51,9 @@ pub enum Handoff {
     Stay,
     /// The app's crash-loop guard tripped.
     CrashLoop,
+    /// The app just wrote this loader and wants to see it start once: bring the radios
+    /// up, note it (NVS `ldr_up`) and go straight back.
+    Probe,
 }
 
 impl Handoff {
@@ -60,6 +63,7 @@ impl Handoff {
             Handoff::Update => 1,
             Handoff::Stay => 2,
             Handoff::CrashLoop => 3,
+            Handoff::Probe => 4,
         }
     }
 
@@ -68,6 +72,7 @@ impl Handoff {
             1 => Handoff::Update,
             2 => Handoff::Stay,
             3 => Handoff::CrashLoop,
+            4 => Handoff::Probe,
             _ => Handoff::None,
         }
     }
@@ -106,6 +111,7 @@ pub enum Reason {
     /// healthy; the bootloader (or the app) rolled it back.
     RolledBack,
     CrashLoop,
+    Probe,
 }
 
 impl Reason {
@@ -117,20 +123,27 @@ impl Reason {
             Reason::NoApp => "no_app",
             Reason::RolledBack => "rolled_back",
             Reason::CrashLoop => "crash_loop",
+            Reason::Probe => "probe",
         }
     }
 
-    /// How long recovery waits with no update session before it gives the app
-    /// another go (None: until an update or an explicit ota_reboot). The loader
-    /// returns only if the slot holds an image that verifies, and never while an
-    /// update session is open. A rolled-back app gets another go too: recovery is
-    /// reachable only over the stored network, so a lamp must not stay there for
-    /// good; if the app is really broken it fails again and comes back here.
-    pub fn idle_timeout_ms(self) -> Option<u32> {
+    /// How long recovery waits with nothing going on before it gives the app another go,
+    /// whatever brought it here: a lamp must not stay in recovery for good while it holds an
+    /// app. If that app is really broken it fails again and comes back. The loader returns
+    /// only if the slot holds an image that verifies; if not, it stays, without a limit.
+    pub fn idle_timeout_ms(self) -> u32 {
         match self {
-            Reason::Update | Reason::RolledBack => Some(RETURN_AFTER_MS),
-            _ => None,
+            Reason::Probe => 0,
+            _ => RETURN_AFTER_MS,
         }
+    }
+
+    /// Whether the loader takes new Wi-Fi details over Bluetooth. `app_starts`: the slot
+    /// holds an app nothing speaks against (an accepted offer ends that: the slot is the
+    /// transfer's). Such an app takes them itself, by its own rules, so a visit for an
+    /// update (or one somebody asked for) is no way around those.
+    pub fn takes_wifi(self, app_starts: bool) -> bool {
+        !(app_starts && matches!(self, Reason::Update | Reason::Requested | Reason::Probe))
     }
 }
 
@@ -155,6 +168,7 @@ pub fn loader_decide(i: &LoaderInputs) -> LoaderAction {
         Handoff::Update => return LoaderAction::Recover(Reason::Update),
         Handoff::Stay => return LoaderAction::Recover(Reason::Requested),
         Handoff::CrashLoop => return LoaderAction::Recover(Reason::CrashLoop),
+        Handoff::Probe => return LoaderAction::Recover(Reason::Probe),
         Handoff::None => {}
     }
     match i.app {

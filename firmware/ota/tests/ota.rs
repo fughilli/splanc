@@ -406,7 +406,7 @@ fn half_written_slots_and_handoffs_stay_in_recovery() {
     let mut i = inputs(AppState::Bootable);
     i.update_incomplete = true;
     assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::Incomplete));
-    for (h, r) in [(Handoff::Update, Reason::Update), (Handoff::Stay, Reason::Requested), (Handoff::CrashLoop, Reason::CrashLoop)] {
+    for (h, r) in [(Handoff::Update, Reason::Update), (Handoff::Stay, Reason::Requested), (Handoff::CrashLoop, Reason::CrashLoop), (Handoff::Probe, Reason::Probe)] {
         let mut i = inputs(AppState::Bootable);
         i.handoff = h;
         assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(r));
@@ -438,18 +438,36 @@ fn an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it() {
     assert_eq!(boot::MAX_APP_RETRIES, 3);
 }
 
+const ALL_REASONS: [Reason; 7] = [
+    Reason::Update,
+    Reason::Requested,
+    Reason::Incomplete,
+    Reason::NoApp,
+    Reason::RolledBack,
+    Reason::CrashLoop,
+    Reason::Probe,
+];
+
 #[test]
-fn recovery_returns_by_itself_after_an_unanswered_handoff_or_a_rollback() {
-    // The loader also checks that the image verifies and that no update session is open.
+fn new_wifi_details_only_while_the_app_would_not_take_them() {
+    // The app starts: a visit for an update must not open what the app keeps shut.
+    for r in ALL_REASONS {
+        let want = !matches!(r, Reason::Update | Reason::Requested | Reason::Probe);
+        assert_eq!(r.takes_wifi(true), want, "{r:?}");
+        // No app that starts. Above all: here for an update, the transfer has begun (the old
+        // image is gone) and then the network goes away for good. The reason is still "update".
+        assert!(r.takes_wifi(false), "{r:?}");
+    }
+}
+
+#[test]
+fn recovery_returns_by_itself_whatever_brought_it_there() {
+    // The loader also checks that the image verifies, and waits while something goes on.
     assert_eq!(boot::RETURN_AFTER_MS, 300_000);
-    for r in [Reason::Update, Reason::RolledBack] {
-        assert_eq!(r.idle_timeout_ms(), Some(300_000), "{r:?}");
+    for r in ALL_REASONS {
+        assert_eq!(r.idle_timeout_ms(), if r == Reason::Probe { 0 } else { 300_000 }, "{r:?}");
     }
-    // Asked to stay, a half-written slot, no app, and the crash-loop guard's own handoff wait.
-    for r in [Reason::Requested, Reason::Incomplete, Reason::NoApp, Reason::CrashLoop] {
-        assert_eq!(r.idle_timeout_ms(), None, "{r:?}");
-    }
-    for h in [Handoff::None, Handoff::Update, Handoff::Stay, Handoff::CrashLoop] {
+    for h in [Handoff::None, Handoff::Update, Handoff::Stay, Handoff::CrashLoop, Handoff::Probe] {
         assert_eq!(Handoff::from_u8(h.to_u8()), h);
     }
     assert_eq!(Handoff::from_u8(200), Handoff::None);

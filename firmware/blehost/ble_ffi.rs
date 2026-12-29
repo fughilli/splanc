@@ -998,6 +998,17 @@ pub extern "C" fn ns_ble_provision_fail(reason: u32) {
     }
 }
 
+/// The Wi-Fi details the central sent are refused (Improv `NotAuthorized`), not tried.
+#[no_mangle]
+pub extern "C" fn ns_ble_provision_refuse() {
+    unsafe {
+        UNDELIVERED_FAIL = None;
+        let Some(svc) = IMPROV.as_mut() else { return };
+        svc.refuse_provisioning();
+        queue_notifications(&[svc.current_state_handle(), svc.error_state_handle()]);
+    }
+}
+
 /// The central LL-acked every Improv notification sent so far (the firmware's
 /// completed-packets accounting): a failed join's report has been heard.
 #[no_mangle]

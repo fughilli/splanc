@@ -50,6 +50,7 @@ extern "C" {
 #define OTA_HANDOFF_UPDATE 1
 #define OTA_HANDOFF_STAY 2
 #define OTA_HANDOFF_CRASH_LOOP 3
+#define OTA_HANDOFF_PROBE 4  // start once, note ldr_up, back at once
 
 typedef struct {
   uint32_t version;
@@ -151,9 +152,11 @@ typedef struct {
 // An aborted app is retried this many times per install (boot.rs MAX_APP_RETRIES).
 #define OTA_MAX_APP_RETRIES 3
 
-// 0 boot the app, 1 retry the aborted app (count it in NVS first), 2 recovery (reason + idle timeout set).
+// 0 boot the app, 1 retry the aborted app (count it in NVS first), 2 recovery (the rest set).
+// `wifi_while_app_starts`: take new Wi-Fi details even while the slot holds an app that
+// starts (without one, always).
 uint8_t ota_loader_decide(const OtaLoaderInputsC *i, const char **reason,
-                          uint32_t *idle_timeout_ms);
+                          uint32_t *idle_timeout_ms, bool *wifi_while_app_starts);
 
 
 typedef struct {

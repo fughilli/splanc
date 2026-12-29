@@ -563,7 +563,7 @@ fn reset_of(v: u8) -> Reset {
 }
 
 /// 0 = boot the app, 1 = retry the aborted app (count it first), 2 = recovery (`reason`
-/// and `idle_timeout_ms`, 0 = none, filled).
+/// and `idle_timeout_ms`, 0 = at once, filled).
 ///
 /// # Safety
 /// `i` is valid; outputs are writable or null.
@@ -572,6 +572,7 @@ pub unsafe extern "C" fn ota_loader_decide(
     i: *const OtaLoaderInputsC,
     reason: *mut *const c_char,
     idle_timeout_ms: *mut u32,
+    wifi_while_app_starts: *mut bool,
 ) -> u8 {
     if i.is_null() {
         return 2;
@@ -598,7 +599,10 @@ pub unsafe extern "C" fn ota_loader_decide(
                 *reason = c(r.code());
             }
             if !idle_timeout_ms.is_null() {
-                *idle_timeout_ms = r.idle_timeout_ms().unwrap_or(0);
+                *idle_timeout_ms = r.idle_timeout_ms();
+            }
+            if !wifi_while_app_starts.is_null() {
+                *wifi_while_app_starts = r.takes_wifi(true);
             }
             2
         }
