@@ -59,6 +59,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -740,7 +741,8 @@ def run(args: argparse.Namespace) -> int:
                 }
                 s["saves"] = {}
                 for n, (what, inner) in enumerate(saves.items()):
-                    op = 0x0E00 + n
+                    # The loop's: a number lamps once kept for their own catch-ups (#2195).
+                    op = 0x0CEC3000 if what == "loop" else 0x0E00 + n
                     frame = _enc(mesh_send(inner, op, timeout_ms=4000)).hex()
                     app.go(QUIET)
                     page.evaluate("(f) => sessionStorage.setItem('early', f)", frame)
@@ -772,7 +774,9 @@ def run(args: argparse.Namespace) -> int:
                         "scene": "early" in sn.get("ids", []),
                     }
 
-                s["other_lamp_has"] = asyncio.run(held())
+                # On its own thread: the browser's event loop runs on this one.
+                with ThreadPoolExecutor(1) as pool:
+                    s["other_lamp_has"] = pool.submit(asyncio.run, held()).result(timeout=60)
                 s["ok"] = all(x["ok"] for x in s["saves"].values()) and all(
                     s["other_lamp_has"].values()
                 )
