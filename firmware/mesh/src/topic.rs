@@ -57,7 +57,7 @@ pub const RESTART_MADE_US: i64 = 100_000;
 /// Without a stamp (no mesh time yet): when nothing newer has come for two keepalives.
 pub const RESTART_US: i64 = 2 * KEEPALIVE_US;
 /// With a stamp that says "late", all the same after this silence: a stepped clock must not mute
-/// a publisher. Recorded packets never get here, the envelope takes each frame once.
+/// a publisher. A recorded packet this lamp never took can pass once, until the next real one.
 pub const RESTART_LATE_US: i64 = 10_000_000;
 
 /// How far a packet travels.
@@ -408,7 +408,9 @@ impl RxStats {
     /// Take packet `seq` from `origin` received at local `now_us`: false if it is not newer
     /// than the last one from that origin (the caller drops it).
     pub fn accept(&mut self, origin: u16, seq: u16, now_us: i64, latency_us: Option<i32>) -> bool {
-        let made_us = now_us - i64::from(latency_us.unwrap_or(0).max(0));
+        // Not cut at 0: with the publisher's clock ahead this lies in the future, and only the
+        // difference between two packets counts.
+        let made_us = now_us - i64::from(latency_us.unwrap_or(0));
         if self.rx > 0 && origin == self.origin {
             let d = seq.wrapping_sub(self.last_seq);
             if d == 0 || d >= 0x8000 {
@@ -649,6 +651,23 @@ mod tests {
         assert!(!r.accept(7, 2, t + 3_000_000, Some(3_100_000)), "late by 3 s, nothing newer since");
         assert!(!r.accept(7, 4, t + 3_000_100, Some(3_012_050)), "the last one again");
         assert!(r.accept(7, 5, t + 3_100_000, Some(12_000)));
+    }
+
+    /// The publisher's mesh time is 300 ms ahead of ours, so every packet seems to come from the
+    /// future: one held up while the two after its successor are lost still moves nothing back.
+    #[test]
+    fn a_clock_ahead_of_ours_lets_no_late_packet_in() {
+        let mut r = RxStats::default();
+        let sent = |i: i64, late: i64| (i as u16, 50_000 * i + 12_000 + late, Some((12_000 + late - 300_000) as i32));
+        for (q, at, lat) in [sent(0, 0), sent(1, 0), sent(2, 0), sent(3, 0), sent(5, 0)] {
+            assert!(r.accept(7, q, at, lat));
+        }
+        let (q, at, lat) = sent(4, 163_000);
+        assert!(!r.accept(7, q, at, lat), "held up by 163 ms");
+        let (q, at, lat) = sent(8, 0);
+        assert!(r.accept(7, q, at, lat));
+        // And its restart is still heard at once.
+        assert!(r.accept(7, 0, at + 2_000_000, lat));
     }
 
     /// A stepped clock makes every stamp look late: after ten seconds it is heard all the same.
