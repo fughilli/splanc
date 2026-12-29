@@ -1324,7 +1324,8 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         // when it came, so it never wins against the group's look (keeps: a catch-up applies),
         // even with mesh time already synced. A load from here on gets its time as before.
         let first = m.bs.look_gen.is_none();
-        let rec = if first && mesh.is_none() && prev.is_none_or(|p| p.hash != hash) {
+        let found = first && mesh.is_none() && prev.is_none_or(|p| p.hash != hash);
+        let rec = if found {
             if prev.is_some() {
                 m.log(format_args!("[mesh] look record names another effect: removed (no time for the effect found)"));
             }
@@ -1332,7 +1333,8 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         } else {
             LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)))
         };
-        m.bs.look_unsynced_us = if now_s == 0 && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
+        // (An effect only found at the start was not picked before the sync: it stays without time.)
+        m.bs.look_unsynced_us = if now_s == 0 && !found && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
         if let (Some(f), Some(id)) = (mesh.filter(|f| f.group), group_id) {
             m.bs.group = GroupLook { id, at_s: f.change_s.unwrap_or(if now_s != 0 { now_s } else { rec.at_s }) };
         }
@@ -2289,6 +2291,31 @@ mod tests {
         b.tick(2_000_000);
         assert_eq!(b.m().bs.look.map(|r| r.local), Some(false));
         assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1));
+    }
+
+    /// An effect only found at the start (its record named another, or there was none), with mesh
+    /// time still unknown, keeps no time through the first sync, on flash too (HITL a9db0d886d:
+    /// "look 0 -> 6" at the sync). A real pick before the sync is still dated
+    /// (a_pick_before_the_first_sync_is_dated_at_the_sync).
+    #[test]
+    fn an_effect_found_at_the_start_keeps_no_time_through_the_sync() {
+        for named_other in [true, false] {
+            reset_fx();
+            let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+            if named_other {
+                let r = encode_record(&LocalLook { hash: sha256(&e2), local: true, at_s: 40 }, &GroupLook::default());
+                test_fx::LOOK.with(|l| *l.borrow_mut() = r.to_vec());
+            }
+            test_fx::write(&e1, true);
+            let mut b = Member::boot();
+            b.tick(500_000);
+            assert_eq!(b.m().bs.look.map(|r| (r.hash, r.at_s)), Some((sha256(&e1), 0)), "named_other {named_other}");
+            test_fx::MESH_S.with(|c| c.set(Some(12)));
+            b.tick(5_500_000);
+            assert_eq!(b.m().bs.look.map(|r| r.at_s), Some(0), "named_other {named_other}: dated at the sync");
+            let stored = test_fx::LOOK.with(|l| l.borrow().clone());
+            assert_eq!(decode_record(&stored).0.map(|r| r.at_s), Some(0), "named_other {named_other}: on flash");
+        }
     }
 
     /// A shared effect lands while its blob is gone and the copy for the group's id fails once
