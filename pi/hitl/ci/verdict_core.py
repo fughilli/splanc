@@ -109,6 +109,11 @@ _RIG_LOST = re.compile(r"\brig-lost: ")
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
 )
+# The logic analyzer stopped without data twice (hitl_led_capture.capture): the test never
+# saw the lamp's LED signal. Still the test's failure, gating as before, but named for what it
+# is, unless the test had already failed on its own before that line.
+_ANALYZER_STOPPED = re.compile(r"\bthe logic analyzer returned no samples twice\b")
+_STEP_FAILED = re.compile(r"^\[[\w-]+\] [^:\n]+: FAIL\b", re.M)  # a multi-step driver's step line
 _SERIAL_TAIL = "===== DUT serial log:"  # the attached serial log isn't the test's output
 
 
@@ -172,6 +177,12 @@ def classify_attempt(log: str) -> tuple[str, str]:
     if lost is not None and not _TEST_FAILURE.search("\n".join(lines[: min(lost, first_rig)])):
         rig = rig_of(own)
         return "lost", f"rig_lost on {rig}" if rig else "rig_lost"
+    if stop := _ANALYZER_STOPPED.search(rest):
+        # The line itself may carry the test's own marker ("[x] run: FAIL ... [capture] ...").
+        before = rest[: rest.rfind("\n", 0, stop.start()) + 1]
+        if not _TEST_FAILURE.search(before) and not _STEP_FAILED.search(before):
+            rig = rig_of(own)
+            return "test", "analyzer stopped without data" + (f" on {rig}" if rig else "")
     if _TEST_FAILURE.search(rest):
         return "test", "test failure marker"
     name = next((n for n, rx in _RIG_DOWN if rx.search(own)), None)

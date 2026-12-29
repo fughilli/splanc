@@ -34,7 +34,7 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false,
   const client = appState.client;
   if (!client) return;
   const base = client.welcome;
-  const features = new Set([...(base?.features ?? []), "schedule", "loop", "effect_store", "wall_clock", "keypoints"]);
+  const features = new Set([...(base?.features ?? []), "schedule", "loop", "effect_store", "wall_clock", "sntp", "rtc", "keypoints"]);
   if (group) features.add("mesh");
   if (kiosk) for (const f of ["kiosk", "kiosk_pass", "kiosk_mesh"]) features.add(f);
   const welcome = { ...base, deviceName: "Living Room", mac: "24:58:7c:a1:b2:c3", features: [...features] };
@@ -90,18 +90,29 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false,
   c["getSchedule"] = async () => schedule();
   c["setSchedule"] = async () => schedule();
   c["deleteSchedule"] = async () => schedule();
-  c["getClock"] = async () =>
+  // Its time server was set by hand once; "Use automatic time" clears it.
+  let timeServers = ["time.example.com"];
+  const clockState = () =>
     flatClockState({
       valid: true,
       unixMs: String(Date.now()),
-      source: "CLOCK_SOURCE_NTP",
+      source: "CLOCK_SOURCE_SNTP",
       errMs: 12,
       ageS: 600,
       tz: "CET-1CEST,M3.5.0,M10.5.0/3",
       tzName: "Europe/Berlin",
       utcOffsetS: 3600,
       tzAbbrev: "CET",
+      ntp: { enabled: true, useDhcp: true, network: true, servers: timeServers, server: timeServers[0] ?? "pool.ntp.org", syncedAgeS: 600, rttMs: 24, lastResult: "CLOCK_NTP_RESULT_SYNCED" },
+      rtc: { configured: "RTC_CHIP_AUTO", chip: "RTC_CHIP_DS3231", addr: 0x68, present: true, timeValid: true },
     } as Parameters<typeof flatClockState>[0]);
+  c["getClock"] = async () => clockState();
+  c["syncClock"] = async () => ({ offsetMs: 0, rttMs: 8 });
+  c["setWallClock"] = async () => clockState();
+  c["setClockConfig"] = async (req: { ntpServers?: string[]; replaceNtpServers?: boolean }) => {
+    if (req.replaceNtpServers) timeServers = req.ntpServers ?? [];
+    return clockState();
+  };
   c["listStoredEffects"] = async () => ({ type: "stored_effect_list", effects: stored, capacity: 16 });
   c["storeEffect"] = async () => ({ type: "result_ready" });
   c["listKeypoints"] = async (_d: number, id: string) => ({

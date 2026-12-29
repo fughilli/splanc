@@ -36,6 +36,7 @@ import {
   type ResolveOptions,
   type Target,
 } from "./discovery";
+import { dotted, ipv4, lanAddrs, prefixOf, type Iface } from "./lan";
 import type { PlayerAllow } from "./playersAllow";
 import { ms, progress } from "./progress";
 import { decideTrust, trusted, type TrustVerdict } from "./trust";
@@ -106,8 +107,15 @@ export interface RefreshOptions {
    * only delay it, and can cost the session's SYN a 1 s retransmit while the
    * player's listener re-arms), and skip mDNS when any are remembered. */
   lazy?: boolean;
+  /** Listen for mDNS adverts to the end ({@link FULL_LISTEN_MS}) instead of returning
+   * early once the known players answered: that is how a NEW player is found, and it may
+   * answer later than the known ones (Wi-Fi modem sleep, a lost multicast frame). Implied
+   * by `fresh`; for refreshes nobody waits on. */
+  fullListen?: boolean;
 }
 
+/** How long a full listen ({@link RefreshOptions.fullListen}) waits for adverts. */
+export const FULL_LISTEN_MS = 3000;
 /** TCP answer on :443 within this, or the player is taken as gone. */
 const REACH_MS = 1500;
 /** The sweep's TCP probe. Generous: an unresolved neighbour costs an ARP round
@@ -220,10 +228,14 @@ export class Registry {
     for (const [h, s] of todo) handle(h, s);
 
     // mDNS alongside the known players: stop listening once answers dry up, or —
-    // when every known player already answered — shortly after they did.
+    // when every known player already answered — shortly after they did. A full listen
+    // does neither.
+    const full = opts.fullListen === true || opts.fresh === true;
+    const mdnsMs = opts.mdnsMs ?? (full ? FULL_LISTEN_MS : 1500);
     const mdnsCtl = new AbortController();
     const mdnsDone = useMdns
-      ? (this.deps.browse ?? browse)(opts.mdnsMs ?? 1500, {
+      ? (this.deps.browse ?? browse)(mdnsMs, {
+          ...(full ? { quietMs: mdnsMs } : {}),
           signal: mdnsCtl.signal,
           onAdvert: (a) => handle(advertHost(a), "mdns", a),
         })
@@ -233,7 +245,7 @@ export class Registry {
             return ads;
           })
       : Promise.resolve([] as Advert[]);
-    if (useMdns && todo.length > 0) {
+    if (useMdns && !full && todo.length > 0) {
       void Promise.all(work.slice()).then(() => {
         if (allKnownUp) setTimeout(() => mdnsCtl.abort(), 300).unref();
       });
@@ -810,18 +822,6 @@ export function splitHost(h: string): [string, number] {
   return m && !m[1]!.includes(":") ? [m[1]!, Number(m[2])] : [h, 443];
 }
 
-/** Interfaces that are never the players' LAN: VPN / overlay tunnels (Tailscale,
- * WireGuard, macOS utun, ZeroTier, PPP). */
-const TUNNEL_IFACE = /^(tailscale|utun|tun|tap|wg|zt|ppp|ipsec)/i;
-/** Host-internal virtual networks (container / VM bridges): never the players' LAN,
- * and must not use up the two-LAN cap before the real Wi-Fi/Ethernet is reached. */
-const VIRTUAL_IFACE = /^(docker|br-|veth|virbr|vnet|lxc|lxd|cni|flannel|podman|vboxnet|vmnet|kube)/i;
-
-type Iface = { address: string; netmask: string; family: string | number; internal: boolean };
-
-const ipv4 = (a: string): number => a.split(".").reduce((n, o) => n * 256 + (Number(o) & 255), 0);
-const dotted = (n: number): string => [24, 16, 8, 0].map((b) => (n >>> b) & 255).join(".");
-
 /**
  * Every host of this machine's local IPv4 LANs (at most two), excluding its own addresses:
  * the interface's subnet when it is a /24 or smaller, else the /24 around the
@@ -838,24 +838,17 @@ export function localSweepHosts(ifaces: NodeJS.Dict<Iface[]> = networkInterfaces
   const out: string[] = [];
   const seen = new Set<string>();
   const mine = new Set(Object.values(ifaces).flatMap((as) => (as ?? []).map((a) => a.address)));
-  for (const [name, addrs] of Object.entries(ifaces)) {
-    if (TUNNEL_IFACE.test(name) || VIRTUAL_IFACE.test(name)) continue;
-    for (const a of addrs ?? []) {
-      if ((a.family !== "IPv4" && a.family !== 4) || a.internal) continue;
-      const ip = ipv4(a.address);
-      if (ip >>> 22 === ipv4("100.64.0.0") >>> 22) continue; // 100.64.0.0/10: CGNAT / Tailscale
-      const mask = ipv4(a.netmask);
-      const prefix = Math.clz32(~mask); // leading one bits (a contiguous netmask)
-      if (prefix >= 31) continue; // point-to-point: no neighbours to find
-      const net = prefix >= 24 ? (ip & mask) >>> 0 : (ip & 0xffffff00) >>> 0;
-      const size = prefix >= 24 ? 2 ** (32 - prefix) : 256;
-      const key = `${dotted(net)}/${size}`;
-      if (seen.has(key) || seen.size >= 2) continue;
-      seen.add(key);
-      for (let i = 1; i < size - 1; i++) {
-        const h = dotted(net + i);
-        if (!mine.has(h)) out.push(h);
-      }
+  for (const a of lanAddrs(ifaces)) {
+    const ip = ipv4(a.address);
+    const prefix = prefixOf(a.netmask);
+    const net = prefix >= 24 ? (ip & ipv4(a.netmask)) >>> 0 : (ip & 0xffffff00) >>> 0;
+    const size = prefix >= 24 ? 2 ** (32 - prefix) : 256;
+    const key = `${dotted(net)}/${size}`;
+    if (seen.has(key) || seen.size >= 2) continue;
+    seen.add(key);
+    for (let i = 1; i < size - 1; i++) {
+      const h = dotted(net + i);
+      if (!mine.has(h)) out.push(h);
     }
   }
   return out;

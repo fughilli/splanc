@@ -363,6 +363,20 @@ def test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_r
     assert took >= 1.0
 
 
+def test_stop_on_match_never_kills_a_capture_without_a_match():
+    # Its output ends before the process does: the exit code is still the capture's own.
+    p, _ = _run_wrapped(stop_on_match("exec >&-; sleep 0.5; exit 7", "LEASE", 0.5))
+    assert p.returncode == 7
+
+
+def test_stop_on_match_survives_a_capture_that_is_gone_before_the_kill():
+    # What macOS does for a process that has just ended: killpg says EPERM.
+    argv = shlex.split(stop_on_match("echo LEASE; sleep 0.3", "LEASE", 0.0))
+    eperm = "import os\ndef no(*a): raise PermissionError(1, 'Operation not permitted')\nos.killpg = no\n"
+    p = subprocess.run([sys.executable, "-c", eperm + argv[2], *argv[3:]], capture_output=True)
+    assert (p.returncode, p.stdout) == (0, b"LEASE\n"), p.stderr
+
+
 def test_stop_on_match_ignores_matches_before_the_arm_line():
     # A lease line left over from the previous boot must not end this boot's capture.
     capture = (

@@ -1682,6 +1682,12 @@ export function decodeMappingBundle(data: Uint8Array): MappingBundle {
   const msg = fromBinary(MappingBundleSchema, data);
   const json = toJson(MappingBundleSchema, msg, { alwaysEmitImplicit: true }) as Json;
   const flat = trajectoryFromProto(json) as Json;
+  // The lamp hands back the map as it was sent. Firmware up to 1.19.5 always filled these in.
+  const map = flat["map"] as Json | undefined;
+  if (map) {
+    map["units"] ||= "meters";
+    map["frame"] ||= "gravity_leveled";
+  }
   const out: MappingBundle = {
     map: (flat["map"] ?? null) as unknown as OutputMap,
     topology: (flat["topology"] ?? null) as unknown as Topology,
