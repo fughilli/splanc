@@ -64,6 +64,7 @@
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
 // LM_NETSTACK gates below and netstack_transport.cpp.
 #include "netstack_transport.h"
+#include "firmware/player_app/welcome_address.h"
 #include "tls_region.h"  // TLS region high-waters on the status line
 #include "device_cert.h"  // per-device TLS key + cert, generated on first boot
 #else
@@ -3538,6 +3539,11 @@ int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   // mesh_send that wants its result) stay must-deliver.
   if (n > 0 && !g_reply_droppable && lm_live_move(in, len)) g_reply_droppable = true;
   return n;
+}
+
+// The transport's greeting hook (netstack_transport.h): a hello that came in over Wi-Fi.
+int lm_ws_greeting(const uint8_t *in, size_t len, const uint8_t *reply, int n, const uint8_t ip[4]) {
+  return reply == tx && hello_wants_address(in, len) ? welcome_add_address(tx, n, sizeof tx, ip) : n;
 }
 
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
