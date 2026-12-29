@@ -69,6 +69,8 @@ export type ProbeOutcome =
 
 export interface RedialAttempt extends RedialCandidate {
   outcome: ProbeOutcome["kind"];
+  /** How long the attempt took (ms). */
+  ms: number;
   /** Why a welcome there was not adopted. */
   rejected?: "other_mac" | "cert_changed";
   /** The MAC that answered (on a mismatch). */
@@ -170,10 +172,11 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac" | "l
   /** Dial one candidate; true when the search is over. */
   const look = async (c: RedialCandidate, last = true): Promise<boolean> => {
     if (stop.signal.aborted) return true;
+    const from = Date.now();
     const o = await deps.probe(c.url, stop.signal).catch((): ProbeOutcome => ({ kind: "failed" }));
     if (stop.signal.aborted) return true;
     if (!last && (o.kind === "failed" || o.kind === "timeout")) return false;
-    const a: RedialAttempt = { ...c, outcome: o.kind };
+    const a: RedialAttempt = { ...c, outcome: o.kind, ms: Date.now() - from };
     if (o.kind === "welcome") {
       if (normalizeMac(o.mac) !== mac) {
         a.rejected = "other_mac";

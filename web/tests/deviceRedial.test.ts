@@ -435,6 +435,27 @@ test("a lamp saved under its name connects there without its last address being 
   assert.equal(lan.socketsTo(OLD).length, before);
 });
 
+test("the name isn't found and the address was never trusted: the address page, which opens, is offered first", async () => {
+  const name = await namedLamp();
+  lan.players.get(name)!.mode = "refuse";
+  const lamp = lan.add(OLD, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.mode = "refuse";
+  appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(20_000, 100);
+  assert.equal(appState.status.certUrl, `https://${OLD}/`);
+  assert.equal(appState.status.trustKind, "again");
+  assert.equal(appState.trustAlternative(), `https://${name}/`);
+});
+
+test("nobody at the last address any more: the name's page stays first", async () => {
+  const name = await namedLamp();
+  lan.players.get(name)!.mode = "refuse"; // nothing at .18: that attempt is not answered
+  appState.connect(`wss://${name}/ws`, undefined, { coldRetryLimit: 6 });
+  await advance(40_000, 100);
+  assert.equal(appState.status.certUrl, `https://${name}/`);
+  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+});
+
 test("another lamp at the last address is not adopted while the name isn't found; both pages can be opened", async () => {
   const name = await namedLamp();
   lan.players.get(name)!.mode = "refuse";
@@ -479,8 +500,8 @@ test("the same with an address this browser never trusted: its page is offered t
   lamp.mode = "refuse";
   await appState.restoreActive();
   await advance(20_000, 100);
-  assert.equal(appState.status.certUrl, `https://${name}/`);
-  assert.equal(appState.trustAlternative(), `https://${OLD}/`);
+  assert.equal(appState.status.certUrl, `https://${OLD}/`);
+  assert.equal(appState.trustAlternative(), `https://${name}/`);
 
   const id = deviceStore.activeId()!;
   appState.disconnect();

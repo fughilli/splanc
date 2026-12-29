@@ -127,6 +127,9 @@ class AppState {
    * answering with a certificate this browser doesn't trust yet (the trust prompt then
    * points there, so the trust survives later address changes). */
   private readonly redialTrust = new Map<string, string>();
+  /** Lamps saved under their own name where something refused at once at their last address:
+   * most likely the lamp, with a certificate not trusted there yet. */
+  private readonly lastAddrAnswers = new Set<string>();
   /** Lamps whose saved address refused the last attempt, instead of not answering: something
    * is there, so most likely the lamp itself with a certificate not trusted yet. */
   private readonly savedRefused = new Set<string>();
@@ -449,6 +452,7 @@ class AppState {
         unreachable = false;
         this.lostAt.delete(dev.id);
         this.redialTrust.delete(dev.id);
+        this.lastAddrAnswers.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
         // the device sheet shows it, and every boot seen goes into the lamp's events
@@ -528,7 +532,7 @@ class AppState {
           text: warm ? this.unreachableText(dev.id, true) : "trust needed",
           ...(moved
             ? this.movedTrust(dev.id)
-            : { certUrl: certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
+            : { certUrl: this.lastAddrPage(dev.id) ?? certApprovalUrl(url), trustKind: !warm ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again" }),
           error: null,
         });
         if (warm && redialable) {
@@ -800,11 +804,16 @@ class AppState {
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
         nameConfirmed,
-        onAttempt: (a) =>
+        onAttempt: (a) => {
+          if (a.source === "last_addr") {
+            if (a.outcome === "failed" && a.ms < REFUSED_AT_ONCE_MS) this.lastAddrAnswers.add(devId);
+            else this.lastAddrAnswers.delete(devId);
+          }
           logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
             device: opaque,
             ...(a.mac ? { answered: a.mac } : {}),
-          }),
+          });
+        },
       });
     } catch {
       /* not found */
@@ -841,6 +850,8 @@ class AppState {
     if (beside) {
       ask();
       if (result.certChanged && client && !client.isConnected) this.setStatus({ text: "trust needed" });
+      const page = this.lastAddrPage(devId);
+      if (page && client && !client.isConnected && this.status.certUrl) this.setStatus({ certUrl: page });
       // The client is still retrying slowly: point its standing trust card at the name.
       if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
         this.setStatus({ text: this.unreachableText(devId, true), ...this.movedTrust(devId) });
@@ -876,6 +887,15 @@ class AppState {
     if (dev?.certNew) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "renewed" };
     if (dev && this.savedRefused.has(devId)) return { certUrl: certApprovalUrl(dev.wssUrl) ?? url, trustKind: "again" };
     return { certUrl: url, trustKind: "moved" };
+  }
+
+  /** The page to offer first for a lamp saved under its name that isn't reached by it: at
+   * its last address, when something answers there. A name that worked before is more
+   * likely not found (many phones) than its certificate forgotten, and its page then
+   * doesn't open. Null: the name's own page. */
+  private lastAddrPage(devId: string): string | null {
+    const last = deviceStore.get(devId)?.lastAddr;
+    return last && this.lastAddrAnswers.has(devId) ? certApprovalUrl(last) : null;
   }
 
   /** The other page the active lamp's certificate can be trusted at, while a trust prompt
@@ -1180,6 +1200,9 @@ export const REDIAL_COOLDOWN_MS = 60_000;
  * beside it, and how often (ms) that is tried again while the name doesn't answer. */
 const NAME_FALLBACK_AFTER_MS = 3_000;
 const NAME_FALLBACK_EVERY_MS = 15_000;
+/** A browser refuses an untrusted certificate well within this; an address nobody has fails
+ * after about 3 s at the earliest. */
+const REFUSED_AT_ONCE_MS = 2_000;
 /** How long discovery (a paired bridge, the iOS app's Bonjour browse) gets to report. */
 const DISCOVERY_SETTLE_MS = 3_000;
 
