@@ -3792,13 +3792,14 @@ export class LedMapperClient {
   }
 }
 
-/** The device answered a request with a protocol `error` message. */
+/** The device answered a request with a protocol `error` message. `message` is its own
+ * words, fit to show; `code` is for the program. */
 export class ServerErrorReply extends Error {
   constructor(
     readonly code: string,
     message: string,
   ) {
-    super(`${code}: ${message}`);
+    super(message || code);
     this.name = "ServerErrorReply";
   }
 }

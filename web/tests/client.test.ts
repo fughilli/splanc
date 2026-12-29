@@ -161,7 +161,11 @@ test("setCountingPattern refuses more than 32 blocks before sending; a device re
   // A device refusal (this firmware's reply to an oversized pattern) surfaces as an error.
   const refused = client.setCountingPattern(blocks(3), 0);
   s.receive({ type: "error", code: "bad_message", message: "too many counting blocks (max 32)" });
-  await assert.rejects(refused, (e: unknown) => e instanceof ServerErrorReply && e.code === "bad_message");
+  // Screens show .message as it is, so the protocol's code stays out of it (#2170).
+  await assert.rejects(
+    refused,
+    (e: unknown) => e instanceof ServerErrorReply && e.code === "bad_message" && e.message === "too many counting blocks (max 32)",
+  );
 });
 
 test("rapid setUniforms are all sent (fire-and-forget, not dropped by single-flight)", () => {
