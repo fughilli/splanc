@@ -4491,6 +4491,8 @@ body.is-locked {
   color: var(--warn);
   font-size: var(--f-caption);
   min-height: 1em;
+  /* Never squeezed under the next field when a phone's keyboard leaves little room. */
+  flex-shrink: 0;
 }
 .wifi-status--error {
   color: var(--err);
