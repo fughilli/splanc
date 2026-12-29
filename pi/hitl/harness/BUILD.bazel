@@ -207,6 +207,7 @@ py_library(
         "led_pattern.py",
         "live_latency_core.py",
         "loaded_tls_core.py",
+        "log_time.py",
         "loop_core.py",
         "map_stream_core.py",
         "map_upload_core.py",
