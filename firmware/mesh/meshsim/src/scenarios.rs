@@ -5106,3 +5106,124 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     let t = w.local(2);
     assert!(w.nodes[2].stack.camp_step(t).is_none());
 }
+
+/// Three lamps in a session, all with firmware that announces the group's last change
+/// (docs/design/mesh-m6.md "A lamp that missed a change"), showing effect 1.
+fn looks_room(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("b, c sync");
+    w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    for n in &mut w.nodes {
+        n.looks = true;
+        n.stack.set_caps(splanc_mesh::gateway::CapsMsg { fx_max: 32_768, ..Default::default() });
+    }
+    w.run_ms(1_000);
+    group_shows(&mut w, 1, &[0, 1, 2]);
+    w
+}
+
+/// The gateway shares effect `k` with the whole mesh; `on` show it.
+fn group_shows(w: &mut World, k: u8, on: &[usize]) {
+    let e = effect_bytes(1_500, k);
+    w.share_effect(GW, 0x100 + u32::from(k), &e, None).expect("share");
+    let h = sha256(&e);
+    w.run_until(20_000, |w| on.iter().all(|&i| w.nodes[i].showing == Some(h))).expect("shown");
+}
+
+fn shows(w: &World, i: usize, k: u8) -> bool {
+    w.nodes[i].showing == Some(sha256(&effect_bytes(1_500, k)))
+}
+
+/// A lamp out of reach for a change, its session intact (no reboot, no rejoin): seen and
+/// caught up from its own announcement, once, and nothing is sent after that.
+#[test]
+fn a_member_that_missed_a_change_catches_up() {
+    let mut w = looks_room(71);
+    let at = w.nodes[GW].stack.look.at_s;
+    assert!((0..3).all(|i| w.nodes[i].stack.look.at_s == at && at != 0), "one time for the change, everywhere");
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.run_ms(20_000);
+    assert!(shows(&w, 2, 1));
+    let before = w.nodes[2].applied.len();
+    w.set_online(2, true);
+    let ms = w.run_until(120_000, |w| shows(w, 2, 2)).expect("caught up");
+    assert_eq!(w.nodes[2].stack.look, w.nodes[GW].stack.look);
+    w.run_ms(200_000);
+    assert_eq!(w.nodes[2].applied.len(), before + 1, "once");
+    assert_eq!(w.nodes[1].stack.behind, None);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+    eprintln!("missed change: caught up {ms} ms after it was back");
+}
+
+/// A lamp with a newer change than the gateway: the gateway's older one is not sent to it,
+/// and the gateway can say so to the app.
+#[test]
+fn a_gateway_that_is_behind_sends_nothing_and_says_so() {
+    let mut w = looks_room(72);
+    w.run_ms(12_000);
+    let newer = splanc_mesh::look::LookMsg { id: [7; 8], at_s: w.nodes[GW].stack.look.at_s + 60, own_s: 0 };
+    w.nodes[1].stack.look = newer;
+    w.run_until(3_000, |w| w.nodes[GW].stack.behind.is_some()).expect("a change is announced at once");
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.healed, 0);
+    assert!(shows(&w, 1, 1));
+    assert_eq!(w.nodes[GW].stack.behind, Some((id(1), newer)));
+    // The app sent it again: nothing to say any more.
+    group_shows(&mut w, 3, &[0, 1, 2]);
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+}
+
+/// Right after a change a lamp may still announce the one before (its share is on the way, or
+/// waits for its instant): no catch-up into that. Later it is one that missed it.
+#[test]
+fn a_catch_up_waits_until_the_change_has_settled() {
+    use splanc_mesh::stack::HEAL_QUIET_S;
+    let mut w = looks_room(75);
+    let old = w.nodes[1].stack.look;
+    w.run_ms(12_000);
+    group_shows(&mut w, 2, &[0, 1, 2]);
+    w.nodes[1].stack.look = old;
+    w.run_ms(1_000 * (HEAL_QUIET_S as i64 - 3));
+    assert_eq!(w.nodes[GW].stack.healed, 0, "not yet");
+    w.run_until(120_000, |w| w.nodes[GW].stack.healed == 1).expect("then it is");
+}
+
+/// A lamp that can't take the catch-up (its player refuses): tried again at growing gaps,
+/// not at every announcement; the next change starts afresh.
+#[test]
+fn a_catch_up_that_fails_is_repeated_ever_less_often() {
+    let mut w = looks_room(73);
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.nodes[2].stuck = true;
+    w.set_online(2, true);
+    w.run_ms(15 * 60_000);
+    let n = w.nodes[GW].stack.healed;
+    assert!((3..=5).contains(&n), "0, 1, 2 and 10 minutes apart: {n} in 15 minutes");
+    w.nodes[2].stuck = false;
+    w.run_until(12 * 60_000, |w| w.nodes[2].stack.look == w.nodes[GW].stack.look).expect("never given up");
+}
+
+/// Members with older firmware announce nothing, and an older gateway ignores what follows
+/// the capabilities: both as before.
+#[test]
+fn older_firmware_in_the_mesh_changes_nothing() {
+    for old in [GW, 2] {
+        let mut w = looks_room(74);
+        w.nodes[old].looks = false;
+        w.nodes[old].stack.look = Default::default();
+        w.run_ms(12_000);
+        w.set_online(2, false);
+        group_shows(&mut w, 2, &[0, 1]);
+        w.set_online(2, true);
+        w.run_ms(150_000);
+        assert_eq!(w.nodes[GW].stack.healed, 0, "old={old}");
+        assert_eq!(w.nodes[GW].stack.fanout.member(w.local(GW), id(2)).and_then(|m| m.caps).map(|c| c.fx_max), Some(32_768), "old={old}: capabilities still read");
+    }
+}
