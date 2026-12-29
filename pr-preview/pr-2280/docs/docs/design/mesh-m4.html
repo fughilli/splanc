@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh M5: gateway fan-out from the phone" href="mesh-m5.html"><link rel="prev" title="Mesh messaging: topics, neighbours and scenes" href="mesh-messaging.html">
-        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh M4: mesh time and apply_at across the mesh - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -437,8 +437,8 @@ floor (the hardware counter wasn’t found yet): agreement max 169 / 221 µs, ap
 1.60 / 1.33 ms; r2 found the counter (below). r1’s coex phase had the BLE central dropped
 after 7.5 s (the firmware drops a central when a new wss client appears); from r2 the
 harness opens its sockets before the BLE hold.</p>
-<p><img alt="agreement" src="../../images/mesh-m4-agreement.png" /></p>
-<p><img alt="apply skew" src="../../images/mesh-m4-apply-skew.png" /></p>
+<p><img alt="agreement" src="../../../../shared/files/7284f1a680c4ccf98efe.png" /></p>
+<p><img alt="apply skew" src="../../../../shared/files/054c2a469d9c4e064e76.png" /></p>
 <p><strong>Budget left.</strong> Of the 10 ms gate, mesh time uses ~0.05 ms. The rest of the measured skew
 (0.3-2 ms) is each member’s frame start: render sleeps in 1 ms FreeRTOS ticks, so its frames
 land within a tick of the grid point, and under BLE coex or a busy loop a frame can start
