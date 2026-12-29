@@ -337,25 +337,41 @@ _BLE_MAC_RE = re.compile(r"advertising\b.*?\bas\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]
 _IDENTITY_MAC_RE = re.compile(r"identity\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})")
 
 
-def reserved_board_ble_mac(res, seconds: float = 6.0) -> str | None:
+def reserved_board_ble_mac(res, seconds: float = 6.0, attempts: int = 2) -> str:
     """Reset the reserved DUT and read its BLE advertising MAC off its OWN serial.
 
     Because `hitl-monitor` reads the specific USB port of the board this
     reservation holds, the MAC we parse is guaranteed to be the board we flashed
     — not some other Improv device in RF range. The reset also drops it to a
-    clean soft-AP first-join state (the reliably-provisionable path). Returns the
-    MAC, or None if the boot banner didn't surface one in the window.
+    clean soft-AP first-join state (the reliably-provisionable path).
+
+    Raises HarnessError if no read shows a MAC. There is deliberately no fallback to
+    a scan by name: the rigs hear each other's boards, so it can take one out of a
+    running test on another rig (12-28: loaded_tls, its own USB port gone after the
+    reset, joined ap_drop's board on rig 5 to rig 1's AP, and both failed).
     """
-    try:
-        proc = res.ssh_serialized(  # USB-serial op; serialize on single-USB-bus rigs
-            f"hitl-monitor --reset --seconds {seconds:g}", capture=True, timeout=seconds + 40
+    why = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            proc = res.ssh_serialized(  # USB-serial op; serialize on single-USB-bus rigs
+                f"hitl-monitor --reset --seconds {seconds:g}", capture=True, timeout=seconds + 40
+            )
+        except Exception as e:  # noqa: BLE001 — reported below, whatever it was
+            why = f"{type(e).__name__}: {e}"
+        else:
+            text = (proc.stdout or "") + (proc.stderr or "")
+            m = _BLE_MAC_RE.search(text) or _IDENTITY_MAC_RE.search(text)
+            if m:
+                return m.group(1).lower()
+            why = f"hitl-monitor exited {proc.returncode}, last output {text.strip()[-200:]!r}"
+        print(
+            f"[improv] no BLE MAC on the board's serial, read {attempt}/{attempts}: {why}",
+            flush=True,
         )
-    except Exception as e:  # noqa: BLE001 — best-effort; fall back to a name scan
-        print(f"[improv] could not read board serial for MAC ({e}); scanning by name", flush=True)
-        return None
-    text = (proc.stdout or "") + (proc.stderr or "")
-    m = _BLE_MAC_RE.search(text) or _IDENTITY_MAC_RE.search(text)
-    return m.group(1).lower() if m else None
+    raise HarnessError(
+        f"the reserved board's serial shows no BLE MAC after {attempts} resets ({why}); "
+        "not scanning by name, that could take another rig's board"
+    )
 
 
 # Cap the inter-attempt improv backoff: exponential so a transient RF/BLE hiccup
@@ -401,19 +417,13 @@ def _provision_dut(
     so provisioning can never latch onto a stray Improv board in RF range — a
     real failure mode on a multi-rig bench that manifested as flaky wss (we'd
     flash one board and then talk to a different, drifting one). Pass `address`
-    to override; None auto-derives it, and a failed read falls back to name scan.
+    to override; None auto-derives it, and a failed read raises HarnessError.
     """
     print("[improv] shipping provisioner + provisioning DUT over BLE…", flush=True)
     res.scp_to([_PROVISIONER, _CODEC])
     if address is None:
         address = reserved_board_ble_mac(res)
-        if address:
-            print(f"[improv] pinning provisioning to reserved board {address}", flush=True)
-        else:
-            print(
-                "[improv] WARN: no reserved-board MAC; scanning by name (stray-board risk)",
-                flush=True,
-            )
+        print(f"[improv] pinning provisioning to reserved board {address}", flush=True)
     last: HarnessError | None = None
     t0 = time.monotonic()
     for attempt in range(1, attempts + 1):

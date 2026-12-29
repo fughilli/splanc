@@ -102,10 +102,7 @@ def main() -> int:
         # serial) so a stray Improv board in RF range can't answer instead. The
         # reset also drops it to a clean advertising state.
         mac = reserved_board_ble_mac(res)
-        if mac:
-            print(f"[ble-e2e] pinning scan to reserved board {mac}", flush=True)
-        else:
-            print("[ble-e2e] WARN: no reserved-board MAC; scanning by name", flush=True)
+        print(f"[ble-e2e] pinning scan to reserved board {mac}", flush=True)
 
         res.scp_to([_DRIVER, _IMPROV, _CODEC])
         cmd = (
@@ -115,8 +112,7 @@ def main() -> int:
             # the sharded map, which restarts from window 0 after a drop.
             f" --max-link-losses {MAX_LINK_LOSSES} --upload-start 1"
         )
-        if mac:
-            cmd += f" --address {mac}"
+        cmd += f" --address {mac}"
         proc = res.ssh(cmd, capture=True, timeout=args.timeout + 180 + 120 * MAX_LINK_LOSSES)
         out = (proc.stdout or "").strip()
         if proc.stderr:
