@@ -271,8 +271,9 @@ export function openDeviceEventsSheet(deviceId: string, name: string, deps: Even
           },
         });
         actions.append(send);
+      } else {
+        actions.append(Button({ label: m.open, icon: "chevron", variant: "quiet", onClick: () => openEditor(m.route) }));
       }
-      actions.append(Button({ label: m.open, icon: "chevron", variant: "quiet", onClick: () => openEditor(m.route) }));
       row.append(actions);
     }
     return row;
