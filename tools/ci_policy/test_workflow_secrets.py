@@ -62,6 +62,7 @@ SECRET_SCOPES = {
         "hitl.yaml",
         "hitl-capacity-recommend.yaml",
         "hitl-ctrl-soak.yaml",
+        "hitl-mesh-sync-fight.yaml",
         "rig-root-login.yaml",
     },
     "WIN_CSC_KEY_PASSWORD": {"pi-bridge-image.yml"},
