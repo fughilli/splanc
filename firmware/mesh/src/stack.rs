@@ -426,12 +426,15 @@ pub struct Distribution {
     /// Second phase: every target was told to apply; only copies may follow.
     pub applying: bool,
     pub now: bool,
-    /// Copies of this phase's message sent so far.
+    /// Copies of this phase's message sent so far ([`UNSENT`]: not even the message itself).
     pub again: u8,
     /// The copy being sent takes several packets, one a tick: the last node it went to
     /// (0: none is under way).
     pub reached: NodeId,
 }
+
+/// [`Distribution::again`]: the second phase's message found no room in the outbox (#2386).
+const UNSENT: u8 = u8::MAX;
 
 impl Distribution {
     /// The operation of the first phase.
@@ -1855,6 +1858,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         };
         let only_slice = only.as_ref().map(|(ids, n)| &ids[..*n]);
         let sent = self.send_admin(now_us, conn, Port::Scene, &b[..n], only_slice)?;
+        self.share_begins(now_us, conn, msg, timeout_us, arm);
+        Ok(sent)
+    }
+
+    /// `msg` is on its way (or about to be): wait for the answers to it.
+    fn share_begins(&mut self, now_us: i64, conn: usize, msg: &SceneMsg, timeout_us: i64, arm: u8) {
         if arm != gateway::arm::SUBMIT_MODULE as u8 {
             // An effect change: pending live moves were for the effect it replaces.
             self.live.drop_all();
@@ -1863,7 +1872,6 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let me = self.me();
             self.fanout.begin(now_us, conn, msg.op_id, arm, &msg.targets, timeout_us, me);
         }
-        Ok(sent)
     }
 
     /// Gateway: share blob `blob` (it is in this device's store) with `targets` in two
@@ -1887,18 +1895,27 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// Gateway: the second phase: apply at `apply_at` on the show clock (None: at once),
     /// collecting answers for `timeout_us`. The share is over (its result is `op_id`'s).
+    /// The receipts for a large mesh's "have" answers can fill the outbox right now: the
+    /// message then goes out from the next ticks ([`MeshStack::share_again`]).
     pub fn distribute_apply(&mut self, now_us: i64, apply_at: Option<u32>, timeout_us: i64) -> Result<SceneMsg, SendError> {
         let d = self.dist.take().filter(|d| !d.applying).ok_or(SendError::NoRecipients)?;
-        let d = Distribution { apply_at: apply_at.unwrap_or(0), applying: true, now: apply_at.is_none(), again: 0, reached: 0, ..d };
+        let mut d = Distribution { apply_at: apply_at.unwrap_or(0), applying: true, now: apply_at.is_none(), again: 0, reached: 0, ..d };
         let msg = d.msg().ok_or(SendError::TooBig)?;
-        self.share(now_us, d.conn, &msg, timeout_us)?;
+        match self.share(now_us, d.conn, &msg, timeout_us) {
+            Err(SendError::QueueFull) => {
+                d.again = UNSENT;
+                self.share_begins(now_us, d.conn, &msg, timeout_us, gateway::arm::SUBMIT_EFFECT as u8);
+            }
+            r => _ = r?,
+        }
         self.dist = Some(d);
         Ok(msg)
     }
 
-    /// Gateway: a share is in its first phase (targets fetch, or its second is about to go).
+    /// Gateway: a share is in its first phase (targets fetch), or its second is about to go.
+    /// The next share waits for that: it would take the place of a switch message still unsent.
     pub fn distributing(&self) -> bool {
-        self.dist.is_some_and(|d| !d.applying)
+        self.dist.is_some_and(|d| !d.applying || d.again == UNSENT)
     }
 
     /// Gateway: send this phase's message of the share again when a copy is due, only to the
@@ -1920,7 +1937,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return;
         };
         let after: &[i64] = if d.applying { &APPLY_AGAIN_US } else { &FETCH_AGAIN_US };
-        if after.get(d.again as usize).is_none_or(|&t| now_us - started < t) {
+        if d.again != UNSENT && after.get(d.again as usize).is_none_or(|&t| now_us - started < t) {
             return;
         }
         let mesh = &self.node.net.mesh;
@@ -1956,12 +1973,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if self.send_admin(now_us, d.conn, Port::Scene, &b[..len], Some(&to[..k])).is_err() {
                 return; // (the session is over: so is the operation, soon)
             }
-            self.fanout.stats.resent += 1;
+            self.fanout.stats.resent += (d.again != UNSENT) as u32;
         }
         let all = envelope || k < per;
         if let Some(d) = self.dist.as_mut() {
             d.reached = if all { 0 } else { reached };
-            d.again += all as u8;
+            d.again = d.again.wrapping_add(all as u8); // (UNSENT: sent now, no copy yet)
         }
     }
 
