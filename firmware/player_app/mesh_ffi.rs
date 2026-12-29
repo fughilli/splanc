@@ -3096,6 +3096,23 @@ mod tests {
             }
             let l = line(m, 0, t);
             assert!(l.starts_with("[mesh] topic tx hz=20 scope=local fake=1 ") && tx_count(&l) > 0, "{l}");
+            // Nothing goes out while this lamp looks at another channel, the newest at once after.
+            use splanc_mesh::camp::{Near, Turn, LOOK_US, NO_CONTACT};
+            let mut look = |t: i64| {
+                let near = Near { at_us: t, channel: 6, contact: NO_CONTACT };
+                (*m).stack.camp.scout(t, 6, Some(near), true, Turn { clock_us: 0, rank: 0, of: 2, hold: false, driven: false });
+                mesh_topic::tx(&mut *m, t);
+                ((*m).stack.camp.looking(), tx_count(&line(m, 0, t)))
+            };
+            let sent = tx_count(&l);
+            t += 60_000;
+            (*m).stack.camp.forget_contact(); // (out of touch: it may look)
+            for k in 0..LOOK_US / 50_000 {
+                assert_eq!(look(t + k * 50_000), (true, sent), "pass {k} of the look");
+            }
+            t += LOOK_US;
+            assert_eq!(look(t), (false, sent + 1), "back: the newest");
+            (*m).stack.camp.reset();
             let (b, n) = packet(1);
             mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
             let k = 1 + splanc_mesh::topic::ORIGINS as u32;

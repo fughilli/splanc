@@ -5308,6 +5308,38 @@ fn looking_around_leaves_a_working_mesh_alone() {
     }
 }
 
+/// Back from a look, a lamp is heard at once, not at its next advert: whoever streams has stopped
+/// sending to it meanwhile and waits for that (wifi_p2p.rs AWAY_AFTER). A look takes 1.0 s.
+#[test]
+fn a_lamp_back_from_a_look_says_so() {
+    let mut w = room(2, 7_200);
+    let c = creds(&w);
+    w.nodes[0].stack.on_router = true;
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+    for n in w.nodes.iter_mut() {
+        n.radio_ch = ch;
+        n.stack.search = true;
+    }
+    w.nodes[0].stack.on_router = false;
+    let me = w.nodes[1].stack.me();
+    let (mut away, mut waits) = (0i64, Vec::new());
+    for _ in 0..300_000 {
+        w.run_ms(1);
+        if w.nodes[1].stack.camp.looking() {
+            away += 1;
+        } else if away > 0 {
+            assert!((950..=1_010).contains(&away), "away for {away} ms");
+            let back = w.local(0);
+            w.run_until(1_500, |w| w.nodes[0].stack.neighbours.iter().flatten().any(|n| n.id == me && n.last_us >= back)).expect("heard");
+            waits.push((w.local(0) - back) / 1_000);
+            away = 0;
+        }
+    }
+    eprintln!("heard after {waits:?} ms");
+    assert!(waits.len() > 20 && waits.iter().all(|&t| t <= 30), "heard after {waits:?} ms");
+}
+
 /// The router's lamp goes and comes back on another channel, while something drives the group
 /// through a lamp with an app: a control every 5 s without an end (no answers), or topics at 20 a
 /// second. The looks wait for the controls, two minutes at most, and for topics not at all; every

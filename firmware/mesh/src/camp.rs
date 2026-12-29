@@ -36,6 +36,9 @@
 pub const CAMP_LOST_US: i64 = 8_000_000;
 /// Dwell per channel while sweeping (just over one advert period).
 pub const SWEEP_DWELL_US: i64 = 1_100_000;
+/// A look at another channel while the group is at home. Shorter than a dwell: a lamp in contact
+/// answers at once ([`ASK_US`]), and one on 1.19.5 sends an advert at least this often.
+pub const LOOK_US: i64 = 1_000_000;
 /// A sweep's first dwell, on home itself (two advert periods).
 pub const HOME_DWELL_US: i64 = 2 * SWEEP_DWELL_US;
 /// How long a lamp stays on home between two sweeps, when its coin says so: a round of the
@@ -280,7 +283,7 @@ impl Camp {
             }
             // By the clock, deaf or not (its own Bluetooth connect, a router sweep): one that waits
             // for the radio would still be away in the next lamp's turn. The next look makes up.
-            if !turn.hold && now_us - self.leg_us < SWEEP_DWELL_US {
+            if !turn.hold && now_us - self.leg_us < LOOK_US {
                 return Some(CampStep { channel: ch, home: None });
             }
             self.end_look(now_us);
@@ -293,7 +296,7 @@ impl Camp {
             return None;
         }
         let of = i64::from(turn.of).max(MIN_CYCLE);
-        if turn.hold || (turn.clock_us.div_euclid(SLOT_US)).rem_euclid(of) != i64::from(turn.rank) || turn.clock_us.rem_euclid(SLOT_US) > SLOT_US - SWEEP_DWELL_US - 100_000 {
+        if turn.hold || (turn.clock_us.div_euclid(SLOT_US)).rem_euclid(of) != i64::from(turn.rank) || turn.clock_us.rem_euclid(SLOT_US) > SLOT_US - LOOK_US - 200_000 {
             return None;
         }
         // By the clock they share, not by a count of their own: a turn missed here or there would
@@ -658,7 +661,7 @@ mod tests {
         c.contact(1, 0);
         let v = looks(&mut c, 1, 3_600_000_000, 2, |_| false);
         assert!(v[0].0 >= STALE_US, "first look after {} us", v[0].0);
-        assert!(v.len() as i64 * SWEEP_DWELL_US < 3_600_000_000 / 50, "{} looks", v.len());
+        assert!(v.len() as i64 * LOOK_US < 3_600_000_000 / 50, "{} looks", v.len());
         assert!(v.iter().all(|x| x.0 < STALE_US + FIRST_US + 2 || (x.0 - 1) % AGAIN_US < PASS_US));
         // Contact again, and lost again: it looks again as soon as the first time.
         c.contact(3_600_000_000, 0);
@@ -770,7 +773,7 @@ mod tests {
                         first = first.or(Some(now));
                         looks += 1;
                     }
-                    (true, Some(b)) => assert!(now - b < SWEEP_DWELL_US, "away for {} us, deaf after {deaf_after}", now - b),
+                    (true, Some(b)) => assert!(now - b < LOOK_US, "away for {} us, deaf after {deaf_after}", now - b),
                     (false, _) => began = None,
                 }
             }

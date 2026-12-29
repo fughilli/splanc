@@ -171,7 +171,7 @@ impl OptUs {
 }
 
 /// A control nobody answers goes out once more after this, while lamps may be looking around: a
-/// look ([`crate::camp::SWEEP_DWELL_US`]) that began just before it is over by then.
+/// look ([`crate::camp::LOOK_US`]) that began just before it is over by then.
 pub const AGAIN_AFTER_US: i64 = 1_300_000;
 
 /// The control to say again: the sealed bytes, so a lamp that has it refuses the copy.
@@ -1381,10 +1381,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let near = self.newest(now_us);
         let mut looked = None;
         if s.knows_router {
-            let (turn, scouts) = (self.turn(now_us), self.camp.stats.scouts);
+            let (turn, scouts, away) = (self.turn(now_us), self.camp.stats.scouts, self.camp.looking());
             looked = self.camp.scout(now_us, s.channel, near, listening, turn);
-            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts {
-                // Tell the others at once; or say on arrival that this lamp is looking.
+            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts || away && !self.camp.looking() {
+                // Tell the others at once; or say on arrival that this lamp is looking, or is back:
+                // a neighbour that streams has given it up meanwhile (wifi_p2p.rs AWAY_AFTER).
                 self.next_advert_us = OptUs::some(now_us);
             } else if self.camp.looking() && self.next_advert_us.get().is_some_and(|t| t - now_us > crate::camp::ASK_US) {
                 self.next_advert_us = OptUs::some(now_us + crate::camp::ASK_US);
