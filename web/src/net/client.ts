@@ -78,6 +78,7 @@ import {
   type FxDebugMessage,
   type GetFxSnapshotMessage,
 } from "./proto";
+import type { SavedLooksMessage } from "./savedLooks";
 import type { ColorBlock } from "@ledmapper/protocol";
 import { bestSample, ServerClock, syncSample, type SyncSample } from "./clocksync";
 import { decodeServer, encodeClient, type KioskStatusMessage, type SetKioskConfigMessage, type SetTopicMessage } from "./proto";
@@ -1950,6 +1951,20 @@ export class LedMapperClient {
       reserveBytes: r.reserveBytes ?? 0,
       ...(r.unavailable ? { unavailable: true, linkOnly: r.linkOnly ?? false } : {}),
     };
+  }
+
+  /** One page of the looks stored on the lamp, by effect (feature "look_cleanup";
+   * net/savedLooks.ts reads them all). Owner only. */
+  async getSavedLooks(after: number, timeoutMs = 5000): Promise<SavedLooksMessage> {
+    const msg = { type: "get_saved_looks", after } as unknown as ClientMessage;
+    return (await this.request(msg, "saved_looks", timeoutMs)) as unknown as SavedLooksMessage;
+  }
+
+  /** Remove some of the looks of these effects (at most 16 keys); net/savedLooks.ts
+   * removeLooks repeats it until none are left. Owner only. */
+  async removeSavedLooks(keys: number[], timeoutMs = 10000): Promise<SavedLooksMessage> {
+    const msg = { type: "remove_saved_looks", keys } as unknown as ClientMessage;
+    return (await this.request(msg, "saved_looks", timeoutMs)) as unknown as SavedLooksMessage;
   }
 
   /** Clear a storage the lamp couldn't read (feature "storage_reset"): the lamp answers, then

@@ -60,6 +60,11 @@ changed since the save. Uniforms the keypoint doesn't name keep their live value
   read from the manifest; uniforms past the bound are not keypointed (they keep
   their live value on recall).
 - A 17th keypoint fails with `keypoint_full`.
+- A save the lamp has no room for fails with `keypoint_no_space`. With the feature
+  `look_cleanup` the app then offers "Clean up saved looks": the looks of effects that are
+  neither in its library nor in use on the lamp (`web/src/net/savedLooks.ts`). A lamp only
+  keeps the FNV-1a of an effect's id, so they are listed as "Unknown effect" with the looks'
+  names. The lamp's device information offers the same while there are any.
 
 **Storage.**
 - One small littlefs file per keypoint: `/lfs/kp/<fnv32(effect_id)>.<n>`, where

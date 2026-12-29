@@ -5093,6 +5093,18 @@ body.is-locked {
   font-size: 0.8em;
   color: var(--text-dim);
 }
+.kp-refused {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--r-ctrl);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
 .kp-fader {
   display: flex;
   align-items: center;
