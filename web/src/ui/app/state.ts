@@ -121,7 +121,7 @@ class AppState {
   private connTimer: number | null = null;
 
   /** The client whose lamp is being looked for at a new address (redial), if any. */
-  private redialing: { devId: string; client: LedMapperClient | null; beside: boolean } | null = null;
+  private redialing: { devId: string; client: LedMapperClient | null; beside: boolean; stop: AbortController } | null = null;
   /** When each device was last looked for (ms), for {@link REDIAL_COOLDOWN_MS}. */
   private readonly redialAt = new Map<string, number>();
   /** Per device: the https origin of its mDNS name, when a search found that name
@@ -793,7 +793,8 @@ class AppState {
    * lamp's welcome carried its MAC (the record follows it there), else at the saved one. */
   private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false, nameConfirmed = false): Promise<void> {
     const dev = deviceStore.get(devId)!;
-    this.redialing = { devId, client, beside };
+    const stop = new AbortController();
+    this.redialing = { devId, client, beside, stop };
     const from = hostOf(dev.wssUrl);
     const opaque = opaqueDeviceId(devId);
     logEvent("conn", `${why}: looking for it by its MAC`, { device: opaque });
@@ -815,6 +816,7 @@ class AppState {
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
         nameConfirmed,
+        signal: stop.signal,
         nameOnTap: nameOnTapOnly(),
         onAttempt: (a) => {
           if (a.source === "last_addr") {
@@ -1072,6 +1074,7 @@ class AppState {
   /** Close the connection and clear the active device; returns the device it freed. */
   private detach(why: AppCloseCause = "closed"): string | null {
     this.comeBack?.back.cancel();
+    this.redialing?.stop.abort();
     this.clearReconnectWatch();
     this.bridgeWatch?.();
     this.bridgeWatch = null;

@@ -107,9 +107,12 @@ export interface RedialDeps {
   /** Don't dial the saved address (the app's own client keeps retrying it). */
   skipSaved?: boolean;
   /** The user just confirmed the certificate under the lamp's own name: try that early, and
-   * a few times. The browser keeps spare connections to the page they confirmed it on, and
-   * each holds the lamp's one connection for seconds: a try is refused or not answered. */
+   * for NAME_CONFIRMED_MS. The browser keeps spare connections to the page they confirmed it
+   * on, and each holds the lamp's one connection for seconds: a try is refused or not
+   * answered. */
   nameConfirmed?: boolean;
+  /** Ends the search at once (the user disconnected or chose another lamp). */
+  signal?: AbortSignal;
   /** Look up no `.local` name unless the user just opened the lamp's page under it
    * ({@link nameOnTapOnly}); a lamp saved under its name is still dialed there. */
   nameOnTap?: boolean;
@@ -128,7 +131,8 @@ export function nameOnTapOnly(
   return native || /Android|iP(hone|ad|od)/i.test(ua) || (touch && (nav?.platform === "MacIntel" || /X11; Linux/.test(ua)));
 }
 
-const NAME_TRIES = 4;
+/** How long a name the user just confirmed is tried. */
+export const NAME_CONFIRMED_MS = 30_000;
 const NAME_RETRY_MS = 1_500;
 /** What the known addresses get before a name the user just confirmed is tried beside them. */
 const NAME_HEAD_START_MS = 3_000;
@@ -189,6 +193,7 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac" | "l
   const known = redialCandidates(dev, []).filter(wanted);
   const names = known.filter(byName);
   const stop = new AbortController();
+  if (deps.signal) void aborted(deps.signal).then(() => stop.abort());
   let hit: Extract<RedialResult, { kind: "found" }> | null = null;
 
   /** Dial one candidate; true when the search is over. */
@@ -243,11 +248,11 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac" | "l
   const nameLane = async (): Promise<void> => {
     // Just confirmed under its name: the user is waiting, so only a short head start.
     await (deps.nameConfirmed ? Promise.race([firstPass, pause(NAME_HEAD_START_MS, stop.signal)]) : Promise.race([firstPass, aborted(stop.signal)]));
-    const tries = deps.nameConfirmed ? NAME_TRIES : 1;
+    const until = deps.nameConfirmed ? Date.now() + NAME_CONFIRMED_MS : 0;
     for (const c of names) {
-      for (let i = 1; i <= tries; i++) {
+      for (;;) {
         const before = tried.length;
-        if (await look(c, i === tries)) return;
+        if (await look(c, Date.now() + NAME_RETRY_MS >= until)) return;
         if (tried.slice(before).some((t) => t.url === c.url)) break; // it answered, or that was the last try
         await pause(NAME_RETRY_MS, stop.signal);
       }

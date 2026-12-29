@@ -26,8 +26,8 @@ import { SELECTION_KEY } from "../src/store/activeSelection";
 import { deviceEvents } from "../src/store/deviceEvents";
 import { deviceStore } from "../src/store/deviceStore";
 import { REDIAL_COOLDOWN_MS, appState } from "../src/ui/app/state";
-import { findDevice, mdnsHostName, redialCandidates } from "../src/net/redial";
-import { FakeLan, advance, settle } from "./deviceFakes";
+import { NAME_CONFIRMED_MS, findDevice, mdnsHostName, redialCandidates } from "../src/net/redial";
+import { FakeLan, type FakePlayer, advance, settle } from "./deviceFakes";
 
 let lan: FakeLan;
 let restoreWs: () => void = () => undefined;
@@ -261,6 +261,58 @@ test("in a browser with nothing to tell it the new address, the trust prompt poi
   await advance(16_000, 100);
   assert.equal(appState.status.state, "connected", appState.status.text);
   assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`, "saved under its stable name from now on");
+});
+
+/** The user just confirmed lamp A's page under its name; for now the lamp refuses there. */
+function nameJustConfirmed(): { name: string; lamp: FakePlayer; tries: () => number } {
+  const name = mdnsHostName(MAC_A);
+  savedLamp();
+  const lamp = lan.add(name, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lamp.mode = "refuse";
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  return { name, lamp, tries: () => lan.socketsTo(name).length };
+}
+
+test("the page the user confirmed holds the lamp's one connection for 20 s: connected without another tap", async () => {
+  const { name, lamp } = nameJustConfirmed();
+  await advance(20_000, 100);
+  assert.equal(appState.status.state, "connecting");
+  assert.equal(appState.status.text, "looking for it…");
+  lamp.mode = "answer";
+  await advance(10_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(deviceStore.active()?.wssUrl, `wss://${name}/ws`);
+});
+
+test("a confirmed name that never answers is given up, and the card is back", async () => {
+  const { name, tries } = nameJustConfirmed();
+  await advance(NAME_CONFIRMED_MS + 15_000, 100);
+  assert.match(appState.status.text, /^not reachable/);
+  assert.equal(appState.status.certUrl, `https://${name}/`);
+  assert.ok(tries() <= NAME_CONFIRMED_MS / 1500 + 2, `${tries()} tries`);
+});
+
+test("disconnecting or choosing another lamp ends the search for a confirmed name", async () => {
+  const { tries } = nameJustConfirmed();
+  await advance(8_000, 100);
+  appState.disconnect();
+  await advance(3_000, 100); // the try under way ends
+  const n = tries();
+  assert.ok(n > 1);
+  await advance(40_000, 100);
+  assert.equal(tries(), n);
+  assert.equal(appState.status.state, "offline");
+
+  lan.add("192.168.2.77", { mac: MAC_B, deviceName: "Hall Strip" });
+  appState.redialDevice(deviceStore.list()[0]!.id, true);
+  await advance(8_000, 100);
+  appState.connect("wss://192.168.2.77/ws");
+  await advance(3_000, 100);
+  const m = tries();
+  await advance(40_000, 100);
+  assert.equal(tries(), m);
+  assert.equal(deviceStore.active()?.wssUrl, "wss://192.168.2.77/ws");
+  assert.equal(appState.status.state, "connected", appState.status.text);
 });
 
 test("a new certificate confirmed under the lamp's own name: accepting it goes back to the name", async () => {
