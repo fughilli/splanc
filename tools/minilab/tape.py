@@ -26,13 +26,15 @@ KA = np.r_[-26:0, 1:27]
 SC = KA * STEP
 W0 = 2 * np.pi
 RAW = 640.0
+ZERO_RAW, M_PER_RAW = 1424.0, 0.2342
 GAP_MS = 6.0  # two frames of one product are at most this far apart
 MIN_VISITS, MIN_CHANNELS = 3, 9
+VISIT_S = 0.4
 SAME_VISITS = 40  # a stamp and a response this many visits apart (16 s) can still be one frame's
 OK_M = 0.30
 PLAN = ((0, 1), (1, 1), (1, 2), (0, 2), (0, 3), (1, 3))  # (long side?, place)
 PAIRS = (("3", "A"), ("A", "B"), ("B", "3"))
-VERSION = 6
+VERSION = 7
 
 
 def wrap(a):
@@ -60,10 +62,12 @@ def read_lamp(path: str) -> tuple:
             parts[v][at], size[v], chan[v], visit = g[10:], tot, g[8], v
         elif g[:2] == b"LX" and len(g) >= 4 + 32 * g[2]:
             for k in range(g[2]):
-                peer, seq, c, _, ppb, t1, s1, t2, s2, _, _ = struct.unpack_from(
+                peer, seq, c, bad, ppb, t1, s1, t2, s2, span, turn = struct.unpack_from(
                     "<HHBBhIiIiII", g, 4 + 32 * k
                 )
-                ex.append((peer, seq, c, ppb * 4, t1 + s1 / RAW, t2 + s2 / RAW, visit))
+                far = (span - turn * (1 - ppb * 4e-9) - ZERO_RAW) * M_PER_RAW
+                far = None if bad else far
+                ex.append((peer, seq, c, ppb * 4, t1 + s1 / RAW, t2 + s2 / RAW, visit, far))
     rec = []
     for v, q in parts.items():
         b = b"".join(q[a] for a in sorted(q))
@@ -99,7 +103,7 @@ def products(lamps: list, own: list) -> dict:
     """
     ex = collections.defaultdict(list)
     for i, (_, e) in enumerate(lamps):
-        for peer, seq, c, ppb, t1, t2, near in e:
+        for peer, seq, c, ppb, t1, t2, near, _ in e:
             ex[(own[i], peer, c, seq & 0xFFF)].append((near, (t1, t2, ppb)))
     car, rows = np.r_[0:32, -32:0], collections.defaultdict(list)
     use = [int(np.flatnonzero(car == k)[0]) for k in KA]
@@ -143,8 +147,8 @@ def level(s: np.ndarray) -> np.ndarray:
 
 
 def per_visit(visits: list) -> tuple:
-    """-> [(channel, 52 values, their slope as a number)] of the usable visits, the clock rate's sign, the scatter
-    between visits of one channel (degrees, modulo half a turn)."""
+    """-> [(channel, 52 values, their slope as a number, visit)] of the usable visits, the clock rate's sign, the
+    scatter between visits of one channel (degrees, modulo half a turn)."""
     rates = [x[4] for x in visits]
     good = [x for x in visits if len(x[2]) >= 3 and np.ptp(x[2]) > 1.0]
     if len(good) < 10:
@@ -168,18 +172,23 @@ def per_visit(visits: list) -> tuple:
         for d in range(-150, 151, 3)
     )
     tries, out = np.arange(-60, 61, 1.0), []
-    for (_, c, g, prod, _), p in zip(good, phase):
+    for (v, c, g, prod, _), p in zip(good, phase):
         turn = np.exp(1j * sg * rot(c, 1.0, g)[None] * tries[:, None])
         z = (np.exp(1j * (p + sg * rot(c, med + d0, g)))[None] * turn).mean(1)
         r = tries[(abs(z) - (tries / 60) ** 2 * 0.05).argmax()]
         s = level(prod * np.exp(1j * sg * rot(c, med + d0 + r, g))[:, None])
         acc = (s / abs(prod).mean(1, keepdims=True)).sum(0)
         out.append(
-            (c, acc / abs(acc).max(), complex((prod[:, NEXT + 1] * prod[:, NEXT].conj()).sum()))
+            (
+                c,
+                acc / abs(acc).max(),
+                complex((prod[:, NEXT + 1] * prod[:, NEXT].conj()).sum()),
+                v,
+            )
         )
     spread = []
     for c in range(1, 12):
-        t = np.array([np.angle(a.sum()) for k, a, _ in out if k == c])
+        t = np.array([np.angle(a.sum()) for k, a, *_ in out if k == c])
         if len(t) >= 3:
             m = min(max(abs(np.exp(2j * t).mean()), 1e-9), 1 - 1e-9)
             spread.append(np.degrees(np.sqrt(-2 * np.log(m))) / 2)
@@ -192,7 +201,7 @@ def per_channel(visits: list, sg: int) -> dict:
     """
     out, slopes = {}, {}
     for c in range(1, 12):
-        a = [x for k, x, _ in visits if k == c]
+        a = [x for k, x, *_ in visits if k == c]
         if len(a) < MIN_VISITS:
             continue
         th = np.array([np.angle(x.sum()) for x in a])
@@ -201,7 +210,7 @@ def per_channel(visits: list, sg: int) -> dict:
             x * np.exp(-1j * (np.pi if abs(wrap(t - m)) > np.pi / 2 else 0)) for x, t in zip(a, th)
         )
         out[c] = (s, len(a))
-        slopes[c] = sum(w for k, _, w in visits if k == c)
+        slopes[c] = sum(x[2] for x in visits if x[0] == c)
     mean = np.angle(sum(w / abs(w) for w in slopes.values())) if slopes else 0.0
     for c, (s, n) in out.items():
         s = s * np.exp(1j * wrap(np.angle(slopes[c]) - mean) * KA)
@@ -367,6 +376,117 @@ def change(one: dict, two: dict) -> float:
     return first_path(f2, root(s2)) - first_path(f1, root(s1)) + C / 2 * float(SHIFTS[q.argmax()])
 
 
+# -- jumps within a step ---------------------------------------------------------------------------
+
+MIN_PIECE = 75  # visits (30 s)
+JUMP_M, JUMP_DEG = 0.4, 25.0
+GAIN_M, GAIN_DEG = 60.0, 80.0  # chance: about one a channel
+
+
+def split(v, c, y, least_gain: float, size, least_size: float) -> list:
+    """Visits from which on the level is another one: v visit, c channel, y one value a visit (complex: a direction).
+    Every channel has a level of its own; the noise is what neighbouring visits of one channel differ by.
+    """
+    order = np.argsort(v, kind="stable")
+    v, c, y = v[order], c[order], y[order]
+    noise = {}
+    for k in set(c.tolist()):
+        q = y[c == k]
+        if len(q) >= 6:
+            d = np.diff(q)
+            d = np.concatenate([d.real, d.imag]) if np.iscomplexobj(q) else d
+            noise[k] = max(np.median(abs(d)) * 1.4826 / np.sqrt(2), 0.05)
+    out: list = []
+
+    def search(lo: int, hi: int) -> None:
+        at = (v >= lo) & (v < hi)
+        vv, cc, yy = v[at], c[at], y[at]
+        best = (0.0, 0, 0.0)
+        for t in range(lo + MIN_PIECE, hi - MIN_PIECE + 1, 5):
+            gain, diff, left = 0.0, [], vv < t
+            for k, s0 in noise.items():
+                a, b = yy[left & (cc == k)], yy[~left & (cc == k)]
+                if len(a) >= 3 and len(b) >= 3:
+                    mid = np.mean if np.iscomplexobj(yy) else np.median
+                    ma, mb = mid(a), mid(b)
+                    gain += len(a) * len(b) / (len(a) + len(b)) * abs(ma - mb) ** 2 / s0**2
+                    diff.append(size(ma, mb))
+            if len(diff) >= 5 and gain > best[0]:
+                best = (gain, t, abs(float(np.median(diff))))
+        if best[0] > least_gain and best[2] >= least_size:
+            out.append(best[1])
+            search(lo, best[1])
+            search(best[1], hi)
+
+    if noise:
+        search(int(v.min()), int(v.max()) + 1)
+    # A cut found early may not be one any more between its final neighbours.
+    out.sort()
+    for t in list(out):
+        i = out.index(t)
+        lo, hi = ([-1] + out)[i], (out + [1 << 30])[i + 1]
+        diff = []
+        for k in noise:
+            a, b = y[(c == k) & (v >= lo) & (v < t)], y[(c == k) & (v >= t) & (v < hi)]
+            if len(a) and len(b):
+                mid = np.mean if np.iscomplexobj(y) else np.median
+                diff.append(size(mid(a), mid(b)))
+        if abs(np.median(diff)) < least_size:
+            out.remove(t)
+    return out
+
+
+def flight(lamps: list, own: list) -> dict:
+    """pair -> rows (visit, channel, metres raw): the median of a visit, both directions together."""
+    got, out = collections.defaultdict(list), collections.defaultdict(list)
+    for i, (_, e) in enumerate(lamps):
+        for x in e:
+            if x[7] is not None and abs(x[7]) < 60:
+                got[(tuple(sorted((own[i], x[0]))), x[6], x[2])].append(x[7])
+    for (pr, v, c), y in got.items():
+        out[pr].append((v, c, float(np.median(y))))
+    return {pr: np.array(sorted(x)) for pr, x in out.items()}
+
+
+def turned(a: complex, b: complex) -> float:
+    return float(abs(np.degrees(np.angle(b * np.conj(a)))) / 2)
+
+
+def pieces(far, use: list, sg: int) -> list:
+    """The step cut where the time of flight or the phase changes its level; empty: neither does."""
+    cuts: list = []
+    if far is not None and len(far) >= 20:
+        cuts += split(far[:, 0], far[:, 1], far[:, 2], GAIN_M, lambda a, b: b - a, JUMP_M)
+    if len(use) >= 20:
+        z = np.array([np.exp(2j * np.angle(x[1].sum())) for x in use])
+        v, c = np.array([x[3] for x in use]), np.array([x[0] for x in use])
+        for t in split(v, c, z, GAIN_DEG, turned, JUMP_DEG):
+            if all(abs(t - q) > MIN_PIECE for q in cuts):
+                cuts.append(t)
+    if not cuts:
+        return []
+    seen = [x[3] for x in use] + ([] if far is None else far[:, 0].tolist())
+    end, out = [int(min(seen)), *sorted(cuts), int(max(seen)) + 1], []
+    for lo, hi in zip(end, end[1:]):
+        lev, r = None, None
+        if far is not None:
+            x = far[(far[:, 0] >= lo) & (far[:, 0] < hi)]
+            mid = [np.median(x[x[:, 1] == c][:, 2]) for c in set(x[:, 1])]
+            lev = float(np.median(mid)) if mid else None
+        ch = per_channel([u for u in use if lo <= u[3] < hi], sg)
+        if len(ch) >= MIN_CHANNELS:
+            f, s, _ = join(ch, False)
+            r = first_path(f, root(s))
+        out.append({"from_s": lo * VISIT_S, "to_s": hi * VISIT_S, "flight": lev, "reading": r})
+    return out
+
+
+def jumped(p: dict) -> bool:
+    """A level changed within the step and the reading isn't shown to be the same on both sides of it."""
+    r = [x["reading"] for x in p["pieces"]]
+    return bool(r) and (any(x is None or not np.isfinite(x) for x in r) or max(r) - min(r) > OK_M)
+
+
 # -- one step -------------------------------------------------------------------------------------
 
 
@@ -394,14 +514,16 @@ def evaluate(folder: str) -> dict:
             out.setdefault("tof", []).append({})
     if None in own:
         return out
+    far = flight(lamps, own)
     for (a, b), v in products(lamps, own).items():
         use, sg, spread = per_visit(v)
         ch = per_channel(use, sg)
-        n = [sum(k == c for k, _, _ in use) for c in range(1, 12)]
+        n = [sum(x[0] == c for x in use) for c in range(1, 12)]
         p = {"visits": n, "sign": int(sg), "spread_deg": spread, "reading": None}
         if len(ch) >= MIN_CHANNELS:
             f, s, _ = join(ch, False)
             p["reading"] = first_path(f, root(s))
+        p["pieces"] = pieces(far.get((a, b)), use, sg)
         p["channels"] = {str(c): [x.real.tolist(), x.imag.tolist(), k] for c, (x, k) in ch.items()}
         out["pairs"]["%04x-%04x" % (a, b)] = p
     return out
@@ -484,14 +606,17 @@ def main() -> int:
         if any(o not in name for o in r["own"]):
             print("these boards are not the ones in --ids: %s" % r["own"])
             return 1
-        short = []
+        short, jumps = [], []
         for p, (x, y) in enumerate(PAIRS):
             tape = real[n][p] if n in real else (a.long if long else 0.5)
             q = next(
                 (v for k, v in r["pairs"].items() if {name[i] for i in k.split("-")} == {x, y}),
                 None,
             )
-            reads[(n, p)] = (q["reading"] if q else None, tape)
+            bad = q is not None and jumped(q)
+            reads[(n, p)] = (q["reading"] if q and not bad else None, tape)
+            if bad:
+                jumps.append("%s-%s" % (x, y))
             enough = q is not None and q["reading"] is not None
             if not enough:
                 short.append("%s-%s" % (x, y))
@@ -518,14 +643,27 @@ def main() -> int:
                     "%.2f m" % np.mean(tof) if tof else "-",
                 )
             )
+            for z in q["pieces"] if q else ():
+                print(
+                    "      %s %3.0f to %3.0f s: time of flight %s, phase %s"
+                    % (
+                        "JUMPED" if bad else "level changed, reading didn't;",
+                        z["from_s"],
+                        z["to_s"],
+                        "-" if z["flight"] is None else "%.2f m" % z["flight"],
+                        "too little data" if z["reading"] is None else "%+.2f m" % z["reading"],
+                    )
+                )
         away = [x["max_away_us"] / 1e3 if x else None for x in r["lamps"]]
         print(
             "  longest time off the home channel, ms: %s"
             % ", ".join("%.0f" % x if x else "?" for x in away)
         )
-        if short:
+        if short or jumps:
             missing.append(n)
-            print("REPEAT STEP %d if there is time: too little data for %s" % (n, ", ".join(short)))
+            why = ["too little data for " + ", ".join(short)] if short else []
+            why += ["JUMPED within the step: " + ", ".join(jumps)] if jumps else []
+            print("REPEAT STEP %d if there is time: %s" % (n, "; ".join(why)))
         else:
             print("STEP %d IS GOOD, go on." % n)
     done = sorted({n for n, _ in reads})
@@ -553,7 +691,8 @@ def main() -> int:
     )
     if missing:
         print(
-            "  pairs with too little data count as misses: step %s" % ", ".join(map(str, missing))
+            "  pairs with too little data or a jump count as misses: step %s"
+            % ", ".join(map(str, missing))
         )
     print("\n== Second analysis (decided beforehand, never a pass of the rule)")
     diffs, by_place = [], {(x, pl): n + 1 for n, (x, pl) in enumerate(PLAN)}
@@ -565,7 +704,7 @@ def main() -> int:
             (v for k, v in r["pairs"].items() if {nm[i] for i in k.split("-")} == set(PAIRS[p])),
             None,
         )
-        return arrays(q) if q else {}
+        return arrays(q) if q and not jumped(q) else {}
 
     for p in range(3):
         row = [

@@ -96,3 +96,8 @@ py_binary(
     name = "night",
     srcs = ["night.py"],
 )
+
+py_binary(
+    name = "jump",
+    srcs = ["jump.py"],
+)

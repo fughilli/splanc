@@ -53,6 +53,41 @@ class Tape(unittest.TestCase):
         # One pair useless: 12 hits, two pairs with 6 of 6.
         self.assertEqual(self.verdict(lambda n, p: tape_of(n) + (0.0 if p else 5.0 + n)), "WORKS")
 
+    def step(self, seed, metres=0.0, degrees=0.0, at=600):
+        """An 8-minute step: flight times and phase directions, both with a level per channel, changing at a visit."""
+        rng = np.random.default_rng(seed)
+        v = np.sort(rng.choice(1200, 400, replace=False))
+        c = rng.integers(2, 12, 400)
+        far = 1.5 + 0.1 * c + rng.normal(0, 0.6, 400) + metres * (v >= at)
+        far[rng.choice(400, 12)] += 15
+        turn = np.radians(40.0 * c + rng.normal(0, 12, 400) + degrees * (v >= at))
+        use = [
+            (int(k), np.full(52, np.exp(1j * t)), 1.0 + 0j, int(n)) for k, t, n in zip(c, turn, v)
+        ]
+        return tape.pieces(np.c_[v, c, far], use, -1)
+
+    def test_a_steady_step_has_no_jump(self):
+        for seed in range(20):
+            self.assertEqual(self.step(seed), [], seed)
+
+    def test_a_jump_is_found_where_it_is(self):
+        # Seen in the first night: +5.6 m, +1.0 m, -1.3 m; and one the time of flight doesn't show.
+        for metres, degrees in ((5.6, 0), (1.0, 0), (-1.3, 0), (0, 60), (1.0, 60)):
+            for at in (200, 600, 1050):
+                p = self.step(3, metres, degrees, at)
+                self.assertEqual(len(p), 2, (metres, degrees, at))
+                self.assertAlmostEqual(p[0]["to_s"], at * tape.VISIT_S, delta=30)
+                self.assertAlmostEqual(p[1]["flight"] - p[0]["flight"], metres, delta=0.35)
+
+    def test_only_a_reading_shown_steady_counts(self):
+        def judge(*r):
+            return tape.jumped({"pieces": [{"reading": x} for x in r]})
+
+        self.assertFalse(judge())
+        self.assertFalse(judge(1.0, 1.2))
+        self.assertTrue(judge(1.0, 6.6))
+        self.assertTrue(judge(1.0, None))
+
 
 if __name__ == "__main__":
     unittest.main()
