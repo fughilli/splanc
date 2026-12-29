@@ -19,13 +19,13 @@ beforeEach(async () => {
 
 /** `after`: ms of the second connection until the look arrives; null: never. */
 function lamps(after: number | null, o: { own?: boolean; reachable?: boolean; unlocks?: boolean; losesPeerAt?: number } = {}) {
-  const s = { behind: true, own: o.own ?? false, id: "AAAA", opened: [] as string[], closed: 0, unlocked: 0, openedAt: 0 };
+  const s = { behind: true, own: o.own ?? false, id: "AAAA", at: () => 5, opened: [] as string[], closed: 0, unlocked: 0, openedAt: 0 };
   const state = () => {
     if (after !== null && s.unlocked && t - s.openedAt >= after) s.behind = false;
     return {
       on: true, member: true, node: 1, meshId,
       members: [{ node: 1 }, { node: 2, lanIpv4: btoa("\xc0\x00\x02\x07") }],
-      ...(s.behind ? { newerLook: { node: 2, id: s.id, atS: 5, own: s.own } } : {}),
+      ...(s.behind ? { newerLook: { node: 2, id: s.id, atS: s.at(), own: s.own } } : {}),
     };
   };
   const client = { isConnected: true, get meshState() { return state(); }, async getMesh() { return state(); } };
@@ -134,4 +134,36 @@ test("the lamp was disconnected meanwhile: the other connection is given back at
   assert.ok(t - from < PASS_ON_MS);
   assert.equal(s.closed, s.opened.length);
   assert.deepEqual(await events(), []);
+});
+
+test("two lamps give the same look different times: neither the wait nor the try starts afresh", async () => {
+  const { look, s } = lamps(60_000);
+  let n = 0;
+  s.at = () => (n++ % 2 ? 476 : 225);
+  await look.tick();
+  t += SETTLE_MS / 2;
+  await look.tick();
+  t += SETTLE_MS / 2;
+  await look.tick();
+  assert.equal(s.opened.length, 1, "asked once it had lasted");
+  assert.equal(s.behind, false, "and waited until it had arrived");
+  assert.deepEqual(await events(), []);
+});
+
+test("after a failed try, the other lamp's earlier time is no new change; a later one is", async () => {
+  const { look, s } = lamps(null);
+  let at = 476;
+  s.at = () => at;
+  await look.tick();
+  t += SETTLE_MS;
+  await look.tick();
+  assert.equal(s.opened.length, 1);
+  at = 225;
+  await look.tick();
+  at = 476;
+  await look.tick();
+  assert.equal(s.opened.length, 1);
+  at = 900;
+  await look.tick();
+  assert.equal(s.opened.length, 2);
 });

@@ -38,11 +38,14 @@ export const TRY_AGAIN_MS = 10 * 60_000;
  * its place within this. */
 export const OWN_WAIT_MS = 5 * 60_000;
 
-const lookKey = (l: MeshNewerLookInfo): string => `${l.id ?? ""} ${l.atS ?? 0}`;
+/** Lamps that name the same look may give it different times: one that restarted keeps the time
+ * from before mesh time moved on. The report is whichever announced last, so only a later time
+ * than any so far is a new change. */
+const SAME_S = 2;
 
 export class MeshNewerLook {
   private client: LookClient | null = null;
-  private seen: { key: string; since: number; tried: number | null; told: boolean } | null = null;
+  private seen: { id: string; atS: number; since: number; tried: number | null; told: boolean } | null = null;
   private busy = false;
 
   constructor(
@@ -74,9 +77,12 @@ export class MeshNewerLook {
         await deviceEvents.drop(me, missedEventId(me, { item: "look", itemId: 0 }));
         return;
       }
-      const key = lookKey(look);
-      if (this.seen?.key !== key) this.seen = { key, since: this.now(), tried: null, told: false };
+      const id = look.id ?? "";
+      const atS = look.atS ?? 0;
+      if (this.seen?.id !== id) this.seen = { id, atS, since: this.now(), tried: null, told: false };
       const seen = this.seen;
+      if (atS > seen.atS + SAME_S) Object.assign(seen, { tried: null, told: false });
+      seen.atS = Math.max(seen.atS, atS);
       if (this.now() - seen.since < SETTLE_MS) return;
       if (seen.tried !== null && this.now() - seen.tried < TRY_AGAIN_MS) return;
       if (look.own) {
@@ -127,7 +133,8 @@ export class MeshNewerLook {
         // Someone else took that lamp's connection: theirs.
         if (!peer.client.isConnected) return false;
         const left = (await c.getMesh()).newerLook;
-        if (!left?.node || lookKey(left) !== lookKey(look)) return !left?.node;
+        if (!left?.node) return true;
+        if (left.id !== look.id) return false;
       }
       return false;
     } finally {
