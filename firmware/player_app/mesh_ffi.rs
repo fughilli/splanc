@@ -526,6 +526,49 @@ const _: () = assert!(
     "MESH ON's block + tick stack no longer fits the re-form hole with BLOCK_MARGIN: see BLOCK_MAX"
 );
 
+/// The largest single piece of heap MESH ON may ask for: block + tick stack + mutex, sized to
+/// a heap class start (mesh_glue.h alloc_len). The classes are 1,024 B apart here, so the
+/// first byte past this one costs 1,024 B, and MESH ON needs a hole that much bigger.
+///
+/// The build fails above it. To get back under it, shrink the mesh state, or move a part of it
+/// to an allocation of its own that MESH ON makes too (that shrinks this piece, not the total;
+/// what the mesh needs to work is never first allocated in use). Lower this number when the
+/// piece gets smaller. RAISING IT NEEDS A MEASURED REASON IN THE PR TEXT: the lowest free heap
+/// and the largest free block with the mesh on at 580+580 LEDs, on a C6.
+/// mesh_block_budget_test prints the bytes left and checks the sum against the C++ side.
+#[cfg(any(target_arch = "riscv32", test))]
+const BLOCK_PIECE: usize = 54_260;
+/// The largest `ns_mesh_size()` that fits in a piece of `piece` bytes: the tick stack and the
+/// mutex's allowance off, down to block_len's 16 B.
+#[cfg(any(target_arch = "riscv32", test))]
+const fn state_max(piece: usize) -> usize {
+    (piece - 14 * 1024 - 96) & !15
+}
+/// `over` as text, for the build error (a const panic can't format a number).
+#[cfg(any(target_arch = "riscv32", test))]
+const fn over_text(mut over: usize) -> [u8; 59] {
+    let mut t = *b"the mesh state is 000000 B over its budget: see BLOCK_PIECE";
+    let mut i = 24;
+    while i > 18 {
+        i -= 1;
+        t[i] = b'0' + (over % 10) as u8;
+        over /= 10;
+    }
+    t
+}
+#[cfg(any(target_arch = "riscv32", test))]
+const fn check_state(size: usize) {
+    if size > state_max(BLOCK_PIECE) {
+        let t = over_text(size - state_max(BLOCK_PIECE));
+        match core::str::from_utf8(&t) {
+            Ok(s) => panic!("{}", s),
+            Err(_) => panic!("the mesh state is over its budget: see BLOCK_PIECE"),
+        }
+    }
+}
+#[cfg(target_arch = "riscv32")]
+const _: () = check_state(core::mem::size_of::<Mesh>() + ALIGN);
+
 /// The BLE leg's own allocation (small: any hole serves it), made when the mesh is built.
 unsafe fn alloc_leg() -> Option<&'static mut BleLeg> {
     let p = heap_caps_aligned_alloc(core::mem::align_of::<BleLeg>(), core::mem::size_of::<BleLeg>(), CAPS_INTERNAL) as *mut BleLeg;
@@ -2610,6 +2653,17 @@ mod stubs {
 
 #[cfg(test)]
 mod tests {
+    /// The build check: a state exactly at the limit passes, one byte more does not.
+    #[test]
+    fn the_mesh_state_may_fill_its_piece_and_no_more() {
+        let max = super::state_max(super::BLOCK_PIECE);
+        assert_eq!(max % 16, 0);
+        super::check_state(max);
+        let e = std::panic::catch_unwind(|| super::check_state(max + 1)).unwrap_err();
+        assert_eq!(e.downcast_ref::<String>().unwrap(), "the mesh state is 000001 B over its budget: see BLOCK_PIECE");
+        assert_eq!(&super::over_text(1_032)[..], b"the mesh state is 001032 B over its budget: see BLOCK_PIECE");
+    }
+
     /// The test heap (stubs' heap_caps_*): allocations that fail on purpose, and frees
     /// counted. Per thread, as the tests run in parallel.
     pub(crate) mod heap {
