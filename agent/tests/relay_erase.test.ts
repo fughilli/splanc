@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -60,8 +60,9 @@ async function pairedBridge(save: string) {
 const access = async (token: string): Promise<number> =>
   (await mcpPost(relay, token, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "search_effects", arguments: {} } })).status;
 
-/** What is stored, as the relay writes it to disk. */
-const onDisk = () => readFileSync(dataFile, "utf8");
+/** What is stored, as the relay writes it to disk, a moment after each change:
+ * empty until the first write. */
+const onDisk = () => (existsSync(dataFile) ? readFileSync(dataFile, "utf8") : "");
 
 test("erase deletes everything for one bridge and nothing of another", async () => {
   const a = await pairedBridge("Ember A");
