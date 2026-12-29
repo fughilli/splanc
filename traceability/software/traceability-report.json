@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6183,
+    "test_cases": 6184,
     "test_cases_owned": 1069,
-    "test_cases_unowned": 5114,
+    "test_cases_unowned": 5115,
     "test_cases_quarantined": 0,
     "gaps": 123
   },
@@ -1871,6 +1871,15 @@
           "PR-21"
         ],
         "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:mesh_block_budget_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true,
         "in_lane": true
       },
@@ -12488,6 +12497,16 @@
       "status": "passed",
       "level": "simulation",
       "declared": []
+    },
+    {
+      "case": "//firmware/player_app:mesh_block_budget_test#[target]",
+      "target": "//firmware/player_app:mesh_block_budget_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//firmware/player_app:mesh_block_class_test#mesh_block_class::classes",
