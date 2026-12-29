@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6185,
+    "test_cases": 6187,
     "test_cases_owned": 1069,
-    "test_cases_unowned": 5116,
+    "test_cases_unowned": 5118,
     "test_cases_quarantined": 0,
     "gaps": 123
   },
@@ -4375,7 +4375,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1794,
+        "cases": 1796,
         "owned": 207,
         "quarantined": 0,
         "owners": [
@@ -33952,6 +33952,16 @@
       "file": "pi/hitl/tests/test_mesh_txpower_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_link_sent_up_by_a_lost_frame_is_not_judged_as_settled",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_link_sent_up_by_a_lost_frame_is_not_judged_as_settled",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_a_lossy_link_fails_ungraded_never_skips",
@@ -33965,6 +33975,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_gave_up_more_is_an_exact_one_sided_test",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_mesh_txpower_core::test_gave_up_more_is_an_exact_one_sided_test",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_mesh_txpower_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_mesh_txpower_core::test_level_changes_are_judged_per_disturbance",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_mesh_txpower_core::test_level_changes_are_judged_per_disturbance",
       "owner": null,
       "via": null,
       "status": "passed",
