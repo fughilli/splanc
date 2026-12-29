@@ -341,6 +341,13 @@ test("incident line: readable, the owner's example shape", () => {
   assert.match(line({ kind: 10, tag: "boot@wifi" }), /^Lamp: stopped while starting, then started again/);
   assert.match(line({ kind: 11, tag: "storage" }), /^Lamp: the storage could not be read/);
   assert.match(line({ kind: 11, tag: "storage-c6" }), /^Lamp: the Wi-Fi chip's storage could not be read/);
+  assert.match(line({ kind: 11, tag: "map.pb" }), /^Lamp: couldn't load its stored map\. Send the map to it again/);
+  assert.match(line({ kind: 11, tag: "fx.pb" }), /^Lamp: couldn't load its stored effect\. Load an effect again/);
+  assert.match(line({ kind: 11, tag: "tls_id.bin" }), /^Lamp: couldn't read its stored certificate and made a new one/);
+  const unsaved = "Lamp: couldn't save the running effect";
+  const after = ". After a restart, it may show the previous one";
+  assert.ok(line({ kind: 11, tag: "fx.pb", arg: 1, code: 1 }).startsWith(`${unsaved} because its storage is full${after}`));
+  assert.ok(line({ kind: 11, tag: "fx.pb", arg: 1 }).startsWith(`${unsaved}${after}`));
 });
 
 test("close records and counters in words", () => {

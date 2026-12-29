@@ -1338,7 +1338,7 @@ void setup() {
   g_fs_ok = fs_mount();
   if (!g_fs_ok) {
     Log().printf("[relay] littlefs mount failed: left untouched, the TLS identity is RAM-only\n");
-    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage-c6", 0, 0);
+    if (lm_incident_storage_lost) lm_incident_storage_lost("storage-c6", lm_incident::kNotLoaded, 0);
   }
   g_prefs.begin("ledmapper");
   identity_begin();

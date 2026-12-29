@@ -307,9 +307,30 @@ export function incidentTitle(r: IncidentRecord): string {
     case 10:
       return "stopped while starting, then started again";
     case 11:
-      return r.tag === "storage-c6" ? "the Wi-Fi chip's storage could not be read" : "the storage could not be read";
+      return storageLostText(r);
     default:
       return r.kindName.replace(/_/g, " ");
+  }
+}
+
+/** Stored data the lamp lost: all of it, or one file (tag), when it started (arg 0) or on a save
+ * (arg 1; code 1 = the storage was full). */
+function storageLostText(r: Pick<IncidentRecord, "tag" | "arg" | "code">): string {
+  if (r.arg === 1 && r.tag === "fx.pb") {
+    const why = r.code === 1 ? " because its storage is full" : "";
+    return `couldn't save the running effect${why}. After a restart, it may show the previous one`;
+  }
+  switch (r.tag) {
+    case "map.pb":
+      return "couldn't load its stored map. Send the map to it again";
+    case "fx.pb":
+      return "couldn't load its stored effect. Load an effect again";
+    case "tls_id.bin":
+      return "couldn't read its stored certificate and made a new one. The app asks you to trust it again";
+    case "storage-c6":
+      return "the Wi-Fi chip's storage could not be read";
+    default:
+      return "the storage could not be read";
   }
 }
 
