@@ -180,7 +180,6 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
   void deviceProber.probeAllNow();
   const unsubFound = discovery.subscribe(refresh);
   const unsubBridge = bridgeHub.subscribe(refresh);
-  bridgeHub.search();
   const stopDiscovery = discovery.start();
   const loadMeshes = (): void => {
     void meshStore
