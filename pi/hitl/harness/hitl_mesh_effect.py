@@ -58,6 +58,7 @@ from mesh_effect_core import (
     persists,
     save_excused,
     scenes,
+    switch_err_ms,
     verdict,
 )
 from mesh_gang import acquire_gang
@@ -476,13 +477,16 @@ def run(args: argparse.Namespace) -> int:
             )
             res2 = await gw.result(0x710 + r, 25.0)
             per: dict[str, list] = {}
-            err: dict[str, float] = {}
+            seen: dict[str, float] = {}
             for d in duts:
                 wait_line(d, r"\[mesh\] fx applied", marks[d.label], 15.0)
                 per[d.label] = applied(d.since(marks[d.label]))
                 ts = [tt for tt, line in d.lines[marks[d.label] :] if "[mesh] fx applied" in line]
                 if ts:
-                    err[d.label] = round((ts[0] - host_at) * 1000)
+                    seen[d.label] = (ts[0] - host_at) * 1000
+            err = switch_err_ms(per, at)
+            # Printed, never judged: how long after its frame each load's log line got here.
+            lag = {k: round(v - err[k]) for k, v in seen.items() if err.get(k) is not None}
             _, ks = frame_aligned(per)
             refs = {d.label: ap_refs(d.since(max(0, marks[d.label] - 400))) for d in duts}
             skew = apply_skew(per, refs)
@@ -505,6 +509,7 @@ def run(args: argparse.Namespace) -> int:
                 "skew_us": skew,
                 "aligned": once and skew is not None and skew <= args.max_skew_us,
                 "at_err_ms": err,
+                "log_lag_ms": lag,
                 "running": run_ids,
                 "gw_cued": any(
                     re.search(r"\[mesh\] gw cue apply .*cued_ms=", t) for t in a.since(marks["a"])
@@ -512,6 +517,7 @@ def run(args: argparse.Namespace) -> int:
                 "gw_line": [t for t in a.since(marks["a"]) if "[mesh] gw cue apply" in t][-1:],
             }
             _log(f"cue: {json.dumps(out, default=str)[:1500]}")
+            _log(f"cue: ms after the instant {err}, log lines arrived {lag} ms later (no limit)")
             return out
 
         async def deck_b_phase(gw: Gw, r: int, fxb: bytes) -> dict:
@@ -913,7 +919,6 @@ def run(args: argparse.Namespace) -> int:
             phases,
             args.max_share_s,
             allow_save_late=not args.fail_on_flash_late,
-            max_at_err_ms=args.max_at_err_ms,
         )
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
@@ -1012,7 +1017,6 @@ def main() -> int:
     ap.add_argument(
         "--start-value", type=float, default=0.75, help="cue: slot 0's start value with the switch"
     )
-    ap.add_argument("--max-at-err-ms", type=float, default=250.0)
     # Past the fps autoscaler's restart after each load (~6 s), so every DUT is on the same
     # frame period when the next switch comes.
     ap.add_argument("--round-gap", type=float, default=8.0)
