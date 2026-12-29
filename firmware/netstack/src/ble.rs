@@ -122,6 +122,73 @@ pub mod att {
     }
 }
 
+/// A length-prefixed reply (`[u32 BE len][reply]`) sent in chunks straight from the
+/// caller's buffer: no copy, so no allocation. A reply goes out whatever the heap holds
+/// (#2225: at 580+580 with the mesh starting, a 2,052 B copy found a largest block of
+/// 1,108 B and the phone got silence). The caller keeps the reply alive and drains it
+/// before it changes (the player transport drains synchronously), then calls [`end`].
+///
+/// [`end`]: ReplyDrain::end
+pub struct ReplyDrain {
+    prefix: [u8; 4],
+    src: *const u8,
+    len: usize,
+    off: usize, // into prefix ++ reply
+}
+
+impl ReplyDrain {
+    pub const fn new() -> Self {
+        ReplyDrain { prefix: [0; 4], src: core::ptr::null(), len: 0, off: 0 }
+    }
+
+    /// Begin draining `len` bytes at `src` (replacing any reply still draining).
+    ///
+    /// # Safety
+    /// `src..src+len` stays valid and unchanged until [`ReplyDrain::end`] or the next start.
+    pub unsafe fn start(&mut self, src: *const u8, len: usize) {
+        self.prefix = (len as u32).to_be_bytes();
+        self.src = src;
+        self.len = if src.is_null() { 0 } else { len };
+        self.off = 0;
+    }
+
+    /// Bytes of prefix + reply in all (0 when nothing is draining).
+    pub fn total(&self) -> usize {
+        if self.src.is_null() {
+            0
+        } else {
+            4 + self.len
+        }
+    }
+
+    /// Whether part of a reply is still to go.
+    pub fn pending(&self) -> bool {
+        self.off < self.total()
+    }
+
+    /// Copy the next up to `dst.len()` bytes of prefix + reply into `dst`; returns how many.
+    pub fn next(&mut self, dst: &mut [u8]) -> usize {
+        let mut n = 0;
+        while n < dst.len() && self.pending() {
+            let b = if self.off < 4 {
+                self.prefix[self.off]
+            } else {
+                // SAFETY: off - 4 < len, inside the caller's live reply (start's contract).
+                unsafe { *self.src.add(self.off - 4) }
+            };
+            dst[n] = b;
+            n += 1;
+            self.off += 1;
+        }
+        n
+    }
+
+    /// Abandon what is left (no link) or finish: the reply is no longer referenced.
+    pub fn end(&mut self) {
+        *self = ReplyDrain::new();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +239,55 @@ mod tests {
         let p = acl(0x40, 0b10, &hdr);
         let mut r = L2capReassembler::new();
         assert_eq!(r.push(&AclPacket::parse(&p[..12]).unwrap()), Err(Overflow));
+    }
+
+    #[test]
+    fn reply_drain_sends_any_reply_without_a_copy() {
+        // The largest reply the player sends (PLAYER_REPLY_MAX, 2,048 B: larger than the
+        // 1,108 B largest block seen during MESH ON) in 244 B notifications.
+        let reply: [u8; 2048] = core::array::from_fn(|i| (i * 7 + 3) as u8);
+        let mut d = ReplyDrain::new();
+        assert!(!d.pending());
+        unsafe { d.start(reply.as_ptr(), reply.len()) };
+        assert_eq!(d.total(), 2052);
+        let mut got = [0u8; 2052];
+        let mut at = 0;
+        let mut chunk = [0u8; 244];
+        loop {
+            let n = d.next(&mut chunk);
+            if n == 0 {
+                break;
+            }
+            got[at..at + n].copy_from_slice(&chunk[..n]);
+            at += n;
+        }
+        assert_eq!(at, 2052);
+        assert_eq!(&got[..4], &2048u32.to_be_bytes());
+        assert_eq!(&got[4..], &reply[..]);
+        assert!(!d.pending());
+        d.end();
+        assert_eq!(d.total(), 0);
+    }
+
+    #[test]
+    fn reply_drain_small_chunks_and_restart() {
+        let a = [1u8, 2, 3];
+        let b = [9u8; 5];
+        let mut d = ReplyDrain::new();
+        unsafe { d.start(a.as_ptr(), a.len()) };
+        let mut c = [0u8; 2];
+        assert_eq!(d.next(&mut c), 2);
+        assert_eq!(c, [0, 0]);
+        // A new reply replaces the rest of the old one.
+        unsafe { d.start(b.as_ptr(), b.len()) };
+        let mut all = [0u8; 16];
+        let n = d.next(&mut all);
+        assert_eq!(&all[..n], &[0, 0, 0, 5, 9, 9, 9, 9, 9]);
+        // Abandoned mid-reply: nothing more, nothing referenced.
+        unsafe { d.start(a.as_ptr(), a.len()) };
+        assert_eq!(d.next(&mut c), 2);
+        d.end();
+        assert!(!d.pending());
+        assert_eq!(d.next(&mut all), 0);
     }
 }

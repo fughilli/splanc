@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use ledmapper_netstack::ble::att::AttPdu;
 use ledmapper_netstack::blemesh::{self, Handles, LinkStats, MeshLink, Rx as MeshRx};
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
-use ledmapper_netstack::ble::{AclPacket, L2capReassembler};
+use ledmapper_netstack::ble::{AclPacket, L2capReassembler, ReplyDrain};
 use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT, LINK_2M};
 use ledmapper_netstack::improv::{Action, ImprovService, IMPROV_SVC_UUID, MAX_PASS, MAX_SSID};
 use ledmapper_netstack::rx::Buf;
@@ -84,7 +84,6 @@ const PLAYER_FRAME_MAX: usize = 1536;
 const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 4 + RING_BYTES as usize;
 /// Largest reply (matches the firmware's tx buffer); notified back in MTU chunks.
 const PLAYER_REPLY_MAX: usize = 2048;
-const PLAYER_TX_BUF_CAP: usize = PLAYER_REPLY_MAX + 4;
 /// Notify chunk on a link that never exchanged MTUs (the vendor + legacy app write unit);
 /// otherwise the negotiated ATT MTU - 3 (up to 244, one 251-octet LL PDU).
 const PLAYER_TX_CHUNK: usize = 180;
@@ -303,8 +302,7 @@ impl PlayerRx {
 static mut PLAYER_RX: PlayerRx = PlayerRx::new();
 // The current reply, length-prefixed, drained to the central in MTU chunks.
 // Heap-backed (see HeapBuf): allocated on connect, freed on disconnect.
-static mut PLAYER_TX_BUF: HeapBuf = HeapBuf::new();
-static mut PLAYER_TX_OFF: usize = 0;
+static mut PLAYER_TX: ReplyDrain = ReplyDrain::new();
 
 fn copy_out(src: &[u8], out: *mut u8, cap: u32) -> u32 {
     let n = src.len().min(cap as usize);
@@ -495,13 +493,10 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     L2CAP.reset(); // drop any partial fragment from a prior link
                     // Allocate the player-transport buffers for THIS session (freed on
                     // disconnect below) — they must not sit in permanent BSS starving the
-                    // TLS server's DMA-capable heap during a no-central wss stream. The
-                    // reply buffer waits for the first reply (ns_ble_player_notify): a
-                    // lamp-to-lamp mesh link never sends one, and its 2 KB is what the
-                    // controller's link buffers need on a mesh member.
+                    // TLS server's DMA-capable heap during a no-central wss stream. Replies
+                    // need no buffer: they go out from the caller's (ReplyDrain, #2225).
                     PLAYER_RX.alloc();
-                    PLAYER_TX_BUF.free();
-                    PLAYER_TX_OFF = 0;
+                    PLAYER_TX.end();
                     PLAYER_WRITES = 0;
                     IMPROV_USED = false;
                     CREDIT_SENT = None;
@@ -542,8 +537,7 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                 // subsequent heavy wss streaming session has the full DMA-capable pool.
                 unsafe {
                     PLAYER_RX.release();
-                    PLAYER_TX_BUF.free();
-                    PLAYER_TX_OFF = 0;
+                    PLAYER_TX.end();
                     if mesh().is_some_and(|m| m.active) {
                         mesh_event(MESH_EV_DOWN, HOST.peer());
                     }
@@ -884,7 +878,7 @@ pub extern "C" fn ns_ble_mesh_poll(out: *mut u8, cap: u32) -> u32 {
         let mut att = [0u8; GATT_RSP_MAX];
         let mut n = m.poll_setup(&mut att);
         // A peripheral's notifications share the TX characteristic: never mid-reply.
-        if n == 0 && (m.central || PLAYER_TX_OFF >= PLAYER_TX_BUF.len()) {
+        if n == 0 && (m.central || !PLAYER_TX.pending()) {
             n = m.poll_tx(&mut att);
         }
         if n == 0 {
@@ -926,18 +920,22 @@ pub extern "C" fn ns_ble_player_take_frame(out: *mut u8, cap: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_ble_player_notify(data: *const u8, len: u32) {
     unsafe {
-        PLAYER_TX_BUF.clear();
-        PLAYER_TX_OFF = 0;
+        // Sent from the caller's reply as it stands (ReplyDrain): no copy, so a reply goes
+        // out whatever the heap holds (#2225). The caller drains it at once with
+        // ns_ble_player_poll_notify, then calls ns_ble_player_notify_end.
         if data.is_null() || len as usize > PLAYER_REPLY_MAX {
+            PLAYER_TX.end();
             return;
         }
-        if PLAYER_TX_BUF.cap == 0 {
-            PLAYER_TX_BUF.alloc(PLAYER_TX_BUF_CAP); // the session's first reply
-        }
-        let src = core::slice::from_raw_parts(data, len as usize);
-        let _ = PLAYER_TX_BUF.extend(&(src.len() as u32).to_be_bytes());
-        let _ = PLAYER_TX_BUF.extend(src);
+        PLAYER_TX.start(data, len as usize);
     }
+}
+
+/// The reply passed to ns_ble_player_notify is no longer referenced (drained or abandoned):
+/// the caller may reuse its buffer.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_notify_end() {
+    unsafe { PLAYER_TX.end() }
 }
 
 /// Pop the next MTU chunk of the pending player reply as a ready-to-send TX
@@ -946,26 +944,29 @@ pub extern "C" fn ns_ble_player_notify(data: *const u8, len: u32) {
 #[no_mangle]
 pub extern "C" fn ns_ble_player_poll_notify(out: *mut u8, cap: u32) -> u32 {
     unsafe {
-        let total = PLAYER_TX_BUF.len();
-        if PLAYER_TX_OFF >= total {
+        if !PLAYER_TX.pending() {
             return 0;
         }
         let Some(conn) = HOST.conn_handle() else {
-            PLAYER_TX_OFF = total; // no link — abandon the drain
+            PLAYER_TX.end(); // no link — abandon the drain
             return 0;
         };
-        let Some(svc) = IMPROV.as_ref() else { return 0 };
-        let end = (PLAYER_TX_OFF + player_tx_chunk()).min(total);
+        let Some(svc) = IMPROV.as_ref() else {
+            PLAYER_TX.end();
+            return 0;
+        };
+        let mut chunk = [0u8; GATT_RSP_MAX];
+        let want = player_tx_chunk().min(GATT_RSP_MAX - 3);
+        let n = PLAYER_TX.next(&mut chunk[..want]);
         let mut att: Buf<GATT_RSP_MAX> = Buf::new();
         if att.extend(&[ATT_HANDLE_VALUE_NTF]).is_err()
             || att.extend(&svc.player_tx_handle().to_le_bytes()).is_err()
-            || att.extend(&PLAYER_TX_BUF.as_slice()[PLAYER_TX_OFF..end]).is_err()
+            || att.extend(&chunk[..n]).is_err()
         {
+            PLAYER_TX.end();
             return 0;
         }
-        let n = wrap_att_acl(conn, att.as_slice(), out, cap);
-        PLAYER_TX_OFF = end;
-        n
+        wrap_att_acl(conn, att.as_slice(), out, cap)
     }
 }
 
