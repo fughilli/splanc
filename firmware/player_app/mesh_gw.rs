@@ -729,6 +729,16 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                     });
                 }
             }
+            // (Held against what is known here now: it may have been caught up since.)
+            if let Some((node, l)) = s.behind.filter(|(_, l)| s.look.against(l) == splanc_mesh::look::Verdict::Behind) {
+                st.msg(40, |n| {
+                    n.u(1, node.into());
+                    n.bytes(2, &l.id);
+                    n.u(3, l.at_s.saturating_sub(1).into());
+                    n.u(4, u64::from(l.id[7] & crate::mesh_blob::GroupLook::SCENE != 0));
+                    n.u(5, u64::from(l.own_s != 0));
+                });
+            }
             // The topology (GetMesh.topology): this fixture's own, and the next page.
             if topo.is_some() {
                 write_pose_known(st, 26, 29, &s.topo.pose);

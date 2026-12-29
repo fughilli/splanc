@@ -31,7 +31,7 @@ import {
 import { mergeEvent, restartEvent } from "../src/store/deviceEvents";
 import { memberRestartEvent } from "../src/store/meshTelemetryEvents";
 import { eventTitle } from "../src/ui/screens/deviceEventsSheet";
-import { healthBody } from "../src/ui/screens/meshHealthSheet";
+import { healthBody, openMeshHealthSheet } from "../src/ui/screens/meshHealthSheet";
 
 const unhex = (h: string): Uint8Array => Uint8Array.from(h.match(/../g)!.map((b) => parseInt(b, 16)));
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString("base64");
@@ -202,4 +202,15 @@ test("the Health view lists the member's rows and flags degraded sync", () => {
   assert.ok(rows.length >= 10);
   const sync = rows.find((r) => r.textContent?.startsWith("Time sync"))!;
   assert.ok(sync.classList.contains("mesh-kv--warn"));
+});
+
+test("the Health view of a lamp on older firmware says so: no rows, no error, no further reads", async () => {
+  const g = new FakeGateway();
+  g.old.add(0x1005);
+  openMeshHealthSheet({ client: g, name: "Shelf", node: 0x1005, via: "Desk lamp" });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  const body = document.body.querySelector(".mesh-health")!;
+  assert.equal(body.textContent, "This fixture's firmware can't report its health yet. Update it to see it here.");
+  assert.equal(body.querySelectorAll(".mesh-kv").length, 0);
+  assert.deepEqual(g.asked, [0x1005]);
 });
