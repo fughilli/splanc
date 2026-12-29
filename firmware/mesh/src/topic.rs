@@ -51,6 +51,10 @@ pub const MAX_HZ: u8 = 50;
 /// An unchanged topic still goes out this often (receivers see it is alive).
 pub const KEEPALIVE_US: i64 = 500_000;
 
+/// A publisher silent this long that comes back with older sequence numbers has restarted. Two
+/// keepalives: longer than any packet is under way, shorter than a restart.
+pub const RESTART_US: i64 = 2 * KEEPALIVE_US;
+
 /// How far a packet travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Scope {
@@ -358,10 +362,15 @@ impl RxStats {
         if self.rx > 0 && origin == self.origin {
             let d = seq.wrapping_sub(self.last_seq);
             if d == 0 || d >= 0x8000 {
-                self.stale += 1;
-                return false;
+                // Behind the last one: late or repeated, unless nothing newer has come for a
+                // while. Then the publisher has restarted and counts from 0 again.
+                if now_us - self.last_us < RESTART_US {
+                    self.stale += 1;
+                    return false;
+                }
+            } else {
+                self.lost += d as u32 - 1;
             }
-            self.lost += d as u32 - 1;
         }
         if self.rx == 0 {
             self.first_us = now_us;
@@ -538,6 +547,22 @@ mod tests {
         assert_eq!(p.hz, MAX_HZ);
         p.set_hz(0);
         assert!(!p.due(10_000_000, true), "off");
+    }
+
+    /// A publisher that restarts counts from 0 again: it is heard at once, not only when it has
+    /// passed its old count (minutes at 20 Hz). A late packet still changes nothing.
+    #[test]
+    fn a_restarted_publisher_is_heard_again() {
+        let mut r = RxStats::default();
+        for seq in 0..7147u32 {
+            assert!(r.accept(7, seq as u16, 50_000 * i64::from(seq), None));
+        }
+        let t = 50_000 * 7146;
+        assert!(!r.accept(7, 7100, t + 300_000, None), "late: dropped");
+        assert!(r.accept(7, 0, t + 3_000_000, None), "back after its restart");
+        assert!(r.accept(7, 1, t + 3_050_000, None));
+        assert!(!r.accept(7, 0, t + 3_060_000, None), "a repeat");
+        assert_eq!((r.rx, r.stale, r.lost, r.last_seq), (7149, 2, 0, 1));
     }
 
     #[test]
