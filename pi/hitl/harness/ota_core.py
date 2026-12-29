@@ -134,7 +134,7 @@ class PushResult:
     boot_s: float | None = None  # INSTALLED -> the new app's welcome
     healthy_s: float | None = None  # -> last_result "ok"
     final: dict[str, Any] = field(default_factory=dict)  # last ota_status, as a dict
-    outcome: str = ""  # "ok" | "rolled_back" | a refusal code
+    outcome: str = ""  # "ok" | "rolled_back" | "unconfirmed" | a refusal code
 
     def throughput_kib_s(self) -> float | None:
         if not self.transfer_s:
@@ -301,6 +301,16 @@ async def push(
                 r.outcome = "ok"
                 r.healthy_s = time.monotonic() - t3
                 progress("healthy", r.final)
+                break
+            # A C6 player on its own trial (firmware/player_app/trial.h) that is reachable but
+            # missed something by the deadline keeps the update and says so: never "ok".
+            if (
+                st.mode == MODE_APP
+                and st.last_result == "unconfirmed"
+                and st.app_version == m.version
+            ):
+                r.outcome = "unconfirmed"
+                progress("unconfirmed", r.final)
                 break
             if st.mode == MODE_LOADER and st.loader_reason in ("no_app", "incomplete"):
                 r.outcome = st.loader_reason

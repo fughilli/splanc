@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_app_desc.h>
 #include <esp_attr.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
@@ -17,11 +18,14 @@
 #include "firmware/player_app/build_info.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/serial_log.h"
+#include "firmware/player_app/trial.h"
 
 // main.cpp (weak: some bench images link this without the player).
 extern "C" void lm_planned_restart_prepare(void) __attribute__((weak));
 // netstack_transport.cpp (weak, as above): a mesh member tells its gateway it is leaving.
 void netstack_mesh_leaving(void) __attribute__((weak));
+// safe_start.cpp (weak, as above).
+extern "C" bool lm_safe_start_active(void) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (lm_planned_restart_prepare) lm_planned_restart_prepare();
@@ -35,7 +39,11 @@ namespace {
 
 constexpr const char *kOtaNs = "splanc_ota";
 
-bool g_pending = false;          // this boot is a fresh install, pending verify
+// kOldRule: pending verify, the bootloader and boot.rs health decide (no loader to hand over
+// to, or marking valid failed). kTrial: the app's own trial (trial.h). kTrialStay: the same,
+// after selecting the loader failed: stays in the app and doesn't try again this start.
+enum : uint8_t { kNotPending = 0, kOldRule = 1, kTrial = 2, kTrialStay = 3 };
+uint8_t g_pending = kNotPending;
 bool g_network_required = false; // the loader was online when it booted us
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
@@ -150,6 +158,96 @@ int status_reply(uint8_t state, const char *error, uint8_t *out, size_t cap) {
   return (int)ota_encode_status(&s, out, cap);
 }
 
+uint64_t self_note(bool proven) {
+  return lm_trial::note_of(esp_app_get_description()->app_elf_sha256, proven);
+}
+
+// A start with a loader behind it: the trial's three early writes (trial.h). The order
+// matters: a cut between any two leaves the loader's retry no more spent than before.
+// Returns whether this start is on trial.
+bool trial_begin(bool pending) {
+  lm_trial::Boot b{};
+  b.pending = pending;
+  b.wifi_stored = ota_app_loader_reachable();
+  b.self = self_note(false);
+  Preferences p;
+  if (p.begin(kOtaNs, true)) {
+    b.retry = p.getUChar("retry", 0);
+    b.installed = p.getUInt("pending", 0) != 0;
+    b.note_read = p.isKey("trial");
+    b.note = b.note_read ? p.getULong64("trial", 0) : 0;
+    p.end();
+  }
+  const lm_trial::Plan plan = lm_trial::at_boot(b);
+  bool wrote = true;
+  if (plan.clear_retry || plan.write_note || plan.confirm) {
+    wrote = p.begin(kOtaNs, false);
+    if (wrote) {
+      if (plan.clear_retry) wrote = p.putUChar("retry", 0) == 1;
+      if (plan.write_note) wrote = p.putULong64("trial", plan.note) == 8 && wrote;
+      if (plan.confirm) {  // no Wi-Fi stored: confirmed at once, the clients' "ok"
+        wrote = p.putString("last", "ok") > 0 && wrote;
+        wrote = p.putUInt("pending", 0) == 4 && wrote;
+        strcpy(g_last, "ok");
+      }
+      p.end();
+    }
+  }
+  if (plan.mark_valid) {
+    const esp_err_t e = esp_ota_mark_app_valid_cancel_rollback();
+    Log().printf("[ota] trial: start from the loader marked valid at %lu ms (err=%d) retry=%u\n",
+                 (unsigned long)millis(), (int)e, (unsigned)b.retry);
+  }
+  if (!wrote) Log().printf("[ota] trial: the settings store refused a write\n");
+  return plan.on_trial;
+}
+
+// Out of the trial, back to the loader: the clients read "rolled_back", as after the
+// bootloader's own rollback.
+void trial_note_rolled_back() {
+  Preferences p;
+  if (!p.begin(kOtaNs, false)) return;
+  p.putString("last", "rolled_back");
+  p.putUInt("pending", 0);
+  p.end();
+}
+
+void trial_poll(uint32_t now, bool render_alive, bool reachable) {
+  lm_trial::Health h = {now, render_alive, reachable,
+                        lm_safe_start_active && lm_safe_start_active(), true};
+  lm_trial::Verdict v = lm_trial::poll(h);
+  if (v == lm_trial::Verdict::kToLoader) {
+    if (g_pending == kTrialStay) return;
+    h.wifi_stored = ota_app_loader_reachable();
+    v = lm_trial::poll(h);
+  }
+  if (v == lm_trial::Verdict::kWait) return;
+  if (v == lm_trial::Verdict::kToLoader) {
+    Log().printf("[ota] trial: not reachable by the deadline\n");
+    planned_restart_prep();
+    ota_app_to_loader();     // returns only if the loader can't be selected
+    g_pending = kTrialStay;  // keeps running, as safe start does without a way out
+    disarm_health_deadline();
+    return;
+  }
+  g_pending = kNotPending;
+  disarm_health_deadline();
+  const bool ok = v == lm_trial::Verdict::kProven;
+  const char *last = ok ? "ok" : "unconfirmed";
+  Preferences p;
+  if (p.begin(kOtaNs, false)) {
+    p.putULong64("trial", self_note(true));
+    p.putUInt("pending", 0);
+    p.putUChar("retry", 0);
+    p.putUChar("net", 0);
+    p.putString("last", last);
+    p.end();
+  }
+  strcpy(g_last, last);
+  Log().printf("[ota] trial: %s after %lu ms (unmet: %s)\n", last, (unsigned long)now,
+               ok ? "-" : lm_trial::unmet(h));
+}
+
 }  // namespace
 
 int ota_app_stand_in_status(uint8_t *out, size_t cap) {
@@ -188,7 +286,16 @@ void ota_app_boot() {
 
   esp_ota_img_states_t st;
   g_pending = running && esp_ota_get_state_partition(running, &st) == ESP_OK &&
-              st == ESP_OTA_IMG_PENDING_VERIFY;
+                      st == ESP_OTA_IMG_PENDING_VERIFY
+                  ? kOldRule
+                  : kNotPending;
+  if (ota_layout()) {
+    const bool on_trial = trial_begin(g_pending != kNotPending);
+    const bool still = g_pending != kNotPending &&
+                       esp_ota_get_state_partition(running, &st) == ESP_OK &&
+                       st == ESP_OTA_IMG_PENDING_VERIFY;
+    g_pending = still ? kOldRule : on_trial ? kTrial : kNotPending;
+  }
   if (g_pending) arm_health_deadline(OTA_WATCHDOG_MS);
 
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
@@ -196,8 +303,8 @@ void ota_app_boot() {
                g_network_required, g_last);
 }
 
-// A pending install that crashes is the bootloader's to roll back.
-bool ota_app_has_loader() { return ota_layout() && !g_pending; }
+// An install that is still pending verify is the bootloader's to roll back if it crashes.
+bool ota_app_has_loader() { return ota_layout() && g_pending != kOldRule; }
 
 bool ota_app_loader_reachable() {
   // The loader joins with what the app stored (NVS "ledmapper" ssid/pass, loader_main.cpp).
@@ -228,13 +335,14 @@ void ota_app_to_loader() {
     w.putUChar("handoff", OTA_HANDOFF_UPDATE);
     w.end();
   }
+  if (g_pending >= kTrial) trial_note_rolled_back();
   delay(100);
   esp_restart();  // in setup(): nothing runs yet that would have to stop
 }
 
-bool ota_app_pending() { return g_pending; }
+bool ota_app_pending() { return g_pending != kNotPending; }
 
-void ota_app_poll(bool render_alive, bool tls_ready, bool leased) {
+void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable) {
   uint32_t now = millis();
   if (g_handoff_at != 0 && (int32_t)(now - g_handoff_at) >= 0) {
     g_handoff_at = 0;
@@ -245,11 +353,12 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased) {
     esp_restart();
   }
   if (!g_pending) return;
+  if (g_pending >= kTrial) return trial_poll(now, render_alive, reachable);
   OtaHealthC h = {now, render_alive, tls_ready, g_network_required, leased};
   const char *why = nullptr;
   uint8_t v = ota_health(&h, &why);
   if (v == 1) {
-    g_pending = false;
+    g_pending = kNotPending;
     esp_ota_mark_app_valid_cancel_rollback();
     disarm_health_deadline();
     Preferences p;

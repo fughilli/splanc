@@ -11,10 +11,14 @@ reservations), each phase on the device the previous one left:
                 the same Wi-Fi with NO provisioning, the same TLS identity and the
                 same stored map.
   2. upgrade  — A -> B over the air (B reports fw_version "+b"); B must prove healthy.
-  3. crash    — an app that aborts at boot: the bootloader rolls back to the loader,
-                which reports rolled_back; then B again, over the air, recovers it.
-  4. unhealthy— an app that never becomes healthy (no render task): its health check
-                rolls it back at the deadline; B again recovers it.
+  3. crash    — an app that aborts at boot: on the C6 players (own trial, trial.h) it is
+                valid at once and its crashes go by safe start, which hands it to the
+                loader at the 7th start (Wi-Fi stored), reporting rolled_back; then B again,
+                over the air, recovers it.
+  4. unhealthy— an app that never becomes healthy (no render task): reachable over
+                Bluetooth, so at the deadline it stays and reports "unconfirmed" (never
+                "ok", never the loader: a reachable lamp keeps its app); B again, over the
+                air from the app, recovers it.
   5. powercut — an update interrupted half way by a chip reset (the rig can reset a
                 DUT over USB but cannot cut its power; a reset aborts the flash write
                 the same way): the loader comes back in recovery, the client resumes
@@ -447,13 +451,19 @@ def run(args) -> int:
                     )
                 )
         # -- 3/4. broken apps roll back; B recovers ---------------------------------
-        for name, key in (("crash", "pkg_crash"), ("unhealthy", "pkg_unhealthy")):
+        for name, key, expect in (
+            ("crash", "pkg_crash", "rolled_back"),
+            ("unhealthy", "pkg_unhealthy", "unconfirmed"),
+        ):
             if name in args.phases:
-                ota_phase(name, pkgs[key], "rolled_back", health_s=300.0)
+                ota_phase(name, pkgs[key], expect, health_s=300.0)
                 if name == "crash":
-                    # The image aborts in setup() right after ota_app_boot: the loader must
-                    # name that step (the boot mark survives the rollback into the loader).
-                    seen = [m for m in phase_marks.get(name, []) if m.who == "loader"]
+                    # The image aborts in setup() right after ota_app_boot: that step must be
+                    # named. The loader names it when the bootloader rolled back (the boot
+                    # mark survives that); on the own trial the crashes are safe start's, whose
+                    # planned restart into the loader leaves a clean mark, so the app names
+                    # its last crash at its next start.
+                    seen = [m for m in phase_marks.get(name, []) if m.who in ("loader", "app")]
                     checks.append(
                         oc.Check(
                             "crash.boot_mark_reported",

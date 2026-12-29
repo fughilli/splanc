@@ -15,9 +15,11 @@ void ota_app_boot();
 // From loop(): evaluate health while pending verify (mark valid / roll back), clear
 // the crash counter once the boot is stable, and run a scheduled handoff restart.
 // `render_alive`: the render task advanced in the last couple of seconds.
-void ota_app_poll(bool render_alive, bool tls_ready, bool leased);
+// `reachable`: Bluetooth is up, or a real lease with TLS ready (the app's own trial, trial.h).
+void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable = false);
 
-// This boot is a freshly installed update still awaiting confirmation (pending verify).
+// This boot is a freshly installed update still awaiting confirmation (pending verify, or on
+// the app's own trial).
 bool ota_app_pending();
 
 // For safe start (safe_start.h): there is a loader to fall back to, and the hand-over to it

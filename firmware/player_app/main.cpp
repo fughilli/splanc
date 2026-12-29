@@ -7750,6 +7750,21 @@ void setup() {
   boot_step(lm_bootmark::kConsole);
   // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
   lm_devlog::boot();
+#if !defined(LM_LINK)
+  // OTA (docs/design/ota.md), then safe start (docs/design/safe-start.md): nothing that can
+  // crash goes before these two. A start from the loader is marked valid here (trial.h), and
+  // from then on only safe start's count ends a crash loop: a crash between the two would
+  // restart the lamp without end, with neither Bluetooth nor the loader to reach it by.
+  boot_step(lm_bootmark::kOtaBoot);
+  ota_app_boot();
+  {
+    // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+    // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
+    const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
+    if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
+  }
+  boot_step(lm_bootmark::kConsole);
+#endif
   Serial.begin(115200);
   // Logging is async (serial_log.h): Log() only appends to an in-RAM ring, and
   // the low-priority drain task started below does the actual Serial writes — so
@@ -7822,23 +7837,18 @@ void setup() {
   }
   lm_panic_note.magic = 0;
 #endif
-  // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
+#if defined(LM_LINK)
+  // OTA (docs/design/ota.md): the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
   // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
-  // saved settings that can cause them; then the loader.
-#if defined(LM_LINK)
+  // saved settings that can cause them.
   // A P4's way out is its C6, once that has run our front end. No loader to hand over to.
   safe_start_boot(link_had_front_end(), /*has_loader=*/false);
   if (safe_start_active() && g_n_modules > 0) {
     g_n_modules = 0;
     safe_start_left_off("tracker");
   }
-#else
-  // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
-  // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
-  const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
-  if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
   safe_fault_at(kSafeFaultCrashEarly);
@@ -8562,9 +8572,10 @@ void loop() {
     // roll back merely because the AP is gone (wifi-rejoin-policy.md "OTA").
     bool wants_net = netstack_wifi_wants_network();
     LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
-                                   netstack_leased() || !wants_net));
+                                   netstack_leased() || !wants_net,
+                                   improv_ble_up() || (netstack_leased() && device_cert_ready())));
 #else
-    ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED);
+    ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED, improv_ble_up() || softap_up);
 #endif
   }
   if (fs_ok) {
