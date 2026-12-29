@@ -1,7 +1,8 @@
 /**
  * Settings ▸ AI ▸ "Splanc AI credits" — the account card: balance (with the
  * low / empty state), buy more, Sign in with Apple / Google (link, unlink,
- * sign out), the recovery e-mail (masked; add / change),
+ * sign out; offered only while the relay has it switched on), the recovery
+ * e-mail (masked; add / change),
  * recent activity (the statement) and the danger zone. Every multi-step task
  * (buying, e-mail, restore, delete) opens the dedicated flow
  * (ui/screens/creditsFlow.ts); this card only shows state and entry points.
@@ -27,6 +28,7 @@ import {
   type CreditsBalance,
   type StatementEntry,
 } from "../../effects/ai/providers/credits";
+import { PROVIDER_LABEL, signinProviders, type SigninProvider } from "../../effects/ai/providers/creditsSignin";
 
 /** `group` is the Settings card builder (legend + Card) the AI tab uses. */
 export function creditsAccountCard(group: (legend: string) => HTMLElement): HTMLElement {
@@ -37,27 +39,31 @@ export function creditsAccountCard(group: (legend: string) => HTMLElement): HTML
   g.append(box);
 
   if (!getCreditsSession()) {
+    const restore = Button({ label: "Restore an account", variant: "quiet", onClick: () => openCreditsFlow("restore") });
+    const restoreRow = row(Button({ label: "Get Splanc AI credits", icon: "ai", onClick: () => openCreditsFlow("buy") }), restore);
+    void signinProviders().then(({ providers }) => {
+      if (providers.length === 0) return;
+      restore.replaceWith(Button({ label: "Sign in or restore an account", variant: "quiet", onClick: () => openCreditsFlow("restore") }));
+    });
     box.append(
       dim("Use Claude without an API key: buy a pack of prepaid credits and pay only for what you use. Your prompts aren't stored."),
-      row(
-        Button({ label: "Get Splanc AI credits", icon: "ai", onClick: () => openCreditsFlow("buy") }),
-        Button({ label: "Sign in or restore an account", variant: "quiet", onClick: () => openCreditsFlow("restore") }),
-      ),
+      restoreRow,
     );
     return g;
   }
 
   box.append(dim("Checking your balance…"));
   const load = (): void => {
-    void loadCreditsBalance().then((r) => {
+    void Promise.all([loadCreditsBalance(), signinProviders()]).then(([r, { providers }]) => {
       if ("balance" in r) {
-        box.replaceChildren(...account(r.balance, load));
+        box.replaceChildren(...account(r.balance, providers, load));
       } else if ("signedOut" in r) {
         // 401: restored on another device (which signs this one out), or the
         // account was deleted. Offer to restore; or start over.
         box.replaceChildren(
           callout(
-            "This device is signed out of your Splanc AI account. That happens when the account is restored on another device, or deleted. Sign in again, or restore it with your recovery email.",
+            "This device is signed out of your Splanc AI account. That happens when the account is restored on another device, or deleted. " +
+              (providers.length ? "Sign in again, or restore it with your recovery email." : "Restore it with your recovery email."),
             true,
           ),
           row(
@@ -80,7 +86,7 @@ export function creditsAccountCard(group: (legend: string) => HTMLElement): HTML
   return g;
 }
 
-function account(b: CreditsBalance, reload: () => void): HTMLElement[] {
+function account(b: CreditsBalance, providers: SigninProvider[], reload: () => void): HTMLElement[] {
   const out: HTMLElement[] = [];
 
   // Balance (+ low / empty).
@@ -113,7 +119,8 @@ function account(b: CreditsBalance, reload: () => void): HTMLElement[] {
   }
   out.push(row(Button({ label: empty ? "Buy credits" : "Buy more credits", icon: "ai", onClick: () => openCreditsFlow("buy") })));
 
-  out.push(signinSection(b));
+  const signin = signinSection(b, providers);
+  if (signin) out.push(signin);
 
   // Recovery e-mail.
   const email = creditsEmail(b);
@@ -225,15 +232,19 @@ function appStoreSections(b: CreditsBalance, reload: () => void): HTMLElement[] 
 
 /** Sign in with Apple / Google: what's linked (one line each, its own
  * action beside it), link another, sign out. Every change opens its flow. */
-function signinSection(b: CreditsBalance): HTMLElement {
-  const sec = section("Sign-in");
+function signinSection(b: CreditsBalance, providers: SigninProvider[]): HTMLElement | null {
   const ids = b.identities ?? [];
+  // Switched off (or unreachable) and nothing linked: nothing to offer. The
+  // recovery e-mail below is what keeps the credits then.
+  if (ids.length === 0 && providers.length === 0) return null;
+  const names = (ps: readonly SigninProvider[]) => ps.map((p) => PROVIDER_LABEL[p]).join(" or ");
+  const sec = section("Sign-in");
   if (ids.length === 0) {
     sec.append(
       b.available_credits > 0
-        ? callout("Not signed in. Sign in with Apple or Google so these credits follow you to a new device.", true)
-        : dim("Sign in with Apple or Google so your credits follow you to a new device."),
-      row(Button({ label: "Sign in with Apple or Google", onClick: () => openCreditsFlow("signin") })),
+        ? callout(`Not signed in. Sign in with ${names(providers)} so these credits follow you to a new device.`, true)
+        : dim(`Sign in with ${names(providers)} so your credits follow you to a new device.`),
+      row(Button({ label: `Sign in with ${names(providers)}`, onClick: () => openCreditsFlow("signin") })),
     );
     return sec;
   }
@@ -246,11 +257,11 @@ function signinSection(b: CreditsBalance): HTMLElement {
       ),
     );
   }
-  const missing = (["apple", "google"] as const).filter((p) => !ids.some((i) => i.provider === p));
+  const missing = providers.filter((p) => !ids.some((i) => i.provider === p));
   if (missing.length) {
     sec.append(
       line(
-        `Add ${missing.map((p) => (p === "apple" ? "Apple" : "Google")).join(" or ")} as another way to sign in.`,
+        `Add ${names(missing)} as another way to sign in.`,
         Button({ label: "Add sign-in", variant: "quiet", onClick: () => openCreditsFlow("signin") }),
       ),
     );
