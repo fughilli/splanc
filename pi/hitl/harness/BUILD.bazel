@@ -1502,10 +1502,16 @@ py_test(
 py_test(
     name = "web_ota_journey",
     timeout = "eternal",
-    srcs = ["hitl_web_ota.py"],
+    srcs = [
+        "hitl_ota.py",
+        "hitl_web_ota.py",
+    ],
     args = [
         "--restart-blackout=75",
-        "--stall=12",
+        # Longer than any restart: the update must wait for as long as the lamp is away.
+        "--stall=200",
+        "--start-app",
+        "--unsteady",
     ],
     data = [
         "//firmware/player_app:esp32c6_netstack_ota_b_testsigned",
