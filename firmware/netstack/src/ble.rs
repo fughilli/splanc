@@ -10,6 +10,7 @@
 //!
 //! Zero allocation; bounded by input.
 
+use crate::blemesh::frame_head;
 use crate::rx::{Buf, Overflow};
 
 /// BLE spec caps an L2CAP PDU (LE) well under this; size to the controller's RX.
@@ -119,6 +120,145 @@ pub mod att {
         }
         let handle = u16::from_le_bytes([pdu.params[0], pdu.params[1]]);
         Some((handle, &pdu.params[2..]))
+    }
+}
+
+/// The answer to a player request that came while the session had no room to receive it
+/// ([`FrameRx::take_refused`]): the app protocol's `ServerMessage{error{code: "busy"}}`,
+/// already encoded, so sending it needs no memory. The app treats `busy` as "short of
+/// memory for a moment" and asks again (web client.ts). Checked against the protocol's
+/// encoder in firmware/player_app/tests/busy_reply.rs.
+pub static PLAYER_BUSY_REPLY: &[u8] = b"\x4a\x2f\x0a\x04busy\x12\x27short of memory for a moment, try again";
+
+/// Inbound `[u32 BE len][payload]` frames from a GATT write stream, reassembled in a
+/// buffer the caller provides (heap, held while a central is connected). One whole
+/// frame is handed out IN PLACE ([`FrameRx::peek`]) and dropped after its reply
+/// ([`FrameRx::consume`]): no second copy of a request, so answering one needs no memory
+/// beyond the buffer the session opened with (#2225, D-962).
+///
+/// Without a buffer (the session found no room for it), a write that begins a player
+/// frame (no mesh flag) is remembered ([`FrameRx::take_refused`]) so the request gets a
+/// "busy" answer instead of silence.
+pub struct FrameRx {
+    ptr: *mut u8,
+    cap: usize,
+    len: usize,
+    refused: bool,
+    /// A frame is handed out ([`FrameRx::peek`]) and not yet consumed: bytes keep their
+    /// place until then (a push only appends; a mesh take waits).
+    held: bool,
+}
+
+impl FrameRx {
+    pub const fn new() -> Self {
+        FrameRx { ptr: core::ptr::null_mut(), cap: 0, len: 0, refused: false, held: false }
+    }
+
+    /// Use `cap` bytes at `ptr` (null: none) as the reassembly buffer, empty.
+    ///
+    /// # Safety
+    /// `ptr..ptr+cap` stays valid and exclusively this reassembler's until [`FrameRx::detach`].
+    pub unsafe fn attach(&mut self, ptr: *mut u8, cap: usize) {
+        self.ptr = ptr;
+        self.cap = if ptr.is_null() { 0 } else { cap };
+        self.len = 0;
+        self.held = false;
+    }
+
+    /// Stop using the buffer (the caller frees it); returns it (null if none).
+    pub fn detach(&mut self) -> *mut u8 {
+        let p = self.ptr;
+        *self = FrameRx::new();
+        p
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.ptr.is_null()
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        if self.ptr.is_null() {
+            return &[];
+        }
+        // SAFETY: len <= cap, inside the attached buffer.
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    /// Append a GATT write's bytes; on overflow (a desync), resync from empty (while a frame
+    /// is handed out, the write is dropped instead). Without a buffer, remember a player
+    /// request so it can be answered "busy".
+    pub fn push(&mut self, chunk: &[u8]) {
+        if self.ptr.is_null() {
+            if frame_head(chunk).is_some_and(|(mesh, _)| !mesh) {
+                self.refused = true;
+            }
+            return;
+        }
+        if self.len + chunk.len() > self.cap {
+            if !self.held {
+                self.len = 0;
+            }
+            return;
+        }
+        // SAFETY: len + chunk.len() <= cap.
+        unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), self.ptr.add(self.len), chunk.len()) };
+        self.len += chunk.len();
+    }
+
+    /// Whether a player request arrived with no buffer to receive it (cleared by the call).
+    pub fn take_refused(&mut self) -> bool {
+        core::mem::replace(&mut self.refused, false)
+    }
+
+    /// The next whole frame of the given kind (`mesh`) at most `max` bytes long, in place:
+    /// (payload, length). None while it is still arriving, or the other kind's turn. A bad
+    /// length resyncs from empty. Valid until [`FrameRx::consume`] or [`FrameRx::detach`].
+    pub fn peek(&mut self, mesh: bool, max: usize) -> Option<(*const u8, usize)> {
+        let (is_mesh, flen) = frame_head(self.as_slice())?;
+        if is_mesh != mesh {
+            return None;
+        }
+        if flen == 0 || flen > max {
+            self.len = 0;
+            return None;
+        }
+        if self.len < 4 + flen {
+            return None;
+        }
+        self.held = true;
+        // SAFETY: 4 + flen <= len.
+        Some((unsafe { self.ptr.add(4) as *const u8 }, flen))
+    }
+
+    /// Drop the frame [`FrameRx::peek`] returned, keeping any bytes of the next one.
+    pub fn consume(&mut self) {
+        self.held = false;
+        let Some((_, flen)) = frame_head(self.as_slice()) else { return };
+        let n = 4 + flen;
+        if n >= self.len {
+            self.len = 0;
+            return;
+        }
+        // SAFETY: n < len; overlapping move within the buffer.
+        unsafe { core::ptr::copy(self.ptr.add(n), self.ptr, self.len - n) };
+        self.len -= n;
+    }
+
+    /// [`FrameRx::peek`] + copy into `out` + [`FrameRx::consume`] (the mesh link's frames,
+    /// which it keeps). 0 if none; a frame larger than `out` is dropped with a resync.
+    pub fn take(&mut self, out: &mut [u8], mesh: bool, max: usize) -> usize {
+        if self.held {
+            return 0; // a player request is being answered in place: wait for its consume
+        }
+        let Some((p, n)) = self.peek(mesh, max) else { return 0 };
+        if out.len() < n {
+            self.len = 0;
+            return 0;
+        }
+        // SAFETY: peek's frame is inside the buffer.
+        out[..n].copy_from_slice(unsafe { core::slice::from_raw_parts(p, n) });
+        self.consume();
+        n
     }
 }
 
@@ -289,5 +429,91 @@ mod tests {
         d.end();
         assert!(!d.pending());
         assert_eq!(d.next(&mut all), 0);
+    }
+
+    fn frame(mesh: bool, payload: &[u8]) -> [u8; 64] {
+        let mut b = [0u8; 64];
+        let v = payload.len() as u32 | if mesh { crate::blemesh::MESH_FLAG } else { 0 };
+        b[..4].copy_from_slice(&v.to_be_bytes());
+        b[4..4 + payload.len()].copy_from_slice(payload);
+        b
+    }
+
+    #[test]
+    fn frame_rx_hands_out_a_request_in_place() {
+        let mut store = [0u8; 128];
+        let mut rx = FrameRx::new();
+        unsafe { rx.attach(store.as_mut_ptr(), store.len()) };
+        let a = frame(false, b"hello");
+        let b = frame(false, b"get");
+        rx.push(&a[..3]); // a write split mid-header
+        assert!(rx.peek(false, 64).is_none());
+        rx.push(&a[3..9]);
+        rx.push(&b[..7]); // the next request, already arriving
+        let (p, n) = rx.peek(false, 64).unwrap();
+        assert_eq!(unsafe { core::slice::from_raw_parts(p, n) }, b"hello");
+        // In place: the pointer is inside the session's buffer, no copy anywhere.
+        assert_eq!(p, unsafe { store.as_ptr().add(4) });
+        rx.consume();
+        let (p, n) = rx.peek(false, 64).unwrap();
+        assert_eq!(unsafe { core::slice::from_raw_parts(p, n) }, b"get");
+        rx.consume();
+        assert!(rx.peek(false, 64).is_none());
+        assert_eq!(rx.as_slice().len(), 0);
+        assert!(!rx.take_refused());
+    }
+
+    #[test]
+    fn frame_rx_keeps_a_handed_out_request_in_place() {
+        let mut store = [0u8; 24];
+        let mut rx = FrameRx::new();
+        unsafe { rx.attach(store.as_mut_ptr(), store.len()) };
+        rx.push(&frame(false, b"req")[..7]);
+        rx.push(&frame(true, b"m")[..5]); // a mesh frame queued behind it
+        let (p, n) = rx.peek(false, 64).unwrap();
+        rx.push(&[9u8; 20]); // would overflow: dropped, the request stays put
+        let mut out = [0u8; 8];
+        assert_eq!(rx.take(&mut out, true, 64), 0); // no move while it's answered
+        assert_eq!(unsafe { core::slice::from_raw_parts(p, n) }, b"req");
+        rx.consume();
+        assert_eq!(rx.take(&mut out, true, 64), 1);
+        assert_eq!(out[0], b'm');
+    }
+
+    #[test]
+    fn frame_rx_with_no_buffer_answers_busy_not_silence() {
+        // The session found no room for its buffer (largest block 1,108 B while the mesh
+        // starts): the request can't be read, but it is noticed, so the phone gets "busy".
+        let mut rx = FrameRx::new();
+        unsafe { rx.attach(core::ptr::null_mut(), 1540) };
+        assert!(!rx.ready());
+        let req = frame(false, b"hello");
+        rx.push(&req[..9]);
+        rx.push(&req[9..12]); // a continuation write: no head of its own, still one request
+        assert!(rx.peek(false, 64).is_none());
+        assert!(rx.take_refused());
+        assert!(!rx.take_refused()); // one answer per refusal
+        // A mesh peer's frame is not a phone request: no player "busy" for it.
+        rx.push(&frame(true, b"m")[..5]);
+        assert!(!rx.take_refused());
+    }
+
+    #[test]
+    fn frame_rx_mesh_and_bad_lengths() {
+        let mut store = [0u8; 32];
+        let mut rx = FrameRx::new();
+        unsafe { rx.attach(store.as_mut_ptr(), store.len()) };
+        rx.push(&frame(true, b"abc")[..7]);
+        assert!(rx.peek(false, 64).is_none()); // the mesh's turn
+        let mut out = [0u8; 8];
+        assert_eq!(rx.take(&mut out, true, 64), 3);
+        assert_eq!(&out[..3], b"abc");
+        rx.push(&frame(false, &[7u8; 20])[..24]);
+        assert!(rx.peek(false, 10).is_none()); // over the maximum: resync
+        assert_eq!(rx.as_slice().len(), 0);
+        rx.push(&[0u8; 40]); // overflow: resync from empty
+        assert_eq!(rx.as_slice().len(), 0);
+        assert_eq!(rx.detach(), store.as_mut_ptr());
+        assert!(!rx.ready());
     }
 }

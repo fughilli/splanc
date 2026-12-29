@@ -54,9 +54,12 @@ uint32_t ns_ble_conn_interval_req(uint32_t mode, uint8_t *out, uint32_t cap);
 uint32_t ns_ble_take_conn_param_result();
 void ns_ble_request_2m();
 uint32_t ns_ble_poll_notify(uint8_t *out, uint32_t cap);
-// Player-protocol transport (the second GATT service): take a reassembled
-// inbound frame, notify a reply back (chunked), flush queued TX chunks.
-uint32_t ns_ble_player_take_frame(uint8_t *out, uint32_t cap);
+// Player-protocol transport (the second GATT service): the next reassembled
+// request in place, notify a reply back (chunked), flush queued TX chunks.
+uint32_t ns_ble_player_peek_frame(const uint8_t **frame);  // the next request, in place
+void ns_ble_player_consume_frame();                         // drop it (its reply is sent)
+uint32_t ns_ble_player_refused();  // 1: a request came with no room to receive it
+const uint8_t *ns_ble_player_busy_reply(uint32_t *len);  // error{busy}, encoded, static
 void ns_ble_player_notify(const uint8_t *data, uint32_t len);
 uint32_t ns_ble_player_poll_notify(uint8_t *out, uint32_t cap);
 void ns_ble_player_notify_end();  // the reply is no longer referenced (sent from it, no copy)
@@ -688,51 +691,47 @@ bool improv_ble_phone_used() {
   return improv_ble_central_connected() && (g_player_used || ns_ble_improv_used() != 0);
 }
 
+static void player_ble_send(const uint8_t *reply, uint32_t n) {
+  uint8_t out[256];
+  ns_ble_player_notify(reply, n);
+  uint32_t m;
+  while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+  ns_ble_player_notify_end();  // `reply` is the caller's buffer: drained before it changes
+  player_notify_sent();
+}
+
 void player_ble_poll() {
   player_notify_track();
-  // The 1536-B reassembly scratch is heap-backed and held ONLY while a central is
-  // connected — mirroring the Rust-side player buffers (ble_ffi.rs HeapBuf). During
-  // a heavy wss streaming session no central is connected, so this frees ~1.5 KB of
-  // DMA-capable SRAM back to the TLS server (see the "board unreachable" root cause).
-  static uint8_t *frame = nullptr;
-  if (!improv_ble_central_connected()) {
-    if (frame) {
-      free(frame);
-      frame = nullptr;
-    }
-    return;
-  }
-  if (!frame) {
-    frame = static_cast<uint8_t *>(malloc(1536));  // >= PLAYER_FRAME_MAX (ble_ffi.rs)
-    if (!frame) return;
-  }
-  uint8_t out[256];
+  if (!improv_ble_central_connected()) return;
+  // Each request is answered where it was received (the session's receive buffer, heap
+  // held while a central is connected): no second copy, so answering needs no memory
+  // the session didn't open with (#2225, D-962).
+  const uint8_t *frame = nullptr;
   uint32_t n;
-  while ((n = ns_ble_player_take_frame(frame, 1536)) > 0) {
+  while ((n = ns_ble_player_peek_frame(&frame)) > 0) {
     const uint8_t *reply = nullptr;
     g_player_used = true;
     int r = lm_player_ble_reply(frame, (size_t)n, &reply);
-    if (r > 0 && reply) {
-      ns_ble_player_notify(reply, (uint32_t)r);
-      uint32_t m;
-      while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
-      ns_ble_player_notify_end();  // `reply` is the player's buffer: drained before it changes
-      player_notify_sent();
-    }
-    // r == 0: fire-and-forget (no reply). r < 0: bad frame — already consumed.
+    if (r > 0 && reply) player_ble_send(reply, (uint32_t)r);
+    // r == 0: fire-and-forget (no reply). r < 0: bad frame.
+    ns_ble_player_consume_frame();
+  }
+  if (ns_ble_player_refused()) {
+    g_player_used = true;
+    Log().printf("[ble] request refused: no room to receive it (largest block %u B), answered busy\n",
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    // error{busy}, a constant (netstack PLAYER_BUSY_REPLY): sending it needs no memory. The app
+    // treats busy as "short of memory for a moment" and asks again.
+    uint32_t bn = 0;
+    const uint8_t *busy = ns_ble_player_busy_reply(&bn);
+    player_ble_send(busy, bn);
   }
 }
 
 void player_ble_push(const uint8_t *data, size_t len) {
   if (!improv_ble_central_connected() || data == nullptr || len == 0) return;
-  ns_ble_player_notify(data, (uint32_t)len);
-  uint8_t out[256];
-  uint32_t m;
-  while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
-  ns_ble_player_notify_end();
-  player_notify_sent();
+  player_ble_send(data, (uint32_t)len);
 }
-
 extern "C" bool lm_kiosk_enabled(void);  // kiosk_ffi.rs
 
 bool improv_ble_take_identify() { return ns_ble_take_identify() != 0; }
