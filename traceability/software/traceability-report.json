@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6264,
+    "test_cases": 6266,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 5193,
+    "test_cases_unowned": 5195,
     "test_cases_quarantined": 0,
     "gaps": 125
   },
@@ -4848,6 +4848,15 @@
         "owners": [
           "PR-47"
         ],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//tools/ci_policy:workflow_gh_cli_test": {
+        "cases": 2,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true,
         "in_lane": true
@@ -44475,6 +44484,26 @@
         "PR-47"
       ],
       "file": "tools/ci_policy/test_rig_deploy_keys.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_gh_cli_test#tools.ci_policy.test_workflow_gh_cli::test_a_lost_gh_is_found",
+      "target": "//tools/ci_policy:workflow_gh_cli_test",
+      "path": "tools.ci_policy.test_workflow_gh_cli::test_a_lost_gh_is_found",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_gh_cli.py"
+    },
+    {
+      "case": "//tools/ci_policy:workflow_gh_cli_test#tools.ci_policy.test_workflow_gh_cli::test_gh_survives_the_disk_cleanup",
+      "target": "//tools/ci_policy:workflow_gh_cli_test",
+      "path": "tools.ci_policy.test_workflow_gh_cli::test_gh_survives_the_disk_cleanup",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "tools/ci_policy/test_workflow_gh_cli.py"
     },
     {
       "case": "//tools/ci_policy:workflow_secrets_test#tools.ci_policy.test_workflow_secrets::test_each_secret_is_used_only_by_the_workflows_of_its_role",
