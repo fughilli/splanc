@@ -323,6 +323,8 @@ export class BridgeObject {
         const b = await body();
         return this.personalToken(b["label"] ?? "", b["client"] ?? "", bid, origin);
       }
+      case "/erase":
+        return this.erase((await req.json()) as { code?: string; confirm: boolean }, bid);
       case "/bugs/verify":
         return json({ ok: await this.verifyBugCaller(req, bid, origin) });
       default:
@@ -336,6 +338,48 @@ export class BridgeObject {
     if (await this.state.storage.get<Meta>("meta")) return json({ error: "exists" }, 409);
     await this.state.storage.put<Meta>("meta", { pub, bid, created: this.nowS() });
     return json({ ok: true });
+  }
+
+  /** Delete everything stored for this bridge, or (without `confirm`) count it. */
+  private async erase(b: { code?: string; confirm: boolean }, bid: string): Promise<Response> {
+    const stored: Record<string, number> = { records: 0, effects: 0, paired_clients: 0 };
+    for (const k of (await this.state.storage.list()).keys()) {
+      stored["records"]!++;
+      if (k.startsWith("fx:")) stored["effects"]!++;
+      if (k.startsWith("grant:")) stored["paired_clients"]!++;
+    }
+    if (!stored["records"]) return json({ error: "nothing is stored for this bridge" }, 404);
+    if (b.code !== undefined && (await this.pairing())?.code !== b.code) {
+      return json({ error: "the bridge isn't showing this pairing code now" }, 403);
+    }
+    const connected = this.bridge() !== undefined;
+    if (!b.confirm) return json({ erased: false, bridge_id: bid, connected, stored });
+    // The pairing code lives in the Directory.
+    await this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName("global")).fetch("https://directory/code/clear", {
+      method: "POST",
+      body: JSON.stringify({ bridge: bid }),
+    });
+    this.endLive(["*"]);
+    this.failAll(410, "this bridge was erased");
+    for (const ws of this.state.getWebSockets("bridge")) {
+      try {
+        ws.close(1000, "this bridge was erased");
+      } catch {
+        // already closing
+      }
+    }
+    // Every key, whatever it is called: a kind of record added later goes too.
+    for (;;) {
+      const keys = [...(await this.state.storage.list({ limit: 128 })).keys()];
+      if (!keys.length) break;
+      await this.state.storage.delete(keys);
+    }
+    this.tokCache.clear();
+    this.touched.clear();
+    this.lib = null;
+    this.fileBugFlag = undefined;
+    this.toolsText = undefined;
+    return json({ erased: true, bridge_id: bid, connected, stored });
   }
 
   private async connect(req: Request, bid: string, origin: string): Promise<Response> {

@@ -383,6 +383,31 @@ agent reads: prompt injection, spam, offensive names), per-account quotas, attri
 licensing, and takedown. It would live in its own Durable Object class (not in any bridge's), with
 publishing as an explicit user action and results marked as third-party content.
 
+## Erasing a bridge
+
+Whoever runs the relay can delete everything it stores for one bridge: its id and public
+key, its tool list, the paired clients with their token hashes, a pending pairing code and
+the effects library.
+
+```
+export SPLANC_BRIDGE_ADMIN_TOKEN=...      # the relay's BRIDGE_ADMIN_TOKEN secret
+splanc-agent relay-erase <bridge id> --relay https://relay.example --code ABCD-EFGH
+splanc-agent relay-erase <bridge id> --relay https://relay.example --code ABCD-EFGH --yes
+```
+
+The first command only counts; `--yes` deletes, and that can't be undone with this tool.
+
+- **Is it their bridge?** Ask for the pairing code the bridge shows at that moment. With
+  `--code` the relay refuses unless it matches.
+- **The bridge must be off first,** or point at another relay. One that is still on
+  registers again by itself within seconds, under a new id and without the old data.
+- `POST /bridge/erase` answers `503` until `BRIDGE_ADMIN_TOKEN` is set.
+- For the hosted relay, use the Worker's `workers.dev` address; `splanc.pages.dev` doesn't
+  forward this route.
+- Not covered: reports sent with `/feedback`, issues filed on GitHub, short-lived rate
+  counters and the host's logs. Cloudflare can restore a Durable Object's storage for up to
+  30 days.
+
 ## Free-tier budget
 
 Workers Free plan limits (Cloudflare docs, checked 2026-10): Worker requests 100,000/day (10 ms
@@ -487,6 +512,8 @@ them), and the bridge host's own security.
   page, PKCE, single-use codes, confidential clients, tampered client ids, CIMD), refresh
   rotation + reuse detection, `/pair`, RFC 7009, revoke-all, offline `503`, `405` GET, in-flight
   requests failing fast when the bridge drops, no token passthrough, hashes-only storage.
+- `//agent:relay_erase_test`: erasing one bridge: all its records go, another bridge's stay,
+  operator only, a wrong pairing code refused, and the command.
 - `//agent:relay_clients_test`: the paired-client list (in `hello`, `grants` frames only for a
   bridge that asked, labels and kinds for connectors, the app and personal tokens, grants from
   before grant records), last-used throttling (one write per minute, refresh counts, pushes),
