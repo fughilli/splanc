@@ -50,13 +50,17 @@ export interface MemberOutcome {
   ok: boolean;
   /** "Saved", "Effect store full", "Didn't answer in time", … */
   text: string;
+  /** It didn't get the change (it is off or out of reach), as against refusing it. */
+  missed?: boolean;
+  /** Its name, for a lamp only this phone's list of the mesh knows. */
+  name?: string;
 }
 
 /** Why one member's answer failed, in words. */
-export function memberText(status: string | number | undefined, code?: number): { ok: boolean; text: string } {
+export function memberText(status: string | number | undefined, code?: number): { ok: boolean; text: string; missed?: boolean } {
   const st = typeof status === "number" ? (MEMBER_STATUS[status] ?? String(status)) : (status ?? "MESH_MEMBER_OK");
   if (st === "MESH_MEMBER_OK") return { ok: true, text: "Saved" };
-  if (st === "MESH_MEMBER_MISSING") return { ok: false, text: "Didn't answer in time" };
+  if (st === "MESH_MEMBER_MISSING") return { ok: false, text: "Didn't answer in time", missed: true };
   if (st === "MESH_MEMBER_REFUSED") return { ok: false, text: "Refused it (its firmware may be too old)" };
   if (code === MEMBER_STORE_FULL) return { ok: false, text: "Effect store full: delete an effect on it first" };
   if (code === MEMBER_STORE_NO_SPACE) return { ok: false, text: "Low on flash: delete an effect on it first" };
@@ -86,8 +90,18 @@ export class GroupOutcome {
     }
   }
 
+  /** Whether fixture `node` is in the answers. */
+  has(node: number): boolean {
+    return this.byNode.has(node);
+  }
+
+  /** A fixture of the mesh the gateway didn't mention: not heard lately. */
+  miss(node: number, name?: string): void {
+    this.set(node, { ok: false, text: "Not reached: it may be off", missed: true, ...(name ? { name } : {}) });
+  }
+
   /** The worst answer wins: a fixture that missed one write didn't get the change. */
-  private set(node: number, o: { ok: boolean; text: string }): void {
+  private set(node: number, o: Omit<MemberOutcome, "node">): void {
     const prev = this.byNode.get(node);
     if (prev && !prev.ok) return;
     this.byNode.set(node, { node, ...o });

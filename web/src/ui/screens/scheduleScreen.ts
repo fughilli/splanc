@@ -73,6 +73,7 @@ import {
 import { deviceHasLoops, durationWords, readLoop, summaryDetail, type Loop, type LoopSummary } from "../../net/loop";
 import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient } from "../../net/groupWrite";
 import { meshStore } from "../../store/meshStore";
+import { noteMissed } from "./missedWrites";
 import { nodeLabel } from "./meshModel";
 import { memberList, openLoopBuilderSheet, type LoopBuilderClient } from "./loopBuilder";
 import { installLoopStyles } from "./loop.css";
@@ -1383,7 +1384,8 @@ export function ScheduleScreen(_router: Router): Screen {
         }
       }
       // A group write shows its per-fixture result sheet instead (no toast on top of it).
-      if (group) showGroupResult(group);
+      const shown = await noteMissed(c as Partial<GroupClient>, group, { item: "schedule", itemId: draft.id, name: draft.label });
+      if (shown) showGroupResult(shown);
       else toast(isLoop() ? (editing ? "Loop time saved" : "Loop time added") : editing ? "Rule saved" : "Rule added");
       setStep("list");
       await refresh();
@@ -1473,16 +1475,19 @@ export function ScheduleScreen(_router: Router): Screen {
     render();
     try {
       const ids = [draft.id, ...(editStop ? [editStop.id] : [])];
+      const missedRule = { item: "schedule", itemId: draft.id, name: draft.label, deleted: true } as const;
       if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
         const out = new GroupOutcome();
         await groupRules(c, [], ids, out);
-        showGroupResult(out);
+        showGroupResult((await noteMissed(c as Partial<GroupClient>, out, missedRule)) ?? out);
       } else {
         for (const id of ids) {
           const st = await c.deleteSchedule({ id });
           const why = scheduleResultError(st.result);
           if (why && st.result !== "not_found") throw new Error(why);
         }
+        const missed = await noteMissed(c as Partial<GroupClient>, null, missedRule);
+        if (missed) showGroupResult(missed);
       }
       toast(isLoop() ? "Loop time deleted" : "Rule deleted");
       setStep("list");
@@ -1509,6 +1514,7 @@ export function ScheduleScreen(_router: Router): Screen {
       if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
         const out = new GroupOutcome();
         await groupRules(c, rules, [], out);
+        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: start.id, name: start.label });
         if (!out.allOk) showGroupResult(out);
       } else {
         const st = await c.setSchedule({ rules: rules.map(ruleToWire) });
@@ -1530,7 +1536,15 @@ export function ScheduleScreen(_router: Router): Screen {
       return;
     }
     try {
-      await saveRule(c, { ...r, enabled: on });
+      const rule = { ...r, enabled: on };
+      if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
+        const out = new GroupOutcome();
+        await groupRules(c, [rule], [], out);
+        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: r.id, name: r.label });
+        if (!out.allOk) showGroupResult(out);
+      } else {
+        await saveRule(c, rule);
+      }
       await refresh();
     } catch (e) {
       sw.set(r.enabled);

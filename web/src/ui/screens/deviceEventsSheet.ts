@@ -19,7 +19,7 @@ import { agoLabel, resetCause } from "../../net/lastReset";
 import { closeDetailParts, closeTitle, durationLabel } from "../../net/closeReason";
 import { uptimeLabel } from "../../net/deviceLogRecords";
 import type { LedMapperClient } from "../../net/client";
-import { deviceEvents, isAbnormal, type DeviceEvent, type SceneEvent } from "../../store/deviceEvents";
+import { deviceEvents, isAbnormal, type DeviceEvent, type MissedEvent, type SceneEvent } from "../../store/deviceEvents";
 import { Button, Sheet, Switch, toast } from "../kit";
 import { installAgentFeedbackStyles } from "./agentFeedbackSheet";
 
@@ -94,6 +94,8 @@ export function eventTitle(e: DeviceEvent): string {
       return e.line.split(" · ")[0]!;
     case "scene":
       return sceneEventTitle(e);
+    case "missed":
+      return missedEventTitle(e);
   }
 }
 
@@ -105,6 +107,24 @@ export function sceneEventTitle(e: SceneEvent): string {
   const bad = (e.members ?? []).filter((m) => !m.ok).length;
   if (bad > 0) return `${base}, refused by ${bad} lamp${bad === 1 ? "" : "s"}`;
   return `Scene “${e.sceneName || e.sceneId}” not ${verb}`;
+}
+
+const MISSED = {
+  schedule: { noun: "schedule rule", open: "Open schedule", route: "#/device/schedule" },
+  loop: { noun: "loop", open: "Open loops", route: "#/device/loops" },
+  scene: { noun: "scene", open: "Open Show mode", route: "#/show" },
+} as const;
+
+/** "Didn't get the schedule rule “Tree on”", or that it was deleted. */
+export function missedEventTitle(e: MissedEvent): string {
+  const what = `the ${MISSED[e.item].noun}${e.name ? ` “${e.name}”` : ""}`;
+  return e.deleted ? `May still have ${what}` : `Didn't get ${what}`;
+}
+
+/** What helps, in one sentence. */
+export function missedEventHelp(e: MissedEvent): string {
+  if (!e.deleted) return "Turn it on and save again.";
+  return `Deleted on the other lamps while this one was off: turn it on, connect to it and delete the ${MISSED[e.item].noun} there.`;
 }
 
 /** The event's detail line: when, why, how long the boot before ran, firmware. */
@@ -124,6 +144,7 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     const i = e.incident;
     parts.push(`Boot ${i.bootCount}, up ${uptimeLabel(i.uptimeMs)}${e.atFrom === "seen" ? " (time unknown: read now)" : ""}`);
   }
+  if (e.kind === "missed") parts.push(missedEventHelp(e));
   if (e.kind === "scene") {
     parts.push(e.line);
     for (const m of e.members ?? []) parts.push(`${m.name}: ${m.text}`);
@@ -190,6 +211,11 @@ export function openDeviceEventsSheet(deviceId: string, name: string, deps: Even
     for (const e of list) root.append(eventRow(e));
   };
 
+  const openEditor = (route: string): void => {
+    sheet.close();
+    window.location.hash = route;
+  };
+
   const eventRow = (e: DeviceEvent): HTMLElement => {
     const row = document.createElement("div");
     row.className = "dev-event";
@@ -218,6 +244,13 @@ export function openDeviceEventsSheet(deviceId: string, name: string, deps: Even
       actions.append(
         Button({ label: "Report", icon: "alert", variant: "quiet", onClick: () => openDeviceReportSheet(e, deps) }),
       );
+      row.append(actions);
+    }
+    if (e.kind === "missed") {
+      const m = MISSED[e.item];
+      const actions = document.createElement("div");
+      actions.className = "dev-event-actions";
+      actions.append(Button({ label: m.open, icon: "chevron", variant: "quiet", onClick: () => openEditor(m.route) }));
       row.append(actions);
     }
     return row;
