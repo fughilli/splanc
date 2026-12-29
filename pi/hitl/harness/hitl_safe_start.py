@@ -36,6 +36,7 @@ import time
 from contextlib import ExitStack
 
 import safe_start_gate_core as core
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEDS = 300  # more than a safe start drives
@@ -219,11 +220,13 @@ class Gate:
 
         frame = oc.client(set_hardware_config=oc.pb.SetHardwareConfig(channel=0, led_count=n))
         rt = self.res.tmp
-        p = self.res.ssh_serialized(
+        # Not under the USB lock: this may wait minutes for the BLE adapter.
+        p = self.res.ssh(
             f"PYTHONPATH={rt} python3 {rt}/hitl_ble_player.py exchange "
-            f"--frames-b64 {base64.b64encode(frame).decode()} --address {shlex.quote(self.ble)}",
+            f"--frames-b64 {base64.b64encode(frame).decode()} --address {shlex.quote(self.ble)} "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g}",
             capture=True,
-            timeout=240,
+            timeout=240 + PROVISION_LOCK_WAIT_S,
         )
         for line in reversed((p.stdout or "").splitlines()):
             if line.startswith("{"):
