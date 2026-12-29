@@ -22,6 +22,7 @@ void *count_alloc(size_t n) {
 std::vector<int> g_returned;  // lent tags given back by release (the FX aux region's halves)
 void release(Op *op) {
   if (op == nullptr) return;
+  release(op->pair);  // a leader's record goes with it (main.cpp fs_wq_free)
   if (op->lent) g_returned.push_back(op->lent);
   g_live--;
   free(op);
@@ -58,6 +59,120 @@ struct Flash {
 };
 
 auto nolock = [] {};
+
+// Pairs (#1991): fx.pb and the record that names it (mesh_look.bin, mesh_blob.rs LocalLook).
+// The fake hash of an effect is its bytes, padded: what the record names and boot_pair checks.
+const char *kFx = "/lfs/fx.pb", *kSel = "/lfs/fx_sel.pb", *kLook = "/lfs/mesh_look.bin", *kSide = "/lfs/mesh_look.new";
+std::string fake_hash(const std::string &fx) {
+  std::string h = fx;
+  h.resize(32, '#');
+  return h;
+}
+std::string record(const std::string &fx, uint32_t at_s) {
+  std::string r = "LK";
+  r += '\x01';
+  r += '\x01';
+  for (int i = 0; i < 4; i++) r += (char)(at_s >> (8 * i));
+  r += fake_hash(fx);
+  r += std::string(12, '\0');  // the GroupLook behind it
+  return r;
+}
+bool fits(const Op &fx, const Op &rec) {
+  return fs_wq::record_ok(rec.data(), rec.len) && memcmp(rec.data() + 8, fake_hash(val(&fx)).data(), 32) == 0;
+}
+
+// A flash of whole-file steps (each write is temp + sync + rename: all or nothing), recording
+// the files after every step (a power cut there), and failing the write numbered `fail_at`
+// (1-based; 0: none) as a full store does.
+struct PairFlash {
+  std::map<std::string, std::string> files;
+  std::vector<std::map<std::string, std::string>> cuts;
+  int writes = 0, fail_at = 0;
+  void cut() { cuts.push_back(files); }
+  bool write(const char *path, const Op &op) {
+    if (++writes == fail_at) return false;  // nothing changed (the temp file never renamed)
+    files[path] = val(&op);
+    cut();
+    return true;
+  }
+  bool rename(const char *from, const char *to) {
+    auto it = files.find(from);
+    if (it == files.end()) return false;
+    files[to] = it->second;
+    files.erase(it);
+    cut();
+    return true;
+  }
+  bool remove(const char *path) {
+    if (files.erase(path)) cut();
+    return true;
+  }
+  void apply(const Op &op) {
+    if (op.pair != nullptr) {
+      fs_wq::apply_pair(
+          op, kSide, [&](const char *p, const Op &o) { return write(p, o); },
+          [&](const char *a, const char *b) { return rename(a, b); }, [&](const char *p) { return remove(p); });
+    } else if (strcmp(op.path, kLook) == 0) {
+      fs_wq::apply_record(op, kSide, [&](const char *p, const Op &o) { return write(p, o); },
+                          [&](const char *p) { return remove(p); });
+    } else if (op.remove) {
+      remove(op.path);
+    } else {
+      write(op.path, op);
+    }
+  }
+};
+
+// What the lamp starts with after a cut at `files` (main.cpp fs_pair_boot, then the grade a37e's
+// board check uses): "pair", "new effect, older record", "old effect, newer record", "no effect".
+// `order`: the effects, oldest first.
+std::string boot_grade(std::map<std::string, std::string> files, const std::vector<std::string> &order) {
+  if (files.count(kSide)) {
+    const std::string &side = files[kSide];
+    const bool fwd = files.count(kFx) &&
+                     fs_wq::boot_pair(reinterpret_cast<const uint8_t *>(side.data()), side.size(),
+                                      reinterpret_cast<const uint8_t *>(fake_hash(files[kFx]).data()));
+    if (fwd) files[kLook] = side;
+    files.erase(kSide);
+  }
+  if (!files.count(kFx)) return "no effect";
+  const std::string fx = files[kFx];
+  const std::string rec = files.count(kLook) ? files[kLook] : "";
+  if (rec.size() >= 40 && rec.compare(8, 32, fake_hash(fx)) == 0) return "pair";
+  int fi = -1, ri = -1;
+  for (int i = 0; i < (int)order.size(); i++) {
+    if (order[i] == fx) fi = i;
+    if (rec.size() >= 40 && rec.compare(8, 32, fake_hash(order[i])) == 0) ri = i;
+  }
+  return ri < fi ? "new effect, older record" : "old effect, newer record";
+}
+
+// One save of effect `fx` as main.cpp does it with the mesh on: the frame (held for its
+// record), the old selection's removal; the record comes from the mesh's next pass.
+template <int N>
+void save_effect(Queue<N> &q, const std::string &fx, uint32_t now) {
+  put(q, w(kFx, fx));
+  put(q, rm(kSel));
+  q.hold(kFx, now);
+}
+template <int N>
+void record_arrives(Queue<N> &q, const std::string &fx, uint32_t at_s) {
+  Op *rec = w(kLook, record(fx, at_s));
+  Op *gone = nullptr;
+  const auto r = q.attach(kFx, rec, &gone, fits);
+  release(gone);
+  if (r == Queue<N>::kStale) {
+    release(rec);  // it names a frame that is no longer the pending one
+  } else if (r == Queue<N>::kAlone) {
+    put(q, rec);  // the short path (no queued frame of its own)
+  }
+}
+void release_pair(Op *op) {
+  if (op == nullptr) return;
+  release_pair(op->pair);
+  op->pair = nullptr;
+  release(op);
+}
 
 }  // namespace
 
@@ -364,6 +479,153 @@ int main() {
       assert(d["/lfs/fx.pb"] == (cut >= 3 ? "new-effect" : "old"));
     }
     release(op);
+  }
+
+  // Pairs (#1991): a power cut after every flash step of two effect saves in a row, the second
+  // arriving at every point of the first one's save (queued, in flight, written), its record
+  // before or after the next frame, and a full store failing each write in turn: the lamp
+  // always starts with a pair, the old effect with its record or a new one with its own.
+  {
+    const std::vector<std::string> order{"fxO", "fxA", "fxB"};
+    int runs = 0, cuts = 0;
+    for (int when = 0; when < 3; when++) {        // B arrives: A queued / in flight / written
+      for (int late = 0; late < 2; late++) {      // A's record before / after B's frame is queued
+        for (int fail = 0; fail <= 8; fail++) {   // the write that fails (0: none)
+          PairFlash f;
+          f.files[kFx] = "fxO";
+          f.files[kSel] = "selO";
+          f.files[kLook] = record("fxO", 100);
+          f.fail_at = fail;
+          f.cut();
+          Queue<8> q;
+          auto ap = [&](const Op &o) { f.apply(o); };
+          uint32_t now = 1000;
+          save_effect(q, "fxA", now);
+          assert(q.held(kFx) && fs_wq::step(q, nolock, nolock, ap, release_pair, now + 10, 3000) == 2);
+          auto b_arrives = [&] {
+            save_effect(q, "fxB", now);
+            if (late) record_arrives(q, "fxA", 200);  // (describes A: rides nowhere, B is queued)
+            record_arrives(q, "fxB", 300);
+          };
+          if (!late) record_arrives(q, "fxA", 200);
+          if (when == 0) b_arrives();
+          if (when == 1) {  // in flight: the writer took A, B comes before it is on the flash
+            Op *a = q.begin(now, 3000);
+            if (a != nullptr) {
+              b_arrives();
+              ap(*a);
+              q.end();
+              release_pair(a);
+            } else {
+              b_arrives();  // (A still waits for its record: B displaces it)
+            }
+          }
+          if (when == 2) {
+            while (fs_wq::step(q, nolock, nolock, ap, release_pair, now, 3000) == 1) {
+            }
+            b_arrives();
+          }
+          for (int i = 0; i < 40 && !q.idle(); i++, now += 100) fs_wq::step(q, nolock, nolock, ap, release_pair, now, 3000);
+          assert(q.idle());
+          for (const auto &c : f.cuts) {
+            const std::string g = boot_grade(c, order);
+            if (g != "pair") {
+              fprintf(stderr, "pair test: when=%d late=%d fail=%d: %s (fx %s)\n", when, late, fail, g.c_str(),
+                     c.count(kFx) ? c.at(kFx).c_str() : "-");
+            }
+            assert(g == "pair");
+            cuts++;
+          }
+          if (fail == 0) assert(f.files[kFx] == "fxB" && boot_grade(f.files, order) == "pair");
+          runs++;
+        }
+      }
+    }
+    printf("pair test: %d runs, %d cuts, all pairs\n", runs, cuts);
+  }
+  {  // Full store at the record's side file: the old pair stays whole, the frame isn't written.
+    PairFlash f;
+    f.files[kFx] = "fxO";
+    f.files[kLook] = record("fxO", 100);
+    f.fail_at = 1;
+    Queue<8> q;
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 200);
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, 0, 3000) == 1) {
+    }
+    assert(f.files[kFx] == "fxO" && f.files[kLook] == record("fxO", 100) && !f.files.count(kSide));
+  }
+  {  // A record change with no new effect (the group's look) while a pair is in flight: the
+     // short path, after the pair; newest wins on the flash.
+    PairFlash f;
+    f.files[kFx] = "fxO";
+    f.files[kLook] = record("fxO", 100);
+    Queue<8> q;
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 200);
+    Op *a = q.begin(0, 3000);
+    assert(a != nullptr && a->pair != nullptr);
+    record_arrives(q, "fxA", 250);  // (A in flight: nothing to ride on)
+    assert(val(q.find(kLook)) == record("fxA", 250));
+    f.apply(*a);
+    q.end();
+    release_pair(a);
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, 0, 3000) == 1) {
+    }
+    assert(f.files[kFx] == "fxA" && f.files[kLook] == record("fxA", 250));
+  }
+  {  // The same effect shared again (same frame, a newer record): a side file names the newest
+     // record, never an older one. A pair cut after its side file: the boot finishes it; a
+     // record written on its own afterwards would have removed it first.
+    PairFlash f;
+    f.files[kFx] = "fxA";
+    f.files[kLook] = record("fxA", 100);
+    f.fail_at = 2;  // the frame's write (the side file is the first): the side file goes
+    Queue<8> q;
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 50);  // (no synced time on a new mesh: the newer record's time is lower)
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, 0, 3000) == 1) {
+    }
+    assert(f.files[kLook] == record("fxA", 100) && !f.files.count(kSide));  // the frame failed: old pair
+    f.fail_at = 0;
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 50);
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, 0, 3000) == 1) {
+    }
+    assert(f.files[kLook] == record("fxA", 50) && !f.files.count(kSide));  // the newer record, lower time
+    for (const auto &c : f.cuts) {  // and at every cut: the record that was newest on the flash
+      std::map<std::string, std::string> after = c;
+      const std::string want = c.count(kSide) ? c.at(kSide) : c.at(kLook);
+      assert(boot_grade(after, {"fxA"}) == "pair");
+      if (after.count(kSide) && fs_wq::boot_pair(reinterpret_cast<const uint8_t *>(c.at(kSide).data()), c.at(kSide).size(),
+                                                  reinterpret_cast<const uint8_t *>(fake_hash(c.at(kFx)).data())))
+        after[kLook] = after[kSide];
+      assert(after[kLook] == want);
+    }
+    // A record on its own removes a side file left behind (say a failed rename).
+    f.files[kSide] = record("fxA", 10);
+    Op *r = w(kLook, record("fxA", 60));
+    f.apply(*r);
+    release(r);
+    assert(!f.files.count(kSide) && f.files[kLook] == record("fxA", 60));
+  }
+  {  // No record within the wait (the mesh couldn't read the frame): the frame goes alone, and
+     // the record follows on the short path. Only here can a cut leave a new effect with its
+     // older record (the mesh repairs it at boot): the fallback, not the rule.
+    PairFlash f;
+    f.files[kFx] = "fxO";
+    f.files[kLook] = record("fxO", 100);
+    Queue<8> q;
+    save_effect(q, "fxA", 0);
+    assert(fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, 2999, 3000) == 2);
+    assert(fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, 3000, 3000) == 1);
+    assert(f.files[kFx] == "fxA");
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, 3000, 3000) == 1) {
+    }
+    // A drain (a planned restart) never waits for a record.
+    save_effect(q, "fxB", 4000);
+    assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, [] {}, 0));
+    assert(f.files[kFx] == "fxB");
   }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");

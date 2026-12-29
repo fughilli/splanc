@@ -660,6 +660,7 @@ void poll_fx_copy() {
 
 // The copy is only made current from a whole answer (poll_fx_copy), so its 0 is "no effect".
 extern "C" uint32_t lm_mesh_effect_unread() { return 0; }
+extern "C" uint32_t lm_mesh_effect_held() { return 0; }  // no pairs here (nothing persisted)
 extern "C" uint32_t lm_mesh_effect_file_at(uint32_t off, uint8_t *buf, uint32_t cap) {
   if (!fx_current() || off >= g_fx_len) return 0;
   const uint32_t n = cap < g_fx_len - off ? cap : g_fx_len - off;

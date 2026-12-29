@@ -59,6 +59,7 @@
 #include <unistd.h>  // fsync — flush a persisted file to flash before rename
 #include <dirent.h>  // the LED-groups module directory (/lfs/gm)
 #include <sys/stat.h>  // mkdir (/lfs/gm)
+#include "mbedtls/sha256.h"  // a pair's record names its fx.pb by hash (fs_wq::attach, fs_pair_boot)
 #if defined(LM_NETSTACK)
 // The heapless-WiFi transport variant: our own MAC/WPA2/CCMP/DHCP/TCP/TLS/WS replaces vendor
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
@@ -1139,6 +1140,10 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
                       bool remove_op, bool next = false);
 static bool fs_wq_put_op(fs_wq::Op *op, const char *path, bool next = false);
 static bool fs_wq_drop_lent_save();
+// The pair write's hooks into the queue (defined with it, below).
+static bool fs_wq_effect_held();
+enum FsRecordAttach { kRecordRode, kRecordStale, kRecordAlone };
+static FsRecordAttach fs_wq_attach_record(const uint8_t *buf, uint32_t len);
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -1229,6 +1234,10 @@ extern "C" uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) {
 // from (loaded here or from the mesh) and when, kept with fx.pb across a reboot, and fx.pb's
 // write counter, so the mesh notices a new one.
 static const char kMeshLookPath[] = "/lfs/mesh_look.bin";
+static const char kMeshLookSide[] = "/lfs/mesh_look.new";  // a pair's record, before its rename
+
+// 1: a queued fx.pb waits for its record (the mesh stores one even when it is unchanged).
+extern "C" uint32_t lm_mesh_effect_held() { return fs_wq_effect_held() ? 1 : 0; }
 
 extern "C" uint32_t lm_mesh_fx_gen(uint32_t *gen) {
   *gen = g_fx_gen;
@@ -1248,6 +1257,15 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
   // next after its fx.pb: ahead of anything queued before it (fs_wq::Queue::put_next).
   // No heap for the op: in place, as before.
   const bool gone = buf == nullptr || len == 0;
+  // The record of a queued fx.pb rides on it: both go down as a pair (fs_wq_apply).
+  if (!gone) {
+    const FsRecordAttach r = fs_wq_attach_record(buf, len);
+    if (r == kRecordRode) return 1;
+    if (r == kRecordStale) {  // of a frame no longer pending: its own record comes
+      Log().printf("[mesh] look record of an older frame dropped (the pending fx.pb gets its own)\n");
+      return 1;
+    }
+  }
   if (fs_wq_put(kMeshLookPath, buf, gone ? 0 : len, nullptr, 0, gone, true)) return 1;
   if (gone) {
     fs_remove(kMeshLookPath);
@@ -2591,6 +2609,33 @@ static bool kiosk_boot_attract() {
 // Mount the LittleFS store and restore a previously-mapped fixture: the map
 // first (sets the stored id), then its topology (validated against that id).
 // Runs in setup() before the render task starts, so no player_mutex is needed.
+// A cut in a pair's write (fs_wq::apply_pair) can leave mesh_look.new, always the newest
+// record: renamed over mesh_look.bin when it names the fx.pb on the flash, removed otherwise. Then fx.pb and its record belong together.
+static void fs_pair_boot() {
+  FILE *f = fs_open(kMeshLookSide, "rb");
+  if (f == nullptr) return;
+  uint8_t side[64], hash[32];
+  const size_t sn = fread(side, 1, sizeof side, f);
+  fclose(f);
+  bool have_fx = false;
+  if ((f = fs_open(kEffectPath, "rb")) != nullptr) {
+    mbedtls_sha256_context c;
+    mbedtls_sha256_init(&c);
+    mbedtls_sha256_starts(&c, 0);
+    uint8_t b[256];
+    size_t n;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) mbedtls_sha256_update(&c, b, n);
+    have_fx = ferror(f) == 0;
+    fclose(f);
+    mbedtls_sha256_finish(&c, hash);
+    mbedtls_sha256_free(&c);
+  }
+  const bool fwd = have_fx && fs_wq::boot_pair(side, sn, hash);
+  const bool ok = fwd ? rename(kMeshLookSide, kMeshLookPath) == 0 : remove(kMeshLookSide) == 0;
+  Log().printf("[fs] pair cut short: record %s%s\n", fwd ? "finished (renamed in)" : "undone (old pair kept)",
+               ok ? "" : ", FAILED");
+}
+
 static void stored_files_close();
 static void fs_begin_and_restore() {
   // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
@@ -2604,6 +2649,7 @@ static void fs_begin_and_restore() {
   }
   if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
+  fs_pair_boot();  // a pair cut short (#1991): finished or undone before anything reads them
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
   if (safe_start_active()) {
@@ -9041,9 +9087,17 @@ static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
 // An op's end (written, displaced, dropped): a lent op gives its FX aux half back first.
 static void fs_wq_free(fs_wq::Op *op) {
-  if (op != nullptr && op->lent) lm_aux_return(op->lent);
-  free(op);
+  // A leader's record goes with it (a chain, walked without recursion: stack bound).
+  while (op != nullptr) {
+    fs_wq::Op *next = op->pair;
+    if (op->lent) lm_aux_return(op->lent);
+    free(op);
+    op = next;
+  }
 }
+// How long a queued fx.pb waits for the mesh's record of it (lm_mesh_look_store), so both go
+// down as a pair (#1991); past it, the frame goes alone (the record follows as before).
+static constexpr uint32_t kFsPairWaitMs = 3000;
 
 // A read of a pending path: a FILE over a heap copy of its newest data.
 struct FsMem {
@@ -9201,6 +9255,23 @@ static void fs_wq_apply(const fs_wq::Op &op) {
     prefs.putString("name", name);
     return;
   }
+  if (op.pair != nullptr) {  // fx.pb with its record (fs_wq::apply_pair): both, or the old pair
+    const int64_t t0 = esp_timer_get_time();
+    const bool ok = fs_wq::apply_pair(
+        op, kMeshLookSide,
+        [](const char *path, const fs_wq::Op &o) {
+          return fs_write_parts_(path, o.data(), o.len, nullptr, 0, esp_timer_get_time());
+        },
+        [](const char *from, const char *to) { return rename(from, to) == 0; },
+        [](const char *path) { return remove(path) == 0 || errno == ENOENT; });
+    g_fs_usage_stale = true;
+    fs_note_written(op.path, op.data(), op.len, ok);
+    Log().printf("[fs] pair %s: fx.pb %u B + record %u B, %s in %lu ms\n", op.pair->remove ? "(no record)" : "",
+                 (unsigned)op.len, (unsigned)op.pair->len, ok ? "written" : "NOT written (old pair kept)",
+                 (unsigned long)((esp_timer_get_time() - t0) / 1000));
+    return;
+  }
+  if (strcmp(op.path, kMeshLookPath) == 0) remove(kMeshLookSide);  // fs_wq::apply_record (boot_pair)
   if (op.remove) {
     remove(op.path);
     g_fs_usage_stale = true;
@@ -9216,7 +9287,11 @@ static void fs_writer_task(void *) {
     for (uint32_t w = g_fs_loop_wants_us; w != 0 && (uint32_t)esp_timer_get_time() - w < kFsHoldOffUs;
          w = g_fs_loop_wants_us)
       vTaskDelay(1);
-    const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+    const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs);
+    if (r == 2) {  // fx.pb waits for its record (a pair): look again shortly
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
     if (r > 0) {
       fs_wq_lock();
       g_fs_wq_moved_ms = millis();
@@ -9344,6 +9419,37 @@ static bool fs_wq_ready() {
   return true;
 }
 
+static bool fs_wq_effect_held() {
+  if (g_fs_wq_mtx == nullptr) return false;
+  fs_wq_lock();
+  const bool h = g_fs_wq.held(kEffectPath);
+  fs_wq_unlock();
+  return h;
+}
+
+// The record of a queued fx.pb rides on it: both go down as a pair (fs_wq_apply). No heap for
+// the op, or no fx.pb queued: alone, as before.
+static FsRecordAttach fs_wq_attach_record(const uint8_t *buf, uint32_t len) {
+  if (!fs_wq_ready()) return kRecordAlone;
+  fs_wq::Op *op = fs_wq::make(fs_wq_alloc, kMeshLookPath, buf, len, nullptr, 0, false);
+  if (op == nullptr) return kRecordAlone;
+  fs_wq::Op *old = nullptr;
+  fs_wq_lock();
+  const auto r = g_fs_wq.attach(kEffectPath, op, &old, [](const fs_wq::Op &fx, const fs_wq::Op &rec) {
+    uint8_t h[32];
+    return fs_wq::record_ok(rec.data(), rec.len) && mbedtls_sha256(fx.data(), fx.len, h, 0) == 0 &&
+           memcmp(h, rec.data() + 8, 32) == 0;
+  });
+  fs_wq_unlock();
+  fs_wq_free(old);
+  if (r == decltype(g_fs_wq)::kRode) {
+    g_fs_async_n++;
+    return kRecordRode;
+  }
+  fs_wq_free(op);
+  return r == decltype(g_fs_wq)::kStale ? kRecordStale : kRecordAlone;
+}
+
 static constexpr size_t kFsLendMin = 1024;  // fs_wq_put: from here a save goes through an aux half
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op, bool next) {
@@ -9411,7 +9517,8 @@ static void fs_wq_write_now(const char *path) {
   fs_wq_unlock();
   if (task) return;
   const uint32_t prio = lm_prio_below_render();
-  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free) > 0) g_fs_async_inplace++;
+  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs) == 1)
+    g_fs_async_inplace++;
   lm_prio_restore(prio);
 }
 
@@ -9439,9 +9546,9 @@ static void fs_wq_loop_pass() {
   fs_wq_unlock();
   g_fs_writer_refused++;
   const uint32_t prio = lm_prio_below_render();
-  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs);
   lm_prio_restore(prio);
-  if (r <= 0) return;
+  if (r <= 0 || r == 2) return;
   g_fs_async_inplace++;
   fs_wq_lock();
   const int left = g_fs_wq.queued();
@@ -9514,6 +9621,13 @@ static void fs_persist_effect(const uint8_t *frame, size_t len) {
     fs_write_async(kEffectPath, frame, len);
   }
   fs_remove_async(kEffectSelPath);
+  // With the mesh on, fx.pb waits in the queue for the record the mesh makes of it (its next
+  // pass reads the queued frame, lm_mesh_look_store): they go down as a pair (#1991).
+  if (lm_mesh_on() && g_fs_wq_mtx != nullptr) {
+    fs_wq_lock();
+    g_fs_wq.hold(kEffectPath, millis());
+    fs_wq_unlock();
+  }
   fs_wq_write_now(kEffectPath);
   fs_wq_write_now(kEffectSelPath);
 }
