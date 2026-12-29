@@ -60,7 +60,7 @@ pub use sensor_ffi::*;
 // uniforms by name (docs/design/sensor-core.md).
 mod uniform_pool;
 // A member's IMU over the mesh (mesh_ffi.rs drives these; host tests too).
-pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_reads};
+pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_pub_gen, lm_topic_pub_record, lm_topic_pub_restore, lm_topic_reads};
 // The member records (DEVICE_LOG_MEMBER; the mesh crate shares the layout): lm_member_row.
 pub mod member_record;
 // The driver VM host (FUG-107): one `.fxb` I2C driver, exports into the pool.
