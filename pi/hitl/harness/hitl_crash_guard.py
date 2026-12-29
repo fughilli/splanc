@@ -40,6 +40,7 @@ from hitl_safe_start import Console, Gate, _runfile, restore
 HERE = os.path.dirname(os.path.abspath(__file__))
 HANDOVER = r"\[ota\] crash loop: handing over to the loader"
 LOADER_UP = r"serving: fs="
+LOADER_ENTRY = r"\[loader\] recovery: reason=(\w+)"
 FAULT6 = r"\[safe\] fault 6"
 START = r"\[boot\] reset_reason="
 LOADER_IDLE_S = 300  # boot.rs idle_timeout_ms
@@ -64,6 +65,8 @@ def wait_count(con: Console, pattern: str, n: int, timeout: float, t0: float) ->
 
 
 class Guard(Gate):
+    heal = ""  # an .ota without the fault, for (c)
+
     def exchange(self, frame: bytes, lock_wait: float = 20) -> dict:
         rt = self.res.tmp
         p = self.res.ssh(
@@ -171,10 +174,17 @@ class Guard(Gate):
         self.arm(5, nowhere=True)
         t0 = time.monotonic()
         self.restart()
-        ok = wait_count(self.con, HANDOVER, 2, 2 * (LOADER_IDLE_S + 180), t0)
-        n = count(self.con, HANDOVER, t0)
+        # Loader entries, whatever brought it there: on main a crash in the app's trial start
+        # after a loader visit is the bootloader's to roll back (reason=rolled_back, the
+        # loader for good until a power cut, PLAN row 54); with the trial fix it is another
+        # crash-loop hand-over. Either way the loader is the way in, and it must answer once
+        # the network is back.
+        ok = wait_count(self.con, LOADER_ENTRY, 2, 2 * (LOADER_IDLE_S + 180), t0)
+        reasons = [m.group(1) for x in self.con.since(t0) if (m := re.search(LOADER_ENTRY, x))]
         if not self.check(
-            ok, f"{what}: the loader more than once ({n} visits, " f"{time.monotonic() - t0:.0f} s)"
+            ok,
+            f"{what}: the loader more than once ({len(reasons)}: {', '.join(reasons)}; "
+            f"{count(self.con, HANDOVER, t0)} hand-overs; {time.monotonic() - t0:.0f} s)",
         ):
             return
         t_ld = time.monotonic()
@@ -183,9 +193,42 @@ class Guard(Gate):
         self.con.send(f"PROV {wifi[0]} {wifi[1]}")
         try:
             w = self.welcome(150)
-            self.check(w["loader"], f"{what}: the loader answers over Wi-Fi")
+            if not self.check(w["loader"], f"{what}: the loader answers over Wi-Fi"):
+                return
         except Exception as e:  # noqa: BLE001
             self.check(False, f"{what}: the loader answers over Wi-Fi ({e})")
+            return
+        if self.heal:
+            self.install(what)
+
+    def install(self, what: str) -> None:
+        """A firmware without the fault, installed from the loader the app's way: the lamp
+        must come back to an app that keeps running."""
+        import asyncio
+
+        import ota_core as oc
+        from hitl_ota import WssLink
+
+        pkg = open(self.heal, "rb").read()
+        t0 = time.monotonic()
+        try:
+            r = asyncio.run(oc.push(WssLink(self.tunnel), pkg, allow_downgrade=True))
+            _log(
+                f"{what}: installed {r.version} in {time.monotonic() - t0:.0f} s "
+                f"(transfer {r.transfer_s} s, healthy after {r.healthy_s} s)"
+            )
+            ok = r.healthy_s is not None
+        except Exception as e:  # noqa: BLE001
+            _log(f"{what}: install failed: {e!r}")
+            ok = False
+        if not self.check(ok, f"{what}: an install from the loader is accepted and proves healthy"):
+            return
+        t1 = time.monotonic()
+        time.sleep(70)
+        crashes = sum(1 for x in self.con.since(t1) if re.search(r"reset_reason=PANIC", x))
+        self.check(
+            crashes == 0, f"{what}: the installed app keeps running ({crashes} crashes in 70 s)"
+        )
 
 
 def run(args) -> int:
@@ -200,7 +243,8 @@ def run(args) -> int:
         r.acquire()
         stack.callback(r.release)
         helpers = ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
-        r.scp_to([bundle, *(os.path.join(HERE, f) for f in helpers)])
+        extra = [args.restore_bundle] if args.restore_bundle else []
+        r.scp_to([bundle, *extra, *(os.path.join(HERE, f) for f in helpers)])
         flash = (
             f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{os.path.basename(bundle)} "
             "--erase-fs --monitor --monitor-seconds 25"
@@ -220,6 +264,7 @@ def run(args) -> int:
                 try:
                     g = g or Guard(r, stack, con)
                     g.con, g.ip = con, ""
+                    g.heal = args.heal
                     g.ble = core.ble_address(boot)
                     assert g.ble, "no Bluetooth address in the boot log"
                     assert con.ask("SAFE", r"\[safe\] active=0", 60), "no console"
@@ -236,7 +281,26 @@ def run(args) -> int:
                             f.write("\n".join(con.since(0)))
                     con.close()
         finally:
-            restored = restore(r, flash.replace("25", "5"))
+            if args.restore_bundle:
+                # Back to the release the rig runs, and read its version back.
+                rb = os.path.basename(args.restore_bundle)
+                fp = r.ssh_serialized(
+                    f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{rb} --erase-fs --monitor "
+                    "--monitor-seconds 25",
+                    capture=True,
+                    timeout=300,
+                )
+                out = fp.stdout or ""
+                ver = re.search(r"\[loader\] boot (1\.\d+\.\d+)|\b(1\.\d+\.\d+)\b", out)
+                _log(
+                    f"[restore] {rb}: rc={fp.returncode}, version {(ver.group(1) or ver.group(2)) if ver else '?'}"
+                )
+                if fp.returncode != 0:
+                    restored = f"the restore flash failed (rc={fp.returncode})"
+                elif args.restore_version and args.restore_version not in out:
+                    restored = f"{args.restore_version} not read back after the restore"
+            else:
+                restored = restore(r, flash.replace("25", "5"))
     fails = g.fails if g else ["no phase ran"]
     _log(f"RESULT {'FAIL ' + '; '.join(fails) if fails else 'PASS'}")
     if restored:
@@ -252,6 +316,9 @@ def main() -> int:
     ap.add_argument("--unit", default=os.environ.get("HITL_DEVICE"), help="pin a DUT by name")
     ap.add_argument("--bundle", default=os.environ.get("HITL_BUNDLE_RUNFILE", core.BUNDLE))
     ap.add_argument("--phases", nargs="+", default=["a", "b"], choices=["a", "b", "c"])
+    ap.add_argument("--restore-bundle", default="", help="flash bundle to leave on the DUT")
+    ap.add_argument("--restore-version", default="", help="version that must be read back")
+    ap.add_argument("--heal", default="", help="(c): an .ota without the dev fault to install")
     ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
     return run(ap.parse_args())
 
