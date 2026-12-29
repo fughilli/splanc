@@ -34,6 +34,7 @@ import {
   purchaseChannel,
   refreshCreditsAvailability,
 } from "../creditsAvailability";
+import { requireCreditsConsent } from "../creditsConsent";
 
 /**
  * The integration surface for other UI (e.g. the first-run model picker's
@@ -351,6 +352,7 @@ export function makeCreditsProvider(cfg: CreditsProviderConfig): AiProvider {
       if (!aiCreditsEnabled()) throw new Error("Splanc AI credits are not enabled on this device.");
       const s = getCreditsSession();
       if (!s) throw new Error("Sign in to use Splanc AI credits.");
+      await requireCreditsConsent(s.account_id, opts.signal ?? undefined);
       const resp = await (cfg.fetchImpl ?? fetch)(`${creditsRelay()}/ai/v1/messages`, {
         method: "POST",
         // Only our session token: there is no Anthropic key on this path.
