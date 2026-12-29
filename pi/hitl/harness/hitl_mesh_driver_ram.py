@@ -20,6 +20,7 @@ frames in every cycle, `[drv] main heap:` lines only while the padded replacemen
 every Bluetooth request answered within 30 s not counting the wait for the rig's adapter.
 The pre-fix image fails in the first cycle (rig 4: failures within 7 s of every MESH ON).
 
+    bazel run //pi/hitl/harness:mesh_driver_ram_netstack   # any rig with a free C6, as CI
     bazel run //pi/hitl/harness:mesh_driver_ram_netstack -- --server http://hitl-rig-4:8087
 """
 
@@ -300,8 +301,6 @@ def main() -> int:
     ap.add_argument("--fx-compile", default=os.environ.get("FX_COMPILE_RUNFILE", ""))
     ap.add_argument("--touch-driver", default=os.environ.get("TOUCH_DRIVER_RUNFILE", ""))
     args = ap.parse_args()
-    if not args.server:
-        raise SystemExit("--server (or HITL_SERVER) is required")
     r = run(args)
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(r, f, indent=1)
