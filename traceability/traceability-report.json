@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6413,
+    "test_cases": 6422,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5282,
+    "test_cases_unowned": 5291,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -5457,7 +5457,7 @@
         "ran": true
       },
       "//web:connectionHardening_test": {
-        "cases": 29,
+        "cases": 30,
         "owned": 17,
         "quarantined": 0,
         "owners": [
@@ -5865,6 +5865,14 @@
         "owners": [
           "PR-34"
         ],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:findOverBluetooth_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true
       },
@@ -53875,6 +53883,16 @@
       "file": "web/dist-test/tests/connectionHardening.test.js"
     },
     {
+      "case": "//web:connectionHardening_test#connectionHardening::a once-trusted device that keeps refusing offers trust-again, and no Bluetooth button in a browser without Bluetooth, and still reconnects on its own (#444)",
+      "target": "//web:connectionHardening_test",
+      "path": "connectionHardening::a once-trusted device that keeps refusing offers trust-again, and no Bluetooth button in a browser without Bluetooth, and still reconnects on its own (#444)",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/connectionHardening.test.js"
+    },
+    {
       "case": "//web:connectionHardening_test#connectionHardening::a once-trusted device that refuses (busy with another client) is not sent to the trust page and reconnects when freed (#444)",
       "target": "//web:connectionHardening_test",
       "path": "connectionHardening::a once-trusted device that refuses (busy with another client) is not sent to the trust page and reconnects when freed (#444)",
@@ -59213,6 +59231,86 @@
       "level": "simulation",
       "declared": [],
       "file": "web/dist-test/tests/fec.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::a browser without Bluetooth: only the page, no button that can't work",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::a browser without Bluetooth: only the page, no button that can't work",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::a new address: Bluetooth first, the page under its name second",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::a new address: Bluetooth first, the page under its name second",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::saved at its name, found over Bluetooth: the new address is saved, on the same single record",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::saved at its name, found over Bluetooth: the new address is saved, on the same single record",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::saved at its old address, found over Bluetooth: the new address is saved, on the same single record",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::saved at its old address, found over Bluetooth: the new address is saved, on the same single record",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::something at the saved address refuses (a busy lamp, a forgotten certificate): its page first, as before",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::something at the saved address refuses (a busy lamp, a forgotten certificate): its page first, as before",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::the lamp's network isn't known here: nothing is sent, the Wi-Fi dialog asks",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::the lamp's network isn't known here: nothing is sent, the Wi-Fi dialog asks",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::the saved password is outdated: the app says so, and the lamp stays saved and within reach over Bluetooth",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::the saved password is outdated: the app says so, and the lamp stays saved and within reach over Bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
+    },
+    {
+      "case": "//web:findOverBluetooth_test#findOverBluetooth::the text promises nothing a phone can't keep",
+      "target": "//web:findOverBluetooth_test",
+      "path": "findOverBluetooth::the text promises nothing a phone can't keep",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/findOverBluetooth.test.js"
     },
     {
       "case": "//web:firmwareCache_test#firmwareCache::UNPINNED_CAP is the default cap",
