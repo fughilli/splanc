@@ -353,7 +353,11 @@ class WaitPolicy:
       blocked_timeout (300 s) — the rig is unhealthy: the daemon stopped answering, or
       it reports no unit that could ever serve us (unplugged).
     * cordon_migrate_after (120 s) — our host was cordoned for maintenance: try to
-      move to another host (see Reservation._migrate_off_cordoned)."""
+      move to another host (see Reservation._migrate_off_cordoned).
+    * hot (blocked "hot") — our host is too hot to start work (hitl-reserve's thermal
+      guard): try to move at once, and again every HOT_MIGRATE_EVERY_S while it stays
+      hot. A short hot spell fails nothing; a host still hot after its limit fails us
+      as rig-down (state released), like any rig-down."""
 
     def __init__(
         self,
@@ -464,6 +468,14 @@ class QueueWatch:
         return None
 
     def should_migrate(self, now: float) -> bool:
+        if self.aware and self.blocked == "hot":
+            # A hot host starts nothing; move right away, retrying at a modest pace
+            # while no other host can take us (each try surveys the whole pool).
+            last = getattr(self, "_hot_tried", None)
+            if last is not None and now - last < HOT_MIGRATE_EVERY_S:
+                return False
+            self._hot_tried = now
+            return True
         return (
             self.aware
             and self.blocked == "cordoned"
@@ -600,8 +612,19 @@ def _unit_serves(u: dict, unit_type: str, caps: list[str]) -> bool:
     return True
 
 
+# How often a waiter on a hot host (hitl-reserve thermal guard) re-tries moving.
+HOT_MIGRATE_EVERY_S = 30.0
+
+
+def host_is_hot(st: dict) -> bool:
+    """Whether a host's /status says it is too hot to start work (thermal guard)."""
+    return ((st.get("thermal") or {}).get("state")) == "hot"
+
+
 class HostSlot(NamedTuple):
-    """One pool host rated for one request (see host_slot)."""
+    """One pool host rated for one request (see host_slot). `cordoned` means "starts
+    nothing now": in maintenance, or too hot (thermal guard). Routing uses such a
+    host only when nothing else can serve the request."""
 
     base: str
     admit: int  # free matching units the daemon could activate right now (caps applied)
@@ -677,7 +700,7 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
             ahead = min(ahead, at_or_above)
     else:
         ahead = int(st.get("queue_length") or 0)
-    return HostSlot(base, admit, ahead, capacity, bool(st.get("cordoned")))
+    return HostSlot(base, admit, ahead, capacity, bool(st.get("cordoned")) or host_is_hot(st))
 
 
 def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
@@ -1038,7 +1061,10 @@ class Reservation:
             return random.choice([s.base for s in live if s.wait == best])
         cordoned = [s.base for s in slots if s.cordoned]
         if cordoned and allow_cordoned:
-            print(f"all matching hosts are cordoned; queueing on one: {cordoned}", flush=True)
+            print(
+                f"all matching hosts are cordoned or too hot; queueing on one: {cordoned}",
+                flush=True,
+            )
             return random.choice(cordoned)
         requested = (
             f"device={self.device or 'any'}, sku={self.sku or 'any'}, caps={self.require_caps}"
@@ -1270,7 +1296,7 @@ class Reservation:
             target = self._pick_server(pool=others, allow_cordoned=False, retries=0)
             res = _post(f"{target}/reserve", self._reserve_body)
         except Exception as e:  # noqa: BLE001 (no alternative: keep waiting here)
-            print(f"[hitl] host cordoned; no other host to move to ({e})", flush=True)
+            print(f"[hitl] host cordoned or hot; no other host to move to ({e})", flush=True)
             return False
         if not res.get("id"):
             return False
@@ -1281,7 +1307,7 @@ class Reservation:
             pass
         self.server, self.id = target, res["id"]
         print(
-            f"migrated: {old_server} is cordoned; re-queued on {target} as {self.id}",
+            f"migrated: {old_server} is cordoned or too hot; re-queued on {target} as {self.id}",
             flush=True,
         )
         return True
