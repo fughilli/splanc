@@ -316,8 +316,8 @@ export function incidentTitle(r: IncidentRecord): string {
   }
 }
 
-/** Stored data the lamp lost: all of it, or one file (tag), when it started (arg 0) or on a save
- * (arg 1; code 1 = the storage was full). */
+/** Stored data the lamp lost: all of it, or one file (tag), when it started (arg 0; code 2 = no
+ * memory for it, still stored) or on a save (arg 1; code 1 = the storage was full). */
 function storageLostText(r: Pick<IncidentRecord, "tag" | "arg" | "code">): string {
   if (r.arg === 1 && r.tag === "fx.pb") {
     const why = r.code === 1 ? " because its storage is full" : "";
@@ -328,6 +328,10 @@ function storageLostText(r: Pick<IncidentRecord, "tag" | "arg" | "code">): strin
       return "couldn't load its stored map. Send the map to it again";
     case "fx.pb":
       return "couldn't load its stored effect. Load an effect again";
+    case "driver.pb":
+      return r.code === 2
+        ? "couldn't start its sensor. Restart the lamp. If that doesn't help, set the sensor up again"
+        : "couldn't load its stored sensor setup. Set the sensor up again";
     case "tls_id.bin":
       return "couldn't read its stored certificate and made a new one. The app asks you to trust it again";
     case "storage-c6":

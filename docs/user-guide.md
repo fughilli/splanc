@@ -508,7 +508,7 @@ same frame.
 
 #### Create a mesh
 
-- Open a fixture's ⋮ device settings and tap **Create a mesh**.
+- On **Devices**, tap a fixture, then **Open device details**, then **Create a mesh**.
 - Pick the fixtures to link (any you have added to the app), then name the mesh.
 - The app makes the mesh's admin key and keeps it on this phone or browser, sets each fixture up in
   turn over its Wi-Fi or Bluetooth connection, and shows them joining and syncing their clocks.
@@ -542,8 +542,9 @@ _Commission a blank board over USB, right from the browser._
 ![Flashing firmware — Splanc app screen](user-guide/img/flashing.png)
 
 Splanc can flash the player firmware onto a USB-connected board directly from the browser — no
-toolchain, no command line. The flash sheet (from the Device tab) writes the firmware image this
-build bundles over Web Serial, with live progress, a log, and a diagnostics panel.
+toolchain, no command line. **Flash a new device** on the Devices screen (on a phone, in its menu)
+writes the firmware image this build bundles over Web Serial, with live progress, a log, and a
+diagnostics panel.
 
 #### Good to know
 

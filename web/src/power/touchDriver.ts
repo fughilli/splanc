@@ -155,7 +155,7 @@ export function driverSetupMessage(e: unknown, wasRunning: boolean): string {
   if (name === "RequestTimeoutError") {
     return `The lamp didn't answer in time. Check that it's on and connected, then try again.${off}`;
   }
-  if (code === "no_memory") return `The lamp is too busy to start the sensor right now. ${TRY_AGAIN}${off}`;
+  if (code === "no_memory") return `The lamp couldn't start the sensor. Restart the lamp, then try again.${off}`;
   if (code === "unsupported" || code === "not_a_driver" || code === "bad_fxb" || code === "driver_too_large") {
     return `This lamp's firmware can't run this sensor. Update the lamp from its device sheet, then try again.${off}`;
   }
