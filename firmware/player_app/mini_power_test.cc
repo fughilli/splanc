@@ -192,6 +192,132 @@ static void test_bus_fault() {
   assert(run(false, 5000, false) == 2000);
 }
 
+// Rounds of 50 ms with a share of the reads lost, two tries a round, as mini_board.cpp does it.
+struct Lossy {
+  uint32_t seed = 1, percent = 0;
+  bool gone = false;
+  bool read() {
+    seed = seed * 1664525u + 1013904223u;
+    return !gone && (seed >> 16) % 100 >= percent;
+  }
+  bool round() { return read() || read(); }
+};
+
+static void test_lost_reads() {
+  for (uint32_t percent : {15u, 40u}) {
+    Lossy bus;
+    bus.percent = percent;
+    Answers chip;
+    Rail rail;
+    Port port;
+    bool en = false;
+    uint32_t lost = 0, now = 1000;
+    chip.round(true);
+    auto round = [&](uint32_t mv, bool flag) {  // the rail monitor and the expander on one bus
+      const bool fresh = bus.round();
+      lost += !fresh;
+      const bool here = chip.round(fresh);
+      const Rail::Out r = here ? rail.step(now, !en, mv) : rail.blind();
+      const bool want = r.ports_allowed && here;
+      if (fresh || !want) en = port.step(now, want, flag);
+      now += 50;
+      return fresh;
+    };
+    for (int i = 0; i < 40; i++) round(5000, false);
+    assert(en && port.state() == Port::kOn);
+    // Ten hours: the port stays on, although one read in a round is lost all the time.
+    for (int i = 0; i < 10 * 3600 * 20; i++) {
+      round(5000, false);
+      assert(en && port.state() == Port::kOn && rail.state() == Rail::kReady);
+    }
+    assert(lost > 10000);
+    // A fault flag acts with the first good read.
+    while (!round(5000, true)) assert(en);
+    assert(!en && port.state() == Port::kBackoff);
+    for (int i = 0; i < 200; i++) round(5000, false);
+    assert(en);
+    // The chip disappears: off within 0.5 s, and no fault that stays.
+    bus.gone = true;
+    const uint32_t t0 = now;
+    while (en) round(5000, false);
+    assert(now - t0 <= 550);
+    for (int i = 0; i < 1200; i++) round(5000, false);
+    assert(!en && rail.state() == Rail::kDraining);
+    // It answers again (its set-up counts as a good round): on again by itself, and on it stays.
+    bus.gone = false;
+    chip.round(true);
+    for (int i = 0; i < 40; i++) round(5000, false);
+    assert(en && port.state() == Port::kOn);
+    // A measured under-voltage is still a fault that stays.
+    for (int i = 0; i < 40; i++) round(4000, false);
+    assert(!en && rail.state() == Rail::kFault && rail.last_fault() == Rail::kFaultUnder);
+    chip = Answers();
+    rail.blind();
+    assert(rail.state() == Rail::kFault);
+  }
+  // Exactly: nine rounds without an answer are not enough, ten are; one good read starts over.
+  Answers a;
+  assert(!a.round(false) && !a.here() && a.round(true));
+  for (int i = 0; i < 9; i++) assert(a.round(false));
+  assert(a.round(true));
+  for (int i = 0; i < 9; i++) assert(a.round(false));
+  assert(!a.round(false) && !a.round(false) && a.round(true));
+}
+
+// Losses that come together, as current pulses would make them: every read is lost for
+// burst_ms, then none for gap_ms. Port 0's monitor and port 1's on one bus, the rail's is fine.
+static void test_lost_reads_in_bursts() {
+  struct Case {
+    uint32_t burst_ms, gap_ms;
+    bool stays_on;
+  };
+  for (const Case &c : {Case{50, 50, true}, Case{100, 100, true}, Case{200, 50, true},
+                        Case{450, 50, true}, Case{600, 1000, false}}) {
+    Monitor mon;
+    Port hit, other;
+    Limiter lim;
+    uint32_t now = 1000, offs = 0, last_off = 0, shortest = 0xffffffffu, retry = now;
+    bool en = false, en2 = false;
+    mon.round(now, true);
+    lim.at_most(100);
+    for (uint32_t t = 0; t < 600000; t += 50, now += 50) {
+      const bool ok = t % (c.burst_ms + c.gap_ms) >= c.burst_ms;
+      bool fresh = false;
+      if (mon.here()) {
+        fresh = ok;
+        mon.round(now, ok);
+      } else if (now - retry >= 2000) {
+        retry = now;
+        if (mon.may_try(now)) mon.round(now, ok);
+      }
+      const uint16_t before = lim.q8();
+      lim.step(256, fresh || !mon.here());
+      if (mon.here() && !fresh) assert(lim.q8() == before);  // blind: no brighter
+      const bool was = en;
+      en = hit.step(now, mon.here(), false);
+      en2 = other.step(now, true, false);
+      assert(en2);  // the other port never notices
+      if (was && !en) {
+        if (offs++) shortest = now - last_off < shortest ? now - last_off : shortest;
+        last_off = now;
+      }
+    }
+    if (c.stays_on) {
+      assert(en && offs == 0);
+    } else {
+      // No flapping: the pauses grow to 32 s, so ten minutes see a few tries, not hundreds.
+      assert(offs >= 1 && offs <= 30 && shortest >= 2000);
+      assert(mon.back_ms() == ComeBack::kMaxMs);
+    }
+  }
+  // An over-current in the first good read after a burst acts in that round.
+  Limiter l;
+  for (int i = 0; i < 9; i++) assert(l.step(256, false) == 256);
+  assert(l.step(Limiter::over_q8(3200, 1600), true) == 128);
+  assert(l.step(256, false) == 128 && l.step(256, true) == 130);
+  assert(Limiter::over_q8(1600, 1600) == 256 && Limiter::over_q8(51, 0) == 0);
+}
+
 static void test_heartbeat() {
   Heartbeat h;
   assert(!h.stale(100000));  // not started
@@ -208,6 +334,8 @@ static void test_heartbeat() {
 }
 
 int main() {
+  test_lost_reads();
+  test_lost_reads_in_bursts();
   test_bus_fault();
   test_heartbeat();
   test_pdo();

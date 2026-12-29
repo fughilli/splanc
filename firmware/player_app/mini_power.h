@@ -332,7 +332,16 @@ class Rail {
       have_t_ = false;
     }
   }
-  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage, 0 = no reading.
+  // The rail's monitor doesn't answer: that is no under-voltage. Ports off, and the sequence
+  // runs again once it does.
+  Out blind() {
+    if (st_ != kFault) {
+      st_ = kDraining;
+      have_t_ = false;
+    }
+    return {sel_12v_, false};
+  }
+  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage.
   Out step(uint32_t now, bool ports_off, uint32_t rail_mv) {
     switch (st_) {
       case kBoot:
@@ -430,13 +439,106 @@ inline Budget budget(const Contract &c, uint32_t rail_mv, uint32_t logic_mw = kL
 }
 
 // ---------------------------------------------------------------- the power task's own supervision
+// Whether a chip still counts as there. Single lost reads are normal on a loaded board, so it
+// takes kLostRounds rounds in a row without one good read (a round tries twice).
+class Answers {
+ public:
+  static constexpr uint8_t kLostRounds = 10;  // 0.5 s
+  bool round(bool ok) {
+    if (ok) {
+      here_ = true;
+      missed_ = 0;
+    } else if (here_ && ++missed_ >= kLostRounds) {
+      here_ = false;
+    }
+    return here_;
+  }
+  bool here() const { return here_; }
+
+ private:
+  bool here_ = false;
+  uint8_t missed_ = 0;
+};
+
+// How long a fault must stay away before the ports come back: 2 s, doubled each time it
+// returns within a minute, so a loose contact can't make them flap.
+class ComeBack {
+ public:
+  static constexpr uint32_t kFirstMs = 2000, kMaxMs = 32000, kCalmMs = 60000;
+  void fault(uint32_t now) {
+    const bool again = ended_ && now - ended_at_ < kCalmMs;
+    ms_ = !again ? kFirstMs : ms_ * 2 > kMaxMs ? kMaxMs : ms_ * 2;
+  }
+  void over(uint32_t now) {
+    ended_ = true;
+    ended_at_ = now;
+  }
+  uint32_t ms() const { return ms_; }
+
+ private:
+  bool ended_ = false;
+  uint32_t ended_at_ = 0, ms_ = kFirstMs;
+};
+
+// One current monitor: whether it answers and, once lost, when it may be tried again.
+class Monitor {
+ public:
+  bool may_try(uint32_t now) const { return !lost_ || (int32_t)(now - try_at_) >= 0; }
+  // Its set-up or a round of reads. Returns whether its last reading still stands.
+  bool round(uint32_t now, bool ok) {
+    const bool was = answers_.here(), is = answers_.round(ok);
+    if (was && !is) {
+      back_.fault(now);
+      try_at_ = now + back_.ms();
+      lost_ = true;
+    } else if (is && lost_) {
+      back_.over(now);
+      lost_ = false;
+    }
+    return is;
+  }
+  bool here() const { return answers_.here(); }
+  uint32_t back_ms() const { return back_.ms(); }
+
+ private:
+  Answers answers_;
+  ComeBack back_;
+  bool lost_ = false;
+  uint32_t try_at_ = 0;
+};
+
+// The current limiter's scale (Q8): fast attack, slow release. `fresh`: every monitor that
+// counts was read this round; without that the scale may fall but not rise.
+class Limiter {
+ public:
+  static uint32_t over_q8(int32_t ma, uint32_t lim) {
+    if (lim == 0) return ma > 50 ? 0 : 256;
+    return ma > 0 && (uint32_t)ma > lim ? lim * 256u / (uint32_t)ma : 256;
+  }
+  uint16_t step(uint32_t worst_q8, bool fresh) {
+    if (worst_q8 < 256) {
+      q8_ = (uint16_t)((uint32_t)q8_ * worst_q8 / 256);
+      if (q8_ < 8) q8_ = 8;
+    } else if (q8_ < 256 && fresh) {
+      q8_ = q8_ + 2 > 256 ? 256 : q8_ + 2;  // ~6 s from floor to full
+    }
+    return q8_;
+  }
+  void at_most(uint16_t q8) {
+    if (q8 < q8_) q8_ = q8;
+  }
+  uint16_t q8() const { return q8_; }
+
+ private:
+  uint16_t q8_ = 256;
+};
+
 // The bus lines are held low and a bus clear doesn't free them: no chip can be reached, so the
 // port enables can't be either, and the caller drops them by wire. That state starts after
-// kDeadMs and ends only when the bus has worked for a while without a break: 2 s, doubled each
-// time it comes back within a minute, so a loose contact can't make the ports flap.
+// kDeadMs and ends only when the bus has worked without a break for ComeBack's time.
 class BusFault {
  public:
-  static constexpr uint32_t kDeadMs = 1000, kBackMs = 2000, kMaxBackMs = 32000, kCalmMs = 60000;
+  static constexpr uint32_t kDeadMs = 1000;
   // Once a round. Returns true while the ports must stay off by wire.
   bool step(uint32_t now, bool held) {
     if (held != held_) {
@@ -445,21 +547,20 @@ class BusFault {
     }
     const uint32_t t = now - since_;
     if (!dead_ && held_ && t >= kDeadMs) {
-      const bool again = ended_ && now - ended_at_ < kCalmMs;
-      back_ = !again ? kBackMs : back_ * 2 > kMaxBackMs ? kMaxBackMs : back_ * 2;
+      back_.fault(now);
       dead_ = true;
-    } else if (dead_ && !held_ && t >= back_) {
+    } else if (dead_ && !held_ && t >= back_.ms()) {
+      back_.over(now);
       dead_ = false;
-      ended_ = true;
-      ended_at_ = now;
     }
     return dead_;
   }
-  uint32_t back_ms() const { return back_; }
+  uint32_t back_ms() const { return back_.ms(); }
 
  private:
-  bool held_ = false, dead_ = false, ended_ = false;
-  uint32_t since_ = 0, ended_at_ = 0, back_ = kBackMs;
+  ComeBack back_;
+  bool held_ = false, dead_ = false;
+  uint32_t since_ = 0;
 };
 
 // When the power task last FINISHED a round. Taken at the round's end: its start would count

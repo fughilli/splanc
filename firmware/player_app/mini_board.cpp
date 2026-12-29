@@ -270,14 +270,17 @@ bool pd_identity_fix() {
   return true;  // written (a part that ignores the write is logged, not retried forever)
 }
 
-bool g_ina_up[4] = {};
-bool ina_setup(int i) {
+// *_check: a read was lost, so the chip may have reset (a brown-out): look at its setup again.
+bool g_ina_up[4] = {}, g_ina_check[4] = {};
+bool ina_setup(int i, bool log = true) {
   uint16_t mfr = 0, die = 0;
   const uint8_t a = kInas[i].addr;
   if (!rd16be(a, kInaRegMfr, &mfr) || !rd16be(a, kInaRegDie, &die) || mfr != kInaMfrId ||
       die != kInaDieId) {
-    Log().printf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
-                 kInaDieId);
+    if (log) {
+      Log().printf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
+                   kInaDieId);
+    }
     return false;
   }
   bool ok = wr16be(a, kInaRegConfig, kInaConfig) && wr16be(a, kInaRegCal, ina_cal(kInas[i].shunt_uohm));
@@ -290,7 +293,8 @@ bool ina_setup(int i) {
   return ok;
 }
 
-bool g_exp_up = false;
+bool g_exp_up = false, g_exp_check = false;
+volatile bool g_exp_gone = false;  // stopped answering: held in reset too
 bool exp_setup() {
   uint8_t id = 0;
   if (!rd8(kAddrExpander, kExpRegId, &id) || id != kExpId) {
@@ -356,10 +360,15 @@ void rail_soft_ramp(uint32_t t0) {
 }
 
 // The expander's reset line: held low drops both eFuse enables to their pull-downs.
-void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead || g_wdog_held)); }
+void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead || g_wdog_held || g_exp_gone)); }
 
 void task(void *) {
   BusFault fault;
+  Monitor ina[4];
+  Answers expander;
+  ComeBack exp_back;
+  uint32_t exp_try = 0;
+  uint8_t out1 = 0xFF;  // what the expander was last told
   Rail rail;
   Port ports[2];
   PortPolicy pol;
@@ -368,7 +377,7 @@ void task(void *) {
   bool exp_written = false;
   uint32_t t_pd = 0, t_temp = 0, t_retry = 0;
   uint32_t blink = 0;
-  uint16_t limit = 256;
+  Limiter limiter;
   bool first = true;
   bool sel_out = false, tracing = false;
   uint32_t trace_t0 = 0, r12_since = 0;
@@ -380,11 +389,24 @@ void task(void *) {
       t_retry = now;
       if (!g_pd_id_done) g_pd_id_done = pd_identity_fix();
       for (int i = 0; i < 4; i++) {
-        if (!g_ina_up[i]) g_ina_up[i] = ina_setup(i);
+        if (!g_ina_up[i] && ina[i].may_try(now)) g_ina_up[i] = ina[i].round(now, ina_setup(i));
       }
-      if (!g_exp_up) {
-        g_exp_up = exp_setup();
-        exp_written = false;
+      if (!g_exp_up && (!g_exp_gone || (int32_t)(now - exp_try) >= 0)) {
+        const bool gone = g_exp_gone;
+        if (gone) {
+          g_exp_gone = false;
+          exp_reset_apply();
+          vTaskDelay(1);
+        }
+        g_exp_up = expander.round(exp_setup());
+        g_exp_check = exp_written = false;
+        if (gone && g_exp_up) {
+          exp_back.over(now);
+          Log().printf("[mini] AW9523B: back: expander released\n");
+        } else if (gone) {
+          g_exp_gone = true;
+          exp_reset_apply();
+        }
       }
       if (first) {
         uint16_t id = 0;
@@ -394,15 +416,26 @@ void task(void *) {
       }
     }
     // Monitors.
+    bool fresh[4] = {};
     for (int i = 0; i < 4; i++) {
+      s.ina_ok[i] = false;
+      if (!g_ina_up[i]) continue;
       uint16_t sh = 0, bus = 0;
-      s.ina_ok[i] = g_ina_up[i] && rd16be(kInas[i].addr, kInaRegShunt, &sh) &&
-                    rd16be(kInas[i].addr, kInaRegBus, &bus);
-      if (s.ina_ok[i]) {
+      for (int k = 0; k < 2 && !fresh[i]; k++) {
+        fresh[i] = rd16be(kInas[i].addr, kInaRegShunt, &sh) && rd16be(kInas[i].addr, kInaRegBus, &bus);
+      }
+      if (fresh[i]) {
         s.ma[i] = ina_current_ma((int16_t)sh, kInas[i].shunt_uohm);
         s.mv[i] = ina_bus_mv(bus);
-      } else if (g_ina_up[i]) {
-        g_ina_up[i] = false;  // re-set up next round (a brown-out resets its CAL)
+        if (g_ina_check[i]) g_ina_check[i] = !ina_setup(i, false);
+      } else {
+        g_ina_check[i] = true;
+      }
+      s.ina_ok[i] = g_ina_up[i] = ina[i].round(now, fresh[i]);  // the last reading stands until then
+      if (!g_ina_up[i]) {
+        Log().printf("[mini] INA226 0x%02x: no answer: %s off, next try in %lu ms\n", kInas[i].addr,
+                     i == 0 ? "port 0" : i == 1 ? "port 1" : i == 2 ? "ports" : "nothing",
+                     (unsigned long)ina[i].back_ms());
       }
     }
     if (first || (int32_t)(now - t_temp) >= (int32_t)kTempPeriodMs) {
@@ -449,8 +482,32 @@ void task(void *) {
       }
     }
     // Faults (expander inputs).
-    s.exp_ok = g_exp_up && rd8(kAddrExpander, kExpRegIn0, &s.exp_in0);
-    if (g_exp_up && !s.exp_ok) g_exp_up = false;
+    bool exp_fresh = false;
+    if (g_exp_up) {
+      uint8_t in0 = 0, o = 0, c = 0;
+      exp_fresh = rd8(kAddrExpander, kExpRegIn0, &in0) || rd8(kAddrExpander, kExpRegIn0, &in0);
+      if (exp_fresh) s.exp_in0 = in0;
+      if (!exp_fresh) {
+        g_exp_check = true;
+      } else if (g_exp_check && rd8(kAddrExpander, kExpRegOut1, &o) && rd8(kAddrExpander, kExpRegCfg1, &c)) {
+        g_exp_check = false;
+        if (c != 0 || (exp_written && o != out1)) {  // it did reset: its ports are off already
+          exp_fresh = g_exp_up = false;
+          t_retry = now - 2000;
+          Log().printf("[mini] AW9523B: lost its setup: ports restart\n");
+        }
+      }
+      if (g_exp_up && !expander.round(exp_fresh)) {
+        g_exp_up = false;
+        g_exp_gone = true;  // it can't be told to switch the ports off, so by wire
+        exp_reset_apply();
+        exp_back.fault(now);
+        exp_try = now + exp_back.ms();
+        Log().printf("[mini] AW9523B: no answer: ports off (expander held in reset), next try in %lu ms\n",
+                     (unsigned long)exp_back.ms());
+      }
+    }
+    s.exp_ok = g_exp_up;
     // Rail.
     if (g_clear) {
       g_clear = false;
@@ -461,7 +518,7 @@ void task(void *) {
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
     rail.request(g_want_12v);
     const bool ports_off = !en_out[0] && !en_out[1];
-    const Rail::Out ro = rail.step(now, ports_off, s.ina_ok[2] ? s.mv[2] : 0);
+    const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2]) : rail.blind();
     if (ro.sel_12v != sel_out) {
       if (ro.sel_12v) {
         nvs_put("mini_r12try", 1);  // cleared once 12 V has held; a reset first = fail-safe
@@ -509,20 +566,21 @@ void task(void *) {
     pol.ramp_ms = ro.sel_12v ? 100 : 60;
     const uint8_t fault_bits[2] = {kExpFault0, kExpFault1};
     for (int i = 0; i < 2; i++) {
-      const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok;
+      // Without its own current monitor a port has no limiter: off, the other one stays.
+      const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok && s.ina_ok[i];
       const bool fault_low = !(s.exp_in0 & fault_bits[i]);
-      en_out[i] = ports[i].step(now, want, fault_low, pol);
+      // Only a fresh read may move a port that is wanted: after a ramp, an old one still says "off".
+      if (exp_fresh || !want) en_out[i] = ports[i].step(now, want, fault_low, pol);
       s.port_want[i] = (g_port_want >> i) & 1;
       s.port[i] = ports[i].state();
       s.port_tries[i] = ports[i].tries();
       s.port_trips[i] = ports[i].trips();
     }
     if (g_exp_up) {
-      static uint8_t last = 0xFF;
       const uint8_t o = exp_out1(en_out[0], en_out[1]);
-      if (!exp_written || o != last) {
+      if (!exp_written || o != out1) {
         if (wr8(kAddrExpander, kExpRegOut1, o)) {
-          last = o;
+          out1 = o;
           exp_written = true;
         }
       }
@@ -531,28 +589,21 @@ void task(void *) {
     // there, so a full-white frame on a newly powered strip can't brown out the input before
     // the first current sample.
     for (int i = 0; i < 2; i++) {
-      if (en_out[i] && !s.port_en[i] && limit > kSoftStartQ8) limit = kSoftStartQ8;
+      if (en_out[i] && !s.port_en[i]) limiter.at_most(kSoftStartQ8);
     }
     // Budget and current limiter: fast attack, slow release.
     s.budget = budget(s.contract, rail.sel_12v() ? kRail12Mv : kRail5Mv);
     {
       uint32_t worst_q8 = 256;
-      auto clamp = [&](int32_t ma, uint32_t lim) {
-        if (ma > 0 && lim && (uint32_t)ma > lim) {
-          const uint32_t q = lim * 256u / (uint32_t)ma;
-          if (q < worst_q8) worst_q8 = q;
-        }
-        if (lim == 0 && ma > 50) worst_q8 = 0;
-      };
-      if (s.ina_ok[0]) clamp(s.ma[0], s.budget.port_ma[0]);
-      if (s.ina_ok[1]) clamp(s.ma[1], s.budget.port_ma[1]);
-      if (s.ina_ok[2]) clamp(s.ma[2], s.budget.total_ma);
-      if (worst_q8 < 256) {
-        limit = (uint16_t)((uint32_t)limit * worst_q8 / 256);
-        if (limit < 8) limit = 8;
-      } else if (limit < 256) {
-        limit = limit + 2 > 256 ? 256 : limit + 2;  // ~6 s from floor to full
+      bool all_fresh = true;
+      const uint32_t lims[3] = {s.budget.port_ma[0], s.budget.port_ma[1], s.budget.total_ma};
+      for (int i = 0; i < 3; i++) {
+        // An old reading neither limits again nor lets the limit go.
+        const uint32_t q = fresh[i] ? Limiter::over_q8(s.ma[i], lims[i]) : 256;
+        if (q < worst_q8) worst_q8 = q;
+        if (s.ina_ok[i] && !fresh[i]) all_fresh = false;
       }
+      limiter.step(worst_q8, all_fresh);
       // Overtemp (TMP117): full output to 85 C, linear derate to dark at 100 C.
       uint16_t therm = 256;
       if (s.temp_ok && s.temp_mdeg > kTempDerateMdeg) {
@@ -560,10 +611,10 @@ void task(void *) {
                     ? 0
                     : (uint16_t)(256 * (kTempDarkMdeg - s.temp_mdeg) / (kTempDarkMdeg - kTempDerateMdeg));
       }
-      if (therm < limit) limit = therm;
-      g_limit_q8 = limit;
+      limiter.at_most(therm);
+      g_limit_q8 = limiter.q8();
     }
-    s.limit_q8 = limit;
+    s.limit_q8 = limiter.q8();
     for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
     s.rail = rail.state();
     s.rail_fault = rail.last_fault();
