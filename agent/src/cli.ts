@@ -38,6 +38,7 @@ import { RelayHost } from "./relayHost";
 import { localLibrary } from "./libraryLocal";
 import { createServer, VERSION } from "./server";
 import { runFeedback } from "./feedbackCli";
+import { runRelayErase } from "./relayErase";
 import { runStage } from "./stage/server";
 import { readBundleInfo } from "./toolchain";
 
@@ -408,6 +409,7 @@ async function runRelay(p: Parsed): Promise<void> {
     dataFile: join(dataDir, "relay.json"),
     trustProxy: flag(p, "trust-proxy") === "true",
     ...(publicUrl ? { publicUrl } : {}),
+    ...(process.env["BRIDGE_ADMIN_TOKEN"] ? { bridgeAdminToken: process.env["BRIDGE_ADMIN_TOKEN"] } : {}),
     // Direct bug filing (docs/design/agent-bug-reports.md): off unless set.
     // Agent feedback's private store (docs/design/agent-feedback.md): off unless set.
     ...(process.env["GITHUB_ISSUES_TOKEN"] || process.env["FEEDBACK_ADMIN_TOKEN"]
@@ -438,6 +440,10 @@ async function main(): Promise<void> {
   }
   if (p.positional[0] === "bridge") return runBridge(p, root);
   if (p.positional[0] === "relay") return runRelay(p);
+  if (p.positional[0] === "relay-erase") {
+    process.exitCode = await runRelayErase(p);
+    return;
+  }
   if (p.positional[0] === "stage") return runStageCmd(p, root);
   if (p.positional[0] === "feedback") {
     setFxHostRoot(root);
