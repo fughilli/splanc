@@ -21,6 +21,10 @@ namespace lm_safestart {
 constexpr uint32_t kMagic = 0x32534C53;  // "SLS2"
 constexpr uint8_t kFails = 3;            // failed starts in a row before the next step
 constexpr uint32_t kStableMs = 60 * 1000;  // up, reachable and rendering this long: a good start
+// Bluetooth up this long in one start: a phone could have got in. On rig-4 a request from
+// cold (scan, connect, GATT setup, the reply) took 13.9-17.7 s end to end, ssh to the rig
+// included (1.19.5 and #2180, 2026-12-29); the lamp answered within 3-4.4 s of the connection.
+constexpr uint32_t kBtUsableMs = 20 * 1000;
 // Time without a way out before a start has failed. Counted only while the loop runs: writing
 // a C6's image blocks it. Longer than the P4 link's own recovery (a reset, then its flasher).
 constexpr uint32_t kNoWayMs = 90 * 1000;
@@ -53,6 +57,7 @@ static_assert(sizeof(Kept) == 12, "RTC no-init is scarce");
 enum Flag : uint8_t {
   kOurs = 1 << 0,     // the restart was ours (Act::kRestart) and is counted already
   kWasSafe = 1 << 1,  // the last start was a safe one
+  kBtUsable = 1 << 2,  // since the last loader decision, a start had Bluetooth up for kBtUsableMs
 };
 
 inline uint32_t check_of(const Kept &k) {
@@ -73,7 +78,18 @@ class SafeStart {
   // Once per start, before anything takes memory or pins. `remembered`: an earlier safe start
   // worked and no setting changed since. `watch`: this board should have a way out; false on a
   // P4 whose C6 never answered (a factory C6, none at all), which only has its crashes counted.
-  Start begin(Kept &k, Reset reset, bool remembered, bool watch, bool has_loader) {
+  //
+  // The update loader (has_loader: a loader layout and stored Wi-Fi) is the last step. It has no
+  // Bluetooth and goes back to the app after 5 minutes without an update. `loader_tried`: this
+  // crash streak has visited it already (an NVS note; the glue clears it on a stable start and
+  // on a power cut, the user's "switch it off and on"). Back from a visit and still crashing:
+  //  - if Bluetooth was usable in the starts since the last decision (kBtUsable), the lamp stays
+  //    in the app, reachable over Bluetooth between crashes, rather than spend 5 more minutes
+  //    off Bluetooth for each visit;
+  //  - if it wasn't, the loader again, without end: the only way in, and it answers as soon as
+  //    the stored network is back.
+  Start begin(Kept &k, Reset reset, bool remembered, bool watch, bool has_loader,
+              bool loader_tried = false) {
     if (k.magic != kMagic || k.check != check_of(k) || reset == Reset::kPower) clear(k);
     if (k.flags & kOurs) {
       // counted by poll()
@@ -92,7 +108,9 @@ class SafeStart {
       if (was_safe || k.given_up) {
         k.given_up = 1;
         start_ = Start::kNormal;
-        if (has_loader) {  // it brings the lamp back with a clean count
+        const bool bt = k.flags & kBtUsable;
+        k.flags &= (uint8_t)~kBtUsable;  // the next decision looks at the starts after this one
+        if (has_loader && (!loader_tried || !bt)) {  // it brings the lamp back with a clean count
           clear(k);
           start_ = Start::kLoader;
         }
@@ -102,7 +120,7 @@ class SafeStart {
     } else if (was_safe && k.fails > 0 && !k.given_up) {
       start_ = Start::kSafe;  // a crash in a safe start: it gets kFails of them too
     }
-    k.flags = start_ == Start::kSafe ? kWasSafe : 0;
+    k.flags = (uint8_t)((k.flags & kBtUsable) | (start_ == Start::kSafe ? kWasSafe : 0));
     seal(k);
     watch_ = watch && !k.given_up;
     return start_;
@@ -110,12 +128,18 @@ class SafeStart {
 
   // From the loop, `now_ms` any steady clock. `way_out`: the lamp can be reached as far as it
   // can tell by itself. `rendering`: frames advance.
-  Act poll(Kept &k, uint32_t now_ms, bool way_out, bool rendering) {
+  // `bt_up`: Bluetooth is up (advertising or connected).
+  Act poll(Kept &k, uint32_t now_ms, bool way_out, bool rendering, bool bt_up = false) {
     const uint32_t gap = started_ ? now_ms - last_ms_ : 0;
     const uint32_t step = gap < kMaxStepMs ? gap : kMaxStepMs;
     started_ = true;
     last_ms_ = now_ms;
     if (way_out) had_way_ = true;
+    bt_ms_ = bt_up ? bt_ms_ + step : 0;
+    if (bt_ms_ >= kBtUsableMs && !(k.flags & kBtUsable)) {
+      k.flags |= kBtUsable;
+      seal(k);
+    }
     good_ms_ = way_out && rendering ? good_ms_ + step : 0;
     if (good_ms_ >= kStableMs && !stable_) {
       stable_ = true;
@@ -136,7 +160,7 @@ class SafeStart {
     if (without_ms_ < kNoWayMs) return Act::kNone;
     without_ms_ = 0;
     k.cause = (uint8_t)Cause::kNoWayOut;
-    k.flags = kOurs;
+    k.flags = (uint8_t)(kOurs | (k.flags & kBtUsable));
     if (start_ == Start::kSafe) {
       k.given_up = 1;  // back to the user's settings: they light the lamp
       k.fails = 0;
@@ -149,6 +173,8 @@ class SafeStart {
   }
 
   Start start() const { return start_; }
+  // Up, reachable and rendering for kStableMs this start.
+  bool stable() const { return stable_; }
   bool safe() const { return start_ == Start::kSafe; }
   // What led to this safe start, for the app. After a power cut only that it was remembered is
   // known: the glue keeps the cause next to the remembered flag.
@@ -160,7 +186,7 @@ class SafeStart {
   Cause cause_ = Cause::kNone;
   uint8_t failed_ = 0;
   bool watch_ = false, started_ = false, told_ = false, had_way_ = false, stable_ = false;
-  uint32_t last_ms_ = 0, without_ms_ = 0, good_ms_ = 0;
+  uint32_t last_ms_ = 0, without_ms_ = 0, good_ms_ = 0, bt_ms_ = 0;
 };
 
 // The files whose contents a safe start leaves off (/lfs/<name>).

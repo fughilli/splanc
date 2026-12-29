@@ -10,6 +10,10 @@ using namespace lm_safestart;
 struct Lamp {
   Kept rtc;
   bool remembered = false, watch = true, has_loader = false;
+  bool loader_tried = false;  // the glue's NVS note: cleared by a power cut and a stable start
+  uint32_t bt_at_ms = 2000;   // Bluetooth comes up this long after boot (0: never)
+  int loader_visits = 0;
+  bool note_broken = false;   // NVS full or damaged: the note is never written
   bool settings_block = false;            // the saved settings leave no way out
   bool radio_dead = false;                // nothing does
   uint32_t settings_crash_ms = 0;         // the saved settings crash this long after boot
@@ -24,12 +28,19 @@ struct Lamp {
   void cut() {
     memset(&rtc, 0x5A, sizeof rtc);
     why = Reset::kPower;
+    loader_tried = false;  // the user's "switch it off and on"
   }
   // One start, at most `run_ms`. True: still running then.
   bool start(uint32_t run_ms = 10 * 60 * 1000) {
     s = SafeStart();
     starts++;
-    if (s.begin(rtc, why, remembered, watch, has_loader) == Start::kLoader) return true;
+    if (s.begin(rtc, why, remembered, watch, has_loader, loader_tried) == Start::kLoader) {
+      loader_tried = !note_broken;  // the glue's note, written at the hand-over
+      loader_visits++;
+      ms += 5 * 60 * 1000;  // no update comes: back to the app (a software reset)
+      why = Reset::kPlanned;
+      return true;
+    }
     const bool normal = !s.safe();
     if (!normal) safe++;
     const uint32_t crash = normal && settings_crash_ms ? settings_crash_ms : always_crash_ms;
@@ -39,7 +50,9 @@ struct Lamp {
         return false;
       }
       const bool way = !radio_dead && !(settings_block && normal) && t > way_ms;
-      const Act a = s.poll(rtc, t, way, t > 500);
+      const bool bt = !radio_dead && bt_at_ms && t >= bt_at_ms;
+      const Act a = s.poll(rtc, t, way, t > 500, bt);
+      if (s.stable()) loader_tried = false;
       if (a == Act::kRemember) remembered = true;
       if (a == Act::kRestart) {
         why = Reset::kPlanned;
@@ -113,6 +126,63 @@ int main() {
     m.always_crash_ms = 2000;
     for (int i = 0; i < 30; i++) m.start();
     assert(m.safe == kFails && m.s.start() == Start::kNormal && !m.remembered);
+  }
+  // #1974: stored Wi-Fi out of reach, and a crash that safe settings don't cure.
+  {  // Bluetooth usable before each crash: one loader visit, then the app, reachable over
+     // Bluetooth between crashes. Without end, and no NVS note written after the first.
+    Lamp l;
+    l.has_loader = true;
+    l.always_crash_ms = 30000;  // Bluetooth up at 2 s: 28 s of it
+    for (int i = 0; i < 60; i++) l.start();
+    assert(l.loader_visits == 1 && l.loader_tried && l.s.start() == Start::kNormal);
+    // The user switches it off and on: one visit again, then the app.
+    l.cut();
+    for (int i = 0; i < 30; i++) l.start();
+    assert(l.loader_visits == 2);
+  }
+  {  // Crashing before Bluetooth is up: the loader again and again, the only way in.
+    Lamp l;
+    l.has_loader = true;
+    l.always_crash_ms = 1000;
+    for (int i = 0; i < 70; i++) l.start();
+    assert(l.loader_visits == 10);  // one visit every 2 * kFails + 1 starts
+    // Bluetooth up too briefly (under kBtUsableMs) counts as not up.
+    Lamp m;
+    m.has_loader = true;
+    m.always_crash_ms = 2000 + kBtUsableMs - 1000;
+    for (int i = 0; i < 70; i++) m.start();
+    assert(m.loader_visits == 10);
+  }
+  {  // Switching between the two (a crash that moves with what is running).
+    Lamp l;
+    l.has_loader = true;
+    l.always_crash_ms = 1000;  // early: visits
+    for (int i = 0; i < 21; i++) l.start();
+    assert(l.loader_visits == 3);
+    l.always_crash_ms = 30000;  // now late: Bluetooth works; the streak still visited -> app
+    const int v = l.loader_visits;
+    for (int i = 0; i < 40; i++) l.start();
+    assert(l.loader_visits == v);
+    l.always_crash_ms = 1000;  // early again: Bluetooth gone, the loader comes back
+    for (int i = 0; i < 14; i++) l.start();
+    assert(l.loader_visits > v);
+    // Fixed: a stable start clears the note.
+    l.always_crash_ms = 0;
+    assert(l.start() && !l.loader_tried);
+  }
+  {  // The note can't be written: endless loader visits, never "stay in the app".
+    Lamp l;
+    l.has_loader = true;
+    l.note_broken = true;
+    l.always_crash_ms = 30000;  // Bluetooth usable, yet no note: visits go on
+    for (int i = 0; i < 70; i++) l.start();
+    assert(l.loader_visits == 10);
+  }
+  {  // Without stored Wi-Fi (has_loader false in the glue): never the loader.
+    Lamp l;
+    l.always_crash_ms = 1000;
+    for (int i = 0; i < 40; i++) l.start();
+    assert(l.loader_visits == 0 && l.s.start() == Start::kNormal);
   }
   {  // One crash in a remembered safe start doesn't end it.
     Lamp l;

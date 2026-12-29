@@ -7003,6 +7003,9 @@ enum SafeFault : uint8_t {
   kSafeFaultHang = 3,        // interrupts off until the watchdog
   kSafeFaultNoWayOut = 4,    // neither Bluetooth nor the network stack starts
   kSafeFaultAlways = 5,      // crash early, in a safe start too
+  kSafeFaultAlwaysLate = 6,  // crash 30 s after setup in every start, safe ones too, while the LED
+                             // count is the armed one: Bluetooth is up by then, and a new count
+                             // sent over it is the rescue
 };
 static bool safe_fault_armed(uint8_t kind) {
   Preferences p;
@@ -7011,6 +7014,7 @@ static bool safe_fault_armed(uint8_t kind) {
   const bool same = p.getInt("sf_len", -1) == p.getInt("hw_len0", 0);
   p.end();
   if (k == kSafeFaultAlways) return kind == kSafeFaultCrashEarly;
+  if (k == kSafeFaultAlwaysLate) return kind == kSafeFaultAlwaysLate && same;
   return k == kind && same && !safe_start_active();
 }
 static void safe_fault_at(uint8_t kind) {
@@ -7030,8 +7034,21 @@ static void safe_console(const char *a, size_t n) {
     prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
   } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
     safe_start_forget_count();  // what a power cut does to it
+  } else if (n > 5 && strncasecmp(a, "WIFI ", 5) == 0) {
+    // "WIFI <ssid> <pass>": stored as the app stores a network it joined, without joining it,
+    // so a test can leave a lamp with a stored network that is out of reach (#1974).
+    String ssid(a + 5, n - 5), pass;
+    const int sp = ssid.indexOf(' ');
+    if (sp > 0) {
+      pass = ssid.substring(sp + 1);
+      ssid = ssid.substring(0, sp);
+    }
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    Serial.printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
   }
-  Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
+  Serial.printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
+                (unsigned)prefs.getUChar("sf_kind", 0), (int)prefs.getInt("hw_len0", 0));
 }
 #endif
 
@@ -8528,14 +8545,16 @@ void loop() {
 #else
     // A healthy lamp's Bluetooth is up whatever the router does.
 #if defined(LM_NETSTACK)
-    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);
+    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive, improv_ble_up());
 #else
-    safe_start_poll(improv_ble_up() || softap_up, render_alive);
+    safe_start_poll(improv_ble_up() || softap_up, render_alive, improv_ble_up());
 #endif
 #endif
 #if defined(LM_MESH_DEVKEY)
     static const bool s_late = safe_fault_armed(kSafeFaultCrashLate), s_hang = safe_fault_armed(kSafeFaultHang);
     if ((s_late || s_hang) && now_ms > 8000) safe_fault_at(s_late ? kSafeFaultCrashLate : kSafeFaultHang);
+    static const bool s_always_late = safe_fault_armed(kSafeFaultAlwaysLate);
+    if (s_always_late && now_ms > 30000) safe_fault_at(kSafeFaultAlwaysLate);
 #endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a
