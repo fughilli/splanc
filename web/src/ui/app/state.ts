@@ -610,11 +610,7 @@ class AppState {
           error: null,
         });
         if (updater) {
-          const ota = (client.welcome as unknown as { ota?: { loaderReason?: string } }).ota;
-          toast(
-            `This device is in its firmware updater (${ota?.loaderReason || "recovery"}). ` +
-              "Open Flash firmware to install an update over Wi-Fi.",
-          );
+          toast("This lamp is in its firmware updater. Open Flash firmware to get it running again.");
         }
         void sync;
         // A fixture in a mesh this app administers: unlock this connection with the stored

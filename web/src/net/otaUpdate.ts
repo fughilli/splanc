@@ -52,6 +52,10 @@ export interface OtaDevice {
    * matched in order): the driver then keeps OtaOptions.window chunks in flight. */
   readonly otaPipelined?: boolean;
   otaFinish(): Promise<OtaStatusFlat>;
+  /** Restart into the installed firmware, or into the updater. */
+  otaReboot?(target: "TARGET_APP" | "TARGET_LOADER"): Promise<OtaStatusFlat>;
+  /** One round trip (ms); rejects without an answer within `timeoutMs`. */
+  ping?(timeoutMs: number): Promise<number>;
   /** Resolve on the next connection handshake whose welcome satisfies `pred`; the
    * connection must keep reconnecting while this is pending (LedMapperClient does,
    * past its cert-trust give-up). Rejects after `timeoutMs`. */
@@ -133,6 +137,12 @@ export interface OtaOptions {
   /** How long the new app gets to prove healthy (its own deadline is 120 s). */
   healthMs?: number;
   maxResumes?: number;
+  /** How long to wait for the device after the transfer stopped (default: reconnectMs). Its
+   * updater keeps what arrived and rejoins its network by itself, however long that takes. */
+  resumeWaitMs?: number;
+  /** Asked while waiting for the device: false ends the update with OtaError "stopped"
+   * (the app has turned to another lamp). */
+  stillWanted?: () => boolean;
   /** Override the chunk size (≤ the device's max_chunk). */
   chunkBytes?: number;
   /** Chunks in flight on a device that takes them pipelined (OtaDevice.otaPipelined;
@@ -197,6 +207,148 @@ export function inLoader(w: WelcomeMessage | null): boolean {
   const ota = (w as unknown as { ota?: { mode?: string } } | null)?.ota;
   return ota?.mode === "MODE_LOADER";
 }
+
+/** Why the lamp is in its updater (firmware/ota boot.rs Reason::code), "" when it isn't. */
+export function loaderReason(w: WelcomeMessage | null): string {
+  const ota = (w as unknown as { ota?: { mode?: string; loaderReason?: string } } | null)?.ota;
+  return ota?.mode === "MODE_LOADER" ? (ota.loaderReason ?? "") : "";
+}
+
+/** The updater holds a whole firmware it can start: nothing of an update has been written
+ * over it, and it wasn't rolled back (the updater refuses to start one that was). */
+export function canStartInstalled(w: WelcomeMessage | null): boolean {
+  return ["update", "requested", "crash_loop"].includes(loaderReason(w));
+}
+
+/** Why the lamp is in its updater, and what gets it out, for the update sheet. */
+export function updaterText(name: string, w: WelcomeMessage | null): string {
+  const install = "Install firmware over Wi-Fi to bring it back; its settings are kept.";
+  switch (loaderReason(w)) {
+    case "crash_loop":
+      return (
+        `${name} is in its updater because its firmware kept crashing right after it started. ` +
+        "Install the newest version over Wi-Fi, or start the installed firmware once more."
+      );
+    case "update":
+    case "requested":
+      return `${name} is waiting in its updater. Update it over Wi-Fi, or start the installed firmware again.`;
+    case "incomplete":
+      return `${name} is in its updater: its last update stopped halfway. Update it over Wi-Fi to finish; its settings are kept.`;
+    case "rolled_back":
+      return `${name} is in its updater because its new firmware didn't start correctly. ${install}`;
+    default:
+      return `${name} is in its updater. ${install}`;
+  }
+}
+
+/** How long the started firmware must stay up: it counts itself healthy after 20 s, and a
+ * restart before that sends the lamp back to its updater (firmware/ota boot.rs). */
+const START_WATCH_MS = 30_000;
+
+/** From the updater: start the firmware that is installed, without an update, and watch that
+ * it stays up. Throws OtaError "no_app" (nothing it can start) or "back_in_updater". */
+export async function startInstalled(
+  dev: OtaDevice,
+  opts: Pick<OtaOptions, "reconnectMs" | "restartSettleMs" | "stillWanted" | "sleep"> & { onStatus?: (text: string) => void } = {},
+): Promise<void> {
+  const reconnectMs = opts.reconnectMs ?? 180_000;
+  const sleep = opts.sleep ?? defaultSleep;
+  const say = (what: string) => (sec: number) => opts.onStatus?.(`${what} (${sec} s)`);
+  const backInUpdater = (): never => {
+    throw new OtaError("back_in_updater", "The firmware didn't stay up: the lamp is back in its updater. Install firmware over Wi-Fi to bring it back.");
+  };
+  const lost = "The lamp didn't come back on Wi-Fi. Make sure it is switched on and its Wi-Fi network works, then connect to it again.";
+  if (!dev.otaReboot) throw new OtaError("unsupported", "This connection can't start the lamp's firmware.");
+  opts.onStatus?.("Starting the firmware…");
+  const back = dev.waitForWelcome(() => true, reconnectMs);
+  try {
+    const st = await dev.otaReboot("TARGET_APP");
+    if (failed(st)) {
+      throw new OtaError(st.error, "The lamp has no firmware it can start. Install one over Wi-Fi; its settings are kept.");
+    }
+  } catch (e) {
+    if (e instanceof OtaError) {
+      back.catch(() => undefined);
+      throw e;
+    }
+    // The answer was lost: the lamp may be restarting already. What comes back tells.
+  }
+  if (dev.expectRestart) {
+    await sleep(opts.restartSettleMs ?? 1500);
+    dev.expectRestart();
+  }
+  let w = await awaitDevice(dev, () => true, reconnectMs, say("Waiting for the lamp"), "reboot_timeout", lost, back, opts.stillWanted);
+  if (inLoader(w)) backInUpdater();
+  for (let up = 0; up < START_WATCH_MS; up += 1000) {
+    opts.onStatus?.(`Checking that it keeps running (${Math.round(up / 1000)} s)`);
+    await sleep(1000);
+    if (dev.welcome) w = dev.welcome;
+    else w = await awaitDevice(dev, () => true, reconnectMs, say("Waiting for the lamp"), "reboot_timeout", lost, undefined, opts.stillWanted);
+    if (inLoader(w)) backInUpdater();
+  }
+}
+
+/** What a look at the lamp's Wi-Fi before an update found (checkWifi). */
+export interface WifiCheck {
+  asked: number;
+  /** Questions without an answer in time. */
+  missed: number;
+  /** The connection broke off, or the lamp left its network. */
+  dropped: boolean;
+}
+
+export const WIFI_CHECK_MS = 30_000;
+/** An answer later than this counts as missing. */
+export const WIFI_ANSWER_MS = 3000;
+
+/** Ask the lamp once a second for WIFI_CHECK_MS. The update takes about two minutes over the
+ * same Wi-Fi, and its updater has nothing else. Stops early when `skip` says so (null). */
+export async function checkWifi(
+  dev: OtaDevice,
+  opts: { ms?: number; skip?: () => boolean; onTick?: (msLeft: number) => void; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<WifiCheck | null> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? defaultSleep;
+  const end = now() + (opts.ms ?? WIFI_CHECK_MS);
+  const r: WifiCheck = { asked: 0, missed: 0, dropped: false };
+  const session = dev.welcome;
+  while (now() < end) {
+    if (opts.skip?.()) return null;
+    opts.onTick?.(end - now());
+    const t0 = now();
+    r.asked++;
+    try {
+      await dev.ping!(WIFI_ANSWER_MS);
+    } catch {
+      r.missed++;
+    }
+    if (dev.welcome !== session) {
+      r.dropped = true; // no need to ask on
+      break;
+    }
+    await sleep(Math.max(0, 1000 - (now() - t0)));
+  }
+  if (opts.skip?.()) return null;
+  if (!r.dropped) {
+    const link = await dev.updateLink().catch(() => null);
+    if (link?.wifi && link.wifi !== "joined") r.dropped = true;
+  }
+  return r;
+}
+
+/** What to tell the user when the lamp's Wi-Fi isn't steady, or null when it is. */
+export function unsteadyWifiText(r: WifiCheck, ssid: string): string | null {
+  if (!r.dropped && r.missed === 0) return null;
+  const found = r.dropped ? "The connection to the lamp broke off" : `The lamp didn't answer in time in ${r.missed} of ${r.asked} checks`;
+  return (
+    `${found}. An update needs about two minutes of good Wi-Fi. ` +
+    `If it stops halfway, the lamp stays dark until ${ssid ? `it is back on “${ssid}”` : "it is back on its network"} and the update has finished.`
+  );
+}
+
+export const IMPROVE_WIFI_TEXT =
+  "What helps: move the lamp and this device closer to the router, away from metal and thick walls, " +
+  "and wait until nobody else is streaming or downloading a lot.";
 
 /** Shown wherever an update can be started, and while it runs. */
 export function keepPoweredText(board: DeviceBoard): string {
@@ -275,11 +427,17 @@ async function awaitDevice(
   code: string,
   text: string,
   pending?: Promise<WelcomeMessage>,
+  stillWanted?: () => boolean,
 ): Promise<WelcomeMessage> {
   const t0 = Date.now();
-  const iv = setInterval(() => tick(Math.round((Date.now() - t0) / 1000)), 1000);
+  let stop: (e: Error) => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => (stop = reject));
+  const iv = setInterval(() => {
+    if (stillWanted && !stillWanted()) return stop(new OtaError("stopped", "The app turned to another lamp, so it stopped waiting for this one."));
+    tick(Math.round((Date.now() - t0) / 1000));
+  }, 1000);
   try {
-    return await (pending ?? dev.waitForWelcome(pred, timeoutMs));
+    return await Promise.race([pending ?? dev.waitForWelcome(pred, timeoutMs), stopped]);
   } catch (e) {
     if (e instanceof OtaError) throw e;
     throw new OtaError(code, `${text} (waited ${Math.round(timeoutMs / 1000)} s)`);
@@ -370,6 +528,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   const { manifest, image, info } = splitPackage(pkg);
   const sleep = opts.sleep ?? defaultSleep;
   const reconnectMs = opts.reconnectMs ?? 180_000;
+  const resumeWaitMs = opts.resumeWaitMs ?? reconnectMs;
   const settleMs = opts.restartSettleMs ?? 1500;
   const total = info.size;
   const report = (phase: OtaPhase, sent: number, message?: string): void =>
@@ -446,6 +605,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
 
   const t0 = Date.now();
   let resumes = 0;
+  /** Resumes since a byte last arrived: only these count against maxResumes. */
+  let stuck = 0;
+  let furthest = 0;
   let offset = -1;
   let chunk = 4096;
   for (;;) {
@@ -499,22 +661,27 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       break;
     } catch (e) {
       if (e instanceof OtaError) throw e;
-      if (++resumes > (opts.maxResumes ?? 8)) throw new OtaError("link", `Gave up after ${resumes - 1} resumes: ${String(e)}`);
-      const at = Math.max(0, offset);
+      resumes++;
+      stuck = offset > furthest ? 1 : stuck + 1;
+      furthest = Math.max(furthest, offset);
+      if (stuck > (opts.maxResumes ?? 8)) throw new OtaError("link", `Gave up after ${stuck - 1} resumes: ${String(e)}`);
+      const at = furthest;
       report("resume", at, String(e));
+      // Failing again and again with nothing sent: don't hammer the lamp.
+      if (stuck > 1) await sleep(Math.min(10_000, 1000 * stuck));
       // A link that stopped answering (a timed-out chunk, socket still open — or
       // half-open under a device that reset): drop it and resume on a FRESH
       // connection; a late reply on the old one would otherwise be taken as the
       // answer to the next request. A socket that closed reconnects by itself.
       let w = dev.welcome;
       if (timedOut(e) && dev.expectRestart) {
-        const back = dev.waitForWelcome(() => true, reconnectMs);
+        const back = dev.waitForWelcome(() => true, resumeWaitMs);
         dev.expectRestart();
-        w = await awaitDevice(dev, () => true, reconnectMs, waiting("Reconnecting to the updater", at),
-          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`, back);
+        w = await awaitDevice(dev, () => true, resumeWaitMs, waiting("Reconnecting to the updater", at),
+          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`, back, opts.stillWanted);
       } else if (!w) {
-        w = await awaitDevice(dev, () => true, reconnectMs, waiting("Reconnecting to the updater", at),
-          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`);
+        w = await awaitDevice(dev, () => true, resumeWaitMs, waiting("Reconnecting to the updater", at),
+          "resume_timeout", `Lost the connection to the updater mid-transfer. ${lostText}`, undefined, opts.stillWanted);
       }
       // The updater gave the device back to its app (nothing was left installed):
       // hand it over again and start the transfer over. (An in-app device resumes
