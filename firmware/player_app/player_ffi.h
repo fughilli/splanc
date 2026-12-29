@@ -428,6 +428,19 @@ int32_t lm_decode_upload_stream(int32_t arm, LmRefill refill, LmRewind rewind,
                                 void *ctx, size_t total_len, uint8_t *out,
                                 size_t out_cap);
 
+// Whether map.pb reads back whole (no player state: run without the player lock; close the
+// stored files after).
+bool lm_stored_map_whole(void);
+// Back to the stored map (arm 13) or topology (16) after an upload the flash didn't take,
+// streamed like an upload (the render runs between blocks, the effect is not restarted). As
+// lm_decode_upload_stream.
+int32_t lm_restore_stored(int32_t arm, LmRefill refill, LmRewind rewind, void *ctx,
+                          size_t total_len, uint8_t *out, size_t out_cap);
+// No stored map to go back to: no map, topology or groups, as after a restart without one.
+void lm_map_forget(void);
+// No stored topology to go back to: the map plays without one.
+void lm_topology_forget(void);
+
 // Render-side accessors (pure reads, polled by the LED frame loop). All
 // integer so the loop touches no f64 (the C6 RISC-V FPU is single-precision
 // only): absolute frame index at player-clock ms `t` is
@@ -705,6 +718,9 @@ bool lm_fps_take_lag_notify(bool *lagging);
 // Encode the live FpsState into out. Returns the length, -1 bad args, -2
 // out_cap too small.
 int32_t lm_fps_build_state(uint8_t *out, size_t out_cap);
+// The error a map / topology upload gets when its flash commit didn't land (full:
+// storage_full, else map_not_saved; superseded: map_superseded): its length, < 0 on error.
+int32_t lm_encode_map_not_saved(bool full, bool superseded, uint8_t *out, size_t cap);
 // -- Wi-Fi rejoin policy (wifi_ffi.rs, docs/design/wifi-rejoin-policy.md) ------
 // The config + protocol side (set_wifi_policy / get_wifi_policy / console "WIFI ...");
 // main.cpp applies it to the transport and persists it. Loop task only.

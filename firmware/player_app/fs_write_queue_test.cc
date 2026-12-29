@@ -768,6 +768,98 @@ int main() {
     assert(!fs_wq::supersede(q, drv, nolock, nolock, release, [&] { waits++; }, 3) && waits == 3);
     release(q.end());
   }
+  {  // a map save (kCommit) and the old topology's removal after it (kIfCommitted)
+    Queue<8> q;
+    const char *MAP = "/lfs/map.pb", *TOPO = "/lfs/topo.pb";
+    Op *plain = w(MAP, "m0");
+    assert(plain->flags == 0);  // make(): a plain write
+    Op *save = w(MAP, "rec");
+    save->flags = fs_wq::kCommit;
+    Op *gone = nullptr;
+    assert(q.put(plain, &gone) && gone == nullptr);
+    assert(q.put(save, &gone) && gone == plain);  // displaced: handed back to the caller,
+    release(gone);                                // who closes a commit's open file (fs_wq_discard)
+    Op *drop_topo = rm(TOPO);
+    drop_topo->flags = fs_wq::kIfCommitted;
+    assert(q.put(drop_topo, &gone) && gone == nullptr);
+    // A read sees the save (main.cpp serves its frame, or waits for a windowed one).
+    assert(q.find(MAP) == save && (q.find(MAP)->flags & fs_wq::kCommit));
+    // Order: the map's commit first, then the removal (applied only if the commit took).
+    std::vector<std::string> order;
+    bool committed = false;
+    auto ap = [&](const Op &op) {
+      if (op.flags & fs_wq::kCommit) {
+        committed = false;  // (this one fails: the flash is full)
+        order.push_back(std::string("commit ") + op.path);
+      } else if ((op.flags & fs_wq::kIfCommitted) && !committed) {
+        order.push_back(std::string("kept ") + op.path);
+      } else {
+        order.push_back(std::string("rm ") + op.path);
+      }
+    };
+    auto nolock = [] {};
+    while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {
+    }
+    assert(order.size() == 2 && order[0] == "commit /lfs/map.pb" && order[1] == "kept /lfs/topo.pb");
+    assert(q.idle());
+  }
+  {  // A failed map commit (flash full) amid #2181's ops: the effect pair and a lent save queued
+     // around it still reach the flash, a newer map save displaces a queued commit (handed back:
+     // main.cpp closes its temp file), and only the old topology's removal after the failed
+     // commit is skipped (a map the flash didn't take keeps its topology).
+    Queue<8> q;
+    const char *MAP = "/lfs/map.pb", *TOPO = "/lfs/topo.pb";
+    std::string half = "lent-sel";
+    g_returned.clear();
+    save_effect(q, "fxN", 1000);  // fx.pb waits for its record...
+    Op *c1 = w(MAP, "rec1");
+    c1->flags = fs_wq::kCommit;
+    put(q, c1);
+    Op *c2 = w(MAP, "rec2");  // a newer upload of the map: displaces c1, never dropped unseen
+    c2->flags = fs_wq::kCommit;
+    Op *gone = nullptr;
+    assert(q.put(c2, &gone) && gone == c1 && (gone->flags & fs_wq::kCommit));
+    release(gone);
+    Op *drop_topo = rm(TOPO);
+    drop_topo->flags = fs_wq::kIfCommitted;
+    put(q, drop_topo);
+    Op *lop = fs_wq::make_lent(count_alloc, kSel, reinterpret_cast<const uint8_t *>(half.data()), half.size(), 2);
+    assert(lop && lop->flags == 0);  // make_lent: a plain write
+    put(q, lop);
+    record_arrives(q, "fxN", 1);  // ...its record rides with it (#1991)
+    Flash f;
+    f.files[MAP] = "old-map";
+    f.files[TOPO] = "old-topo";
+    bool failed = false;
+    std::vector<std::string> order;
+    auto ap = [&](const Op &op) {
+      if (op.flags & fs_wq::kCommit) {
+        failed = true;  // ENOSPC: map.pb stays the old one
+        order.push_back(std::string("commit failed ") + val(&op));
+      } else if ((op.flags & fs_wq::kIfCommitted) && failed) {
+        order.push_back(std::string("kept ") + op.path);
+      } else {
+        f.apply(op);
+        if (op.pair != nullptr) f.apply(*op.pair);
+        order.push_back(std::string(op.remove ? "rm " : "wr ") + op.path);
+      }
+    };
+    while (fs_wq::step(q, nolock, nolock, ap, release_pair, 1000, 3000) == 1) {
+    }
+    assert(q.idle());
+    assert(f.files[MAP] == "old-map" && f.files[TOPO] == "old-topo");  // the old map, whole
+    assert(f.files[kFx] == "fxN" && f.files[kSel] == "lent-sel");      // the rest landed
+    int commits = 0, kept = 0;
+    for (const auto &o : order) {
+      if (o.rfind("commit failed ", 0) == 0) {
+        commits++;
+        assert(o == "commit failed rec2");  // only the newest save is applied
+      }
+      if (o == "kept /lfs/topo.pb") kept++;
+    }
+    assert(commits == 1 && kept == 1);
+    assert(g_returned.size() == 1 && g_returned[0] == 2);  // the lent half came back once
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;

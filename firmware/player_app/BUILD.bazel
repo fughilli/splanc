@@ -1569,6 +1569,26 @@ py_test(
     data = ["main.cpp"],
 )
 
+# A map upload's reply waits for its flash commit; a failed commit answers an error (map_reply.h).
+cc_test(
+    name = "map_reply_test",
+    srcs = [
+        "map_reply.h",
+        "map_reply_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# A map upload's flash commit (main.cpp upload_fixture_last / fs_commit_apply) leaves the old
+# map or the new one at every power-cut point, never none; a full flash keeps the old map. Its
+# littlefs op sequence on host littlefs over a RAM block device.
+cc_test(
+    name = "map_commit_powerloss_test",
+    srcs = ["map_commit_powerloss_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = ["@littlefs_host//:littlefs"],
+)
+
 # A stored selection is replayed only onto the effect it was made for (fx_sel_tag.h): every
 # power-cut point of an effect save, in either write order.
 cc_test(
@@ -2378,6 +2398,7 @@ cc_library(
         "look_cleanup.h",
         "fs_write_queue.h",
         "fs_write_core.h",
+        "map_reply.h",
         "fx_sel_tag.h",
         "planned_restart.h",
         "restart_quiesce.h",
@@ -3117,6 +3138,7 @@ P4_PLAYER_MODULES = select({
         "long_frame.h",
         "look_cleanup.h",
         "main.cpp",
+        "map_reply.h",
         "mini_board.cpp",
         "mini_board.h",
         "mini_power.h",
@@ -3436,6 +3458,7 @@ cc_binary(
         "long_frame.h",
         "look_cleanup.h",
         "main.cpp",
+        "map_reply.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -3549,6 +3572,7 @@ cc_binary(
         "long_frame.h",
         "look_cleanup.h",
         "main.cpp",
+        "map_reply.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -4674,6 +4698,7 @@ py_test(
         "link_transport.cpp",
         "look_cleanup.h",
         "main.cpp",
+        "map_reply.h",
         "net_output.cpp",
         "pdm.h",
         "planned_restart.h",
@@ -4724,6 +4749,7 @@ py_test(
         "heap_fail_log.h",
         "look_cleanup.h",
         "main.cpp",
+        "map_reply.h",
         "mesh_glue.h",  # the mesh tick stack (#2126)
         "mini_board.cpp",
         "mini_board.h",
@@ -4858,6 +4884,21 @@ cc_test(
     ],
     copts = ["-UNDEBUG"],
     deps = ["@rules_requirements//cc:case"],
+)
+
+# A map upload the flash didn't take sends the lamp back to what it has stored: the stored map
+# again, no map when none is, the map in RAM when the file can't be read; the effect runs on.
+rust_test(
+    name = "map_restore_test",
+    srcs = ["tests/map_restore.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
 )
 
 # A boot with a stored map and a stored activated effect renders that effect over that

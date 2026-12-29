@@ -863,7 +863,8 @@ http_archive(
 
 # littlefs (BSD-3-Clause), for HOST tests only: the device's comes with its SDK, and this is the
 # same version (joltwallet/littlefs 1.22.1's submodule). Bump the two together.
-# //firmware/player_app:look_storage_test.
+# //firmware/player_app:look_storage_test, and :map_commit_powerloss_test (a map commit's op sequence
+# with the power cut at every program / erase).
 http_archive(
     name = "littlefs_host",
     build_file = "//third_party/littlefs:littlefs.BUILD",
