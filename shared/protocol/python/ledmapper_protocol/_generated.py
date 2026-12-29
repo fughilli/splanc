@@ -204,6 +204,7 @@ class HelloMessage(_StrictModel):
     type: Literal["hello"]
     client: str
     appVersion: str
+    wantAddress: bool = False
 
 
 class TimeSyncPingMessage(_StrictModel):
@@ -463,6 +464,7 @@ class WelcomeMessage(_StrictModel):
     fxbFormat: int = 0
     uptimeS: int = Field(default=0, ge=0)
     lastReset: str = "LAST_RESET_UNKNOWN"
+    address: int = Field(default=0, ge=0, le=0xFFFFFFFF)
 
 
 class MappingStoppedMessage(_StrictModel):
