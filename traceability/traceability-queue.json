@@ -95,7 +95,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-36",
-      "message": "72/74 passed; 2 missing (//pi/hitl/tests:hitl_test)",
+      "message": "70/72 passed; 2 missing (//pi/hitl/tests:hitl_test)",
       "route": "autonomous",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -1163,18 +1163,6 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-36",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_slow_status_is_asked_again is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-36",
-      "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_a_status_that_keeps_failing_is_the_error_not_a_missing_network is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-36",
       "message": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_wifi_stations::test_an_unusable_file_is_an_error[-1] is a member of PR-36's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -1320,12 +1308,6 @@
       "kind": "unlocked-member",
       "entity": "PR-35",
       "message": "//web:deviceRedial_test#deviceRedial::while the name's lookup hangs, the saved address is tried again and wins as soon as it answers is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-      "route": "autonomous"
-    },
-    {
-      "kind": "unlocked-member",
-      "entity": "PR-49",
-      "message": "//web:meshTelemetry_test#meshTelemetry::the Health view of a lamp on older firmware says so: no rows, no error, no further reads is a member of PR-49's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
