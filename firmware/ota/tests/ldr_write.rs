@@ -197,12 +197,14 @@ impl Store for Nvs {
     }
 }
 impl Sectors for Flash {
-    fn write(&mut self, i: u32, b: &[u8]) {
-        Flash::write(self, i, b)
+    fn write(&mut self, i: u32, b: &[u8]) -> Result<(), ()> {
+        Flash::write(self, i, b);
+        Ok(())
     }
-    fn read(&self, i: u32, len: usize) -> &[u8] {
+    fn hash(&mut self, i: u32, len: usize, h: &mut splanc_ota::sha256::Sha256) -> Result<(), ()> {
         let s = i as usize * BLOCK;
-        &self.0[s..s + len]
+        h.update(&self.0[s..s + len]);
+        Ok(())
     }
 }
 
@@ -376,4 +378,28 @@ fn the_proving_visit_only_for_a_written_loader_and_an_unused_lamp() {
     sess.proven(&mut nvs).unwrap();
     assert!(!may_probe(Some(&sess.rec), false, false), "proven already");
     assert!(!may_probe(None, false, false));
+}
+
+#[test]
+fn the_record_survives_its_stored_form() {
+    let img = image(BLOCK * 3 + 5, 1);
+    let m = manifest(&img, 20);
+    let mut nvs = Nvs::new(None);
+    let sess = Session::begin(&m, &mut nvs).unwrap();
+    for stage in [Stage::Writing, Stage::Written, Stage::Proven] {
+        let r = Record { stage, ..sess.rec };
+        assert_eq!(Record::decode(&r.encode()), Some(r));
+    }
+    let mut b = sess.rec.encode();
+    b[76] = 9;
+    assert_eq!(Record::decode(&b), None);
+    assert_eq!(Record::decode(&b[..10]), None);
+}
+
+#[test]
+fn only_c6_loaders() {
+    let img = image(BLOCK, 4);
+    let mut m = manifest(&img, 20);
+    m.flags |= (splanc_ota::manifest::BOARD_P4 as u32) << splanc_ota::manifest::BOARD_SHIFT;
+    assert!(!loader_acceptable(&m, 0));
 }

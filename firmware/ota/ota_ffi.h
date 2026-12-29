@@ -199,6 +199,42 @@ bool ota_epoch_parse(const uint8_t *p, size_t len, OtaEpochC *out);
 const char *ota_epoch_apply(const OtaKeyStateC *st, const uint8_t *p, size_t len, bool signature_ok,
                             uint32_t ring_mask, OtaKeyStateC *out);
 
+// -- The proven app writes a new loader (ldr_write.rs, #1989) ---------------------------
+#define OTA_FLAG_LOADER (1u << 0)
+#define OTA_FLAG_CHAIN (1u << 1)
+#define OTA_LDRW_BLOCK 4096
+#define OTA_LDRW_RECORD_LEN 77  // the stored write record
+#define OTA_LDRW_NOT_A_LOADER (-1)
+#define OTA_LDRW_BAD_BLOCK (-2)
+#define OTA_LDRW_BAD_LENGTH (-3)
+#define OTA_LDRW_BAD_END (-4)
+#define OTA_LDRW_DONE (-5)
+#define OTA_LDRW_NO_RECORD (-6)
+#define OTA_LDRW_NOT_VERIFIED (-7)
+#define OTA_LDRW_FLASH (-8)
+#define OTA_LDRW_NO_SESSION (-9)
+
+typedef struct {
+  bool (*put)(const uint8_t *rec, size_t len);
+  bool (*get)(uint8_t *rec, size_t len);
+  bool (*write)(uint32_t sector, const uint8_t *p, size_t len);  // erase + write
+  bool (*read)(uint32_t off, uint8_t *p, size_t len);
+} OtaLdrIo;
+
+typedef struct {
+  uint8_t stage;  // 0 none, 1 writing, 2 written, 3 proven
+  uint32_t version;
+  uint32_t size;
+  uint32_t next_block;
+} OtaLdrwState;
+
+int32_t ota_ldrw_begin(const OtaLdrIo *io, const uint8_t *manifest, size_t len, uint32_t floor);
+int32_t ota_ldrw_block(const OtaLdrIo *io, const uint8_t *block, size_t len, const uint8_t *next);
+int32_t ota_ldrw_proven(const OtaLdrIo *io);
+bool ota_ldrw_state(const OtaLdrIo *io, OtaLdrwState *out);
+void ota_ldrw_end(void);
+uint8_t ota_ldrw_may_write(uint8_t good_starts, bool stable, uint8_t link, bool big_flash);
+
 #ifdef __cplusplus
 }
 #endif

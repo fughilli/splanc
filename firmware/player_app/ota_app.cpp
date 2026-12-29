@@ -18,6 +18,7 @@
 #include "firmware/player_app/build_info.h"
 #include "firmware/loader/loader_marker.h"
 #include "firmware/ota/ota_ffi.h"
+#include "firmware/player_app/ota_ldr_write.h"
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/trial.h"
 
@@ -27,6 +28,11 @@ extern "C" void lm_planned_restart_prepare(void) __attribute__((weak));
 void netstack_mesh_leaving(void) __attribute__((weak));
 // safe_start.cpp (weak, as above).
 extern "C" bool lm_safe_start_active(void) __attribute__((weak));
+// main.cpp (weak, as above): the message being answered came over Bluetooth.
+extern "C" bool lm_reply_over_ble(void) __attribute__((weak));
+// main.cpp (weak, as above): nobody uses the lamp now (no app connected, nothing timed due
+// soon), so a proving visit to a written loader costs no one a dark moment they'd see.
+extern "C" bool lm_lamp_unused(void) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (lm_planned_restart_prepare) lm_planned_restart_prepare();
@@ -163,6 +169,28 @@ int status_reply(uint8_t state, const char *error, uint8_t *out, size_t cap) {
   s.loader_version = g_loader_version;
   s.max_chunk = OTA_MAX_CHUNK;
   s.slot_size = g_slot ? g_slot->size : 0;
+  s.key_epoch = g_key_epoch;
+  s.revoked_keys = g_revoked;
+  s.security_floor = g_floor;
+  return (int)ota_encode_status(&s, out, cap);
+}
+
+int ldrw_reply(const lm_ldrw::Answer &a, uint8_t *out, size_t cap) {
+  OtaStatusC s;
+  memset(&s, 0, sizeof s);
+  s.mode = OTA_MODE_APP;
+  s.state = a.state;
+  s.error = a.error;
+  s.version = a.version;
+  s.size = a.size;
+  s.offset = a.offset;
+  s.app_version = ota_layout() ? app_version() : 0;
+  s.app_fw_version = LM_VERSION;
+  s.loader_reason = "loader_write";
+  s.last_result = g_last;
+  s.loader_version = g_loader_version;
+  s.max_chunk = OTA_MAX_CHUNK;
+  s.slot_size = g_loader ? g_loader->size : 0;
   s.key_epoch = g_key_epoch;
   s.revoked_keys = g_revoked;
   s.security_floor = g_floor;
@@ -319,6 +347,7 @@ void ota_app_boot() {
   if (g_pending) arm_health_deadline(OTA_WATCHDOG_MS);
   g_later = ota_layout() && !g_pending && strcmp(g_last, "unconfirmed") == 0;
 
+  if (ota_layout()) lm_ldrw::boot(g_loader, g_slot);
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
                g_network_required, g_last);
@@ -329,7 +358,9 @@ void ota_app_boot() {
 }
 
 // An install that is still pending verify is the bootloader's to roll back if it crashes.
-bool ota_app_has_loader() { return ota_layout() && g_pending != kOldRule; }
+// And one the app may hand over to: the loader the lamp came with, or a written one that has
+// started here and reported back (#1989): never one half-written or not yet proven.
+bool ota_app_has_loader() { return ota_layout() && g_pending != kOldRule && lm_ldrw::loader_ok(); }
 
 bool ota_app_loader_reachable() {
   lm_loader::Marker m;
@@ -399,6 +430,11 @@ void ota_app_restore_version() {
 
 bool ota_app_pending() { return g_pending != kNotPending; }
 
+uint32_t ota_app_forget_wifi_wait_ms() {
+  constexpr uint32_t kBleFinishMs = 12u * 60u * 1000u;  // a 4 MB loader over Bluetooth
+  return lm_ldrw::forget_waits() ? kBleFinishMs : 0;
+}
+
 bool ota_app_proven() {
   return ota_layout() && !ota_app_pending() && strcmp(g_last, "ok") == 0;
 }
@@ -423,6 +459,10 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     esp_restart();
   }
   if (g_later) later_poll(now, render_alive, reachable);
+  if (ota_layout() && g_handoff_at == 0 &&
+      lm_ldrw::poll(now, ota_app_proven() && now > 20000, lm_lamp_unused && lm_lamp_unused())) {
+    schedule_handoff(OTA_HANDOFF_PROBE);  // back in seconds; the restart prep runs at the handoff
+  }
   if (!g_pending) return;
   if (g_pending >= kTrial) return trial_poll(now, render_alive, reachable);
   OtaHealthC h = {now, render_alive, tls_ready, g_network_required, leased};
@@ -459,6 +499,14 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       return status_reply(OTA_STATE_IDLE, ota_layout() ? nullptr : "legacy_layout", out, cap);
     case OTA_ARM_BEGIN: {
       if (!ota_layout()) return status_reply(OTA_STATE_FAILED, "legacy_layout", out, cap);
+      if (lm_ldrw::is_loader(msg + m.manifest_off, m.manifest_len)) {
+        // A new loader: this app writes it (#1989), the loader can't replace itself.
+        const bool ble = lm_reply_over_ble && lm_reply_over_ble();
+        return ldrw_reply(lm_ldrw::begin(msg + m.manifest_off, m.manifest_len, ota_app_proven(), ble),
+                          out, cap);
+      }
+      // No app update while a written loader hasn't proven it starts: the update runs in it.
+      if (!lm_ldrw::loader_ok()) return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
       // Shape, size and version order only: the LOADER is the authority on the signature
       // (it holds the trusted key), so a bad signature costs one round trip through it.
       const char *err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size,
@@ -477,12 +525,26 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
     }
     case OTA_ARM_CHUNK:
+      if (lm_ldrw::active()) {
+        if (m.inflated_len != 0) {  // records are checked as sent: no deflate here
+          lm_ldrw::Answer a = lm_ldrw::abort();
+          a.state = OTA_STATE_FAILED;
+          a.error = "no_compression";
+          return ldrw_reply(a, out, cap);
+        }
+        return ldrw_reply(lm_ldrw::chunk(m.offset, msg + m.data_off, m.data_len), out, cap);
+      }
+      return status_reply(OTA_STATE_FAILED, "not_in_loader", out, cap);
     case OTA_ARM_FINISH:
+      if (lm_ldrw::active()) return ldrw_reply(lm_ldrw::status(), out, cap);
+      return status_reply(OTA_STATE_FAILED, "not_in_loader", out, cap);
     case OTA_ARM_ABORT:
+      if (lm_ldrw::active()) return ldrw_reply(lm_ldrw::abort(), out, cap);
       return status_reply(OTA_STATE_FAILED, "not_in_loader", out, cap);
     case OTA_ARM_REBOOT:
       if (m.target == 1) {
         if (!ota_layout()) return status_reply(OTA_STATE_FAILED, "legacy_layout", out, cap);
+        if (!lm_ldrw::loader_ok()) return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
         schedule_handoff(OTA_HANDOFF_STAY);
         return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
       }

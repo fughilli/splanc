@@ -3596,6 +3596,21 @@ static int kiosk_gate(const uint8_t *msg, size_t len) {
   return g > 0 ? (int)g : 0;
 }
 
+// ota_app.cpp: the message being answered came over Bluetooth (a loader write starts over
+// Wi-Fi only on 4 MB boards).
+extern "C" bool lm_reply_over_ble(void) { return g_kiosk_src == LM_KIOSK_SRC_BLE; }
+
+// ota_app.cpp: nobody uses the lamp now: no app connected (wss or Bluetooth) and nothing
+// timed due within two minutes (a schedule rule, a staged effect change).
+extern "C" bool lm_lamp_unused(void) {
+#if defined(LM_NETSTACK)
+  if (netstack_sessions_open() > 0) return false;
+#endif
+  if (improv_ble_central_connected()) return false;
+  constexpr uint32_t kQuietMs = 120000;
+  return lm_sched_wake_ms((int64_t)millis(), kQuietMs) >= kQuietMs;
+}
+
 #if !defined(LM_NETSTACK)
 static int ws_compute_reply(const uint8_t *msg, size_t len) {
   int g = kiosk_gate(msg, len);

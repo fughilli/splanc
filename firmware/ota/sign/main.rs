@@ -14,6 +14,11 @@
 //!       The 108-byte signed manifest (the swarm loader's layout) for an image.
 //!       --board sets flags bits 24..31 (0 a C6 app, the default; 16 the ESP32-P4
 //!       player, whose image carries the C6 front end's too).
+//!       --loader: a loader for the app to write (#1989): FLAG_LOADER | FLAG_CHAIN, and the
+//!       sha256 field holds the head of the image's block chain (ldr_write.rs).
+//!   ota_sign stream --in loader.bin --out loader.stream
+//!       What the client sends for a --loader manifest: each 4 KiB block followed by the
+//!       next record's hash (the last by 32 zero bytes).
 //!   ota_sign verify --pubkey HEX|--pubkey-file F --manifest M --in app.bin
 //!       Exit 0 when the manifest is signed by that key and matches the image.
 //!   ota_sign corrupt --in M --out M2
@@ -37,6 +42,7 @@ use std::process::ExitCode;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use splanc_ota::keyring::{self, EpochRecord};
+use splanc_ota::ldr_write;
 use splanc_ota::manifest::{self, Manifest};
 use splanc_ota::sha256::sha256;
 
@@ -111,7 +117,15 @@ fn sign(a: &Args) -> Result<(), String> {
         Some(f) => f.parse().map_err(|_| "bad --flags")?,
         None => keyring::flags(key_id, secv) | ((board as u32) << manifest::BOARD_SHIFT),
     };
-    let mut m = Manifest::unsigned(version, image.len() as u32, sha256(&image), flags);
+    let loader = a.0.iter().any(|x| x == "--loader");
+    let (flags, digest) = if loader {
+        let size = image.len() as u32;
+        let head = ldr_write::head_of(size, |i| loader_block(&image, i));
+        (flags | manifest::FLAG_LOADER | ldr_write::FLAG_CHAIN, head)
+    } else {
+        (flags, sha256(&image))
+    };
+    let mut m = Manifest::unsigned(version, image.len() as u32, digest, flags);
     let sig: Signature = key.sign(&m.signed_bytes());
     m.signature.copy_from_slice(&sig.to_bytes());
     let out = a.req("--out")?;
@@ -125,6 +139,32 @@ fn sign(a: &Args) -> Result<(), String> {
         public_hex(&key)
     );
     Ok(())
+}
+
+fn stream(a: &Args) -> Result<(), String> {
+    let input = a.req("--in")?;
+    let image = fs::read(&input).map_err(|e| format!("{input}: {e}"))?;
+    let out = a.req("--out")?;
+    let size = image.len() as u32;
+    let n = ldr_write::blocks(size);
+    // h(i+1) for every block: the chain, computed back to front.
+    let mut next = vec![ldr_write::END; n as usize + 1];
+    for i in (0..n).rev() {
+        next[i as usize] = ldr_write::record_hash(loader_block(&image, i), &next[i as usize + 1]);
+    }
+    let mut s = Vec::with_capacity(image.len() + 32 * n as usize);
+    for i in 0..n {
+        s.extend_from_slice(loader_block(&image, i));
+        s.extend_from_slice(&next[i as usize + 1]);
+    }
+    fs::write(&out, s).map_err(|e| format!("{out}: {e}"))?;
+    println!("{{\"blocks\":{n},\"head\":\"{}\"}}", hex(&next[0]));
+    Ok(())
+}
+
+fn loader_block(image: &[u8], i: u32) -> &[u8] {
+    let s = i as usize * ldr_write::BLOCK;
+    &image[s..(s + ldr_write::BLOCK).min(image.len())]
 }
 
 /// --ring 0=a.pub,1=b.pub -> the key for `id` (UNSET entries are absent).
@@ -317,6 +357,7 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         "sign" => sign(&a),
+        "stream" => stream(&a),
         "verify" => verify(&a),
         "check-pub" => {
             // A keys/*.pub file: a valid on-curve P-256 point, printed in the file format

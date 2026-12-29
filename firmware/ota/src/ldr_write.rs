@@ -42,11 +42,24 @@ pub fn blocks(size: u32) -> u32 {
 /// h(0) of an image read block by block, last block first (`read(i)` gives block i). The
 /// signer computes the manifest's hash with it, and the app checks the written flash with it.
 pub fn head_of<'a>(size: u32, mut read: impl FnMut(u32) -> &'a [u8]) -> [u8; 32] {
+    head_of_by(size, |i, h| h.update(read(i)))
+}
+
+/// [`head_of`] where `feed(i, h)` puts block i into `h` itself (from flash, piece by piece).
+pub fn head_of_by(size: u32, mut feed: impl FnMut(u32, &mut Sha256)) -> [u8; 32] {
     let mut next = END;
     for i in (0..blocks(size)).rev() {
-        next = record_hash(read(i), &next);
+        let mut h = Sha256::new();
+        feed(i, &mut h);
+        h.update(&next);
+        next = h.finish();
     }
     next
+}
+
+/// Length of block `i` in an image of `size` bytes.
+pub fn block_len(size: u32, i: u32) -> usize {
+    (size as usize - i as usize * BLOCK).min(BLOCK)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +181,10 @@ pub fn app_update_allowed(loader_verifies: bool) -> bool {
 /// A loader image this app may write: any signed loader at or above `floor` (a different
 /// version than one that failed is fine). The signature and board are the caller's checks.
 pub fn loader_acceptable(m: &Manifest, floor: u32) -> bool {
-    m.flags & FLAG_LOADER != 0 && m.flags & FLAG_CHAIN != 0 && m.version >= floor
+    m.flags & FLAG_LOADER != 0
+        && m.flags & FLAG_CHAIN != 0
+        && crate::manifest::board(m.flags) == crate::manifest::BOARD_C6
+        && m.version >= floor
 }
 
 /// Where the loader stands, kept with the write record. `ldr_ok` (the app may hand over and
@@ -201,8 +217,10 @@ pub trait Store {
 
 /// The factory partition, one sector per block.
 pub trait Sectors {
-    fn write(&mut self, i: u32, block: &[u8]);
-    fn read(&self, i: u32, len: usize) -> &[u8];
+    /// Erase sector `i` and write `block` into it.
+    fn write(&mut self, i: u32, block: &[u8]) -> Result<(), ()>;
+    /// Put the first `len` bytes of sector `i` into `h`.
+    fn hash(&mut self, i: u32, len: usize, h: &mut Sha256) -> Result<(), ()>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +232,8 @@ pub enum Stop {
     NoRecord,
     /// After the last block the flash doesn't hash to the manifest's head: start again.
     NotVerified,
+    /// The flash refused an erase, write or read: nothing more this session (resumable).
+    Flash,
 }
 
 /// One write session over a store and the factory sectors.
@@ -253,15 +273,16 @@ impl Session {
             return Err(Stop::Refused(Refused::Done));
         }
         self.rec.chain.check(block, next).map_err(Stop::Refused)?;
-        flash.write(self.rec.chain.next_block, block);
+        flash.write(self.rec.chain.next_block, block).map_err(|_| Stop::Flash)?;
         let mut r = self.rec;
         r.chain.written(next);
         if r.chain.done() {
             let size = r.chain.size;
-            let h = head_of(size, |i| {
-                let len = (size as usize - i as usize * BLOCK).min(BLOCK);
-                flash.read(i, len)
-            });
+            let mut bad = false;
+            let h = head_of_by(size, |i, h| bad |= flash.hash(i, block_len(size, i), h).is_err());
+            if bad {
+                return Err(Stop::Flash);
+            }
             if h != r.head {
                 // Something under the written blocks changed: the whole loader again.
                 let again = Record {
@@ -320,4 +341,249 @@ pub fn forget_wifi_waits(factory_verifies: bool) -> bool {
 /// only while nobody uses the lamp (no app connected, no show time or cue pending).
 pub fn may_probe(rec: Option<&Record>, app_connected: bool, timed_pending: bool) -> bool {
     matches!(rec, Some(r) if r.stage == Stage::Written) && !app_connected && !timed_pending
+}
+
+/// The record's stored form: head[32] version size next_block (u32le) expect[32] stage.
+pub const RECORD_LEN: usize = 32 + 12 + 32 + 1;
+
+impl Record {
+    pub fn encode(&self) -> [u8; RECORD_LEN] {
+        let mut o = [0u8; RECORD_LEN];
+        o[..32].copy_from_slice(&self.head);
+        o[32..36].copy_from_slice(&self.chain.version.to_le_bytes());
+        o[36..40].copy_from_slice(&self.chain.size.to_le_bytes());
+        o[40..44].copy_from_slice(&self.chain.next_block.to_le_bytes());
+        o[44..76].copy_from_slice(&self.chain.expect);
+        o[76] = match self.stage {
+            Stage::Writing => 1,
+            Stage::Written => 2,
+            Stage::Proven => 3,
+        };
+        o
+    }
+
+    pub fn decode(b: &[u8]) -> Option<Record> {
+        if b.len() != RECORD_LEN {
+            return None;
+        }
+        let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        let stage = match b[76] {
+            1 => Stage::Writing,
+            2 => Stage::Written,
+            3 => Stage::Proven,
+            _ => return None,
+        };
+        let mut head = [0u8; 32];
+        head.copy_from_slice(&b[..32]);
+        let mut expect = [0u8; 32];
+        expect.copy_from_slice(&b[44..76]);
+        let chain = Chain { version: u(32), size: u(36), next_block: u(40), expect };
+        if chain.size == 0 || chain.next_block > blocks(chain.size) {
+            return None;
+        }
+        Some(Record { head, chain, stage })
+    }
+}
+
+// -- C side (ota_ffi.h) -------------------------------------------------------------------
+//
+// The store and the factory sectors are the app's (NVS, esp_partition), passed in as plain
+// function pointers so this crate references no symbol the loader lacks.
+
+/// The app's record store and factory sectors.
+#[repr(C)]
+pub struct OtaLdrIo {
+    /// Store the record durably (set + commit). False: not stored.
+    pub put: unsafe extern "C" fn(rec: *const u8, len: usize) -> bool,
+    /// Read the record back. False: none.
+    pub get: unsafe extern "C" fn(rec: *mut u8, len: usize) -> bool,
+    /// Erase sector `i` of the factory partition and write `len` bytes into it.
+    pub write: unsafe extern "C" fn(i: u32, p: *const u8, len: usize) -> bool,
+    /// Read `len` bytes at byte `off` of the factory partition.
+    pub read: unsafe extern "C" fn(off: u32, p: *mut u8, len: usize) -> bool,
+}
+
+struct IoStore<'a>(&'a OtaLdrIo);
+impl Store for IoStore<'_> {
+    fn put(&mut self, r: &Record) -> Result<(), ()> {
+        let b = r.encode();
+        if unsafe { (self.0.put)(b.as_ptr(), b.len()) } {
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+    fn get(&self) -> Option<Record> {
+        let mut b = [0u8; RECORD_LEN];
+        if unsafe { (self.0.get)(b.as_mut_ptr(), b.len()) } {
+            Record::decode(&b)
+        } else {
+            None
+        }
+    }
+}
+
+struct IoSectors<'a>(&'a OtaLdrIo);
+impl Sectors for IoSectors<'_> {
+    fn write(&mut self, i: u32, block: &[u8]) -> Result<(), ()> {
+        if unsafe { (self.0.write)(i, block.as_ptr(), block.len()) } {
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+    fn hash(&mut self, i: u32, len: usize, h: &mut Sha256) -> Result<(), ()> {
+        let mut buf = [0u8; 256];
+        let mut off = 0;
+        while off < len {
+            let n = (len - off).min(buf.len());
+            if !unsafe { (self.0.read)((i as usize * BLOCK + off) as u32, buf.as_mut_ptr(), n) } {
+                return Err(());
+            }
+            h.update(&buf[..n]);
+            off += n;
+        }
+        Ok(())
+    }
+}
+
+static mut SESSION: Option<Session> = None;
+
+/// Refusal codes of the C functions (negative).
+pub const LDRW_NOT_A_LOADER: i32 = -1;
+pub const LDRW_BAD_BLOCK: i32 = -2;
+pub const LDRW_BAD_LENGTH: i32 = -3;
+pub const LDRW_BAD_END: i32 = -4;
+pub const LDRW_DONE: i32 = -5;
+pub const LDRW_NO_RECORD: i32 = -6;
+pub const LDRW_NOT_VERIFIED: i32 = -7;
+pub const LDRW_FLASH: i32 = -8;
+pub const LDRW_NO_SESSION: i32 = -9;
+
+fn code(s: Stop) -> i32 {
+    match s {
+        Stop::Refused(Refused::NotALoader) => LDRW_NOT_A_LOADER,
+        Stop::Refused(Refused::BadBlock) => LDRW_BAD_BLOCK,
+        Stop::Refused(Refused::BadLength) => LDRW_BAD_LENGTH,
+        Stop::Refused(Refused::BadEnd) => LDRW_BAD_END,
+        Stop::Refused(Refused::Done) => LDRW_DONE,
+        Stop::NoRecord => LDRW_NO_RECORD,
+        Stop::NotVerified => LDRW_NOT_VERIFIED,
+        Stop::Flash => LDRW_FLASH,
+    }
+}
+
+/// Where the stored record stands, for status and the gates.
+#[repr(C)]
+pub struct OtaLdrwState {
+    /// 0 none, 1 writing, 2 written, 3 proven.
+    pub stage: u8,
+    pub version: u32,
+    pub size: u32,
+    pub next_block: u32,
+}
+
+/// Begin or resume writing loader `manifest` (its signature already verified by the caller
+/// against the ring and key state). 1: a new write from block 0 (the caller clears the old
+/// loader's `ldr_up`/`ldr_fail` notes before the first block); 0: resumed; <0 refused.
+///
+/// # Safety
+/// `io` valid; `manifest` points to `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_begin(io: *const OtaLdrIo, manifest: *const u8, len: usize, floor: u32) -> i32 {
+    let (Some(io), false) = (io.as_ref(), manifest.is_null()) else { return LDRW_NO_SESSION };
+    let Some(m) = Manifest::decode(core::slice::from_raw_parts(manifest, len)) else { return LDRW_NOT_A_LOADER };
+    if !loader_acceptable(&m, floor) {
+        return LDRW_NOT_A_LOADER;
+    }
+    let mut st = IoStore(io);
+    let before = st.get();
+    match Session::begin(&m, &mut st) {
+        Ok(s) => {
+            let fresh = before != Some(s.rec);
+            *core::ptr::addr_of_mut!(SESSION) = Some(s);
+            fresh as i32
+        }
+        Err(e) => code(e),
+    }
+}
+
+/// One record of the stream (block + the next record's hash). 0: more to come; 1: the last,
+/// and the factory partition verifies (Written); <0 refused (nothing more written).
+///
+/// # Safety
+/// `io` valid; `block` points to `len` bytes, `next` to 32.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_block(io: *const OtaLdrIo, block: *const u8, len: usize, next: *const u8) -> i32 {
+    let Some(io) = io.as_ref() else { return LDRW_NO_SESSION };
+    let Some(s) = (*core::ptr::addr_of_mut!(SESSION)).as_mut() else { return LDRW_NO_SESSION };
+    if block.is_null() || next.is_null() {
+        return LDRW_BAD_LENGTH;
+    }
+    let mut n = [0u8; 32];
+    n.copy_from_slice(core::slice::from_raw_parts(next, 32));
+    match s.block(core::slice::from_raw_parts(block, len), &n, &mut IoStore(io), &mut IoSectors(io)) {
+        Ok(done) => done as i32,
+        Err(e) => code(e),
+    }
+}
+
+/// The written loader started here and reported back (`ldr_up` = its version): Proven.
+///
+/// # Safety
+/// `io` valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_proven(io: *const OtaLdrIo) -> i32 {
+    let Some(io) = io.as_ref() else { return LDRW_NO_SESSION };
+    let mut st = IoStore(io);
+    let Some(rec) = st.get() else { return LDRW_NO_SESSION };
+    let mut s = Session { rec };
+    match s.proven(&mut st) {
+        Ok(()) => 0,
+        Err(e) => code(e),
+    }
+}
+
+/// The stored record (stage 0: none).
+///
+/// # Safety
+/// `io` valid, `out` writable.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_state(io: *const OtaLdrIo, out: *mut OtaLdrwState) -> bool {
+    let (Some(io), Some(out)) = (io.as_ref(), out.as_mut()) else { return false };
+    *out = match IoStore(io).get() {
+        None => OtaLdrwState { stage: 0, version: 0, size: 0, next_block: 0 },
+        Some(r) => OtaLdrwState {
+            stage: match r.stage {
+                Stage::Writing => 1,
+                Stage::Written => 2,
+                Stage::Proven => 3,
+            },
+            version: r.chain.version,
+            size: r.chain.size,
+            next_block: r.chain.next_block,
+        },
+    };
+    true
+}
+
+/// End this session (the record stays: a later begin with the same loader resumes).
+#[no_mangle]
+pub extern "C" fn ota_ldrw_end() {
+    unsafe { *core::ptr::addr_of_mut!(SESSION) = None };
+}
+
+/// [`may_write`]: 0 may, 1 not proven, 2 Wi-Fi only. `link`: 0 Wi-Fi, 1 Bluetooth, 2 staged.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_may_write(good_starts: u8, stable: bool, link: u8, big_flash: bool) -> u8 {
+    let l = match link {
+        0 => Link::Wifi,
+        1 => Link::Bluetooth,
+        _ => Link::Staged,
+    };
+    match may_write(good_starts, stable, l, big_flash) {
+        Ok(()) => 0,
+        Err(Wait::NotProven) => 1,
+        Err(Wait::WifiOnly) => 2,
+    }
 }
