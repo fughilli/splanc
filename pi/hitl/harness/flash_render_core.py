@@ -20,7 +20,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_STAMP = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z (.*)$")
+from log_time import run_time, stamped
+
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
 _WROTE = re.compile(r"\[fs\] wrote (\S+) (\d+) B us=(\d+)")
 _NET = re.compile(r"\[net\] t=(\d+) .*?loop_gap_max=(\d+)us")
@@ -39,23 +40,8 @@ READ_GATED = ("app_reads",)
 LOOP_GAP_BUDGET_US = 200_000
 
 
-def stamped(text: str) -> list[tuple[float, str]]:
-    """(UTC seconds of the day, line) for every stamped line."""
-    out = []
-    for raw in text.splitlines():
-        m = _STAMP.match(raw)
-        if m:
-            h, mi, s, ms, rest = m.groups()
-            out.append((int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000.0, rest))
-    return out
-
-
-def day_seconds(epoch_s: float) -> float:
-    return epoch_s % 86400.0
-
-
 def late_frames(lines: list[tuple[float, str]]) -> list[dict]:
-    """Late frames: {t (when the late frame started, UTC s of day), max_us, n}. A wrapped
+    """Late frames: {t (when the late frame started, epoch s), max_us, n}. A wrapped
     value (a clock step's negative interval on an older image) is no late frame."""
     out = []
     for t, line in lines:
@@ -78,7 +64,7 @@ def writes(lines: list[tuple[float, str]]) -> list[dict]:
 
 
 def loop_gaps(lines: list[tuple[float, str]]) -> list[dict]:
-    """Status windows: {a, b (UTC s of day), gap_us}. A window runs from the previous `[net]`
+    """Status windows: {a, b (epoch s), gap_us}. A window runs from the previous `[net]`
     line (by the device clock's t=) to its own; the first one has no known start: skipped,
     and so is one after a reboot (t went backwards)."""
     out = []
@@ -135,18 +121,14 @@ def report(
     phase also owns `tail_s` after its end (a write the device finishes after replying).
     `boot`: the flash tool's boot monitor output (the capture is paused while it runs), for
     the `[flash] auto-suspend` line."""
-    lines = stamped(text)
+    lines = stamped(text, run_time(phases))
     st, jedec = suspend_state(lines)
     if st is None:
         st, jedec = suspend_state([(0.0, x) for x in boot.splitlines()])
     late, wr = late_frames(lines), writes(lines)
     rep = Report(st, jedec)
     gated = sorted(
-        (
-            (n, day_seconds(a), day_seconds(b))
-            for n, (a, b) in phases.items()
-            if n in GATED + READ_GATED
-        ),
+        ((n, a, b) for n, (a, b) in phases.items() if n in GATED + READ_GATED),
         key=lambda x: x[1],
     )
     if gated:
@@ -165,10 +147,11 @@ def report(
                     ],
                 }
             )
-    starts = sorted(day_seconds(a) for a, _ in phases.values())
+    starts = sorted(a for a, _ in phases.values())
     for name, (a, b) in phases.items():
-        a, b = day_seconds(a), day_seconds(b) + tail_s
-        b = min([b] + [x for x in starts if x > a])  # the tail stops where the next phase starts
+        b = min(
+            [b + tail_s] + [x for x in starts if x > a]
+        )  # the tail stops where the next phase starts
         rep.per_phase[name] = {
             "late": [x for x in late if a <= x["t"] <= b],
             "writes": [x for x in wr if a <= x["t"] <= b],
