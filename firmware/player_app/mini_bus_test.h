@@ -7,8 +7,9 @@
 //   MINI SIM GONE <chip> 0|1     the chip doesn't answer
 //   MINI SIM SLOW 0|1            lost transfers time out after 20 ms, instead of a missing ACK
 //   MINI SIM MA <port> <mA>      the port's current at full scale; it follows the limiter
+//   MINI SIM MV <mV>             what the rail's monitor reads
 //   MINI SIM FAULT <port> 0|1    the port's fault line
-// <chip>: p0 p1 rail exp all. Included by mini_board.cpp only, inside its anonymous namespace.
+// <chip>: p0 p1 rail exp pd temp all. Included by mini_board.cpp only, inside its anonymous namespace.
 #pragma once
 
 namespace mini_bus_test {
@@ -22,9 +23,11 @@ struct Chip {
 Chip g_chips[] = {{"p0", kAddrInaPort0, 0, 0, 0, false},
                   {"p1", kAddrInaPort1, 0, 0, 0, false},
                   {"rail", kAddrInaRail, 0, 0, 0, false},
-                  {"exp", kAddrExpander, 0, 0, 0, false}};
+                  {"exp", kAddrExpander, 0, 0, 0, false},
+                  {"pd", kAddrPd, 0, 0, 0, false},
+                  {"temp", kAddrTemp, 0, 0, 0, false}};
 volatile bool g_on = false, g_slow = false;
-volatile uint32_t g_ma[2] = {}, g_ma_t0 = 0, g_lost = 0;
+volatile uint32_t g_mv = 5000, g_ma[2] = {}, g_ma_t0 = 0, g_lost = 0;
 volatile bool g_fault[2] = {};
 uint8_t g_out1 = 0, g_cfg1 = 0xFF;
 
@@ -95,14 +98,27 @@ esp_err_t xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t r
       if ((i == p || i == 2) && g_cfg1 == 0 && ((g_out1 >> p) & 1)) ma += g_ma[p] * g_limit_q8 / 256;
     }
     const uint16_t v = reg == kInaRegMfr ? kInaMfrId : reg == kInaRegDie ? kInaDieId
-                       : reg == kInaRegBus ? 4000  // 5 V
+                       : reg == kInaRegBus ? (uint16_t)(g_mv * 4 / 5)
                        : reg == kInaRegShunt ? (uint16_t)((uint64_t)ma * kInas[i].shunt_uohm / 2500)
                        : 0;
     rd[0] = (uint8_t)(v >> 8);
     rd[1] = (uint8_t)v;
     return ESP_OK;
   }
-  return ESP_ERR_INVALID_STATE;  // no thermometer, PD controller or IMU
+  if (addr == kAddrTemp && rn == 2) {
+    const uint16_t v = reg == kTmpRegId ? 0x0117 : 3200;  // 25 C in 1/128 C
+    rd[0] = (uint8_t)(v >> 8);
+    rd[1] = (uint8_t)v;
+    return ESP_OK;
+  }
+  if (addr == kAddrPd && rn && (reg == kPdRegActivePdo || reg == kPdRegActiveRdo)) {
+    const uint32_t v = reg == kPdRegActivePdo ? (300u << 10) | 300u : (1u << 28) | (300u << 10) | 300u;
+    memset(rd, 0, rn);
+    rd[0] = (uint8_t)(rn - 1);
+    for (size_t i = 0; i < 4 && i + 1 < rn; i++) rd[i + 1] = (uint8_t)(v >> (8 * i));
+    return ESP_OK;
+  }
+  return ESP_ERR_INVALID_STATE;  // no IMU
 }
 
 void console(char **save) {
@@ -114,6 +130,7 @@ void console(char **save) {
   if (!strcasecmp(cmd, "ON") || !strcasecmp(cmd, "OFF")) {
     for (Chip &c : g_chips) c.percent = c.burst_ms = c.gap_ms = 0, c.gone = false;
     g_ma[0] = g_ma[1] = 0;
+    g_mv = 5000;
     g_fault[0] = g_fault[1] = g_slow = false;
     rtc_gpio_pulldown_dis(GPIO_NUM_6);
     rtc_gpio_pulldown_dis(GPIO_NUM_7);
@@ -130,6 +147,8 @@ void console(char **save) {
   } else if (!strcasecmp(cmd, "MA")) {
     g_ma[port] = n2;
     g_ma_t0 = millis();
+  } else if (!strcasecmp(cmd, "MV")) {
+    g_mv = a[1] ? strtoul(a[1], nullptr, 10) : 5000;
   } else if (!strcasecmp(cmd, "FAULT")) {
     g_fault[port] = n2 != 0;
   } else {

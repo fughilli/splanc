@@ -42,7 +42,6 @@ portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 Snapshot g_snap;                       // published under g_mux
 volatile uint16_t g_limit_q8 = 256;    // read by the render task
 // TMP117 sits by Q3 and reads copper (bring-up notes §5.4): derate from 85 C, dark at 100 C.
-constexpr int32_t kTempDerateMdeg = 85000, kTempDarkMdeg = 100000;
 Heartbeat g_beat;                      // the power task's last completed round (watchdog)
 volatile bool g_bus_held = false;      // the bus lines are held low: transfers fail at once
 volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the expander in reset
@@ -377,6 +376,7 @@ void task(void *) {
   BusFault fault;
   Monitor ina[4];
   Answers expander, exp_writes;
+  Kept temp, pd;
   ComeBack exp_back;
   uint32_t exp_try = 0;
   uint8_t out1 = 0xFF;  // what the expander was last told
@@ -467,26 +467,33 @@ void task(void *) {
     if (first || (int32_t)(now - t_temp) >= (int32_t)kTempPeriodMs) {
       t_temp = now;
       uint16_t raw = 0;
-      s.temp_ok = rd16be(kAddrTemp, kTmpRegTemp, &raw);
-      if (s.temp_ok) s.temp_mdeg = tmp117_mdeg((int16_t)raw);
+      const bool ok = twice([&] { return rd16be(kAddrTemp, kTmpRegTemp, &raw); });
+      if (ok) s.temp_mdeg = tmp117_mdeg((int16_t)raw);
+      const bool lost = temp.lost();
+      s.temp_ok = temp.round(ok);
+      if (temp.lost() != lost) {
+        Log().printf(lost ? "[mini] thermometer: back\n" : "[mini] thermometer: no answer: at most half output\n");
+      }
     }
     if (first || (int32_t)(now - t_pd) >= (int32_t)kPdPeriodMs) {
       t_pd = now;
       uint8_t pdo[6] = {}, rdo[4] = {};
-      const int np = pd_read(kPdRegActivePdo, pdo, sizeof pdo);
-      const int nr = pd_read(kPdRegActiveRdo, rdo, sizeof rdo);
-      s.pd_ok = np >= 0 && nr >= 0;
+      int np = -1, nr = -1;
+      const bool ok = twice([&] { return (np = pd_read(kPdRegActivePdo, pdo, sizeof pdo)) >= 0; }) &&
+                      twice([&] { return (nr = pd_read(kPdRegActiveRdo, rdo, sizeof rdo)) >= 0; });
+      s.pd_ok = pd.round(ok);
       static uint8_t last_raw[10] = {0xFF};
       uint8_t raw[10];
       memcpy(raw, pdo, 6);
       memcpy(raw + 6, rdo, 4);
-      if (s.pd_ok && memcmp(raw, last_raw, sizeof raw) != 0) {
+      if (ok && memcmp(raw, last_raw, sizeof raw) != 0) {
         memcpy(last_raw, raw, sizeof raw);
         Log().printf("[mini] pd raw: 0x34[%d]=%02x%02x%02x%02x%02x%02x 0x35[%d]=%02x%02x%02x%02x\n", np,
                      pdo[0], pdo[1], pdo[2], pdo[3], pdo[4], pdo[5], nr, rdo[0], rdo[1], rdo[2], rdo[3]);
       }
-      const Contract c = s.pd_ok ? contract_from(pdo, rdo) : Contract{};
-      if (s.pd_ok && (first || c.pd != s.contract.pd || c.mv != s.contract.mv ||
+      // Unread for a while: a weak supply (USB default) until it answers again.
+      const Contract c = ok ? contract_from(pdo, rdo) : s.pd_ok ? s.contract : Contract{};
+      if (ok && (first || c.pd != s.contract.pd || c.mv != s.contract.mv ||
                       c.ma != s.contract.ma)) {
         Log().printf("[mini] pd contract: %s %lu mV %lu mA%s\n", c.pd ? "PD" : "none (USB default)",
                      (unsigned long)c.mv, (unsigned long)c.ma, c.mismatch ? " MISMATCH" : "");
@@ -643,14 +650,7 @@ void task(void *) {
         if (s.ina_ok[i] && !fresh[i]) all_fresh = false;
       }
       limiter.step(worst_q8, all_fresh);
-      // Overtemp (TMP117): full output to 85 C, linear derate to dark at 100 C.
-      uint16_t therm = 256;
-      if (s.temp_ok && s.temp_mdeg > kTempDerateMdeg) {
-        therm = s.temp_mdeg >= kTempDarkMdeg
-                    ? 0
-                    : (uint16_t)(256 * (kTempDarkMdeg - s.temp_mdeg) / (kTempDarkMdeg - kTempDerateMdeg));
-      }
-      limiter.at_most(therm);
+      limiter.at_most(temp_q8(s.temp_ok, temp.lost(), s.temp_mdeg));
       g_limit_q8 = limiter.q8();
 #if defined(LM_MINI_BUS_TEST)
       mini_bus_test::limit_now(g_limit_q8);

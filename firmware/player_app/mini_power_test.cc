@@ -398,6 +398,23 @@ static void test_lost_reads_in_bursts() {
   assert(Limiter::over_q8(1600, 1600) == 256 && Limiter::over_q8(51, 0) == 0);
 }
 
+static void test_slow_readings() {
+  Kept k;
+  assert(!k.round(false) && !k.lost());  // never read yet: no value, and not lost either
+  assert(k.round(true));
+  for (int n = 0; n < 5; n++) {
+    for (int i = 0; i < 3; i++) assert(k.round(false) && !k.lost());
+    assert(k.round(true));
+  }
+  for (int i = 0; i < 3; i++) assert(k.round(false));
+  for (int i = 0; i < 1000; i++) assert(!k.round(false) && k.lost());
+  assert(k.round(true) && !k.lost());
+  // The heat limit: held while the last value stands, half without one, never lifted.
+  assert(temp_q8(true, false, 25000) == 256 && temp_q8(true, false, 85000) == 256);
+  assert(temp_q8(true, false, 92500) == 128 && temp_q8(true, false, 100000) == 0);
+  assert(temp_q8(false, true, 25000) == 128 && temp_q8(false, false, 0) == 256);
+}
+
 static void test_heartbeat() {
   Heartbeat h;
   assert(!h.stale(100000));  // not started
@@ -417,6 +434,7 @@ int main() {
   test_lost_reads();
   test_lost_reads_in_bursts();
   test_bus_fault();
+  test_slow_readings();
   test_heartbeat();
   test_pdo();
   test_contract();

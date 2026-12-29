@@ -517,6 +517,38 @@ class Answers {
   uint32_t missed_ = 0, good_at_ = 0;
 };
 
+// A slow reading (USB contract every 2 s, temperature every second): its last value stands for
+// kMisses - 1 failed reads in a row, then the caller takes the safe assumption.
+class Kept {
+ public:
+  static constexpr uint8_t kMisses = 4;
+  bool round(bool ok) {
+    if (ok) {
+      ever_ = true;
+      missed_ = 0;
+    } else if (missed_ < kMisses) {
+      missed_++;
+    }
+    return ever_ && missed_ < kMisses;
+  }
+  bool lost() const { return missed_ >= kMisses; }
+
+ private:
+  bool ever_ = false;
+  uint8_t missed_ = 0;
+};
+
+// Overtemp scale (Q8) from the board's thermometer: full output to 85 C, linear derate to dark
+// at 100 C. Without a thermometer half output, what it allows at 92.5 C: never no limit.
+constexpr int32_t kTempDerateMdeg = 85000, kTempDarkMdeg = 100000;
+constexpr uint16_t kTempLostQ8 = 128;
+inline uint16_t temp_q8(bool have, bool lost, int32_t mdeg) {
+  if (!have) return lost ? kTempLostQ8 : 256;
+  if (mdeg <= kTempDerateMdeg) return 256;
+  if (mdeg >= kTempDarkMdeg) return 0;
+  return (uint16_t)(256 * (kTempDarkMdeg - mdeg) / (kTempDarkMdeg - kTempDerateMdeg));
+}
+
 // One current monitor: whether it answers and, once lost, when it may be tried again.
 class Monitor {
  public:
