@@ -411,6 +411,8 @@ def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
     app.shot("missed-asks")
     kept = got.get(10, {}).get("label") == "both, on b"
     app.click(".dev-events button:has-text('Send to this lamp')")
+    app.wait(".k-toast:has-text('lamp')", 20_000)
+    s["toast"] = page.locator(".k-toast:has-text('lamp')").all_inner_texts()
     page.wait_for_timeout(8000)
     s["events_end"] = app.text(".dev-events")
     s["b_end"] = got = rules_of(b.url)
@@ -422,6 +424,8 @@ def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
         "own version kept until asked": kept,
         "asked": "different version" in s["events_back"],
         "sent on the tap": got.get(10, {}).get("label") == "both" and bool(got[10].get("disabled")),
+        "caught-up entries gone": "changed" not in s["events_back"] and "deleted" not in s["events_back"],
+        "said on the tap": any("Sent to this lamp" in x for x in s["toast"]),
         "entries gone": "Didn't get" not in s["events_end"] and "May still" not in s["events_end"],
         "the first lamp stayed connected": not lost,
     }
