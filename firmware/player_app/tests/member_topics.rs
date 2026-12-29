@@ -16,6 +16,7 @@ use ledmapper_player_ffi::member_record as mr;
 use ledmapper_player_ffi::sched_ffi::lm_sched_boot;
 use ledmapper_player_ffi::{
     lm_drv_set_host, lm_fx_shade, lm_fx_update, lm_member_row, lm_player_handle, lm_player_init, lm_topic_pub,
+    lm_topic_pub_gen, lm_topic_pub_record, lm_topic_pub_restore,
     LmDrvHost,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -185,6 +186,25 @@ fn set_topic_and_the_member_records() {
     set_topic("", &[], Some((80, true, "rock/")));
     let gen = unsafe { lm_topic_pub(&mut hz, &mut mesh, pre.as_mut_ptr(), &mut pn) };
     assert_eq!((gen, hz, mesh, &pre[..pn as usize]), (1, 50, true, &b"rock/"[..]), "capped at 50 Hz");
+
+    // What main.cpp stores and gives back at the next start: the same settings, a new
+    // generation. A cut-short or foreign record changes nothing.
+    let mut rec = [0u8; 14];
+    let n = unsafe { lm_topic_pub_record(rec.as_mut_ptr(), rec.len()) };
+    assert_eq!(&rec[..n], b"\x01\x32\x01rock/");
+    assert_eq!(unsafe { lm_topic_pub_record(rec.as_mut_ptr(), n - 1) }, 0, "no room: nothing");
+    set_topic("", &[], Some((20, false, "")));
+    let mut plain = [0u8; 14];
+    assert_eq!(unsafe { lm_topic_pub_record(plain.as_mut_ptr(), plain.len()) }, 3);
+    for bad in [&rec[..2], &b"\x02\x32\x01rock/"[..], b"\x01\x33\x01rock/", b"\x01\x32\x02rock/", b"\x01\x32\x01Rock/", b"\x01\x32\x01much/too/lo/"] {
+        assert!(!unsafe { lm_topic_pub_restore(bad.as_ptr(), bad.len()) }, "{bad:?}");
+    }
+    assert_eq!(unsafe { lm_topic_pub(&mut hz, &mut mesh, pre.as_mut_ptr(), &mut pn) }, 2);
+    assert_eq!((hz, mesh, pn), (20, false, 0));
+    assert!(unsafe { lm_topic_pub_restore(rec.as_ptr(), n) });
+    assert_eq!(lm_topic_pub_gen(), 3);
+    assert_eq!(unsafe { lm_topic_pub(&mut hz, &mut mesh, pre.as_mut_ptr(), &mut pn) }, 3);
+    assert_eq!((hz, mesh, &pre[..pn as usize]), (50, true, &b"rock/"[..]));
 
     // A driver the agent named, publishing a topic.
     let drv = ledmapper_fx_compiler::compile("export float spin : topic \"rock/spin\";\nvoid poll() { spin = 1.0; }\n")
