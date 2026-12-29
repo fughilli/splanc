@@ -49,7 +49,8 @@ import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
 import { installLoopStyles } from "./loop.css";
 import { installSceneStyles } from "./scenes.css";
-import type { GroupOutcome } from "../../net/groupWrite";
+import type { GroupClient, GroupOutcome } from "../../net/groupWrite";
+import { noteMissed } from "./missedWrites";
 
 /** The app's effect compiler (main.ts registers the worker; this module never imports it). */
 let compiler: CompileFn | null = null;
@@ -677,8 +678,8 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
       });
       rec = await sceneStore.markSaved(rec, r.effectIds);
       Object.assign(draft, rec);
-      outcome = r.outcome;
-      const sum = outcomeSummary("Saved", r.outcome, lampName);
+      outcome = await noteMissed(c as Partial<GroupClient>, r.outcome, { item: "scene", itemId: rec.id, name: rec.name });
+      const sum = outcomeSummary("Saved", outcome, lampName);
       resultLine = sum.line + (failedSets.length ? ` · ${failedSets.length} lamp${failedSets.length === 1 ? "" : "s"} didn't get ${failedSets.length === 1 ? "its" : "their"} lamp sets (saved again next time)` : "");
       if (id) void deviceEvents.record(sceneEvent(id, { action: "saved", sceneId: rec.id, sceneName: rec.name, ok: sum.ok && failedSets.length === 0, line: resultLine, members: sum.members }, Date.now()));
       busy = false;
@@ -710,6 +711,7 @@ export async function openSceneEditor(opts: SceneEditorOpts): Promise<void> {
     try {
       let o: GroupOutcome | null = null;
       if (c && !otherMesh && draft.saved) o = await deleteSceneOn(c, draft.id, sceneOnMesh(c) ? { unlock: unlock(c) } : {});
+      if (c && !otherMesh && draft.saved) o = await noteMissed(c as Partial<GroupClient>, o, { item: "scene", itemId: draft.id, name: draft.name, deleted: true });
       await sceneStore.remove(draft.id);
       if (id && c && draft.saved) {
         const sum = outcomeSummary("Deleted", o, lampName);

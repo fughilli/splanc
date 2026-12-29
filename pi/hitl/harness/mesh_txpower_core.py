@@ -59,6 +59,17 @@ LOSSY = 0.85
 # fails (train 1226-484, rig-1: held 0x08-0x0a gave up 6 of 929 attempts, 0x14 none, p = 0.019);
 # at equal loss in both phases a run fails <= 3 % of the time (0.14 % at one frame each).
 TX_FAIL_ALPHA = 0.05
+# The loop's bound on level changes, from its design (txpower.rs "comes back in one move").
+# Without a lost frame a settled link stays put: at most HOLD_CHANGES in the hold. A frame given
+# up after every try is a disturbance the loop must answer, and one costs at most
+# LOSS_CHANGES moves: up, back to the lowest level not known to fail, one retry of the level
+# that failed once that is forgotten, and up again if it fails; after a second failure the loop
+# stays up for at least 32 windows (~5 blocks). A further frame lost in the same disturbance
+# costs at most MORE_LOSS_CHANGES: a probe away from the level it was lost at, and the move
+# back over it. The one-unit walk back down took 12 for one frame (#1408).
+HOLD_CHANGES = 4
+LOSS_CHANGES = 4
+MORE_LOSS_CHANGES = 2
 # One-sided 1 % normal quantile: held is below TARGET only beyond its own binomial error.
 Z_1PCT = 2.326
 # One-sided 1 % Student t critical values by degrees of freedom (pairs - 1): a link that
@@ -162,6 +173,9 @@ class Pair:
     held_attempts: int
     ref_ok: int
     ref_attempts: int
+    held_lost: int = 0  # frames given up in the held block
+    held_changes: int = 0  # level changes in it
+    held_pwr: int = -1  # the level at its end
 
 
 def paired_gap(pairs: list[Pair]) -> tuple[float, float, float]:
@@ -223,6 +237,43 @@ def gave_up_more(held: Phase, ref: Phase) -> float | None:
     return sum(math.comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(h, n + 1))
 
 
+def loss_budget(lost: int) -> int:
+    """Level changes the loop may make for `lost` frames given up in one disturbance."""
+    return LOSS_CHANGES + (lost - 1) * MORE_LOSS_CHANGES if lost > 0 else 0
+
+
+def flapping(r: Result) -> list[str]:
+    """Where the held blocks changed level more often than the loop's design allows. The hold is
+    split at each disturbance (a held block that lost a frame, together with the next ones while
+    they lose frames too; the counters don't resolve finer): HOLD_CHANGES before the first, and
+    loss_budget() from each one to the next."""
+    lost = r.converge.tx_fail  # its recovery may run into the hold
+    limit, what = HOLD_CHANGES + loss_budget(lost), "with no frame lost"
+    if lost:
+        what = f"after {lost} lost while converging"
+    out, changes, run = [], 0, 0
+
+    def close() -> None:
+        if changes > limit:
+            out.append(f"{changes} level changes {what}, at most {limit} (flapping)")
+
+    for i, p in enumerate(r.pairs, 1):
+        if p.held_lost > 0:
+            if run == 0:
+                close()
+                changes = 0
+                first = i
+            run += p.held_lost
+            limit = loss_budget(run)
+            what = f"after {run} lost frame(s) from held block {first}"
+            changes += p.held_changes
+            continue
+        run = 0
+        changes += p.held_changes
+    close()
+    return out
+
+
 def busy(r: Result) -> bool:
     """The interleaved reference shows a busy channel: fixed 0x14 under the healthy floor but
     at TARGET or above (below TARGET the link itself is ungraded)."""
@@ -261,6 +312,7 @@ def metrics(r: Result) -> list[dict]:
         },
         {"metric": "held_retry_airtime", "value": 100 * air_h, "unit": "pct", "phase": ch},
         {"metric": "ref_retry_airtime", "value": 100 * air_r, "unit": "pct", "phase": ch},
+        {"metric": "held_level_changes", "value": r.held.changes, "unit": "count", "phase": ch},
         {"metric": "held_tx_fail", "value": r.held.tx_fail, "unit": "count", "phase": ch},
         {"metric": "ref_tx_fail", "value": r.ref.tx_fail, "unit": "count", "phase": ch},
     ]
@@ -322,13 +374,19 @@ def notes(r: Result) -> list[str]:
         out.append(
             f"no RSSI room (rssi {r.rssi} dBm < {RSSI_ROOM}): the loop holds its level by design"
         )
+    lost = r.converge.tx_fail + r.held.tx_fail
+    if lost and r.ref.rate >= CLEAN_REF:
+        out.append(
+            f"{lost} frame(s) given up with the loop on: {r.held.changes} level changes while "
+            f"held, 0x{r.held.pwr_end:02x} at the end"
+        )
     if r.ref.rate >= CLEAN_REF:
         return out
     if r.converge.pwr_end >= TOP:
         out.append(f"the loop never left the top level (ref {r.ref.rate:.3f} < {CLEAN_REF})")
     if r.held.pwr_end > CLEAN_MAX:
         out.append(f"settled at 0x{r.held.pwr_end:02x} (ref {r.ref.rate:.3f} < {CLEAN_REF})")
-    if r.held.changes > 4:
+    if r.held.changes > HOLD_CHANGES:
         out.append(
             f"{r.held.changes} level changes while held (ref {r.ref.rate:.3f} < {CLEAN_REF})"
         )
@@ -392,15 +450,15 @@ def verdict(r: Result) -> tuple[bool, list[str]]:
         )
         return False, why
     if r.ref.rate >= CLEAN_REF:
+        lost = r.converge.tx_fail + r.held.tx_fail
         # Below the RSSI room the loop must not step down, so "left the top" and "settled low"
         # don't apply (train 1225-409: rig-4 pair at -66 dBm, 0x14 held with 0 changes, 0.96).
-        if r.converge.pwr_end >= TOP and not no_room(r):
+        # A frame given up sends the loop to the top on purpose, for a while: not "settled".
+        if r.converge.pwr_end >= TOP and not no_room(r) and not r.converge.tx_fail:
             why.append(f"the loop never left the top level (pwr 0x{r.converge.pwr_end:02x})")
-        if r.held.pwr_end > CLEAN_MAX and not no_room(r):
+        if r.held.pwr_end > CLEAN_MAX and not no_room(r) and not lost:
             why.append(f"settled above 0x{CLEAN_MAX:02x}: 0x{r.held.pwr_end:02x}")
-        # The loop is bounded: few level changes while held.
-        if r.held.changes > 4:
-            why.append(f"{r.held.changes} level changes while held (flapping)")
+        why += flapping(r)
     # Owner rule (effects keep running): render cadence must not drop with the loop on.
     fa, fb = r.render_fixed.get("fps_median"), r.render_adaptive.get("fps_median")
     if fa and fb and fb < fa * 0.9:

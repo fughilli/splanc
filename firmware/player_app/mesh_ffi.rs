@@ -3608,8 +3608,66 @@ mod tests {
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+            // The caller (want_reply) still gets the mesh's answer, though the session's roster
+            // is empty: at once with nobody listed; with a member listed that never joins the
+            // session, at the timeout, reporting it missing. It used to get none, so an agent's
+            // first command after its unlock failed after 5 s although it had been applied.
+            let mut t = 6_000_000i64;
+            let mut unanswered = vec![];
             unsafe {
-                mesh_gw::ns_mesh_gw_local_done(m, 0);
+                // The answers to the commands above.
+                let (mut out, mut conn) = ([0u8; 1024], 0u32);
+                while mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) > 0 {}
+            }
+            // 0x0cec_3000: apps and agents number their commands from the clock (28 bits), so any
+            // top byte below 0x10 comes up. The gateway kept such a result to itself.
+            for (op, listed) in [(0x0123_4567u32, false), (0x0cec_3000, false), (0x0123_4568, true), (0x0cec_3001, true)] {
+                if listed {
+                    unsafe { (*m).stack.fanout.on_status(t, 0x0203, Default::default()) };
+                }
+                let mut b = [0u8; 200];
+                let len = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        s.u(1, op.into());
+                        s.bytes(3, &brightness);
+                        s.u(4, 1);
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                let mut out = [0u8; 1024];
+                let (mut ip, mut il) = (core::ptr::null(), 0u32);
+                let start = t;
+                let answer = unsafe {
+                    let n = mesh_gw::ns_mesh_app(m, 1, b.as_ptr(), len as u32, t, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il);
+                    assert_eq!(n, -3, "applied on the gateway");
+                    mesh_gw::ns_mesh_gw_local_done(m, 0);
+                    loop {
+                        let mut conn = 0u32;
+                        let n = mesh_gw::ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn);
+                        if n > 0 {
+                            assert_eq!(conn, 1);
+                            break Some(out[..n as usize].to_vec());
+                        }
+                        if t - start > 5_000_000 {
+                            break None;
+                        }
+                        t += 5_000;
+                        ns_mesh_tick(m, t, 1, 1);
+                    }
+                };
+                if answer.is_none() {
+                    unanswered.push((op, listed));
+                    continue;
+                }
+                assert_eq!(t - start > 1_000_000, listed, "waits for a listed member only");
+                let last = unsafe { (*m).stack.fanout.last.unwrap() };
+                assert_eq!((last.op_id, last.n, last.complete), (op, listed as usize, !listed));
+            }
+            assert!(unanswered.is_empty(), "delegate={by_delegate}: applied, but no answer within 5 s to (op, a member listed): {unanswered:x?}");
+            unsafe {
                 ns_mesh_destroy(m);
             }
         }

@@ -50,6 +50,20 @@ fn welcome_carries_features_and_fxb_format() {
     assert_eq!(w.r#fw_version.as_str(), "1.2.0");
 }
 
+/// The player's own greeting never carries the lamp's address, even when asked: Bluetooth, the
+/// mesh and a link to a front end send it as it is. The Wi-Fi transport adds it
+/// (player_app/welcome_address.h).
+#[test]
+fn the_players_own_welcome_never_carries_the_address() {
+    let mut p = player();
+    let ask = pb::Hello { r#want_address: true, ..Default::default() };
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(ask)) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#address, 0);
+    assert_eq!(w.r#mac.as_str(), "AA:BB:CC:DD:EE:FF");
+}
+
 /// The uptime at the reply and why the device last restarted: the app tells the owner
 /// "this lamp restarted N min ago because it crashed" after a dropped connection.
 #[test]

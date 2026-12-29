@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import re
 
-STAMP = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3})Z ")
+from log_time import stamped
+
 REQ = "[identify] blink requested"
 DONE = re.compile(r"\[identify\] blink done \((\d+) LEDs x (\d+) ports\)(?: ms=(\d+))?")
 FX = re.compile(r"\[fx\] .*frame=(\d+)")
@@ -37,14 +38,6 @@ HOST_MIN_S, HOST_MAX_S = BLINK_S - CAPTURE_QUANTUM_S - 0.01, MAX_S + CAPTURE_QUA
 FX_AFTER_S = 3.0
 
 
-def _t(line: str) -> float | None:
-    m = STAMP.match(line)
-    if not m:
-        return None
-    h, mi, s, ms = (int(x) for x in m.groups())
-    return h * 3600 + mi * 60 + s + ms / 1000.0
-
-
 def parse(log: str) -> dict:
     out: dict = {
         "req_t": None,
@@ -55,8 +48,7 @@ def parse(log: str) -> dict:
         "fx": [],
         "boots": [],
     }
-    for line in log.splitlines():
-        t = _t(line)
+    for t, line in stamped(log):
         if REQ in line and out["req_t"] is None:
             out["req_t"] = t
         m = DONE.search(line)
@@ -65,9 +57,9 @@ def parse(log: str) -> dict:
             out["len"], out["ports"] = int(m.group(1)), int(m.group(2))
             out["ms"] = int(m.group(3)) if m.group(3) is not None else None
         f = FX.search(line)
-        if f and t is not None:
+        if f:
             out["fx"].append((t, int(f.group(1))))
-        if any(b in line for b in BOOT) and t is not None:
+        if any(b in line for b in BOOT):
             out["boots"].append(t)
     return out
 

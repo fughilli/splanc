@@ -23,6 +23,7 @@ ssh/scp to the unit's endpoint. Stdlib only (urllib/subprocess/threading).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import random
@@ -688,6 +689,9 @@ def rebalance_targets(slots: list[HostSlot], need: int = 1) -> list[HostSlot]:
 
 # The rig AP's {"ssid", "psk"}, as a file in a reservation's container.
 WIFI_FILE = "/run/hitl/wifi.json"
+
+# How long a rig may leave GET /status unanswered before that is the error.
+STATUS_PATIENCE_S = 60.0
 
 
 def serves_ap(status: dict) -> bool:
@@ -2058,15 +2062,29 @@ class Reservation:
         subprocess.run(argv, check=True)
         self._shipped.update(targets)
 
+    def _rig_status(self) -> dict:
+        """GET /status, asked again for up to STATUS_PATIENCE_S. The daemon answers
+        nobody while it starts a gang's containers (up to 14 s, 2026-12-28)."""
+        end = time.monotonic() + STATUS_PATIENCE_S
+        while True:
+            left = end - time.monotonic()
+            try:
+                return _get(f"{self.server}/status", timeout=max(1.0, min(20.0, left)))
+            except (OSError, http.client.HTTPException, ValueError) as e:
+                if time.monotonic() + 2 >= end:
+                    raise ReserveError(
+                        f"{self.host or self.server}: GET /status failed for {STATUS_PATIENCE_S:.0f} s: {e}"
+                    ) from e
+                print(f"[hitl] GET /status failed ({e}); asking again", flush=True)
+            time.sleep(2)
+
     def wifi(self) -> tuple[str, str] | None:
         """The rig's provisioning-network creds as (ssid, psk), or None if it runs
         none. Lets the e2e provision the DUT onto the rig's own AP with no external
         network. From /status if it has both, else from the file in the reservation's
-        container (WIFI_FILE)."""
-        try:
-            p = _get(f"{self.server}/status").get("provisioning")
-        except Exception:  # noqa: BLE001
-            return None
+        container (WIFI_FILE). A rig that doesn't answer raises ReserveError: None is
+        only for one that answered and has no network."""
+        p = self._rig_status().get("provisioning")
         if not p or not p.get("ssid"):
             return None
         if p.get("psk"):

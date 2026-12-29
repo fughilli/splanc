@@ -1150,8 +1150,9 @@ fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)],
     m.log(format_args!("[mesh] gw catch-up node={node:04x} blobs={n}"));
 }
 
-/// Catch-up ops (their results are not pushed to the app).
-pub const CATCH_UP_OP: u32 = 0x0c00_0000;
+/// Catch-up ops (their results are not pushed to the app). Outside the 28 bits apps and agents
+/// number their commands with: 0x0c.. was in them, and 1 command in 16 got no answer.
+pub const CATCH_UP_OP: u32 = 0x8c00_0000;
 
 /// After each tick, on loopTask's stack: the staged load's outcome, scenes to apply, the
 /// gateway's second phase and catch-ups, idle blobs freed.
