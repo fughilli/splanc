@@ -4,6 +4,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace lm_mini;
 
@@ -160,7 +161,55 @@ static void test_budget() {
   assert(b.port_ma[0] == b.total_ma && b.total_ma < kPortMaxMa);
 }
 
+static void test_bus_fault() {
+  // Rounds every 50 ms on a logical clock. Returns when the state last changed.
+  BusFault f;
+  uint32_t t = 0xfffffa00u;  // across the clock's wrap
+  auto run = [&](bool held, uint32_t ms, bool want_end) {
+    uint32_t changed = 0;
+    bool was = f.step(t, held);
+    for (uint32_t e = 0; e < ms; e += 50) {
+      const bool d = f.step(t += 50, held);
+      if (d != was) changed = e + 50, was = d;
+    }
+    assert(was == want_end);
+    return changed;
+  };
+  assert(run(false, 5000, false) == 0);
+  assert(run(true, 950, false) == 0);  // short: no fault
+  run(false, 500, false);
+  assert(run(true, 3000, true) == 1000);
+  // A bus that comes and goes doesn't bring the ports back.
+  for (int i = 0; i < 20; i++) run(false, 1500, true), run(true, 100, true);
+  assert(run(false, 5000, false) == 2000);
+  // Again within a minute: 4 s, 8 s, 16 s, 32 s, and no longer than that.
+  for (uint32_t want : {4000u, 8000u, 16000u, 32000u, 32000u}) {
+    assert(run(true, 1500, true) == 1000);
+    assert(run(false, 33000, false) == want);
+  }
+  run(false, 60000, false);  // a quiet minute: from the start again
+  run(true, 1500, true);
+  assert(run(false, 5000, false) == 2000);
+}
+
+static void test_heartbeat() {
+  Heartbeat h;
+  assert(!h.stale(100000));  // not started
+  assert(h.beat(1000) == 0 && h.beat(1300) == 300);
+  assert(!h.stale(2800) && h.stale(2801) && h.silent_ms(2801) == 1501);
+  assert(h.silent_ms(1299) == 0);  // the beat came between the clock read and this call
+  // Rounds as slow as on a bus that is held, one after the other, are not silence.
+  uint32_t t = 1300;
+  for (int i = 0; i < 20; i++) {
+    t += 1400;
+    assert(!h.stale(t));
+    h.beat(t);
+  }
+}
+
 int main() {
+  test_bus_fault();
+  test_heartbeat();
   test_pdo();
   test_contract();
   test_ina_tmp();

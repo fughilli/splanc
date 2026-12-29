@@ -19,6 +19,8 @@
 #include <math.h>
 
 #include <driver/i2c_master.h>
+#include <driver/rtc_io.h>
+#include <esp_rom_sys.h>
 #include <freertos/semphr.h>
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
@@ -40,7 +42,11 @@ Snapshot g_snap;                       // published under g_mux
 volatile uint16_t g_limit_q8 = 256;    // read by the render task
 // TMP117 sits by Q3 and reads copper (bring-up notes §5.4): derate from 85 C, dark at 100 C.
 constexpr int32_t kTempDerateMdeg = 85000, kTempDarkMdeg = 100000;
-volatile uint32_t g_task_alive_ms = 0;  // the power task's last completed cycle (watchdog)
+Heartbeat g_beat;                      // the power task's last completed round (watchdog)
+volatile bool g_bus_held = false;      // the bus lines are held low: transfers fail at once
+volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the expander in reset
+// Since the last status line: the longest gap between rounds, and the longest round itself.
+volatile uint32_t g_gap_max_ms = 0, g_round_max_us = 0;
 volatile bool g_want_12v = false;
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
@@ -142,19 +148,53 @@ i2c_master_dev_handle_t dev(uint8_t addr) {
   return nullptr;
 }
 
+// Both lines idle high. Every caller holds g_bus_mtx, so a low line is not our own transfer.
+bool lines_free() {
+  for (int i = 0; i < 5; i++) {
+    if (rtc_gpio_get_level(GPIO_NUM_6) && rtc_gpio_get_level(GPIO_NUM_7)) return true;
+    esp_rom_delay_us(10);
+  }
+  return false;
+}
+
+// Clearing a held bus: the driver SPINS for up to 50 ms (s_i2c_master_clear_bus), so this runs
+// only in the IMU task, below the renderer and the network loop. While g_bus_held is set nobody
+// else takes the mutex, so the wait can't be inherited by a higher task either.
+void bus_recover() {
+  static uint32_t next = 0;
+  const uint32_t now = millis();
+  if (!g_bus_held || (int32_t)(now - next) < 0) return;
+  xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
+  const bool ok = i2c_master_bus_reset(g_bus) == ESP_OK && lines_free();
+  xSemaphoreGive(g_bus_mtx);
+  if (ok) g_bus_held = false;
+  next = millis() + 250;
+}
+
 int xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
-  if (!g_bus_mtx) return -1;
+  if (!g_bus_mtx || g_bus_held) return -1;
   xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
   int r = -1;
   if (bus_up()) {
-    i2c_master_dev_handle_t h = dev(addr);
-    if (h) {
+    i2c_master_dev_handle_t h = nullptr;
+    if (!lines_free()) {
+      g_bus_held = true;
+    } else if ((h = dev(addr)) != nullptr) {
+#if defined(LM_MINI_BUS_TEST)
+      const esp_err_t e = mini_bus_test::active() ? mini_bus_test::xfer(addr, wr, wn, rd, rn)
+                          : rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs)
+                               : i2c_master_transmit(h, wr, wn, kXferMs);
+#else
       const esp_err_t e = rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs)
                              : i2c_master_transmit(h, wr, wn, kXferMs);
+#endif
       r = e == ESP_OK ? 0 : -1;
       // A timeout leaves the driver's state machine stuck (every later transfer then fails
-      // with ESP_ERR_INVALID_STATE until a reset), which turns one glitch into a run.
-      if (e == ESP_ERR_TIMEOUT || e == ESP_ERR_INVALID_STATE) i2c_master_bus_reset(g_bus);
+      // with ESP_ERR_INVALID_STATE until a reset), which turns one glitch into a run. With the
+      // lines free the reset takes microseconds; held ones are left to bus_recover.
+      if (e == ESP_ERR_TIMEOUT || e == ESP_ERR_INVALID_STATE) {
+        g_bus_held = !lines_free() || i2c_master_bus_reset(g_bus) != ESP_OK;
+      }
     }
   }
   xSemaphoreGive(g_bus_mtx);
@@ -315,7 +355,11 @@ void rail_soft_ramp(uint32_t t0) {
   pin_out(kGpioRail12V, 1);
 }
 
+// The expander's reset line: held low drops both eFuse enables to their pull-downs.
+void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead || g_wdog_held)); }
+
 void task(void *) {
+  BusFault fault;
   Rail rail;
   Port ports[2];
   PortPolicy pol;
@@ -330,6 +374,7 @@ void task(void *) {
   uint32_t trace_t0 = 0, r12_since = 0;
   for (;;) {
     const uint32_t now = millis();
+    const int64_t round_t0 = esp_timer_get_time();
     // (Re)bring-up of anything that is not answering, at most every 2 s.
     if (first || (int32_t)(now - t_retry) >= 2000) {
       t_retry = now;
@@ -388,6 +433,20 @@ void task(void *) {
                      (unsigned long)c.mv, (unsigned long)c.ma, c.mismatch ? " MISMATCH" : "");
       }
       s.contract = c;
+    }
+    // The bus is held: the ports can't be switched off over it, so by wire.
+    const bool dead = fault.step(millis(), g_bus_held);
+    if (dead != g_bus_dead) {
+      g_bus_dead = dead;
+      g_exp_up = false;
+      exp_reset_apply();
+      if (dead) {
+        Log().printf("[mini] BUS: lines held: ports off (expander held in reset), back after %lu ms without a fault\n",
+                     (unsigned long)fault.back_ms());
+      } else {
+        t_retry = now - 2000;  // set the expander up in the next round
+        Log().printf("[mini] BUS: back: expander released\n");
+      }
     }
     // Faults (expander inputs).
     s.exp_ok = g_exp_up && rd8(kAddrExpander, kExpRegIn0, &s.exp_in0);
@@ -504,7 +563,6 @@ void task(void *) {
       if (therm < limit) limit = therm;
       g_limit_q8 = limit;
     }
-    g_task_alive_ms = now;
     s.limit_q8 = limit;
     for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
     s.rail = rail.state();
@@ -524,6 +582,9 @@ void task(void *) {
     g_snap = s;
     taskEXIT_CRITICAL(&g_mux);
     first = false;
+    const uint32_t gap = g_beat.beat(millis()), us = (uint32_t)(esp_timer_get_time() - round_t0);
+    if (gap > g_gap_max_ms) g_gap_max_ms = gap;
+    if (us > g_round_max_us) g_round_max_us = us;
     vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
   }
 }
@@ -581,6 +642,7 @@ void imu_task(void *) {
   uint32_t retry_at = 0, imu_run = 0;
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
+    bus_recover();
     // Never catch up: an overrun (slow or failing transfers) would otherwise loop back to back
     // at this priority and starve the power task of the bus.
     if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(kImuPeriodMs)) == pdFALSE) {
@@ -673,18 +735,19 @@ void power_watchdog_task(void *) {
   bool held = false;
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(100));
-    const uint32_t alive = g_task_alive_ms;
-    if (!alive) continue;  // not started yet
-    const bool stale = (int32_t)(millis() - alive) > 1500;  // > the 12 V switch trace (600 ms) + ramp
+    const uint32_t silent = g_beat.silent_ms(millis());
+    const bool stale = silent > Heartbeat::kStaleMs;  // > the 12 V switch trace (600 ms) + ramp
     if (stale && !held) {
-      gpio_set_level((gpio_num_t)kGpioExpReset, 0);
+      g_wdog_held = true;
+      exp_reset_apply();
       g_limit_q8 = 0;
       held = true;
       Log().printf("[mini] WATCHDOG: power task silent %lu ms: ports off (expander held in reset)\n",
-                   (unsigned long)(millis() - alive));
+                   (unsigned long)silent);
     } else if (!stale && held) {
       g_exp_up = false;  // the power task re-initializes it on its next cycle
-      gpio_set_level((gpio_num_t)kGpioExpReset, 1);
+      g_wdog_held = false;
+      exp_reset_apply();
       held = false;
       Log().printf("[mini] WATCHDOG: power task back: expander released\n");
     }
@@ -736,7 +799,10 @@ void begin() {
   if (xTaskCreate(imu_task, "mini_imu", 3072, nullptr, 5, nullptr) != pdPASS) {
     Log().printf("[mini] imu task create FAILED\n");
   }
-  if (xTaskCreate(task, "mini", 4096, nullptr, 6, &g_task) != pdPASS) {
+  // Above the renderer (10), the network loop (up to 10) and the driver VM (11): a TLS handshake
+  // alone holds a lower task back 0.4 s. A round is short CPU work and sleeps in its transfers;
+  // the one long spin, clearing a held bus, is bus_recover's.
+  if (xTaskCreate(task, "mini", 4096, nullptr, 12, &g_task) != pdPASS) {
     g_task = nullptr;
     Log().printf("[mini] task create FAILED\n");
   }
@@ -806,7 +872,7 @@ void log_status() {
   char c[40];
   Log().printf(
       "[mini] rail %s %s%s %lumV %ldmA | p0 %s %ldmA p1 %s %ldmA | qwiic %lumV %ldmA | in %s | "
-      "%ld.%01ldC | budget %lumA/%lumA lim %u/256 | faults %02x i2c_err %lu\n",
+      "%ld.%01ldC | budget %lumA/%lumA lim %u/256 | faults %02x i2c_err %lu | round max %lu us gap max %lu ms\n",
       s.rail_sel_12v ? "12V" : "5V", Rail::name(s.rail),
       s.rail == Rail::kFault ? (s.rail_fault == Rail::kFaultOver    ? "(over)"
                                 : s.rail_fault == Rail::kFaultUnder ? "(under)"
@@ -816,7 +882,9 @@ void log_status() {
       Port::name(s.port[1]), (long)s.ma[1], (unsigned long)s.mv[3], (long)s.ma[3],
       contract_str(s.contract, c, sizeof c), (long)(s.temp_mdeg / 1000),
       (long)(labs(s.temp_mdeg) % 1000 / 100), (unsigned long)s.budget.port_ma[0],
-      (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors);
+      (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors,
+      (unsigned long)g_round_max_us, (unsigned long)g_gap_max_ms);
+  g_round_max_us = g_gap_max_ms = 0;
 }
 
 bool console(const char *line, size_t len) {

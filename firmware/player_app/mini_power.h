@@ -429,4 +429,55 @@ inline Budget budget(const Contract &c, uint32_t rail_mv, uint32_t logic_mw = kL
   return b;
 }
 
+// ---------------------------------------------------------------- the power task's own supervision
+// The bus lines are held low and a bus clear doesn't free them: no chip can be reached, so the
+// port enables can't be either, and the caller drops them by wire. That state starts after
+// kDeadMs and ends only when the bus has worked for a while without a break: 2 s, doubled each
+// time it comes back within a minute, so a loose contact can't make the ports flap.
+class BusFault {
+ public:
+  static constexpr uint32_t kDeadMs = 1000, kBackMs = 2000, kMaxBackMs = 32000, kCalmMs = 60000;
+  // Once a round. Returns true while the ports must stay off by wire.
+  bool step(uint32_t now, bool held) {
+    if (held != held_) {
+      held_ = held;
+      since_ = now;
+    }
+    const uint32_t t = now - since_;
+    if (!dead_ && held_ && t >= kDeadMs) {
+      const bool again = ended_ && now - ended_at_ < kCalmMs;
+      back_ = !again ? kBackMs : back_ * 2 > kMaxBackMs ? kMaxBackMs : back_ * 2;
+      dead_ = true;
+    } else if (dead_ && !held_ && t >= back_) {
+      dead_ = false;
+      ended_ = true;
+      ended_at_ = now;
+    }
+    return dead_;
+  }
+  uint32_t back_ms() const { return back_; }
+
+ private:
+  bool held_ = false, dead_ = false, ended_ = false;
+  uint32_t since_ = 0, ended_at_ = 0, back_ = kBackMs;
+};
+
+// When the power task last FINISHED a round. Taken at the round's end: its start would count
+// a round's own length, and the one before it, as silence.
+class Heartbeat {
+ public:
+  static constexpr uint32_t kStaleMs = 1500;
+  // Returns the gap since the round before (0 for the first one).
+  uint32_t beat(uint32_t now) {
+    const uint32_t gap = at_ ? now - at_ : 0;
+    at_ = now ? now : 1;
+    return gap;
+  }
+  uint32_t silent_ms(uint32_t now) const { return at_ && (int32_t)(now - at_) > 0 ? now - at_ : 0; }
+  bool stale(uint32_t now) const { return silent_ms(now) > kStaleMs; }
+
+ private:
+  volatile uint32_t at_ = 0;
+};
+
 }  // namespace lm_mini
