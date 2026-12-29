@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6250,
+    "test_cases": 6264,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 5179,
+    "test_cases_unowned": 5193,
     "test_cases_quarantined": 0,
     "gaps": 125
   },
@@ -5503,6 +5503,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:catchUp_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:ccl_test": {
         "cases": 13,
         "owned": 0,
@@ -6927,6 +6936,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:meshCatchUp_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:meshDelegation_test": {
         "cases": 5,
         "owned": 0,
@@ -6991,7 +7009,7 @@
         "in_lane": true
       },
       "//web:meshMember_test": {
-        "cases": 4,
+        "cases": 5,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7000,7 +7018,7 @@
         "in_lane": true
       },
       "//web:meshNoGateway_test": {
-        "cases": 7,
+        "cases": 8,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -49059,6 +49077,46 @@
       "file": "web/dist-test/tests/captureProfile.test.js"
     },
     {
+      "case": "//web:catchUp_test#catchUp::a deletion counts: only the version from before is deleted",
+      "target": "//web:catchUp_test",
+      "path": "catchUp::a deletion counts: only the version from before is deleted",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/catchUp.test.js"
+    },
+    {
+      "case": "//web:catchUp_test#catchUp::a new rule goes to a lamp without it; an id used there for something else is asked about",
+      "target": "//web:catchUp_test",
+      "path": "catchUp::a new rule goes to a lamp without it; an id used there for something else is asked about",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/catchUp.test.js"
+    },
+    {
+      "case": "//web:catchUp_test#catchUp::not known on either side: ask",
+      "target": "//web:catchUp_test",
+      "path": "catchUp::not known on either side: ask",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/catchUp.test.js"
+    },
+    {
+      "case": "//web:catchUp_test#catchUp::the version from before is replaced, an edit made on the lamp is not",
+      "target": "//web:catchUp_test",
+      "path": "catchUp::the version from before is replaced, an edit made on the lamp is not",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/catchUp.test.js"
+    },
+    {
       "case": "//web:ccl_test#ccl::bounding boxes: a horizontal band reports its elongation",
       "target": "//web:ccl_test",
       "path": "ccl::bounding boxes: a horizontal band reports its elongation",
@@ -63209,6 +63267,86 @@
       "file": "web/dist-test/tests/meshAdmin.test.js"
     },
     {
+      "case": "//web:meshCatchUp_test#meshCatchUp::a missed deletion is deleted there",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::a missed deletion is deleted there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::a second change while it is off: compared with the version from before the first",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::a second change while it is off: compared with the version from before the first",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::back with the version from before: it gets the current rule, once, and the entry goes",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::back with the version from before: it gets the current rule, once, and the entry goes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::changed on the lamp meanwhile: nothing is sent, the user is asked; a tap sends it",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::changed on the lamp meanwhile: nothing is sent, the user is asked; a tap sends it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::firmware that can't tell: the user is asked",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::firmware that can't tell: the user is asked",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::just gone and still listed: left alone, and served at the first look after it is back",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::just gone and still listed: left alone, and served at the first look after it is back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::not taken: tried again after some minutes, or as soon as it is heard anew",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::not taken: tried again after some minutes, or as soon as it is heard anew",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::nothing outstanding: the lamps are asked nothing",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::nothing outstanding: the lamps are asked nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
       "case": "//web:meshDelegation_test#meshDelegation::a certificate has the firmware's layout and verifies under the owner's admin key",
       "target": "//web:meshDelegation_test",
       "path": "meshDelegation::a certificate has the firmware's layout and verifies under the owner's admin key",
@@ -63589,6 +63727,16 @@
       "file": "web/dist-test/tests/meshMember.test.js"
     },
     {
+      "case": "//web:meshMember_test#meshMember::the schedule's rules: id to fingerprint over several rows; null when the lamp does not tell",
+      "target": "//web:meshMember_test",
+      "path": "meshMember::the schedule's rules: id to fingerprint over several rows; null when the lamp does not tell",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshMember.test.js"
+    },
+    {
       "case": "//web:meshNoGateway_test#meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
       "target": "//web:meshNoGateway_test",
       "path": "meshNoGateway::a 1.19.1 P4: effects, sliders, brightness and crossfades go to it alone, and the user is told",
@@ -63612,6 +63760,16 @@
       "case": "//web:meshNoGateway_test#meshNoGateway::a crossfade and a brightness change answered 'unsupported' land on the lamp, and their requests resolve",
       "target": "//web:meshNoGateway_test",
       "path": "meshNoGateway::a crossfade and a brightness change answered 'unsupported' land on the lamp, and their requests resolve",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshNoGateway.test.js"
+    },
+    {
+      "case": "//web:meshNoGateway_test#meshNoGateway::a send to one other lamp waits for that lamp's answer, not for the gateway's receipt",
+      "target": "//web:meshNoGateway_test",
+      "path": "meshNoGateway::a send to one other lamp waits for that lamp's answer, not for the gateway's receipt",
       "owner": null,
       "via": null,
       "status": "passed",
