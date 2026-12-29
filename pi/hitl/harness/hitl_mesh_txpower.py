@@ -18,7 +18,8 @@ busy channel (reference below 0.96) held stays above the loop's 85 % lossy rate 
 error and gives up no more frames than the 0x14 reference beyond chance (1 %), and the gap and
 retry airtime are reported as numbers;
 on a channel where 0x14 delivers >= 93 % the loop must also leave 0x14, settle at or below 0x12
-and change level at most 4 times. A reference below 90 % FAILS as
+and change level at most 4 times, plus a bounded recovery (4 moves, 2 more per further frame)
+after each disturbance that cost a frame. A reference below 90 % FAILS as
 ungraded (the link, not the loop, lost the frames) with the channel evidence: never a SKIP
 (D-648). Only the mesh's own frames change power: the STA link to the AP keeps
 the netstack's. Every serial line is saved under --out (the DUT logs of a failure).
@@ -92,7 +93,8 @@ def _phase(name: str, a: RangeDut, b_id: str, n: int, iv: int, tag: int) -> Phas
     time.sleep(1.0)
     s1 = _nb(a, b_id)
     rate, attempts = attempt_rate(s0, s1)
-    p = Phase(name, rate, attempts, s1.pwr, s1.pwr_changes - s0.pwr_changes)
+    lost = s1.tx_fail - s0.tx_fail
+    p = Phase(name, rate, attempts, s1.pwr, s1.pwr_changes - s0.pwr_changes, lost)
     _log(f"{name}: {json.dumps(p.row())} rssi_avg={s1.rssi_avg}")
     return p
 
@@ -149,13 +151,15 @@ def _held(a: RangeDut, b_id: str, args: argparse.Namespace) -> tuple[Phase, Phas
             s1 = _nb(a, b_id)
             _, att = attempt_rate(s, s1)
             got[mode] = (s1.tx_ok - s.tx_ok, att)
+            lost = s1.tx_fail - s.tx_fail
             if mode == "auto":
                 held.pwr_end = s1.pwr
-                held.tx_fail += s1.tx_fail - s.tx_fail
+                held.tx_fail += lost
+                loop = (lost, s1.pwr_changes - s.pwr_changes, s1.pwr)
             else:
-                ref.tx_fail += s1.tx_fail - s.tx_fail
+                ref.tx_fail += lost
             s = s1
-        pairs.append(Pair(got["auto"][0], got["auto"][1], got["fixed"][0], got["fixed"][1]))
+        pairs.append(Pair(*got["auto"], *got["fixed"], *loop))
     a.cmd("MESH TXP auto", "ok", 5.0)
     held.attempts = sum(p.held_attempts for p in pairs)
     ref.attempts = sum(p.ref_attempts for p in pairs)
