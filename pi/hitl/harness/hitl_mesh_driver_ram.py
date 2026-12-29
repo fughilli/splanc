@@ -15,8 +15,9 @@ test combined these, so it reached main unnoticed. This one does, in a few minut
 
 Passes iff (mesh_driver_ram_core): every replacement accepted and running, every MESH ON ok,
 every Bluetooth request answered, no `[heap] alloc FAILED` and no restart in the whole run,
-frames in every cycle, and no `[drv] main heap:` line during the cycles (the driver belongs in
-low-power RAM; the padded replacement is meant to outgrow it, and is reported while it runs).
+frames in every cycle, `[drv] main heap:` lines only while the padded replacement is loaded
+(the original belongs in low-power RAM, confirmed by the first report after it is back), and
+every Bluetooth request answered within 30 s not counting the wait for the rig's adapter.
 The pre-fix image fails in the first cycle (rig 4: failures within 7 s of every MESH ON).
 
     bazel run //pi/hitl/harness:mesh_driver_ram_netstack -- --server http://hitl-rig-4:8087
@@ -117,6 +118,15 @@ class Lamp:
         except (ValueError, IndexError):
             r = {"ok": False, "error": "no result: " + ((p.stderr or "") + (p.stdout or ""))[-300:]}
         out = {"ok": bool(r.get("ok")), "s": round(time.monotonic() - t0, 1)}
+        # Where the time went, from the tool's log: the wait for the rig's shared adapter
+        # (another run's turn), rescans before the lamp was seen, connect attempts, the reply.
+        err = p.stderr or ""
+        lk = re.search(r"adapter lock held \(waited ([0-9.]+)s\)", err)
+        out["lock_s"] = float(lk.group(1)) if lk else None
+        out["rescans"] = err.count("scanning again")
+        out["connects"] = err.count("connected=")
+        if r.get("rtts_ms"):
+            out["rtt_ms"] = r["rtts_ms"]
         if not r.get("ok"):
             out["error"] = str(r.get("error"))[:200]
         return out
@@ -226,6 +236,7 @@ def run(args: argparse.Namespace) -> dict:
         asyncio.run(_ws(url, leds=2 * args.leds, effect=storm, driver=drv))
         time.sleep(10)
         replace = {}
+        kp = d.mark()  # the padded driver goes in: main-heap reports are allowed from here...
         for name, fxb in (("touch+padding", drv_big), ("touch", drv)):
             r = submit_driver(url, fxb)
             time.sleep(3)
@@ -233,7 +244,13 @@ def run(args: argparse.Namespace) -> dict:
             replace[name] = r
             _log(f"replace with {name}: {json.dumps(r)}")
         result["replace"] = replace
-        kc = d.mark()  # the original driver is back: from here it must hold no main heap
+        ko = d.mark()  # ...until the original is confirmed running again: none from here on
+        # The first periodic report (every 5 s) must show the original in low-power RAM.
+        try:
+            d.wait_raw(r"\[stack\] free", 15, ko)
+            time.sleep(1)  # its `[drv] main heap:` line, if any, follows at once
+        except TimeoutError:
+            pass
         cycles = []
         for i in range(1, args.cycles + 1):
             m = d.mark()
@@ -254,9 +271,9 @@ def run(args: argparse.Namespace) -> dict:
         result["cycles"] = cycles
         lines = d.since(k0)
         result["alloc_failed"] = core.alloc_failures(lines)
-        # Only while the cycles run: the padded driver is meant to outgrow low-power RAM, and
-        # the lamp rightly reports its main-heap bytes until the original replaces it.
-        result["drv_main"] = [x.strip() for x in d.since(kc) if core.DRV_MAIN in x][:3]
+        result["placement"] = core.driver_placement(
+            lines[: kp - k0], lines[kp - k0 : ko - k0], lines[ko - k0 :]
+        )
         hm = [
             int(g.group(1))
             for x in lines

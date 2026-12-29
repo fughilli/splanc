@@ -10,10 +10,14 @@ The run passes iff:
   - every MESH ON succeeds and every Bluetooth request made while the mesh starts is answered;
   - no allocation fails anywhere in the run (`[heap] alloc FAILED`) and nothing restarts;
   - frames keep coming (fps > 0 in every cycle);
-  - during the MESH OFF/ON cycles, with the original driver back, the lamp reports no driver
-    memory in the main heap (`[drv] main heap:`): the driver belongs in low-power RAM, which
-    the radios can't use. (The padded replacement before them is meant to outgrow it, and the
-    lamp reports it while it runs: 2,752 B on rig-4, gone once the original is back.)
+  - the lamp reports driver memory in the main heap (`[drv] main heap:`) only while the padded
+    replacement is loaded: that driver is meant to outgrow low-power RAM (2,752 B on rig-4).
+    Before it, and from the moment the original is confirmed running again (the time before
+    the first MESH OFF included), any such line fails: the driver belongs in low-power RAM,
+    which the radios can't use. And the first periodic report after the original is back must
+    show it there (a `[stack]` report with no main-heap line after it);
+  - every Bluetooth request is answered within BLE_LIMIT_S, not counting the wait for the
+    rig's shared Bluetooth adapter (another run's turn, not the lamp).
 """
 
 from __future__ import annotations
@@ -24,6 +28,10 @@ ALLOC_FAILED = re.compile(r"\[heap\] alloc FAILED: (\d+) B caps=(0x[0-9a-f]+)")
 DRV_MAIN = "[drv] main heap:"
 RESET = re.compile(r"rst:0x|Guru Meditation|abort\(\) was called|\[safe\] fault")
 FPS = re.compile(r"\[ft\].*\bfps=(\d+)")
+STACK_REPORT = "[stack] free"
+# A phone's request while the mesh starts: 1.19.5 and #2180 answered in 15-18 s end to end on
+# rig-4 (ssh, scan, connect, GATT setup, the reply). Past this a user would give up.
+BLE_LIMIT_S = 30.0
 
 
 def alloc_failures(lines: list[str]) -> list[str]:
@@ -32,6 +40,38 @@ def alloc_failures(lines: list[str]) -> list[str]:
 
 def fps_values(lines: list[str]) -> list[int]:
     return [int(m.group(1)) for x in lines for m in [FPS.search(x)] if m]
+
+
+def drv_main_lines(lines: list[str]) -> list[str]:
+    return [x.strip() for x in lines if DRV_MAIN in x][:3]
+
+
+def first_report_clean(lines: list[str]) -> bool | None:
+    """Whether the first periodic report in `lines` shows no driver memory in the main heap
+    (the lamp prints `[drv] main heap:` right after `[stack]` while any is held); None if no
+    report came."""
+    for i, x in enumerate(lines):
+        if STACK_REPORT in x:
+            return not (i + 1 < len(lines) and DRV_MAIN in lines[i + 1])
+    return None
+
+
+def driver_placement(setup: list[str], padded: list[str], after: list[str]) -> dict:
+    """Main-heap reports by phase: before the replacements, while the padded driver is loaded
+    (allowed), and from the original's confirmed return to the end of the run."""
+    return {
+        "setup": drv_main_lines(setup),
+        "padded": drv_main_lines(padded),
+        "after": drv_main_lines(after),
+        "back_in_lp": first_report_clean(after),
+    }
+
+
+def ble_lamp_s(b: dict) -> float | None:
+    """A request's time minus the wait for the rig's adapter lock."""
+    if b.get("s") is None:
+        return None
+    return round(b["s"] - (b.get("lock_s") or 0.0), 1)
 
 
 def cycle_row(i: int, lines: list[str], on_line: str | None, ble: dict | None) -> dict:
@@ -68,6 +108,11 @@ def problems(run: dict) -> list[str]:
             out.append(
                 f"cycle {c['i']}: Bluetooth request during MESH ON failed: {b.get('error', '')[:120]}"
             )
+        elif b is not None and (ble_lamp_s(b) or 0) > BLE_LIMIT_S:
+            out.append(
+                f"cycle {c['i']}: Bluetooth request took {ble_lamp_s(b)} s (limit {BLE_LIMIT_S:g} s, "
+                f"adapter wait {b.get('lock_s') or 0} s not counted)"
+            )
         if c["reset"]:
             out.append(f"cycle {c['i']}: the lamp restarted")
         if not c["fps_min"]:
@@ -75,8 +120,17 @@ def problems(run: dict) -> list[str]:
     fails = run.get("alloc_failed", [])
     if fails:
         out.append(f"{len(fails)} failed allocations, first: {fails[0][-110:]}")
-    if run.get("drv_main"):
-        out.append(f"driver memory in the main heap: {run['drv_main'][0][-110:]}")
+    pl = run.get("placement") or {}
+    if pl.get("setup"):
+        out.append(
+            f"driver memory in the main heap before the replacements: {pl['setup'][0][-90:]}"
+        )
+    if pl.get("after"):
+        out.append(
+            f"driver memory in the main heap after the original came back: {pl['after'][0][-90:]}"
+        )
+    if pl.get("back_in_lp") is None:
+        out.append("no periodic report after the original came back: its place is unconfirmed")
     return out
 
 
@@ -86,12 +140,15 @@ def verdict(run: dict) -> str:
 
 def summary(run: dict) -> str:
     cycles = run.get("cycles", [])
+    pl = run.get("placement") or {}
     parts = [
         f"cycles={sum(c['on'] for c in cycles)}/{len(cycles)}",
         f"ble={sum(1 for c in cycles if c.get('ble') and c['ble'].get('ok'))}/"
         f"{sum(1 for c in cycles if c.get('ble') is not None)}",
         f"alloc_failed={len(run.get('alloc_failed', []))}",
-        f"drv_main={'yes' if run.get('drv_main') else 'no'}",
+        f"drv_main={'yes' if pl.get('after') or pl.get('setup') else 'no'}",
+        f"drv_main_padded={'yes' if pl.get('padded') else 'no'}",
+        "ble_s=" + "/".join(str(ble_lamp_s(c["ble"])) for c in cycles if c.get("ble")),
         f"replace={sum(1 for r in run.get('replace', {}).values() if r.get('ok') and r.get('running_after'))}/"
         f"{len(run.get('replace', {}))}",
         f"heap_min={run.get('heap_min')}",
