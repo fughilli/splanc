@@ -1301,6 +1301,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // 0. The last time beacon's completion (two-step stamp, M4).
         if let Some(st) = self.node.backhaul.take_tx_stamp() {
             self.time.on_stamp(st.done_us, st.err_us);
+            self.time.air_us = st.air_us;
         }
         if let Some(st) = self.node.backhaul.ble_leg().and_then(|b| b.take_stamp()) {
             self.time.on_link_stamp(st.done_us, st.err_us);
@@ -1371,7 +1372,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
                 Rx::Time { meta, src, body } => match TimeBeacon::decode(body) {
                     Some(b) => {
-                        if let Some(e) = self.time.on_beacon(now_us, src, meta.rx_us, &b) {
+                        if let Some(e) = self.time.on_beacon_air(now_us, src, meta.rx_us, meta.air_us, &b) {
                             on(Event::ShowEpoch(e));
                         }
                     }

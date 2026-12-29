@@ -888,7 +888,7 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
         l.ours |= h.epoch != crate::envelope::EPOCH_PLAIN && matches!(b.readable, crate::backhaul::Readable::Mesh(id) if id == h.mesh_id);
         l.last_rx_us = now_us;
         l.rx += 1;
-        let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us, src_mac: p.sa, backhaul: BLE_BACKHAUL };
+        let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us, air_us: 0, src_mac: p.sa, backhaul: BLE_BACKHAUL };
         if !self.inner.inject_rx(meta, p.payload, AIR_RESERVE) {
             self.ble.borrow_mut().stats.rx_full += 1;
             return false;
@@ -973,7 +973,7 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> WithBle<B, L> {
             b.tokens -= len as u32;
             if time {
                 let (done_us, err_us) = tx.departs_us().unwrap_or((now_us, i64::MAX / 4));
-                b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us });
+                b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us, air_us: 0 });
                 b.stamp_waits = false;
                 if let Some(iv) = tx.confirms() {
                     b.slot_us = iv as u32;
@@ -1429,7 +1429,7 @@ mod tests {
                 let mut a = lamp(A).ble;
                 a.link_up(0, role, [7; 6], -60);
                 a.slot_us = slot as u32;
-                a.stamp = Some(TxStamp { armed_us: 0, done_us: 1_000_000, err_us: 100 });
+                a.stamp = Some(TxStamp { armed_us: 0, done_us: 1_000_000, err_us: 100, air_us: 0 });
                 a.stamp_waits = true;
                 assert_eq!(a.take_stamp(), None, "not confirmed yet");
                 a.delivered(1_000_000 + late);

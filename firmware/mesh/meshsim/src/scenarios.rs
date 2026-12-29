@@ -778,6 +778,85 @@ fn mesh_time_and_apply_at_skew() {
     assert!(after < 200, "after the reboot {after} µs");
 }
 
+/// Every further neighbour makes the time beacon 80 µs longer, a show epoch 112 µs. That is time on
+/// air, not a late packet: with 1 to 8 neighbours, with an epoch and without, lamps trust each
+/// other's time and stay together (#2221: from three lamps on they ran almost free).
+#[test]
+fn clocks_stay_together_with_any_number_of_neighbours() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut bad = Vec::new();
+    for n in 2..=9usize {
+        for epoch in [false, true] {
+            let mut w = room(n, 90 + n as u64);
+            w.air.0.borrow_mut().m.rate = Rate::Dsss1; // what the lamps send beacons at
+            let all: Vec<usize> = (0..n).collect();
+            let c = creds(&w);
+            form(&mut w, &all, &c, 150, 30_000);
+            w.run_ms(20_000);
+            if epoch {
+                w.unlock_and_sync(0, SESSION, &all, 30_000).expect("session");
+                let at = w.nodes[0].stack.time.mesh_us(w.local(0)) + 2_000_000;
+                w.nodes[0].stack.originate_epoch(splanc_mesh::stack::EpochSource::Console, Some(at)).expect("epoch");
+                w.run_ms(15_000);
+            }
+            let (mut apart, mut err, mut delay) = (0, 0, 0);
+            for k in 0..240 {
+                w.run_ms(500);
+                if k == 80 && n > 2 {
+                    w.reboot(n - 1); // it comes back on a crystal up to 64 ppm from the others'
+                }
+                if (80..140).contains(&k) {
+                    continue;
+                }
+                let m: Vec<i64> = all.iter().map(|&i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+                apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+                for &i in &all {
+                    let t = &w.nodes[i].stack.time;
+                    assert_eq!(t.state, SyncState::Synced, "{n} lamps, lamp {i}");
+                    err = err.max(t.quality.err_us);
+                    delay = delay.max(t.peers.iter().flatten().filter_map(|p| p.lat_us).map(i32::abs).max().unwrap_or(0));
+                }
+            }
+            println!("{n} lamps, epoch {epoch}: at most {apart} µs apart, measured error at most {err} µs, link delay at most {delay} µs");
+            if apart >= 200 || err >= 500 || delay >= 200 {
+                bad.push((n, epoch, apart, err, delay));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "(lamps, epoch, µs apart, µs measured error, µs delay): {bad:?}");
+}
+
+/// One direction that is really late is still no measure of time, over Wi-Fi too: the lamps with
+/// clean links between them keep together, count the late one's time as that uncertain, and the
+/// late one states at least how far off it is.
+#[test]
+fn a_late_direction_over_wifi_is_not_trusted() {
+    for late_us in [3_000i64, 12_000, 30_000] {
+        let mut w = room(4, 77);
+        w.air.0.borrow_mut().m.rate = Rate::Dsss1;
+        let all: Vec<usize> = (0..4).collect();
+        w.air.stamps_late(w.nodes[3].index, late_us);
+        let c = creds(&w);
+        form(&mut w, &all, &c, 150, 30_000);
+        w.run_ms(30_000);
+        let (mut apart, mut off) = (0, 0);
+        for _ in 0..120 {
+            w.run_ms(500);
+            let m: Vec<i64> = (0..3).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+            apart = apart.max(m.iter().max().unwrap() - m.iter().min().unwrap());
+            let o = skew_us(&w, 3).abs();
+            off = off.max(o);
+            let says = w.nodes[3].stack.time.report_err_us();
+            assert!(o <= says, "{late_us} µs late: {o} µs off, states {says}");
+        }
+        let seen = w.nodes[0].stack.time.peers.iter().flatten().find(|p| p.id == id(3)).unwrap();
+        let (_, err) = seen.theta(w.local(0)).unwrap();
+        println!("{late_us} µs late: the others {apart} µs apart, the late one {off} µs off, its samples count as +-{err} µs");
+        assert!(err >= late_us / 2 - 200, "{late_us} µs late: its samples count as +-{err} µs");
+        assert!(apart < 200, "{late_us} µs late: the others are {apart} µs apart");
+    }
+}
+
 /// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
 /// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
 /// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
