@@ -63,8 +63,9 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import phase_timer
-from hitl_mesh_apply_at_skew import TimeDut, _hello, lease_all
+from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_apply_at_skew import _rpc as _ask
+from hitl_mesh_apply_at_skew import lease_all
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_app_e2e_core import (
@@ -419,12 +420,14 @@ def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
     lost = [t for t in a.since(m0) if "taken over" in t or "[wss] closed" in t]
     s["a_connection_lost"] = lost
     checks = {
-        "changed and deleted while off": 9 in s["b_before"] and not s["b_before"][8].get("disabled"),
+        "changed and deleted while off": 9 in s["b_before"]
+        and not s["b_before"][8].get("disabled"),
         "caught up": 9 not in s["b_after"] and bool(s["b_after"].get(8, {}).get("disabled")),
         "own version kept until asked": kept,
         "asked": "different version" in s["events_back"],
         "sent on the tap": got.get(10, {}).get("label") == "both" and bool(got[10].get("disabled")),
-        "caught-up entries gone": "changed" not in s["events_back"] and "deleted" not in s["events_back"],
+        "caught-up entries gone": "changed" not in s["events_back"]
+        and "deleted" not in s["events_back"],
         "said on the tap": any("Sent to this lamp" in x for x in s["toast"]),
         "entries gone": "Didn't get" not in s["events_end"] and "May still" not in s["events_end"],
         "the first lamp stayed connected": not lost,
