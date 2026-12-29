@@ -3112,7 +3112,16 @@ mod tests {
             }
             t += LOOK_US;
             assert_eq!(look(t), (false, sent + 1), "back: the newest");
-            (*m).stack.camp.reset();
+            // Given another mesh in the middle of one: that look is over.
+            (*m).stack.camp.forget_contact();
+            assert!(look(t).0);
+            ns_mesh_dev_provision(m, 0x5350_4C34, [8u8; 32].as_ptr(), 1, t);
+            assert!(!(*m).stack.camp.looking() && !(*m).stack.membership.state.unwrap().knows_router);
+            for _ in 0..1_400 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!(tx_count(&line(m, 0, t)) > sent + 2, "topics go out in the new mesh");
             let (b, n) = packet(1);
             mesh_topic::rx(&mut *m, t, 0x4b1d, &b[..n]);
             let k = 1 + splanc_mesh::topic::ORIGINS as u32;

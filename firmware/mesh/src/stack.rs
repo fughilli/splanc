@@ -819,6 +819,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Provision (either path, §7.9) and start looking for the mesh.
     pub fn provision(&mut self, now_us: i64, c: &Credentials, source: ProvisionSource) {
         self.membership.provision(c, source, now_us);
+        // A look (or sweep) begun in the mesh before is over: nothing would end it in this one, which
+        // knows no router yet, and what waits for its end would wait for good.
+        self.camp.reset();
         self.sync_keys(now_us);
     }
 
@@ -1383,12 +1386,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if s.knows_router {
             let (turn, scouts, away) = (self.turn(now_us), self.camp.stats.scouts, self.camp.looking());
             looked = self.camp.scout(now_us, s.channel, near, listening, turn);
-            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts || away && !self.camp.looking() {
-                // Tell the others at once; or say on arrival that this lamp is looking, or is back:
-                // a neighbour that streams has given it up meanwhile (wifi_p2p.rs AWAY_AFTER).
+            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts {
+                // Tell the others at once; or say on arrival that this lamp is looking.
                 self.next_advert_us = OptUs::some(now_us);
             } else if self.camp.looking() && self.next_advert_us.get().is_some_and(|t| t - now_us > crate::camp::ASK_US) {
                 self.next_advert_us = OptUs::some(now_us + crate::camp::ASK_US);
+            }
+            if away && !self.camp.looking() {
+                // Back: a neighbour that streams has given it up meanwhile, and sends to it again
+                // once it hears it (wifi_p2p.rs AWAY_AFTER). (The radio is home by then.)
+                self.node.beacon_by(now_us + 20_000);
             }
         }
         // Another lamp's channel counts if its contact is no older than ours is stale (else the

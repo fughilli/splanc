@@ -5308,7 +5308,7 @@ fn looking_around_leaves_a_working_mesh_alone() {
     }
 }
 
-/// Back from a look, a lamp is heard at once, not at its next advert: whoever streams has stopped
+/// Back from a look, a lamp is heard at once, not at its next beacon: whoever streams has stopped
 /// sending to it meanwhile and waits for that (wifi_p2p.rs AWAY_AFTER). A look takes 1.0 s.
 #[test]
 fn a_lamp_back_from_a_look_says_so() {
@@ -5331,13 +5331,13 @@ fn a_lamp_back_from_a_look_says_so() {
         } else if away > 0 {
             assert!((950..=1_010).contains(&away), "away for {away} ms");
             let back = w.local(0);
-            w.run_until(1_500, |w| w.nodes[0].stack.neighbours.iter().flatten().any(|n| n.id == me && n.last_us >= back)).expect("heard");
+            w.run_until(1_500, |w| w.nodes[0].stack.node.net.updater.neighbours().any(|n| n.0 == me && n.2 >= back)).expect("heard");
             waits.push((w.local(0) - back) / 1_000);
             away = 0;
         }
     }
     eprintln!("heard after {waits:?} ms");
-    assert!(waits.len() > 20 && waits.iter().all(|&t| t <= 30), "heard after {waits:?} ms");
+    assert!(waits.len() > 20 && waits.iter().all(|&t| t <= 40), "heard after {waits:?} ms");
 }
 
 /// The router's lamp goes and comes back on another channel, while something drives the group
