@@ -1996,6 +1996,48 @@ cc_library(
     alwayslink = True,
 )
 
+# Vendor Wi-Fi code the player never runs (supplicant, access point, FTM), left out at link
+# time (#2021 step A; wifi_trim.cpp). Players only: the OTA loader keeps the vendor's.
+cc_library(
+    name = "wifi_trim",
+    srcs = [
+        "console_watch.h",
+        "devlog_keep.h",
+        "serial_log.h",
+        "wifi_trim.cpp",
+    ],
+    copts = ["-fno-rtti"],
+    linkopts = [
+        # The guard that refuses access point mode.
+        "-Wl,--wrap=esp_wifi_set_mode",
+        # No __wrap_ definition on purpose: a call to one of these fails the link.
+        "-Wl,--wrap=esp_wifi_set_config",
+        "-Wl,--wrap=esp_netif_create_default_wifi_ap",
+    ],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":wifi_trim_mode",
+        "@embedded//libs/board:arduino_core",
+        "@embedded//libs/vendor:wifi",
+    ],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "wifi_trim_mode",
+    hdrs = ["wifi_trim_mode.h"],
+)
+
+cc_test(
+    name = "wifi_trim_mode_test",
+    srcs = ["wifi_trim_mode_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":wifi_trim_mode"],
+)
+
 # A panic while the flash can't be read ends in a clean reset, with its first exception kept
 # (panic_nest.c, #2109): the vector's two IRAM stubs, wrapped.
 cc_library(
@@ -2151,6 +2193,7 @@ cc_library(
             ":mesh_ffi",
             ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
             ":task_stacks",  # measured vendor task stacks (ram-refactor.md C1)
+            ":wifi_trim",  # vendor Wi-Fi code that never runs (#2021)
             "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         ],
         "//conditions:default": [],
@@ -3765,6 +3808,25 @@ py_test(
     main = "tests/test_tls_abi.py",
     # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
     # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# The images without the vendor's access point code (:wifi_trim): nobody asks for it.
+py_test(
+    name = "wifi_trim_test",
+    srcs = ["tests/test_wifi_trim.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        ":esp32c6_netstack_meshdev_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELFS": "$(rlocationpath :esp32c6_netstack_elf) $(rlocationpath :esp32c6_netstack_meshdev_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_wifi_trim.py",
+    # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
