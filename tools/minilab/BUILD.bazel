@@ -74,3 +74,25 @@ py_test(
     ],
     imports = ["."],
 )
+
+py_binary(
+    name = "tape",
+    srcs = ["tape.py"],
+    deps = [requirement("numpy")],
+)
+
+py_test(
+    name = "tape_test",
+    size = "small",
+    srcs = [
+        "tape.py",
+        "tape_test.py",
+    ],
+    imports = ["."],
+    deps = [requirement("numpy")],
+)
+
+py_binary(
+    name = "night",
+    srcs = ["night.py"],
+)
