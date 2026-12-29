@@ -196,6 +196,20 @@ def loader_verdict(state, reason, buf, has_app):
     return "fail", "reason=%s%s" % (reason, died)
 
 
+# A P4 lamp's mesh membership (and its admin key) lives on its C6 front end, which the
+# P4's chip erase doesn't reach: one left by an earlier test makes the lamp refuse the
+# next test's admin (MESH_ADMIN_LOCKED). The P4 passes "MESH ..." on to the front end and
+# says so; the front end's own answer to it isn't shown, so that line is the confirmation.
+FRONT_END_IMAGE = "c6_bundle.bin"
+MESH_LEAVE_TIMEOUT_S = 40.0  # the P4 may first bring its front end up to date (~10 s)
+
+
+def leave_old_mesh(m, erase_fs):
+    """Whether the clean slate includes the front end's mesh (pure): a full erase with a
+    bundle for a P4 that has one."""
+    return bool(erase_fs) and any(i.get("file") == FRONT_END_IMAGE for i in m.get("images", []))
+
+
 def post_flash(
     port,
     board,
@@ -206,11 +220,13 @@ def post_flash(
     valid_timeout=90.0,
     out=None,
     watch_boot=False,
+    leave_mesh=False,
 ):
     # Send "BOARD <name>" once a second until the app answers "[board] <name>" (the
     # app applies it live), then "WIFI TXATTEN <dB>" once a second until "[wifi]
     # TXATTEN <dB> dB" (the console only parses lines once the netstack loop runs),
-    # then, when wait_valid, keep reading until the app is marked valid. Stops early
+    # then, when wait_valid, keep reading until the app is marked valid. Before the TX
+    # attenuation, with leave_mesh: "MESH LEAVE" until the P4 has passed it on. Stops early
     # once the update loader is serving. Echoes what it reads, so a --monitor caller
     # still sees the boot log. Returns boot_state() of everything read.
     # watch_boot: with the steps done, keep the port open until the boot on it is
@@ -227,6 +243,15 @@ def post_flash(
                 b"BOARD %s\n" % board.encode(),
                 ("[board] %s" % board).encode(),
                 board_timeout,
+            )
+        )
+    if leave_mesh:
+        steps.append(
+            (
+                "front end out of any mesh",
+                b"MESH LEAVE\n",
+                b"[link] console -> front end: MESH LEAVE",
+                MESH_LEAVE_TIMEOUT_S,
             )
         )
     if att:
@@ -319,6 +344,8 @@ def post_flash(
                 sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
                 done = True
             if done:
+                if steps[step][1] == b"MESH LEAVE\n":
+                    time.sleep(1.0)  # the front end erases it on its next pass, before any reset
                 step += 1
                 seen = len(buf)
                 last = 0.0
@@ -534,7 +561,15 @@ def main():
     wait_valid = loader_layout(m) and has_app
     seen = [b""]
     one_boot = one_boot_enough(m["chip"], a.erase_fs, a.monitor, os.environ)
-    state, reason = post_flash(a.port, board, att, wait_valid, out=seen, watch_boot=one_boot)
+    state, reason = post_flash(
+        a.port,
+        board,
+        att,
+        wait_valid,
+        out=seen,
+        watch_boot=one_boot,
+        leave_mesh=leave_old_mesh(m, a.erase_fs),
+    )
     kind, why = loader_verdict(state, reason, seen[0], has_app)
     unit = os.environ.get("HITL_UNIT" + ("" if str(a.dut) == "0" else "_" + str(a.dut)), "") or "?"
     if state == "loader" and kind == "ok":
