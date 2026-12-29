@@ -9252,9 +9252,19 @@ static void fs_wq_wait_file_commit(const char *path) {
   const fs_wq::Op *op = g_fs_wq.find(path);
   const uint8_t *d = nullptr;
   size_t n = 0;
-  const bool wait = op != nullptr && !op->remove && !fs_wq_body(op, &d, &n);
+  const bool wait = op != nullptr && !op->remove && !fs_wq_body(op, &d, &n) && g_fs_writer_on;
   fs_wq_unlock();
-  if (wait) fs_wq_wait_path(path, 1500);
+  if (!wait) return;  // (no writer task: the loop writes it next pass; the flash has the old file)
+  // Only waits (never writes here: a read reaches this from render / held_load, whose stacks
+  // can't hold a commit; stack_bound).
+  const uint32_t t0 = millis();
+  for (;;) {
+    fs_wq_lock();
+    const bool pending = g_fs_wq.find(path) != nullptr;
+    fs_wq_unlock();
+    if (!pending || millis() - t0 >= 1500) return;
+    vTaskDelay(1);
+  }
 }
 
 static int fs_wq_open(const char *path, FILE **out) {
