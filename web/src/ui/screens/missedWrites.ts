@@ -6,7 +6,7 @@
  */
 
 import { GroupOutcome, type GroupClient } from "../../net/groupWrite";
-import { deviceEvents, missedEvent, missedEventId, type MissedItem } from "../../store/deviceEvents";
+import { deviceEvents, missedEvent, missedEventId, type MissedItem, type MissedRule } from "../../store/deviceEvents";
 import { meshStore } from "../../store/meshStore";
 import { BRIDGE_LABEL } from "./meshModel";
 
@@ -16,6 +16,8 @@ export interface MissedWhat {
   itemId: string | number;
   name: string;
   deleted?: boolean;
+  /** Schedule: the rules the change touches, as the connected lamp had them. */
+  rules?: MissedRule[];
 }
 
 /** Add the mesh's lamps that `out` doesn't mention, and record each miss. `out` null: the

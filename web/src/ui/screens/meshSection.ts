@@ -588,8 +588,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     // Its own connection (field, 2026-12-23: "once in a mesh it wouldn't let me connect to
     // them individually"): a member is a fixture like any other, and this sheet is where a
     // user looks for it. A member this app saved connects here; the mesh keeps playing.
+    const memberDevice = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
     if (!row.self) {
-      const deviceId = rec?.members.find((x) => x.node === row.node)?.deviceId ?? "";
+      const deviceId = memberDevice;
       // A member added over the mesh (Admit, Nearby, an invite) is not saved here, and a
       // browser can't find it on the LAN: it tells the mesh its address (lan_ipv4).
       const connect =
@@ -680,6 +681,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
             }
             else await ejectMember(client, row.node, row.keyHash!);
             await meshStore.dropMember(rec.meshId, row.node);
+            void deviceEvents.dropMissed(memberDevice);
             toast(`${row.name} removed from the mesh`);
             sheet.close();
           });
@@ -709,6 +711,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
               } finally {
                 r.siteSecret.fill(0);
               }
+              void deviceEvents.dropMissed(memberDevice);
               toast(`${row.name} blocked; the mesh has new keys`);
               sheet.close();
             });

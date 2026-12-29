@@ -74,6 +74,10 @@ import { deviceHasLoops, durationWords, readLoop, summaryDetail, type Loop, type
 import { GroupOutcome, sendToGroup, targetWords, writeTarget, type GroupClient } from "../../net/groupWrite";
 import { meshStore } from "../../store/meshStore";
 import { noteMissed } from "./missedWrites";
+import { ruleSum } from "../../net/catchUp";
+import type { DeviceLogClient } from "../../net/deviceLog";
+import { getMeshMember } from "../../net/meshMember";
+import type { MissedRule } from "../../store/deviceEvents";
 import { nodeLabel } from "./meshModel";
 import { memberList, openLoopBuilderSheet, type LoopBuilderClient } from "./loopBuilder";
 import { installLoopStyles } from "./loop.css";
@@ -1240,6 +1244,22 @@ export function ScheduleScreen(_router: Router): Screen {
     }
   }
 
+  /** The rules' fingerprints on the connected lamp as last read (a lamp that is off still has
+   * the version from before the next change); null: not known. */
+  let sums: ReadonlyMap<number, number> | null = null;
+
+  function readSums(c: NonNullable<ReturnType<typeof client>>): void {
+    sums = null;
+    if (!(c as Partial<GroupClient>).meshAll) return;
+    void getMeshMember(c as unknown as DeviceLogClient, 0)
+      .then((m) => {
+        if (client() === c) sums = m.rules;
+      })
+      .catch(() => undefined);
+  }
+
+  const touched = (ids: number[]): MissedRule[] => ids.map((id) => ({ id, before: ruleSum(sums, id) }));
+
   async function refresh(): Promise<void> {
     const c = client();
     if (!c || !deviceHasSchedule(c.welcome)) {
@@ -1249,6 +1269,7 @@ export function ScheduleScreen(_router: Router): Screen {
     try {
       const [s, k] = await Promise.all([readSchedule(c), c.getClock().catch(() => null), readLoops()]);
       sched = s;
+      readSums(c);
       if (k) clock = k;
       loadError = "";
       // Effect rules show the stored effect's name.
@@ -1373,6 +1394,8 @@ export function ScheduleScreen(_router: Router): Screen {
       if ((draft.when !== "time" || (isLoop() && until.kind === "sunrise")) && pickedLoc) await sendLocation();
       draft.label = clampLabel(draft.label);
       const group = writeTarget(c as Partial<GroupClient>).kind === "mesh" ? new GroupOutcome() : null;
+      const ids = [...(isLoop() ? previewBlock() : [draft]).map((r) => r.id), ...(editStop ? [editStop.id] : [])];
+      const rules = touched([...new Set(ids)]);
       if (isLoop()) await saveBlock(c, group);
       else {
         // An edited loop time that became another action: its stop goes, and it leaves the block.
@@ -1384,7 +1407,7 @@ export function ScheduleScreen(_router: Router): Screen {
         }
       }
       // A group write shows its per-fixture result sheet instead (no toast on top of it).
-      const shown = await noteMissed(c as Partial<GroupClient>, group, { item: "schedule", itemId: draft.id, name: draft.label });
+      const shown = await noteMissed(c as Partial<GroupClient>, group, { item: "schedule", itemId: draft.id, name: draft.label, rules });
       if (shown) showGroupResult(shown);
       else toast(isLoop() ? (editing ? "Loop time saved" : "Loop time added") : editing ? "Rule saved" : "Rule added");
       setStep("list");
@@ -1475,7 +1498,7 @@ export function ScheduleScreen(_router: Router): Screen {
     render();
     try {
       const ids = [draft.id, ...(editStop ? [editStop.id] : [])];
-      const missedRule = { item: "schedule", itemId: draft.id, name: draft.label, deleted: true } as const;
+      const missedRule = { item: "schedule", itemId: draft.id, name: draft.label, deleted: true, rules: touched(ids) } as const;
       if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
         const out = new GroupOutcome();
         await groupRules(c, [], ids, out);
@@ -1511,10 +1534,11 @@ export function ScheduleScreen(_router: Router): Screen {
     }
     try {
       const rules = [start, ...(stop ? [stop] : [])].map((r) => ({ ...r, enabled: on }));
+      const before = touched(rules.map((r) => r.id));
       if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
         const out = new GroupOutcome();
         await groupRules(c, rules, [], out);
-        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: start.id, name: start.label });
+        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: start.id, name: start.label, rules: before });
         if (!out.allOk) showGroupResult(out);
       } else {
         const st = await c.setSchedule({ rules: rules.map(ruleToWire) });
@@ -1537,10 +1561,11 @@ export function ScheduleScreen(_router: Router): Screen {
     }
     try {
       const rule = { ...r, enabled: on };
+      const before = touched([r.id]);
       if (writeTarget(c as Partial<GroupClient>).kind === "mesh") {
         const out = new GroupOutcome();
         await groupRules(c, [rule], [], out);
-        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: r.id, name: r.label });
+        await noteMissed(c as Partial<GroupClient>, out, { item: "schedule", itemId: r.id, name: r.label, rules: before });
         if (!out.allOk) showGroupResult(out);
       } else {
         await saveRule(c, rule);
