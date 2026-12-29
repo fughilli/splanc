@@ -117,8 +117,8 @@ pub const LISTEN_US: i64 = 1_500_000;
 pub const DEFAULT_LATENCY_US: i64 = 0;
 pub const ONE_WAY_ERR_US: i64 = 1_000;
 /// The largest `L` taken for a link with no late packets (measured over Bluetooth: 0.06 to 0.3 ms;
-/// over Wi-Fi 0.1 ms, the beacons' time on air taken out). More than that and one direction is
-/// late. Never judge a time that still has the time on air in it: that is 0.9 ms with one
+/// over Wi-Fi about 0.1 ms by calculation, the beacons' time on air taken out). More than that and
+/// one direction is late. Never judge a time that still has the time on air in it: that is 0.9 ms with one
 /// neighbour and 80 µs more with each further one (#2221).
 pub const LAT_CLEAN_US: i64 = 1_000;
 /// An `L` beyond this is not a link's delay.
@@ -1836,6 +1836,50 @@ mod tests {
                 for p in x.peers.iter().flatten() {
                     assert!(p.lat_us.unwrap().abs() < 60, "old {old:?}, lamp {i}: L of {} is {:?}", p.id, p.lat_us);
                 }
+            }
+        }
+    }
+
+    /// Three lamps through a night (boards, 2026-12-29): the delay to both neighbours, with the
+    /// time on air in it, was 0.95 ms and now and then just over 1 ms. Each time the lamp trusted
+    /// nobody for a moment (#2221). Without the time on air in it, it never does.
+    #[test]
+    fn delays_just_over_a_millisecond_with_the_time_on_air_are_none() {
+        const AIR_US: i64 = 1_122; // a beacon with two neighbours in it, at 1 Mb/s
+        let pairs = [(950, 950), (1_012, 1_030), (1_013, 888), (1_004, 1_069), (1_021, 1_022), (1_030, 1_009), (1_081, 1_025), (1_073, 1_001)];
+        for (d1, d2) in pairs {
+            for known in [false, true] {
+                let mut b = Bench::new(&[0, 37_000_000, -5_000_000], &[0, 4, -4]);
+                let mut worst = 0;
+                for g in (0..40_000_000i64).step_by(100_000) {
+                    for i in 0..3 {
+                        if g < b.next[i] {
+                            continue;
+                        }
+                        b.next[i] = g + BEACON_US - ((g / 100_000 * 7 + i as i64 * 13) % 5) * 20_000;
+                        let built = b.local(i, g);
+                        let beacon = b.t[i].beacon(built);
+                        let end = g + 300 + AIR_US;
+                        let (sent, air, from) = (b.local(i, end), if known { AIR_US as u16 } else { 0 }, b.t[i].me);
+                        b.t[i].on_stamp(sent, 8);
+                        b.t[i].air_us = air;
+                        for j in (0..3).filter(|&j| j != i) {
+                            let d = match i + j {
+                                1 => d1,
+                                2 => d2,
+                                _ => 950,
+                            };
+                            let (now, rx) = (b.local(j, end), b.local(j, end - d));
+                            b.t[j].on_beacon_air(now, from, rx, air, &beacon);
+                        }
+                    }
+                    if g > 20_000_000 {
+                        worst = worst.max(b.t[0].quality.err_us);
+                    }
+                }
+                let distrusts = !known && d1 > LAT_CLEAN_US && d2 > LAT_CLEAN_US;
+                assert_eq!(worst > 1_000, distrusts, "{d1}, {d2} us, time on air known: {known}: {worst} us");
+                assert!(distrusts || worst < 200, "{d1}, {d2} us, time on air known: {known}: {worst} us");
             }
         }
     }
