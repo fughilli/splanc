@@ -32,11 +32,24 @@ struct Lamp {
   int start_writes = 0, late_writes = 0;  // this start's; those after kResetMs
   bool open = false;
 
+  // As a C6 does it (main.cpp rhythm_task): one look when the settings are readable, the count from
+  // a task after a second while setup() is busy, and the rest from loop(), 4.3 s after the start.
+  bool in_setup = false;
+
   void run(int reason, uint32_t on_ms, uint32_t step = 7) {
     Rhythm r;
     r.begin(reason, nvs);
     start_writes = late_writes = 0;
+    bool due = false;
     for (uint32_t t = 0; t < on_ms; t += step) {
+      if (in_setup && t < 4300) {
+        if (t == 0) {
+          CHECK(r.poll(400, locked && allowed) == Act::kNone);
+          due = r.due() && locked && allowed;
+        }
+        if (!due || t < kSaveMs) continue;
+        due = false;
+      }
       const Act a = r.poll(t, locked && allowed);
       open = r.open();
       if (a == Act::kNone) continue;
@@ -117,6 +130,31 @@ int main() {
     CHECK(l.nvs == 0);
     l.rhythm(5);
     CHECK(l.opened == 1);
+  }
+  {  // the count comes from the task: starts of 1.1 s are enough, and setup() may be cut off anywhere
+    Lamp l;
+    l.in_setup = true;
+    for (int i = 0; i < 5; i++) l.run(kRstPowerOn, 1100);
+    CHECK(l.nvs == 5 && l.writes == 5);
+    l.run(kRstPowerOn, 13000);
+    CHECK(l.opened == 1 && l.nvs == kArmed && l.locked);
+    // The switch-off that confirms it is loop()'s: one that is cut short takes nothing off, and the
+    // next one does it.
+    l.run(kRstPowerOn, 3000);
+    CHECK(l.locked && l.nvs == kArmed);
+    l.run(kRstPowerOn, 5000);
+    CHECK(!l.locked && l.nvs == 0);
+    for (int why = 0; why <= 15; why++) {
+      if (why == kRstPowerOn || why == kRstBrownout) continue;
+      Lamp m;
+      m.in_setup = true;
+      for (int i = 0; i < 50; i++) m.run(why, i & 1 ? 2600 : 5000);
+      CHECK(m.writes == 0 && m.locked);
+    }
+    Lamp off;
+    off.in_setup = true, off.allowed = false;
+    for (int i = 0; i < 20; i++) off.run(kRstPowerOn, 3000);
+    CHECK(off.writes == 0 && off.locked);
   }
   // Every reset reason ESP-IDF 5.5 knows (0 unknown .. 15 CPU lockup): only power-on and brownout
   // count, open it, or confirm it.

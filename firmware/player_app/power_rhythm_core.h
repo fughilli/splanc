@@ -78,6 +78,8 @@ class Rhythm {
   // The stored count is gone (after kClear / kConfirm). Until this is called it is tried again.
   void cleared() { stale_ = false; }
   uint8_t count() const { return n_; }
+  // This start counts once it has lasted kSaveMs, and does not confirm anything.
+  bool due() const { return counts_ && n_ != kArmed; }
   bool open() const { return open_; }
 
  private:
