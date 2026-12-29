@@ -1712,6 +1712,7 @@ py_test(
     srcs = [
         "hitl_c3_boot.py",
         "hitl_fx_keypoints.py",
+        "hitl_led_capture.py",
         "hitl_p4_eth_runtime.py",
     ],
     data = [
