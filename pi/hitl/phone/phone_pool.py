@@ -43,6 +43,11 @@ DEFAULT_EXTRA_SERVERS = ("http://amd-rig:8088",)
 # lane only (hitl-rig-mac-2's Motorolas are on its bench AP, its iPhones are not).
 RIG_WIFI = {"amd-rig": ("amd-rig-ap", "amd-rig-provision")}
 
+# A Linux rig's own network, when the rig names one: HITL_WIFI_SSID/PASS lines in a file its
+# phone sessions see. It wins over RIG_WIFI, and the session's env wins over it.
+WIFI_FILE = "/run/hitl/dut/wifi.env"
+LOAD_WIFI = f'if [ -z "$HITL_WIFI_SSID" ] && [ -r {WIFI_FILE} ]; then . {WIFI_FILE}; fi; '
+
 # Most rigs one acquire() routes away from before it gives up.
 MAX_ROUTE_AWAY = 8
 
@@ -109,7 +114,7 @@ def reservation_kwargs(
 # Run in the reserved session: what the lane needs to know about it, without
 # printing a secret (the PSK is reported only as present or not).
 PROBE_CMD = (
-    'printf "os=%s\\n" "$(uname -s)"; '
+    LOAD_WIFI + 'printf "os=%s\\n" "$(uname -s)"; '
     'printf "wifi_ssid=%s\\n" "$HITL_WIFI_SSID"; '
     'printf "wifi_pass=%s\\n" "${HITL_WIFI_PASS:+set}"; '
     'printf "ios_udid=%s\\n" "${HITL_IOS_UDID:+set}"; '
@@ -185,7 +190,7 @@ def read_session_psk(res) -> Callable[[str], str]:
     def read(var: str) -> str:
         if not var.replace("_", "").isalnum():
             raise ValueError(f"not an env var name: {var!r}")
-        return res.ssh(f'printf %s "${var}"', capture=True, timeout=30).stdout or ""
+        return res.ssh(LOAD_WIFI + f'printf %s "${var}"', capture=True, timeout=30).stdout or ""
 
     return read
 
