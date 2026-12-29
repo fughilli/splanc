@@ -124,6 +124,7 @@ export const INCIDENT_KINDS: readonly string[] = [
   "boot_died",
   "storage_lost",
   "effect_cut",
+  "kiosk_off",
 ];
 
 export const MESH_ROLES = ["off", "listening", "member", "gateway"] as const;
@@ -311,6 +312,8 @@ export function incidentTitle(r: IncidentRecord): string {
       return storageLostText(r);
     case 12:
       return `couldn't finish the effect for ${r.arg} LED${r.arg === 1 ? "" : "s"}. It may contain a loop that never ends: choose another effect or turn the lamp off`;
+    case 13:
+      return "kiosk mode was turned off by switching the lamp off and on";
     default:
       return r.kindName.replace(/_/g, " ");
   }
@@ -339,7 +342,7 @@ function storageLostText(r: Pick<IncidentRecord, "tag" | "arg" | "code">): strin
 
 /** Kinds that are normal (a requested restart): no Report button. */
 export function incidentAbnormal(r: Pick<IncidentRecord, "kind">): boolean {
-  return r.kind !== 4 && r.kind !== 0;
+  return r.kind !== 4 && r.kind !== 13 && r.kind !== 0;
 }
 
 /** The detail parts: heap, signal, session, P4, mesh, loop, where. */

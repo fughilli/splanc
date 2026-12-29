@@ -997,6 +997,10 @@ int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now
 bool lm_kiosk_msg_locked(void);
 // The kiosk is enabled (Improv provisioning is refused).
 bool lm_kiosk_enabled(void);
+// The power rhythm (power_rhythm_core.h): the kiosk is on and may be turned off with it; and it
+// was completed: turn it off (false: it may not, nothing changed).
+bool lm_kiosk_power_unlock_on(void);
+bool lm_kiosk_power_unlock(void);
 // Boot: the /lfs/kiosk.cfg record (null/invalid = defaults). True = boot into the
 // attract snapshot (/lfs/kiosk_fx.pb + kiosk_un.pb) instead of fx.pb / fx_sel.pb.
 bool lm_kiosk_seed(const uint8_t *rec, size_t len);

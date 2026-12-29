@@ -81,6 +81,7 @@
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
+#include "firmware/player_app/power_rhythm_core.h"
 #include "firmware/player_app/safe_start.h"
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
@@ -4244,6 +4245,10 @@ void player_identify_start() {
   Log().printf("[identify] blink requested\n");
 }
 
+// The power rhythm is open (poll_power_rhythm): the first light pulses softly over the effect.
+// Written on the app loop, read by render_once.
+static volatile bool g_rhythm_open = false;
+
 // One Identify-blink frame (D-259, identify_blink.h): fills `leds` with this
 // moment's blink colour over min(each port's buffer share, the 60 fps wire
 // length) and says what render_once should transmit. Kept out of line so its
@@ -5135,6 +5140,10 @@ static uint32_t render_once() {
   // branch ran above still ran (an effect's update()/shade() keep its animation
   // going), so the show resumes where it would have been. One black frame over the
   // same span ends it, so LEDs past the show's own length don't stay lit.
+  if (g_rhythm_open && fx_frame_rendered && !s_strip_owned) {
+    const uint8_t w = lm_rhythm::glow_at((uint32_t)millis());
+    leds[0] = Rgb(w, w, w);
+  }
   s_identify.wake_ms = 0;  // read again at the frame pacing below
   if (g_identify_start_ms != 0) {
     identify_blink_frame();
@@ -6426,6 +6435,52 @@ static void kiosk_return(uint32_t now) {
   Log().printf("[kiosk] back to the show: %s at=%lld relay=%d\n", how, (long long)due, relay ? 1 : 0);
 }
 
+// The way back in when the owner secret is lost: the lamp switched off and on in a set rhythm
+// (power_rhythm_core.h) turns kiosk mode off, if its owner left that allowed. Everything else
+// on the lamp stays.
+static void poll_power_rhythm() {
+  static const char kKey[] = "pwr_rhythm";
+  static lm_rhythm::Rhythm s_rhythm;
+  static bool s_begun = false;
+  const uint32_t now = millis();
+  if (!s_begun) {
+    s_begun = true;
+    static_assert(ESP_RST_POWERON == lm_rhythm::kRstPowerOn && ESP_RST_BROWNOUT == lm_rhythm::kRstBrownout);
+    int rr = (int)esp_reset_reason();
+#if defined(LM_MESH_DEVKEY)
+    // Dev images only (console SAFE START <reason>): this start counts as that reset.
+    if (const uint8_t sim = prefs.getUChar("pwr_sim", 0)) {
+      prefs.remove("pwr_sim");
+      Log().printf("[rhythm] simulated reset %u (really %d)\n", (unsigned)sim, rr);
+      rr = sim;
+    }
+#endif
+    s_rhythm.begin(rr, prefs.getUChar(kKey, 0));
+  }
+  using lm_rhythm::Act;
+  const Act a = s_rhythm.poll(now, lm_kiosk_power_unlock_on());
+  g_rhythm_open = s_rhythm.open();
+  if (a == Act::kNone) return;
+  const unsigned n = s_rhythm.count();
+  if (a == Act::kSave || a == Act::kOpen) {
+    const bool saved = prefs.putUChar(kKey, (uint8_t)n) == 1;
+    Log().printf("[rhythm] power-on %u of %u at %u ms%s\n", n, (unsigned)lm_rhythm::kArmed, (unsigned)now,
+                 saved ? "" : ": could not be saved");
+    if (a == Act::kOpen) player_identify_start();
+    return;
+  }
+  // The count goes first: one that can't be removed would turn a later kiosk off by itself.
+  if (!prefs.remove(kKey) && prefs.isKey(kKey)) {
+    Log().printf("[rhythm] the count could not be removed\n");
+    return;
+  }
+  s_rhythm.cleared();
+  if (a != Act::kConfirm || !lm_kiosk_power_unlock()) return;
+  Log().printf("[rhythm] kiosk mode turned off\n");
+  if (lm_incident_capture) lm_incident_capture(lm_incident::kKioskOff, "kiosk_off", 0, 0);
+  player_identify_start();
+}
+
 static void poll_kiosk() {
   uint32_t now = millis();
 #if defined(LM_LINK)
@@ -7001,7 +7056,7 @@ void safe_start_request_restart(void) {
 
 #if defined(LM_MESH_DEVKEY)
 // Dev images only (HITL safe_start_gate): one fault, kept over restarts and tied to the stored
-// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE.
+// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE START <reset reason> | SAFE.
 enum SafeFault : uint8_t {
   kSafeFaultNone = 0,
   kSafeFaultCrashEarly = 1,  // before anything is up
@@ -7036,6 +7091,12 @@ static void safe_console(const char *a, size_t n) {
     prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
   } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
     safe_start_forget_count();  // what a power cut does to it
+  } else if (n > 6 && strncasecmp(a, "START ", 6) == 0) {
+    // Restart, and have the power rhythm take that start for esp_reset_reason <n> (1 power-on,
+    // 9 brownout): no rig can cut a lamp's power.
+    prefs.putUChar("pwr_sim", (uint8_t)atoi(a + 6));
+    delay(100);
+    esp_restart();
   }
   Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
 }
@@ -7444,7 +7505,7 @@ void netstack_console_hook(const char *line, size_t len) {
   if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
-    char kr[160];
+    char kr[192];
     int32_t k = lm_kiosk_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
                                  reinterpret_cast<uint8_t *>(kr), sizeof kr);
     if (k < 0) {
@@ -8590,6 +8651,7 @@ void loop() {
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
   LOOP_TIMED("fx_debugger", poll_fx_debugger());
+  LOOP_TIMED("power_rhythm", poll_power_rhythm());
   LOOP_TIMED("kiosk", poll_kiosk());
 #if defined(LM_NETSTACK)
   LOOP_TIMED("mesh_sessions", poll_mesh_sessions());

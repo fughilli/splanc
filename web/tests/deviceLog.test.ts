@@ -40,6 +40,7 @@ import {
   fwLabel,
   incidentAbnormal,
   incidentLine,
+  incidentTitle,
   bundleFileName,
 } from "../src/net/deviceLogRecords";
 import { DeviceEventStore, connectionEvent, memoryBackend, type ConnectionEvent, type IncidentEvent } from "../src/store/deviceEvents";
@@ -534,4 +535,11 @@ test("collect: a mesh member through a gateway before L3 stops after the first r
   const text = deviceLogBundle({ device: "Porch Arch", firmware: null, via: "through Living Room", at: T, chips });
   assert.match(text, /^Device: Porch Arch \(through Living Room\)$/m);
   assert.match(text, /^=== Porch Arch, node 0x7c02 ===$/m);
+});
+
+test("kiosk mode turned off by the power switch is an event, not a fault", () => {
+  const r = decodeIncident(incidentBytes({ kind: 13 }));
+  assert.equal(r.kindName, "kiosk_off");
+  assert.match(incidentTitle(r), /kiosk mode was turned off/);
+  assert.equal(incidentAbnormal(r), false);
 });

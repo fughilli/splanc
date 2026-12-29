@@ -33,11 +33,32 @@ export interface KioskV2 {
   /** 0 = every member. */
   visitorMeshGroup: number;
   visitorAi: boolean;
+  /** Switching the lamp off and on in a set rhythm turns kiosk mode off (the way back in
+   * without the owner secret). undefined: firmware without it. */
+  powerUnlock?: boolean | undefined;
 }
+
+/** The rhythm, in words that also work without seeing the lamp. The firmware counts a start
+ * that lasted 1 to 10 s, and takes the last switch-off from 12 to 120 s after the sixth
+ * (firmware/player_app/power_rhythm_core.h); these numbers leave room on both sides. */
+export const POWER_UNLOCK_STEPS: readonly string[] = [
+  "Switch the lamp off for 5 seconds, then on for 5 seconds. Do this six times; one more does no harm.",
+  "Then leave it on for half a minute. It blinks three times, and its first light pulses.",
+  "Switch it off for 5 seconds and on again, once. It blinks: kiosk mode is off.",
+];
+export const POWER_UNLOCK_NOTES: readonly string[] = [
+  "No light to see? The times alone are enough.",
+  "Everything else stays: effects, Wi-Fi and the lamp's name.",
+  "Lamps on the same switch all leave kiosk mode together.",
+  "If nothing happens, leave the lamp on for a minute and start again.",
+];
 
 function pick(r: Record<string, unknown>, ...keys: string[]): unknown {
   for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k];
   return undefined;
+}
+function flag(v: unknown): boolean | undefined {
+  return typeof v === "boolean" ? v : undefined;
 }
 function num(v: unknown): number {
   const n = typeof v === "string" ? Number(v) : v;
@@ -67,6 +88,7 @@ export function kioskV2From(raw: unknown): KioskV2 {
     visitorMesh: pick(r, "visitorMesh", "visitor_mesh") === true,
     visitorMeshGroup: num(pick(r, "visitorMeshGroup", "visitor_mesh_group")),
     visitorAi: pick(r, "visitorAi", "visitor_ai") === true,
+    powerUnlock: flag(pick(r, "powerUnlock", "power_unlock")),
   };
 }
 
@@ -90,6 +112,8 @@ export interface KioskDraft {
   visitorAi: boolean;
   /** Visitors' choices play on every fixture of the mesh (D-720). */
   visitorMesh: boolean;
+  /** The power rhythm may turn kiosk mode off. undefined: the lamp doesn't have it. */
+  powerUnlock?: boolean | undefined;
   /** Make a new code on save (retires old QRs). */
   rotate: boolean;
   /** Label printed on the sign / shown to visitors. */
@@ -126,6 +150,7 @@ export function draftFrom(
     visitorAi: fresh ? true : v2.visitorAi,
     // D-720: on by default in a mesh.
     visitorMesh: opts.inMesh && (fresh || v2.visitorMesh),
+    powerUnlock: v2.powerUnlock,
     rotate: false,
     label: opts.label,
   };
@@ -200,6 +225,7 @@ export function kioskSetupFields(
     visitorAi: d.visitorAi,
   };
   if (d.rotate || (d.enabled && !opts.hasPass)) f["rotateGuestPass"] = true;
+  if (d.powerUnlock !== undefined) f["powerUnlock"] = d.powerUnlock;
   if (opts.inMesh) {
     f["visitorMesh"] = d.visitorMesh;
     f["visitorMeshGroup"] = 0;
@@ -230,6 +256,12 @@ export function draftSummary(
       : "Not needed: anyone nearby with the app can play",
   });
   rows.push({ label: "AI for visitors", value: d.visitorAi ? "On: visitors can write their own effect (it's wiped after)" : "Off" });
+  if (d.powerUnlock !== undefined) {
+    rows.push({
+      label: "Way back in",
+      value: d.powerUnlock ? "Switching the lamp off and on in a set rhythm turns kiosk mode off" : "Only this phone, or a USB cable",
+    });
+  }
   if (opts.meshSize > 1) {
     rows.push({
       label: "Visitors control",

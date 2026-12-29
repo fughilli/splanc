@@ -365,6 +365,7 @@ void test_boot_died_round_trip() {
   describe(r, line, sizeof line);
   CHECK(strcmp(line, "Boot died at tls") == 0);
   CHECK(strcmp(kind_name(kBootDied), "Boot died") == 0);
+  CHECK(kKioskOff == 13 && strcmp(kind_name(kKioskOff), "Kiosk mode off") == 0);  // the app's number
   // The 11-char tag keeps 6 chars of a step name (main.cpp's snprintf): the full name comes
   // back from boot_mark.h. Every step's cut is unambiguous.
   for (uint16_t i = 1; i < lm_bootmark::kSteps; i++) {

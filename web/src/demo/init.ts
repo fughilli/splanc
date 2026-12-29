@@ -89,7 +89,9 @@
  *                the loop playing, 11 of 16 effects stored. `loops-group`: also a mesh
  *                gateway with whole-mesh control on (writes go through mesh_send).
  *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
- *                `kiosk-down` (group): one member misses the group kiosk write.
+ *                `kiosk-down` (group): one member misses the group kiosk write;
+ *                `kiosk-locked`: on already, set up by another phone; `kiosk-old`: the same
+ *                on firmware without the way back in by the power switch.
  *   scenes     — (with `device`) `loops-group`, plus scenes (demo/sceneDemo.ts): the lamp
  *                keeps "mesh_scenes", its mesh has four lamps in two lamp sets, and this
  *                phone holds three scenes, for the library's Scenes list, the scene editor
@@ -148,7 +150,7 @@ export function initDemoMode(scenarios: Set<string>): void {
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
   if (scenarios.has("loops") || scenarios.has("loops-group") || scenarios.has("scenes")) {
-    setupLoopDemo(scenarios.has("loops-group") || scenarios.has("scenes"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
+    setupLoopDemo(scenarios.has("loops-group") || scenarios.has("scenes"), scenarios.has("kiosk"), scenarios.has("kiosk-down"), scenarios.has("kiosk-locked") || scenarios.has("kiosk-old"), scenarios.has("kiosk-old"));
   }
   if (scenarios.has("scenes")) setupSceneDemo();
   if (scenarios.has("devlog")) setupDeviceLogDemo();

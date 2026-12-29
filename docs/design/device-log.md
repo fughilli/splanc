@@ -238,6 +238,7 @@ The snapshot sources:
 | 9 loop_stall | one loopTask pass over 500 ms, unless excused (a TLS handshake's ECDHE step runs that long by design) | | ms |
 | 10 boot_died | the previous boot died before it finished (the boot mark, `boot_mark.h`): taken once, early in `setup()`; tag `boot@<step>` (6 chars of the step name; the decoder restores it: "Boot died at <step>") | `esp_reset_reason_t` | PC (the panic handler's, or the ROM's saved PC) |
 | 11 storage_lost | stored data was lost (`lm_incident_storage_lost`). Tag `storage` / `storage-c6`: the storage did not mount and was left untouched. Else the tag is the file: `map.pb` or `fx.pb` refused at start, `tls_id.bin` damaged and made again. No second record while the ring holds one with the same tag and arg, so a file that stays broken takes one, not one per start | 1 = the storage was full | 0 not loaded at start, 1 not saved |
+| 13 kiosk_off | kiosk mode was turned off with the power rhythm (kiosk-mode.md "Recovery"); taken in the start that did it | | |
 | 15 test | the console's `INCIDENT TEST` | | |
 
 The panic hook runs in IRAM. It takes a record only if the flash cache is on, because

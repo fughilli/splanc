@@ -20,7 +20,8 @@
 //!
 //! The owner unlocks ONE connection (`kiosk_unlock{secret}`): the BLE link or the
 //! wss session, until it drops ([`lm_kiosk_tick`] sees the edge). The USB serial
-//! console's `kiosk off` is the recovery path ([`lm_kiosk_console`]). On the P4 player
+//! console's `kiosk off` is the recovery path ([`lm_kiosk_console`]), and so is switching
+//! the lamp off and on in a set rhythm (power_rhythm_core.h, [`lm_kiosk_power_unlock`]). On the P4 player
 //! every front-end link session is a connection of its own ([`SRC_LINK2`],
 //! [`SRC_LINK3`], [`lm_kiosk_tick_conns`]), and the P4 tells its front end which ones
 //! are unlocked ([`lm_kiosk_unlocked`]): the C6 answers the mesh's arms itself.
@@ -271,6 +272,8 @@ pub struct Config {
     pub visitor_mesh_group: u8,
     /// D-718: the owner allows visitors AI authoring (the app enforces it).
     pub visitor_ai: bool,
+    /// The power rhythm may turn the kiosk off (power_rhythm_core.h).
+    pub power_unlock: bool,
     /// The kiosk effects ([`id_hash`] of each stored effect id); none = every stored effect.
     pub effects: [u32; MAX_KIOSK_EFFECTS],
     pub n_effects: u8,
@@ -293,6 +296,7 @@ pub const DEFAULT_CONFIG: Config = Config {
     visitor_mesh: true,
     visitor_mesh_group: 0,
     visitor_ai: true,
+    power_unlock: true,
     effects: [0; MAX_KIOSK_EFFECTS],
     n_effects: 0,
 };
@@ -320,7 +324,8 @@ impl Config {
 /// The record v1: "KIOS", version, flags (bit0 enabled, bit1 has_attract), timeout
 /// u32 LE, brightness f32 LE, secret_len + 32 B, name_len + 64 B. v2 appends: pass 16 B,
 /// pass gen u32 LE, pass not-after u32 LE, flags2 (bit0 pass required, bit1 loop on idle,
-/// bit2 visitor mesh, bit3 visitor AI), visitor group, effect count, 8 x id hash u32 LE,
+/// bit2 visitor mesh, bit3 visitor AI, bit4 the power rhythm does NOT turn the kiosk off: set
+/// for "no", so a record of older firmware reads as the default), visitor group, effect count, 8 x id hash u32 LE,
 /// one spare byte.
 pub const RECORD_LEN_V1: usize = 4 + 1 + 1 + 4 + 4 + 1 + MAX_SECRET + 1 + MAX_NAME;
 pub const RECORD_LEN: usize = RECORD_LEN_V1 + PASS_LEN + 4 + 4 + 1 + 1 + 1 + 4 * MAX_KIOSK_EFFECTS + 1;
@@ -344,7 +349,11 @@ pub fn encode(c: &Config) -> [u8; RECORD_LEN] {
     r[o..o + 4].copy_from_slice(&c.pass_gen.to_le_bytes());
     r[o + 4..o + 8].copy_from_slice(&c.pass_not_after_s.to_le_bytes());
     o += 8;
-    r[o] = c.pass_required as u8 | (c.loop_on_idle as u8) << 1 | (c.visitor_mesh as u8) << 2 | (c.visitor_ai as u8) << 3;
+    r[o] = c.pass_required as u8
+        | (c.loop_on_idle as u8) << 1
+        | (c.visitor_mesh as u8) << 2
+        | (c.visitor_ai as u8) << 3
+        | (!c.power_unlock as u8) << 4;
     r[o + 1] = c.visitor_mesh_group;
     r[o + 2] = c.n_effects.min(MAX_KIOSK_EFFECTS as u8);
     o += 3;
@@ -384,6 +393,7 @@ pub fn decode(r: &[u8]) -> Option<Config> {
         c.loop_on_idle = f & 2 != 0;
         c.visitor_mesh = f & 4 != 0;
         c.visitor_ai = f & 8 != 0;
+        c.power_unlock = f & 16 == 0;
         c.visitor_mesh_group = r[o + 1];
         c.n_effects = r[o + 2].min(MAX_KIOSK_EFFECTS as u8);
         o += 3;
@@ -608,6 +618,7 @@ unsafe fn write_status_for(src: u8, now_ms: u32, event: u8, reply: bool, owner: 
             w.uint(21, c.visitor_mesh_group as u64);
         }
         b(w, 22, c.visitor_ai);
+        w.uint(23, c.power_unlock as u64);
     })
 }
 
@@ -952,6 +963,7 @@ pub struct Request<'a> {
     pub visitor_mesh: Option<bool>,
     pub visitor_mesh_group: Option<u32>,
     pub visitor_ai: Option<bool>,
+    pub power_unlock: Option<bool>,
 }
 
 /// Apply `req` to `cur` (pure). `effect_loaded`: deck A holds an effect to capture.
@@ -995,6 +1007,9 @@ pub fn apply(cur: &Config, req: &Request, effect_loaded: bool) -> Result<(Config
     }
     if let Some(v) = req.visitor_ai {
         c.visitor_ai = v;
+    }
+    if let Some(v) = req.power_unlock {
+        c.power_unlock = v;
     }
     if let Some(e) = req.enabled {
         c.enabled = e;
@@ -1042,6 +1057,7 @@ pub(crate) unsafe fn handle_set_config(frame: &[u8], now_ms: u32, out: *mut u8, 
         visitor_mesh: m.visitor_mesh(),
         visitor_mesh_group: m.visitor_mesh_group(),
         visitor_ai: m.visitor_ai(),
+        power_unlock: m.power_unlock(),
     };
     let effect_loaded = (*capture_deck().0).loaded();
     let (mut next, capture) = match apply(&c, &req, effect_loaded) {
@@ -1591,6 +1607,42 @@ pub unsafe extern "C" fn lm_kiosk_push_done() {
     PUSH_EVENT = EVENT_NONE;
 }
 
+/// Kiosk mode off without the owner secret, from the USB console or the power rhythm: the
+/// secret, the pass, the show and every other setting stay as they are.
+unsafe fn turn_off() {
+    if (*addr_of!(CFG)).enabled {
+        CFG.enabled = false;
+        cfg_changed();
+        PUSH_EVENT = EVENT_CONFIG;
+    }
+    *addr_of_mut!(UNLOCKED) = [false; N_SRC];
+}
+
+/// The kiosk is on and its owner lets the power rhythm turn it off: main.cpp counts the
+/// power-ons only then.
+///
+/// # Safety
+/// Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_kiosk_power_unlock_on() -> bool {
+    let c = &*addr_of!(CFG);
+    c.enabled && c.power_unlock
+}
+
+/// The power rhythm was completed and confirmed (power_rhythm_core.h): kiosk mode off, if its
+/// owner lets it. Returns whether it was turned off.
+///
+/// # Safety
+/// Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_kiosk_power_unlock() -> bool {
+    let on = lm_kiosk_power_unlock_on();
+    if on {
+        turn_off();
+    }
+    on
+}
+
 /// One console line after "kiosk" ("off" / "status"; empty = status). Writes a one-line human
 /// reply into `out` (NUL-terminated) and returns its length, or -1 for an
 /// unrecognised line. `off` disables the kiosk (persisted via the gen) and drops
@@ -1606,12 +1658,7 @@ pub unsafe extern "C" fn lm_kiosk_console(line: *const u8, len: usize, out: *mut
     let l = core::slice::from_raw_parts(line, len);
     let word = l.split(|&b| b == b' ' || b == b'\r' || b == b'\n').find(|w| !w.is_empty()).unwrap_or(b"");
     if word.eq_ignore_ascii_case(b"off") {
-        if (*addr_of!(CFG)).enabled {
-            CFG.enabled = false;
-            cfg_changed();
-            PUSH_EVENT = EVENT_CONFIG;
-        }
-        *addr_of_mut!(UNLOCKED) = [false; N_SRC];
+        turn_off();
     } else if !word.is_empty() && !word.eq_ignore_ascii_case(b"status") {
         return -1;
     }
@@ -1653,6 +1700,7 @@ pub unsafe extern "C" fn lm_kiosk_console(line: *const u8, len: usize, out: *mut
     });
     put(if DIRTY { b" showing=visitor" } else { b" showing=attract" });
     put(if c.visitor_mesh { b" mesh=group" } else { b" mesh=off" });
+    put(if c.power_unlock { b" power_unlock=on" } else { b" power_unlock=off" });
     o[n] = 0;
     n as i32
 }
