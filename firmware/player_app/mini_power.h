@@ -300,6 +300,26 @@ class Port {
 // outside its band while settled is a fault: GPIO15 low (5 V never harms a 12 V strip; 12 V
 // destroys a 5 V one), ports off, no automatic retry.
 constexpr uint32_t kRail5Mv = 5000, kRail12Mv = 11900;
+// How long a fault must stay away before the ports come back: 2 s, doubled each time it
+// returns within a minute, so a loose contact can't make them flap.
+class ComeBack {
+ public:
+  static constexpr uint32_t kFirstMs = 2000, kMaxMs = 32000, kCalmMs = 60000;
+  void fault(uint32_t now) {
+    const bool again = ended_ && now - ended_at_ < kCalmMs;
+    ms_ = !again ? kFirstMs : ms_ * 2 > kMaxMs ? kMaxMs : ms_ * 2;
+  }
+  void over(uint32_t now) {
+    ended_ = true;
+    ended_at_ = now;
+  }
+  uint32_t ms() const { return ms_; }
+
+ private:
+  bool ended_ = false;
+  uint32_t ended_at_ = 0, ms_ = kFirstMs;
+};
+
 inline uint32_t rail_nominal_mv(bool v12) { return v12 ? kRail12Mv : kRail5Mv; }
 
 class Rail {
@@ -322,8 +342,9 @@ class Rail {
   static constexpr uint32_t kSettleMs = 250;
   static constexpr uint32_t kBadMs = 300;  // out of band this long while ready = fault
 
+  // Called every round, so only a changed wish does anything: it must not clear a fault.
   void request(bool v12) {
-    if (v12 == want_12v_ && st_ != kFault) return;
+    if (v12 == want_12v_) return;
     want_12v_ = v12;
     st_ = kDraining;
     have_t_ = false;
@@ -342,9 +363,11 @@ class Rail {
       st_ = kDraining;
       have_t_ = false;
     }
+    good_ms_ = 0;
+    have_good_ = false;
     return {sel_12v_, false};
   }
-  // ports_off: both ENs are low. rail_mv: the rail INA's bus voltage; fresh: read this round.
+  // ports_off: both ENs are low, read back from the expander. rail_mv: the rail INA's bus voltage; fresh: read this round.
   // Only a fresh reading is judged, so an under-voltage takes two that lie kBadMs apart.
   Out step(uint32_t now, bool ports_off, uint32_t rail_mv, bool fresh = true) {
     switch (st_) {
@@ -373,7 +396,8 @@ class Rail {
             st_ = kReady;
             have_bad_ = false;
           } else {
-            fault(kFaultNoSettle);
+            fault(now, rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5 ? kFaultOver
+                                                                                     : kFaultNoSettle);
           }
         }
         break;
@@ -382,16 +406,36 @@ class Rail {
         if (in_band(rail_mv)) {
           have_bad_ = false;
         } else if (rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5) {
-          fault(kFaultOver);  // over-voltage: at once
+          fault(now, kFaultOver);  // over-voltage: at once
         } else {
           if (!have_bad_) {
             bad_t_ = now;
             have_bad_ = true;
           }
-          if ((int32_t)(now - bad_t_) >= (int32_t)kBadMs) fault(kFaultUnder);
+          if ((int32_t)(now - bad_t_) >= (int32_t)kBadMs) fault(now, kFaultUnder);
         }
         break;
       case kFault:
+        // Too much voltage, or anything with 12 V chosen, stays off until someone clears it: no
+        // part of the board protects a 5 V strip. A 5 V rail that was too low comes back once it
+        // was in band for the whole wait. Only time between two good readings counts for that.
+        if (!fresh || want_12v_ || fault_ == kFaultOver) {
+          have_good_ = false;
+        } else if (rail_mv > kRail5Mv + kRail5Mv / 5) {
+          fault_ = kFaultOver;
+        } else if (!in_band(rail_mv)) {
+          have_good_ = false;
+          good_ms_ = 0;
+        } else {
+          if (have_good_) good_ms_ += now - good_at_;
+          have_good_ = true;
+          good_at_ = now;
+          if (good_ms_ >= back_.ms()) {
+            back_.over(now);
+            st_ = kDraining;
+            have_t_ = false;
+          }
+        }
         break;
     }
     return {sel_12v_, st_ == kReady};
@@ -399,6 +443,7 @@ class Rail {
   enum Fault : uint8_t { kFaultNone, kFaultNoSettle, kFaultUnder, kFaultOver };
   State state() const { return st_; }
   Fault last_fault() const { return fault_; }
+  uint32_t back_ms() const { return back_.ms(); }
   bool want_12v() const { return want_12v_; }
   bool sel_12v() const { return sel_12v_; }
   // ±8 % at the setpoint (the design's ±5 % plus INA and load-side shunt drop).
@@ -408,16 +453,20 @@ class Rail {
   }
 
  private:
-  void fault(Fault f) {
+  void fault(uint32_t now, Fault f) {
     fault_ = f;
+    back_.fault(now);
+    good_ms_ = 0;
+    have_good_ = false;
     st_ = kFault;
     sel_12v_ = false;
   }
   State st_ = kBoot;
   Fault fault_ = kFaultNone;
   bool want_12v_ = false, sel_12v_ = false;
-  bool have_t_ = false, have_bad_ = false;
-  uint32_t t_ = 0, bad_t_ = 0;
+  bool have_t_ = false, have_bad_ = false, have_good_ = false;
+  uint32_t t_ = 0, bad_t_ = 0, good_at_ = 0, good_ms_ = 0;
+  ComeBack back_;
 };
 
 // ---------------------------------------------------------------- power budget
@@ -466,26 +515,6 @@ class Answers {
  private:
   bool here_ = false;
   uint32_t missed_ = 0, good_at_ = 0;
-};
-
-// How long a fault must stay away before the ports come back: 2 s, doubled each time it
-// returns within a minute, so a loose contact can't make them flap.
-class ComeBack {
- public:
-  static constexpr uint32_t kFirstMs = 2000, kMaxMs = 32000, kCalmMs = 60000;
-  void fault(uint32_t now) {
-    const bool again = ended_ && now - ended_at_ < kCalmMs;
-    ms_ = !again ? kFirstMs : ms_ * 2 > kMaxMs ? kMaxMs : ms_ * 2;
-  }
-  void over(uint32_t now) {
-    ended_ = true;
-    ended_at_ = now;
-  }
-  uint32_t ms() const { return ms_; }
-
- private:
-  bool ended_ = false;
-  uint32_t ended_at_ = 0, ms_ = kFirstMs;
 };
 
 // One current monitor: whether it answers and, once lost, when it may be tried again.

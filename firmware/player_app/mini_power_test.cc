@@ -118,16 +118,19 @@ static void test_rail() {
   assert(o.ports_allowed);
   o = r.step(1250, false, 10000);
   assert(r.state() == Rail::kFault && !o.ports_allowed && !o.sel_12v && r.last_fault() == Rail::kFaultUnder);
-  // Faults stick until cleared.
-  o = r.step(5000, true, 5000);
-  assert(r.state() == Rail::kFault);
+  // With 12 V chosen a fault sticks until cleared, although the task asks for 12 V every round.
+  for (uint32_t u = 1300; u < 90000; u += 50) {
+    r.request(true);
+    o = r.step(u, true, 5000);
+    assert(r.state() == Rail::kFault && !o.sel_12v && !o.ports_allowed);
+  }
   r.clear_fault();
-  r.step(5001, true, 5000);
-  r.step(5100, true, 5000);
-  o = r.step(5400, true, 11900);
+  r.step(90001, true, 5000);
+  r.step(90100, true, 5000);
+  o = r.step(90400, true, 11900);
   assert(r.state() == Rail::kReady && o.sel_12v);
   // Over-voltage faults at once.
-  o = r.step(5500, false, 14400);
+  o = r.step(90500, false, 14400);
   assert(r.state() == Rail::kFault && r.last_fault() == Rail::kFaultOver && !o.sel_12v);
   // A rail that never reaches its band after the switch.
   Rail r2;
@@ -136,6 +139,64 @@ static void test_rail() {
   r2.step(60, true, 5000);
   r2.step(400, true, 5000);
   assert(r2.state() == Rail::kFault && r2.last_fault() == Rail::kFaultNoSettle);
+  // Never 12 V while a port may still be on: not without a read-back, however long.
+  Rail r3;
+  r3.request(true);
+  for (uint32_t u = 0; u < 60000; u += 50) assert(!r3.step(u, u % 100 == 0, 5000).sel_12v);
+}
+
+// The task's use of it: request() every round, ports on when allowed. `mv` as a function of
+// whether the ports are on. Returns the times the ports went on.
+template <class F>
+static int rail_run(Rail &r, uint32_t &now, uint32_t ms, F mv, uint32_t lost_every = 0) {
+  int ons = 0;
+  bool en = r.state() == Rail::kReady;
+  for (uint32_t e = 0, n = 0; e < ms; e += 50, n++) {
+    r.request(false);
+    const bool on = r.step(now += 50, !en, mv(en), !(lost_every && n % lost_every == 0)).ports_allowed;
+    ons += on && !en;
+    en = on;
+  }
+  return ons;
+}
+
+static void test_rail_comes_back() {
+  auto good = [](bool) { return 5000u; };
+  Rail r;
+  uint32_t now = 1000;
+  assert(rail_run(r, now, 1000, good) == 1 && r.state() == Rail::kReady);
+  // One sag: off, and back after 2 s in band (plus the drain and settle times).
+  rail_run(r, now, 350, [](bool) { return 4000u; });
+  assert(r.state() == Rail::kFault);
+  assert(rail_run(r, now, 1900, good) == 0);
+  assert(rail_run(r, now, 700, good) == 1);
+  // Not while it is low, however long; the wait starts with the first good reading.
+  rail_run(r, now, 60000, [](bool) { return 4000u; });
+  assert(r.state() == Rail::kFault);
+  assert(rail_run(r, now, 3000, good) == 0 && rail_run(r, now, 2000, good) == 1);  // 4 s: again within a minute
+  // A rail that sags whenever a port is on: a few tries in ten minutes, not 86 a minute.
+  const int tries = rail_run(r, now, 600000, [](bool on) { return on ? 4000u : 5000u; });
+  assert(tries >= 5 && tries <= 25 && r.back_ms() == ComeBack::kMaxMs);
+  // A quiet minute with the ports on: from 2 s again.
+  while (r.state() != Rail::kReady) rail_run(r, now, 50, good);
+  rail_run(r, now, 61000, good);
+  rail_run(r, now, 350, [](bool) { return 4000u; });
+  assert(r.state() == Rail::kFault && r.back_ms() == 2000);
+  // Lost readings are not good ones: with every second one lost no time adds up.
+  assert(rail_run(r, now, 20000, good, 2) == 0);
+  rail_run(r, now, 60000, [](bool) { return 0u; }, 1);
+  assert(r.state() == Rail::kFault);
+  // Some are lost: later, but it comes.
+  assert(rail_run(r, now, 4000, good, 5) == 1);
+  // Too much: off at once, and it stays off, also when it is measured during another fault.
+  rail_run(r, now, 50, [](bool) { return 6100u; });
+  assert(r.state() == Rail::kFault && r.last_fault() == Rail::kFaultOver);
+  assert(rail_run(r, now, 300000, good) == 0);
+  r.clear_fault();
+  assert(rail_run(r, now, 1000, good) == 1);
+  rail_run(r, now, 350, [](bool) { return 4000u; });
+  rail_run(r, now, 50, [](bool) { return 12000u; });
+  assert(r.last_fault() == Rail::kFaultOver && rail_run(r, now, 300000, good) == 0);
 }
 
 static void test_budget() {
@@ -248,7 +309,7 @@ static void test_lost_reads() {
     chip.round(now, true);
     for (int i = 0; i < 40; i++) round(5000, false);
     assert(en && port.state() == Port::kOn);
-    // A measured under-voltage is still a fault that stays.
+    // A measured under-voltage is a fault, and a monitor that doesn't answer doesn't end it.
     for (int i = 0; i < 40; i++) round(4000, false);
     assert(!en && rail.state() == Rail::kFault && rail.last_fault() == Rail::kFaultUnder);
     chip = Answers();
@@ -362,6 +423,7 @@ int main() {
   test_ina_tmp();
   test_port();
   test_rail();
+  test_rail_comes_back();
   test_budget();
   std::puts("mini_power_test: ok");
   return 0;

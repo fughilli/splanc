@@ -537,8 +537,27 @@ void task(void *) {
     // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
     rail.request(g_want_12v);
-    const bool ports_off = !en_out[0] && !en_out[1];
+    // What the expander says, not what it was told: a write can get lost, and 12 V on a port
+    // that is still on destroys a 5 V strip. For 12 V both eFuses must report "off" as well.
+    bool ports_off = false;
+    if (g_exp_up && !en_out[0] && !en_out[1] && rail.state() <= Rail::kDraining) {
+      uint8_t o = 0, c = 0xFF, in0 = 0xFF;
+      ports_off = twice([&] { return rd8(kAddrExpander, kExpRegOut1, &o); }) &&
+                  twice([&] { return rd8(kAddrExpander, kExpRegCfg1, &c); }) &&
+                  o == exp_out1(false, false) && c == 0;
+      if (ports_off && g_want_12v) {
+        ports_off = twice([&] { return rd8(kAddrExpander, kExpRegIn0, &in0); }) &&
+                    !(in0 & (kExpFault0 | kExpFault1));
+      }
+    }
+    const Rail::State was = rail.state();
     const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2]) : rail.blind();
+    if (was != Rail::kFault && rail.state() == Rail::kFault) {
+      const bool stays = rail.last_fault() == Rail::kFaultOver || rail.want_12v();
+      Log().printf("[mini] rail fault at %lu mV: ports off, %s\n", (unsigned long)s.mv[2],
+                   stays ? "until MINI CLEAR or a restart" : "back by themselves");
+      if (!stays) Log().printf("[mini] rail: back after %lu ms in band\n", (unsigned long)rail.back_ms());
+    }
     if (ro.sel_12v != sel_out) {
       if (ro.sel_12v) {
         nvs_put("mini_r12try", 1);  // cleared once 12 V has held; a reset first = fail-safe
