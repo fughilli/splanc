@@ -193,6 +193,119 @@ def test_acquire_uses_the_class_at_request_time(monkeypatch, tmp_path):
     assert posts[0][1]["priority"] == "merge-queue" and r.priority == "merge-queue"
 
 
+# --- a waiting reservation whose class goes up (#2182) ---------------------------
+
+RIG = "http://hitl-rig-1:8087"
+
+
+def test_higher_class_order():
+    up = hitl_client.higher_class
+    assert up("merge-queue", "pr-ci") and up("pr-ci", "dev") and up("merge-queue", "dev")
+    assert not up("pr-ci", "merge-queue") and not up("pr-ci", "pr-ci")
+    assert up("pr-ci", "unknown") and not up("unknown", "dev")
+
+
+class _UpgradeRig:
+    """One rig with our old place `res-1`; the class file says merge-queue."""
+
+    def __init__(self, monkeypatch, tmp_path, clock, old, new, cls="merge-queue"):
+        self.views = {"res-1": old, "res-2": new}
+        self.posts = _record_posts(monkeypatch, {"/reserve": {"id": "res-2"}})
+        self.clock, self.path, self.cls = clock, tmp_path / "hitl-priority", cls
+        monkeypatch.setattr(hitl_client, "_get", self.get)
+        monkeypatch.setenv("HITL_PRIORITY", "pr-ci")
+        monkeypatch.setenv("HITL_PRIORITY_FILE", str(self.path))
+        self.r = _mk()  # booked before the class goes up
+        self.write()
+
+    def write(self):
+        self.path.write_text(f"{self.cls} {self.clock.t:.0f}\n")
+
+    def get(self, url, timeout=10.0):
+        self.write()  # the workflow keeps the file fresh
+        view = self.views[url.rsplit("/", 1)[1]]
+        if isinstance(view, Exception):
+            raise view
+        return view
+
+    def booked(self):
+        return [b["priority"] for u, b in self.posts if u == f"{RIG}/reserve"]
+
+    def released(self):
+        return [u.split("/")[-2] for u, _ in self.posts if "/release" in u]
+
+
+def test_waiting_place_moves_to_the_higher_class(monkeypatch, tmp_path, clock):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(eta=600), ACTIVE)
+    rig.r._await_active()
+    assert (rig.r.id, rig.r.priority) == ("res-2", "merge-queue")
+    assert rig.booked() == ["merge-queue"] and rig.released() == ["res-1"]
+    # A daemon that forgets us later gets the new class too.
+    assert rig.r._reserve_body["priority"] == "merge-queue"
+
+
+@pytest.mark.parametrize(
+    "new_eta, swapped",
+    [(60, True), (600, True), (None, True), (601, False)],
+)
+def test_swaps_unless_the_new_place_is_later(monkeypatch, tmp_path, clock, new_eta, swapped):
+    new = _queued(eta=new_eta, priority="merge-queue")
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(eta=600), new)
+    assert rig.r._try_upgrade() is swapped
+    assert rig.r.id == ("res-2" if swapped else "res-1")
+    assert rig.r.priority == ("merge-queue" if swapped else "pr-ci")
+    assert rig.released() == ["res-1" if swapped else "res-2"]
+
+
+def test_keeps_an_old_place_that_just_started(monkeypatch, tmp_path, clock):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, ACTIVE, ACTIVE)
+    assert not rig.r._try_upgrade()
+    assert rig.r.id == "res-1" and rig.released() == ["res-2"]
+
+
+@pytest.mark.parametrize("exc", [OSError("down"), KeyboardInterrupt()])
+def test_a_failure_half_way_keeps_only_the_old_place(monkeypatch, tmp_path, clock, exc):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(), _queued())
+    if isinstance(exc, Exception):
+        rig.views["res-2"] = exc
+        assert not rig.r._try_upgrade()
+    else:
+
+        def interrupted(url, timeout=10.0):
+            raise exc
+
+        monkeypatch.setattr(hitl_client, "_get", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            rig.r._try_upgrade()
+    assert rig.r.id == "res-1" and rig.released() == ["res-2"]
+
+
+def test_a_refused_new_booking_keeps_the_old_place(monkeypatch, tmp_path, clock):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(), _queued())
+
+    def refuse(url, body=None, timeout=15.0):
+        raise hitl_client.ReserveError("503")
+
+    monkeypatch.setattr(hitl_client, "_post", refuse)
+    assert not rig.r._try_upgrade()
+    assert rig.r.id == "res-1"
+
+
+def test_no_upgrade_to_the_same_or_a_lower_class(monkeypatch, tmp_path, clock):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(), _queued(), cls="pr-ci")
+    assert not rig.r._upgrade_due(clock.t)
+    rig.r.priority = "merge-queue"
+    assert not rig.r._upgrade_due(clock.t)
+    assert not rig.posts
+
+
+def test_a_worse_place_is_not_tried_again_at_once(monkeypatch, tmp_path, clock):
+    rig = _UpgradeRig(monkeypatch, tmp_path, clock, _queued(eta=60), _queued(eta=900))
+    with pytest.raises(hitl_client.ReserveError):
+        rig.r._await_active(timeout=700)
+    assert len(rig.booked()) == 3  # at 0, 300 and 600 s
+
+
 # --- WaitPolicy / QueueWatch: the give-up rules -----------------------------------
 
 

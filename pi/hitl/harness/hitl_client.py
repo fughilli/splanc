@@ -322,6 +322,13 @@ def _priority() -> str:
     return priority_from_file(text, time.time(), max_age or PRIORITY_FILE_MAX_AGE_S, start)
 
 
+def higher_class(new: str, old: str) -> bool:
+    """Whether the rigs serve class `new` ahead of `old` (an unknown class counts as dev)."""
+    order = _FILE_CLASSES[::-1]  # lowest first; anything else is below them all
+    rank = {c: i for i, c in enumerate(order, 1)}
+    return rank.get(new, 0) > rank.get(old, 0)
+
+
 def _env_float(name: str, default: float | None) -> float | None:
     v = os.environ.get(name)
     if v is None or not v.strip():
@@ -785,6 +792,7 @@ class Reservation:
         self._unit: str | None = None
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
+        self._next_upgrade = 0.0  # earliest next try for a higher class (see _try_upgrade)
         self._hb_stop: threading.Event | None = None
         self._held_id: str | None = None  # the active reservation this test holds
         self._hb_thread: threading.Thread | None = None
@@ -1222,6 +1230,9 @@ class Reservation:
                 requeues += 1
                 watch.reset_progress(time.time())
                 continue
+            if self._upgrade_due(time.time()) and self._try_upgrade():
+                watch.reset_progress(time.time())
+                continue
             if self._rebalance_due(time.time()) and self._try_rebalance():
                 watch.reset_progress(time.time())
                 continue
@@ -1359,6 +1370,63 @@ class Reservation:
             f"rebalanced: {old_server} still queued; started on {target} as {self.id}",
             flush=True,
         )
+        return True
+
+    # --- a waiting reservation whose class went up ---------------------------
+    # A daemon keeps the class a reservation was booked with. The suite books nearly
+    # all its boards at the start, so a merge train that became the head later had
+    # nothing waiting as merge-queue (#2182). A queued client therefore books again on
+    # the same rig when its class goes up, and gives up the old place only if the new
+    # one stands and is not later.
+    _UPGRADE_RETRY_S = 300.0
+
+    def _upgrade_due(self, now: float) -> bool:
+        if not self._reserve_body or now < self._next_upgrade:
+            return False
+        return higher_class(_priority(), self.priority)
+
+    def _try_upgrade(self) -> bool:
+        """Swap our queued place for one in the current, higher class on the same rig.
+        Returns whether we swapped. Exactly one of the two places is released, also
+        when interrupted half way."""
+        self._next_upgrade = time.time() + self._UPGRADE_RETRY_S
+        cls, old_cls = _priority(), self.priority
+        if not higher_class(cls, old_cls):
+            return False  # the class file changed or went stale since the check
+        server, old_id = self.server, self.id
+        body = {**self._reserve_body, "priority": cls}
+        try:
+            new_id = _post(f"{server}/reserve", body).get("id")
+        except Exception as e:  # noqa: BLE001 (keep waiting in the old place)
+            print(f"[hitl] class {cls}: could not book again ({e})", flush=True)
+            return False
+        if not new_id:
+            return False
+        loser, why = new_id, "the rig did not answer"
+        try:
+            new = _get(f"{server}/reservation/{new_id}")
+            old = _get(f"{server}/reservation/{old_id}")
+            eta, old_eta = new.get("eta_seconds"), old.get("eta_seconds")
+            if old.get("state") == "active":
+                why = "the old place just started"
+            elif new.get("state") not in ("active", "queued"):
+                why = f"the new place is {new.get('state')}"
+            elif new["state"] == "queued" and None not in (eta, old_eta) and eta > old_eta:
+                why = f"it would start later ({_fmt_s(eta)}, not {_fmt_s(old_eta)})"
+            else:
+                self.id, self.priority, self._reserve_body = new_id, cls, body
+                loser = old_id
+        except Exception as e:  # noqa: BLE001 (keep the old place)
+            why = str(e) or why
+        finally:
+            try:
+                _post(f"{server}/reservation/{loser}/release?outcome=cancelled")
+            except Exception:  # noqa: BLE001 (its lease will lapse)
+                pass
+        if loser == new_id:
+            print(f"[hitl] class {cls}: keeping {old_id} as {old_cls}: {why}", flush=True)
+            return False
+        print(f"[hitl] class {cls} (was {old_cls}): {old_id} is now {new_id}", flush=True)
         return True
 
     def _start_heartbeat(self) -> None:
