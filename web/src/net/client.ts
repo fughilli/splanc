@@ -437,6 +437,9 @@ export interface ClientOptions {
    * (net/connectionRegistry single-flight), not a shorter timeout. Default 10000. */
   connectTimeoutMs?: number;
   appVersion?: string;
+  /** Ask the lamp for its address in the greeting (Welcome.address, #2168). Only for a direct
+   * Wi-Fi connection: through a bridge it must not leave the network. Default false. */
+  askAddress?: boolean;
   clientName?: string;
   /** How many times to attempt a socket that has NEVER reached `welcome` before
    * giving up, when the target needs a self-signed-cert trust (cross-origin
@@ -628,6 +631,7 @@ export class LedMapperClient {
   private readonly backoffMs: number[];
   private readonly connectTimeoutMs: number;
   private readonly appVersion: string;
+  private readonly askAddress: boolean;
   private readonly clientName: string;
 
   private welcome_: WelcomeMessage | null = null;
@@ -818,6 +822,7 @@ export class LedMapperClient {
     this.needsTrust = (opts.certTrustPossible ?? true) && certApprovalUrl(url) !== null;
     this.trustedBefore = opts.trustedBefore ?? false;
     this.appVersion = opts.appVersion ?? "0.1.0";
+    this.askAddress = opts.askAddress ?? false;
     this.clientName = opts.clientName ?? "android-web";
     this.pageHidden = opts.pageHidden ?? (() => typeof document !== "undefined" && document.visibilityState === "hidden");
     this.watchdogOn = opts.replyWatchdog ?? true;
@@ -1002,7 +1007,7 @@ export class LedMapperClient {
       this.schedule(onConnectTimeout, this.connectTimeoutMs);
       sock.onopen = () => {
         openedAt = this.now();
-        this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
+        this.sendHello();
       };
       sock.onmessage = (ev) => {
         if (this.sock === sock) {
@@ -1059,7 +1064,7 @@ export class LedMapperClient {
           answeredAt = now;
           this.schedule(() => {
             if (!welcomed && this.sock === sock && sock.readyState === SOCKET_OPEN) {
-              this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
+              this.sendHello();
             }
           }, HELLO_RETRY_MS);
           return;
@@ -2146,6 +2151,11 @@ export class LedMapperClient {
   }
 
   // -- Kiosk mode (docs/design/kiosk-mode.md; the "kiosk" feature) --------------
+
+  private sendHello(): void {
+    const ask = this.askAddress ? { wantAddress: true } : {};
+    this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion, ...ask });
+  }
 
   /** The kiosk state (send right after hello when welcome.features has "kiosk"). */
   async getKioskStatus(timeoutMs = 5000): Promise<KioskStatusMessage> {
