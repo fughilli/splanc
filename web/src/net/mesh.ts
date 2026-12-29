@@ -551,6 +551,12 @@ export function meshResultError(r: MeshResultInfo | undefined): string | null {
   return name === null ? null : SEND_ERRORS[name] ?? name;
 }
 
+/** The gateway's receipt for a mesh_send with `skipGateway`: it went out, and nothing is
+ * known of the members yet. Their answers (or MISSING) follow in a second result. */
+export function isMeshReceipt(r: MeshResultInfo): boolean {
+  return meshResultCode(r) === null && !r.complete && !r.members?.length;
+}
+
 /** Gateway refusals after which the app sends the change to the connected fixture alone.
  * The gateway applied nothing (not even on itself), and the change can't reach the mesh
  * through this connection anyway:
