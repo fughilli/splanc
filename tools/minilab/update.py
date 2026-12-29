@@ -7,6 +7,7 @@
 
     bazel run //tools/minilab:update -- ranges --host 192.0.2.7 --out run-01/ranges.jsonl
     bazel run //tools/minilab:update -- restart --host 192.0.2.7 --times 20 --every 120
+    bazel run //tools/minilab:update -- publish --host 192.0.2.7 --prefix rock/
 
 ranges: every 10 s, what the lamp at --host knows of the whole mesh: each pair's range as each
 end measured it, and how long each lamp has been running. One lamp is enough, also for pairs it
@@ -21,6 +22,10 @@ install: the lamp restarts into its recovery program, takes the package, starts 
 waits until the lamp says the new firmware is healthy. If it doesn't become healthy the lamp
 goes back to the recovery program, which stays on the Wi-Fi: run install again with a good
 package. An interrupted transfer continues where it was. Settings stay.
+
+publish: how the lamp publishes its topics (motion sensor, driver) to the lamps around it: the
+name put in front, and the rate. The lamp sends no answer to this; "sent" means that it was
+still answering afterwards.
 
 join: puts the lamp into the recorder's test mesh (the key in ~/.splanc-minilab/key, made if
 missing); the lamp keeps it and rejoins after every start. The key is sent over the lamp's
@@ -155,6 +160,16 @@ async def join(lamp: Lamp, keyfile: str) -> dict:
         await lamp.close()
 
 
+async def publish(lamp: Lamp, prefix: str, hz: int) -> None:
+    await lamp.open(time.monotonic() + 60)
+    try:
+        t = pb.TopicPublish(set=True, hz=hz, prefix=prefix)
+        await lamp.send(oc.client(set_topic=pb.SetTopic(publish=t)))
+        await oc.rpc(lamp, oc.client(get_mesh=pb.GetMesh()), "mesh")
+    finally:
+        await lamp.close()
+
+
 async def mesh(lamp: Lamp) -> dict:
     """Everybody's ranges and uptime as one lamp knows them (it stays connected)."""
     pairs, up, at, cal = [], {}, 0, []
@@ -251,7 +266,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("what", choices=("status", "install", "join", "ranges", "restart"))
+    ap.add_argument("what", choices=("status", "install", "join", "ranges", "restart", "publish"))
     ap.add_argument("--host", required=True, help="the lamp's address")
     ap.add_argument("--port", type=int, default=443, help=argparse.SUPPRESS)
     ap.add_argument("--package", help="install: the signed .ota file")
@@ -260,6 +275,8 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=0, help="ranges: stop after this long")
     ap.add_argument("--times", type=int, default=1, help="restart: this often")
     ap.add_argument("--every", type=float, help="seconds (ranges: 10; restart: 120)")
+    ap.add_argument("--prefix", default="rock/", help="publish: put before every topic name")
+    ap.add_argument("--hz", type=int, default=20, help="publish: values a second, 0 to 50")
     a = ap.parse_args()
     lamp = Lamp(a.host, a.port)
     try:
@@ -269,6 +286,9 @@ def main() -> int:
             asyncio.run(ranges(lamp, a.out, a.every or 10, a.seconds))
         elif a.what == "restart":
             return asyncio.run(restart(lamp, a.times, a.every or 120))
+        elif a.what == "publish":
+            asyncio.run(publish(lamp, a.prefix, a.hz))
+            print("sent: prefix %r, %d a second" % (a.prefix, a.hz))
         elif a.what == "join":
             r = asyncio.run(join(lamp, os.path.expanduser(a.key)))
             print("joined" if r["error"] == 0 else "refused: %s" % r)
