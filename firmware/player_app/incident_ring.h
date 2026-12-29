@@ -67,7 +67,10 @@ enum Kind : uint8_t {
   kLoopStall = 9,     // one loopTask pass took longer than kLoopStallMs (arg = ms)
   kBootDied = 10,     // the previous boot died mid-boot (boot_mark.h: tag "boot@<step>",
                       // arg = PC, code = esp_reset_reason_t)
-  kStorageLost = 11,  // the storage didn't mount at boot and was left untouched (fs_mount.h)
+  // Stored data lost (lm_incident_storage_lost). tag "storage" / "storage-c6": the storage
+  // didn't mount at boot and was left untouched (fs_mount.h). Else the tag is a file's name and
+  // arg says what (Lost); code 1 = the storage was full.
+  kStorageLost = 11,
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   kKinds = 16,        // the rate limiter's table size (room to grow)
 };
@@ -75,6 +78,11 @@ enum Kind : uint8_t {
 static_assert(kBootDied == lm_bootmark::kIncidentKind, "boot_mark.h's incident kind is the ring's kBootDied");
 
 // Record.flags.
+enum Lost : int32_t {  // kStorageLost's arg
+  kNotLoaded = 0,       // not read, or refused, when the lamp started
+  kNotSaved = 1,
+};
+
 enum Flag : uint8_t {
   kFlagPanicPath = 1 << 0,  // captured from the panic handler (fewer sources read)
   kFlagMeshOn = 1 << 1,
@@ -405,6 +413,17 @@ bool capture(Ring &ring, RateLimit &rate, uint8_t kind, const char *tag, int32_t
   r.kind = kind;  // whatever the sources did
   ring.commit(r);
   return true;
+}
+
+// The ring still holds a record with this kind, tag and arg. For a cause that comes back at
+// every start (a damaged file): one record says it, twelve would push everything else out.
+// Reads the ring only; a race with a commit costs one duplicate.
+inline bool holds(const Ring &ring, uint8_t kind, const char *tag, int32_t arg) {
+  for (uint32_t i = 0; i < ring.stored(); i++) {
+    const Record *r = ring.at(i);
+    if (r && r->kind == kind && r->arg == arg && strncmp(r->tag, tag, sizeof r->tag) == 0) return true;
+  }
+  return false;
 }
 
 // The panic wrap's order (incident.cpp __wrap_esp_panic_handler; host-tested): once per boot,
