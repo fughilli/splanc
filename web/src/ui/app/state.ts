@@ -20,6 +20,7 @@ import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry"
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
+import { chipUpdates, DROP_SETTLE_MS } from "../../net/chipUpdate";
 import { LampPath, type LampPathName } from "../../net/lampPath";
 import { deviceStore, isLocalName, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
@@ -463,6 +464,7 @@ class AppState {
         gaveUp = false;
         unreachable = false;
         this.lostAt.delete(dev.id);
+        chipUpdates.seen(w);
         this.redialTrust.delete(dev.id);
         this.lastAddrAnswers.delete(dev.id);
         this.nameMissed.delete(dev.id);
@@ -510,6 +512,10 @@ class AppState {
       },
       onDisconnected: () => {
         if (!this.lostAt.has(dev.id)) this.lostAt.set(dev.id, Date.now());
+        if (this.client === client) {
+          chipUpdates.seen(client.welcome); // until just now
+          chipUpdates.lost(client.welcome?.mac, DROP_SETTLE_MS);
+        }
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome
@@ -1091,6 +1097,7 @@ class AppState {
     // Detach first: closing fires onDisconnected, which must not treat this
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;
+    if (old?.isConnected) chipUpdates.seen(old.welcome); // it may start as soon as we are gone
     if (old) connectionRegistry.unregister(old);
     old?.close(why);
     const wasActive = deviceStore.activeId();

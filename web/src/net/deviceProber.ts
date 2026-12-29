@@ -15,6 +15,7 @@ import { connectionRegistry } from "./connectionRegistry";
 import { nativeSocketFactory } from "./nativeSocket";
 import { isBleUrl } from "./bleTransport";
 import { bridgeHub } from "./bridgeHub";
+import { chipUpdates } from "./chipUpdate";
 import { deviceStore, type KnownDevice } from "../store/deviceStore";
 
 const MIN_INTERVAL = 60_000; // one request / minute
@@ -34,6 +35,7 @@ export interface ProbeInfo {
   fwGitCommit: string;
   fwGitDirty: boolean;
   fwVersion: string;
+  features: string[];
 }
 
 /** Read a device's welcome (MAC + name). If a comms client already owns this
@@ -56,6 +58,7 @@ export async function probeDevice(wssUrl: string): Promise<ProbeInfo | null> {
           fwGitCommit: w.fwGitCommit,
           fwGitDirty: w.fwGitDirty,
           fwVersion: w.fwVersion,
+          features: w.features ?? [],
         }
       : null;
   }
@@ -82,6 +85,7 @@ export async function probeDevice(wssUrl: string): Promise<ProbeInfo | null> {
           fwGitCommit: w.fwGitCommit,
           fwGitDirty: w.fwGitDirty,
           fwVersion: w.fwVersion,
+          features: w.features ?? [],
         }
       : null;
   } catch {
@@ -202,9 +206,11 @@ class DeviceProber {
     if (info) {
       const changed = !was || was.mac !== info.mac || was.deviceName !== info.deviceName;
       this.reachable.set(dev.id, info);
+      chipUpdates.seen(info);
       deviceStore.applyWelcome(dev.id, info);
       return changed;
     }
+    chipUpdates.lost(dev.bleMac);
     if (was) {
       this.reachable.delete(dev.id);
       return true;

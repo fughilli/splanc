@@ -65,6 +65,7 @@
  *                address, so the lists show "On this network".
  *   stale      — a known "Bedroom" that was looked for and not found (a fixture
  *                moved to another Wi-Fi), so its row shows what to do about it.
+ *   chipupdate — a known "Bedroom" that is away while it updates its Wi-Fi chip.
  *   newfixture — (with `device`) the controller answers the new-fixture flow's
  *                hardware reads/writes: two outputs (GPIO 20, 21), nothing
  *                counted, GRB, and accepts rename / probe / config nudges.
@@ -167,6 +168,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshlow")) setupMeshMemberLowMemory();
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();
+  if (scenarios.has("chipupdate")) void setupChipUpdate();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
   if (scenarios.has("ledroom")) setupNewFixture([1024, 1024], 1650);
@@ -647,6 +649,18 @@ async function setupStale(): Promise<void> {
   const { deviceProber } = await import("../net/deviceProber");
   const dev = deviceStore.upsert("wss://192.168.1.77/ws", "Bedroom");
   deviceStore.applyWelcome(dev.id, { mac: "AA:BB:CC:99:00:77", deviceName: "Bedroom" });
+  deviceProber.noteUnreachable(dev.id);
+}
+
+/** A known lamp that is away while it updates its Wi-Fi chip (net/chipUpdate.ts). */
+async function setupChipUpdate(): Promise<void> {
+  const { deviceProber } = await import("../net/deviceProber");
+  const { chipUpdates } = await import("../net/chipUpdate");
+  const mac = "AA:BB:CC:99:00:78";
+  const dev = deviceStore.upsert("wss://192.168.1.78/ws", "Bedroom");
+  deviceStore.applyWelcome(dev.id, { mac, deviceName: "Bedroom" });
+  chipUpdates.seen({ mac, features: ["fe_update"] });
+  chipUpdates.lost(mac);
   deviceProber.noteUnreachable(dev.id);
 }
 
