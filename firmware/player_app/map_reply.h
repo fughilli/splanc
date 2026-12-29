@@ -6,6 +6,11 @@
 // so the reply waits here until the commit's result, and then goes out as it was (stored) or
 // as an error (not stored: the previous map is kept). loopTask runs on meanwhile.
 //
+// The reply is bound to the connection that sent the upload (`src` + `conn`: the wss session,
+// or the BLE link's number): when that client goes away first, its reply is dropped (gone),
+// never sent to the next client in the same slot. A failed save that is still the latest of
+// its kind sends the lamp back to its stored map (restore_due), so it plays what it has stored.
+//
 // One slot per kind (0 map, 1 topology). Header-only, no allocation: host-tested
 // (map_reply_test.cc).
 #pragma once
@@ -22,7 +27,8 @@ struct Slot {
   bool held = false;
   uint32_t seq = 0;  // the held upload's commit (its UploadCommit carries the same number)
   uint32_t next = 1;
-  uint8_t src = 0;  // the connection that sent the upload (g_kiosk_src)
+  uint8_t src = 0;    // the transport that sent the upload (g_kiosk_src)
+  uint16_t conn = 0;  // ...and which connection on it
   uint16_t len = 0;
   uint8_t bytes[kCap];
 };
@@ -38,29 +44,33 @@ enum class Out : uint8_t {
 struct Release {
   Out out = Out::kNone;
   uint8_t src = 0;
+  uint16_t conn = 0;
   uint16_t len = 0;  // kReply: bytes in `bytes`
   uint8_t bytes[kCap];
 };
 
-// The number the next held upload's commit carries (main.cpp puts it in its UploadCommit
-// before queueing it, then holds the reply with it).
-inline uint32_t next_seq(const Slot &s) { return s.next; }
+// Every save of this kind takes a number, queued or done in place (main.cpp puts a queued
+// one's in its UploadCommit, then holds the reply with it): the latest number is the save the
+// lamp is playing.
+inline uint32_t take_seq(Slot &s) { return s.next++; }
 
-// Hold `reply` (from `src`) until the commit numbered `seq` (next_seq). false: too big to
-// hold (the caller answers at once, as before). A reply already held for this kind comes back
-// in `prev` as kSuperseded: the newer upload replaces it.
-inline bool hold(Slot &s, uint32_t seq, uint8_t src, const uint8_t *reply, size_t len, Release *prev) {
+// Hold `reply` (from connection `src`/`conn`) until the commit numbered `seq` (take_seq).
+// false: too big to hold (the caller answers at once, as before). A reply already held for
+// this kind comes back in `prev` as kSuperseded: the newer upload replaces it.
+inline bool hold(Slot &s, uint32_t seq, uint8_t src, uint16_t conn, const uint8_t *reply, size_t len,
+                 Release *prev) {
   if (prev != nullptr) prev->out = Out::kNone;
-  s.next = seq + 1;
   if (len == 0 || len > kCap) return false;
   if (s.held && prev != nullptr) {
     prev->out = Out::kSuperseded;
     prev->src = s.src;
+    prev->conn = s.conn;
     prev->len = 0;
   }
   s.held = true;
   s.seq = seq;
   s.src = src;
+  s.conn = conn;
   s.len = (uint16_t)len;
   memcpy(s.bytes, reply, len);
   return true;
@@ -73,6 +83,7 @@ inline Release done(Slot &s, uint32_t seq, bool ok) {
   Release r;
   if (!s.held || s.seq != seq) return r;
   r.src = s.src;
+  r.conn = s.conn;
   if (ok) {
     r.out = Out::kReply;
     r.len = s.len;
@@ -83,5 +94,18 @@ inline Release done(Slot &s, uint32_t seq, bool ok) {
   s.held = false;
   return r;
 }
+
+// The connection `src`/`conn` ended: a reply held for it is dropped (its commit still runs and
+// then releases nothing), so it never reaches the next client in that slot. True if one was.
+inline bool gone(Slot &s, uint8_t src, uint16_t conn) {
+  if (!s.held || s.src != src || s.conn != conn) return false;
+  s.held = false;
+  return true;
+}
+
+// The save numbered `seq` failed (`ok` false): true when it is still the latest of its kind, so
+// the lamp, which plays it from RAM, must go back to the stored one. A newer upload (any later
+// take_seq) wins instead: no reload, the newer map stays.
+inline bool restore_due(const Slot &s, uint32_t seq, bool ok) { return !ok && s.next == seq + 1; }
 
 }  // namespace map_reply

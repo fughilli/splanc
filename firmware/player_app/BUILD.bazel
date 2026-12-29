@@ -4200,6 +4200,21 @@ cc_test(
     deps = ["@rules_requirements//cc:case"],
 )
 
+# A map upload the flash didn't take sends the lamp back to what it has stored: the stored map
+# again, no map when none is, the map in RAM when the file can't be read; the effect runs on.
+rust_test(
+    name = "map_restore_test",
+    srcs = ["tests/map_restore.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # A boot with a stored map and a stored activated effect renders that effect over that
 # map, with no app message (main.cpp fs_begin_and_restore's replay through the C ABI).
 rust_test(

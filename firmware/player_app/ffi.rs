@@ -4142,12 +4142,40 @@ unsafe fn stored_layout_check() -> Option<FileLayout> {
 /// Safe start: the stored files' layout when map.pb decodes whole, and topo.pb with it when its
 /// map_id is the map's (a topology made for another map is left out, as at boot).
 unsafe fn stored_layout_files_only() -> Option<FileLayout> {
+    let (id, _n) = stored_map_decodes()?;
+    let size = usize::try_from(lm_stored_size(FILE_MAP)).ok()?;
+    let map = file_body(FILE_MAP, size, [ARM_SUBMIT_MAP, 1])?;
+    let mut block = [0u8; 512];
+    Some(FileLayout { map, topo: topo_for_map(&id, &mut block) })
+}
+
+/// map.pb decodes whole: its map_id and LED count. Reads the file only (lm_stored_read).
+unsafe fn stored_map_decodes() -> Option<(Str64, u32)> {
     let size = usize::try_from(lm_stored_size(FILE_MAP)).ok()?;
     let mut block = [0u8; 512];
-    let (id, _n) =
-        decode_submit_map_streamed(BlockReader::new(&mut block, file_refill(FILE_MAP)), size, |_, _, _| Ok(())).ok()?;
-    let map = file_body(FILE_MAP, size, [ARM_SUBMIT_MAP, 1])?;
-    Some(FileLayout { map, topo: topo_for_map(&id, &mut block) })
+    decode_submit_map_streamed(BlockReader::new(&mut block, file_refill(FILE_MAP)), size, |_, _, _| Ok(())).ok()
+}
+
+/// Whether the stored map.pb can be read back whole (main.cpp fs_map_restore checks before it
+/// goes back to it: one that can't leaves the map in RAM playing, never a dark lamp). Touches no
+/// player state, so main.cpp runs it without the player lock (the render plays on).
+///
+/// # Safety
+/// Loop task only (the stored-file hooks); main.cpp closes the files after.
+#[no_mangle]
+pub unsafe extern "C" fn lm_stored_map_whole() -> bool {
+    stored_map_decodes().is_some()
+}
+
+/// Host builds, for a test: stored file `which` holds `frame` (a save that kept the earlier
+/// file while the player took a newer one).
+///
+/// # Safety
+/// Single-threaded host tests only; `frame` points to `len` bytes.
+#[cfg(feature = "host_store")]
+#[no_mangle]
+pub unsafe extern "C" fn lm_host_stored_keep(which: u32, frame: *const u8, len: usize) {
+    host_file_keep(which, core::slice::from_raw_parts(frame, len));
 }
 
 /// topo.pb's body when it decodes and was made for map `id` (else None: left out).
@@ -4503,7 +4531,7 @@ pub unsafe extern "C" fn lm_decode_upload_stream(
         _ => upload_malformed(),
     };
     #[cfg(feature = "host_store")]
-    {
+    if !RESTORING {
         let tee = &(*addr_of!(HOST_TEE))[..HOST_TEE_LEN];
         if HOST_TEE_LEN == total_len {
             host_files_after_upload(arm as u32, tee, &reply);
@@ -4514,6 +4542,76 @@ pub unsafe extern "C" fn lm_decode_upload_stream(
         }
     }
     encode_reply(&reply, out, out_cap)
+}
+
+/// Host builds: set while lm_restore_stored reads a stored file back (it is the file, not an
+/// upload to keep).
+#[cfg(feature = "host_store")]
+static mut RESTORING: bool = false;
+
+/// Go back to the stored map (`arm` ARM_SUBMIT_MAP) or topology (ARM_SUBMIT_TOPOLOGY) after
+/// an upload the flash didn't take (main.cpp fs_map_reload), so the lamp plays what it has
+/// stored, as after a restart. The file is streamed through `refill` like a live upload (the
+/// render keeps playing between blocks; the effect is not restarted). main.cpp checks the map
+/// reads back whole first (lm_stored_map_whole). The decode's reply, as lm_decode_upload_stream.
+///
+/// # Safety
+/// As lm_decode_upload_stream; `rewind` must put `ctx` back at the frame's first byte.
+#[no_mangle]
+pub unsafe extern "C" fn lm_restore_stored(
+    arm: i32,
+    refill: LmRefill,
+    rewind: LmRewind,
+    ctx: *mut c_void,
+    total_len: usize,
+    out: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    #[cfg(feature = "host_store")]
+    {
+        RESTORING = true;
+    }
+    let n = lm_decode_upload_stream(arm, refill, rewind, ctx, total_len, out, out_cap);
+    #[cfg(feature = "host_store")]
+    {
+        RESTORING = false;
+    }
+    n
+}
+
+/// No stored map to go back to (lm_restore_stored's case with no file): the lamp has no map,
+/// topology or groups, exactly as after a restart without one. The effect keeps running.
+///
+/// # Safety
+/// Loop task only, under the player lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_map_forget() {
+    groups_forget();
+    gm::groups_changed();
+    reset_topo_cache();
+    arena_mut().reset();
+    mapped_store().fill(0);
+    for p in pos_store().iter_mut() {
+        *p = [F24::ZERO; 3];
+    }
+    *addr_of_mut!(MAP_META) = None;
+    MAP_POS_HASH = 0;
+    MAP_SAME = false;
+    FX_MEMO_DIRTY = true;
+    FX_UV_READY = false;
+    FX_ROOM_READY = false;
+    player().map_forgotten();
+    store_changed();
+}
+
+/// No stored topology to go back to: the map plays without one, as after a restart.
+///
+/// # Safety
+/// Loop task only, under the player lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_topology_forget() {
+    reset_topo_cache();
+    arena_mut().reset();
 }
 
 // -- effects protocol dispatch (submit_effect / set_effect / set_uniforms /

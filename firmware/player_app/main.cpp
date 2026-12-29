@@ -1054,6 +1054,7 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
                       bool remove_op, bool next = false, uint8_t flags = 0);
 static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len);
 static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n);
+static void fs_map_restore_run();
 // The last commit failed (kIfCommitted ops after it are skipped), and whether for want of room.
 // Whoever applies ops (one at a time: the queue has one op in flight).
 static bool g_commit_failed = false;
@@ -9017,6 +9018,22 @@ struct MapCommitDone {
 };
 static map_reply::Slot g_map_reply[2];
 static MapCommitDone g_map_done[2] = {};
+static uint32_t g_map_seq[2] = {};  // the number fs_map_save gave each kind's last queued save
+// A failed save the lamp plays from RAM: it goes back to the stored one (fs_map_restore_run)
+// unless a newer upload came meanwhile (map_reply::restore_due). loopTask.
+struct MapRestore {
+  bool due;
+  uint32_t seq;
+};
+static MapRestore g_map_restore[2] = {};
+static uint16_t g_ble_link = 1;  // the BLE link's number (a new one each time a central leaves)
+#if defined(LM_LINK)
+// The P4 player: each front-end session (LM_KIOSK_SRC_*) by number, a new one each time it
+// closes (link_kiosk_conns).
+extern "C" uint32_t link_kiosk_conns(void);
+extern "C" bool link_push_src(uint8_t src, const uint8_t *data, size_t len);
+static uint16_t g_link_conn[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+#endif
 
 static void fs_commit_apply(const fs_wq::Op &op) {
   UploadCommit c;
@@ -9350,24 +9367,45 @@ static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len) {
   c.f = f;
   c.kind = (int8_t)kind;
   fs_wq_lock();
-  c.seq = map_reply::next_seq(g_map_reply[kind == 1 ? 1 : 0]);
+  c.seq = map_reply::take_seq(g_map_reply[kind == 1 ? 1 : 0]);
   fs_wq_unlock();
+  g_map_seq[kind == 1 ? 1 : 0] = c.seq;
   return fs_wq_put(kind == 1 ? kTopoPath : kMapPath, (const uint8_t *)&c, sizeof c, frame, f ? 0 : len, false,
                    false, fs_wq::kCommit);
 }
 
-// One answer of a map / topology upload to the connection `src`, sent from tx (the transports
-// send from its headroom). loopTask.
-static void fs_map_send(uint8_t src, const uint8_t *bytes, size_t n) {
+// The connection on transport `src` that the message being dispatched came from (held
+// replies are bound to it): the wss session, or the BLE link's number.
+static uint16_t fs_map_conn(uint8_t src) {
+#if defined(LM_LINK)
+  return src < 8 ? g_link_conn[src] : 0;
+#else
+  if (src == LM_KIOSK_SRC_BLE) return g_ble_link;
+#if defined(LM_NETSTACK)
+  return netstack_ws_session();
+#else
+  return 0;
+#endif
+#endif
+}
+
+// One answer of a map / topology upload to the connection `src`/`conn` that sent it, sent
+// from tx (the transports send from its headroom). A connection that ended had its held reply
+// dropped already (map_reply::gone): this never reaches the next client. loopTask.
+static void fs_map_send(uint8_t src, uint16_t conn, const uint8_t *bytes, size_t n) {
   if (n == 0 || n > sizeof tx) return;
   if (bytes != tx) memmove(tx, bytes, n);
+#if defined(LM_LINK)
+  if (src < 8 && conn == g_link_conn[src]) link_push_src(src, tx, n);
+  return;
+#endif
   if (src == LM_KIOSK_SRC_BLE) {
-    if (improv_ble_central_connected()) player_ble_push(tx, n);
+    if (conn == g_ble_link && improv_ble_central_connected()) player_ble_push(tx, n);
     return;
   }
-#if defined(LM_NETSTACK)
-  if (netstack_ws_open()) netstack_ws_send(tx, n);
-#else
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  netstack_ws_send_to(conn, tx, n);
+#elif !defined(LM_NETSTACK)
   if (ws_state == WsState::kOpen) ws_send_frame(WS_OP_BINARY, tx, n);
 #endif
 }
@@ -9382,17 +9420,25 @@ static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n) {
   if (queued) {
     map_reply::Release prev;
     fs_wq_lock();
-    const bool held = map_reply::hold(g_map_reply[k], map_reply::next_seq(g_map_reply[k]), g_kiosk_src, tx,
+    const bool held = map_reply::hold(g_map_reply[k], g_map_seq[k], g_kiosk_src, fs_map_conn(g_kiosk_src), tx,
                                       (size_t)n, &prev);
     fs_wq_unlock();
     if (!held) return n;  // (too big to hold: answered now, as before)
     if (prev.out == map_reply::Out::kSuperseded) {  // (tx is free: this reply is held)
       const int32_t en = lm_encode_map_not_saved(false, true, tx, sizeof tx);
-      if (en > 0) fs_map_send(prev.src, tx, (size_t)en);
+      if (en > 0) fs_map_send(prev.src, prev.conn, tx, (size_t)en);
     }
     return 0;
   }
+  // Saved here, in place: it takes a number too (a newer save than any queued one).
+  uint32_t seq = 0;
+  if (g_fs_wq_mtx != nullptr) {
+    fs_wq_lock();
+    seq = map_reply::take_seq(g_map_reply[k]);
+    fs_wq_unlock();
+  }
   if (ok) return n;
+  if (g_fs_wq_mtx != nullptr) g_map_restore[k] = {true, seq};  // the lamp plays it: go back
   const int32_t en = lm_encode_map_not_saved(g_commit_full, false, tx, sizeof tx);
   Log().printf("[upload] %s not saved: answered %s\n", kind == 1 ? "topology" : "map",
                g_commit_full ? "storage_full" : "map_not_saved");
@@ -9403,6 +9449,49 @@ static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n) {
 // when the save is on the flash, as an error when it isn't (the previous map is kept). loopTask.
 static void fs_map_reply_push() {
   if (g_fs_wq_mtx == nullptr) return;
+#if defined(LM_LINK)
+  // A front-end session that closes while its reply waits: dropped, and the session's next
+  // client is a new connection (seen here every loop pass).
+  static uint32_t link_was = 0;
+  const uint32_t link_now = link_kiosk_conns();
+  for (uint8_t src = 0; src < 8; src++) {
+    if (!(link_was & ~link_now & (1u << src))) continue;
+    fs_wq_lock();
+    for (map_reply::Slot &sl : g_map_reply) map_reply::gone(sl, src, g_link_conn[src]);
+    fs_wq_unlock();
+    g_link_conn[src] = (uint16_t)(g_link_conn[src] + 1 == 0 ? 1 : g_link_conn[src] + 1);
+  }
+  link_was = link_now;
+#elif defined(LM_NETSTACK)
+  // A wss client that leaves while its reply waits: dropped (the slot's next client must not
+  // get it). The hook runs on loopTask (netstack_loop); chained after any other.
+  static bool hooked = false;
+  static void (*next_closed)(uint16_t) = nullptr;
+  if (!hooked) {
+    hooked = true;
+    next_closed = netstack_session_closed;
+    netstack_session_closed = [](uint16_t session) {
+      fs_wq_lock();
+      for (map_reply::Slot &sl : g_map_reply) map_reply::gone(sl, LM_KIOSK_SRC_WSS, session);
+      fs_wq_unlock();
+      if (next_closed != nullptr) next_closed(session);
+    };
+  }
+#endif
+#if !defined(LM_LINK)
+  // The BLE central left (seen here every loop pass, as player_ble_poll sees it): its replies
+  // go, and the next central is a new link. (A new central can't connect between two passes:
+  // the link's events are handled on this task.)
+  static bool ble_was = false;
+  const bool ble_now = improv_ble_central_connected();
+  if (ble_was && !ble_now) {
+    fs_wq_lock();
+    for (map_reply::Slot &sl : g_map_reply) map_reply::gone(sl, LM_KIOSK_SRC_BLE, g_ble_link);
+    fs_wq_unlock();
+    g_ble_link = (uint16_t)(g_ble_link + 1 == 0 ? 1 : g_ble_link + 1);
+  }
+  ble_was = ble_now;
+#endif
   for (int k = 0; k < 2; k++) {
     fs_wq_lock();
     const MapCommitDone d = g_map_done[k];
@@ -9411,14 +9500,83 @@ static void fs_map_reply_push() {
     if (d.due) r = map_reply::done(g_map_reply[k], d.seq, d.ok);
     fs_wq_unlock();
     if (!d.due) continue;
+    if (!d.ok) g_map_restore[k] = {true, d.seq};  // the lamp plays it from RAM: go back
     Log().printf("[fs] %s commit %s: reply %s\n", k == 1 ? "topology" : "map", d.ok ? "stored" : "FAILED",
                  r.out == map_reply::Out::kReply ? "sent" : r.out == map_reply::Out::kError ? "error" : "none held");
     if (r.out == map_reply::Out::kReply) {
-      fs_map_send(r.src, r.bytes, r.len);
+      fs_map_send(r.src, r.conn, r.bytes, r.len);
     } else if (r.out == map_reply::Out::kError) {
       const int32_t en = lm_encode_map_not_saved(d.full, false, tx, sizeof tx);
-      if (en > 0) fs_map_send(r.src, tx, (size_t)en);
+      if (en > 0) fs_map_send(r.src, r.conn, tx, (size_t)en);
     }
+  }
+  fs_map_restore_run();
+}
+
+// Back to the stored map (kind 0) or topology (1) after a save of it failed: the lamp then
+// plays what it has stored, as after a restart. The map streams off the flash as an upload
+// does (the render plays between blocks: upload_refill_map; the effect runs on, one map
+// switch); then its topology and groups, as at boot. No stored one: none, as after a restart.
+// One that can't be read: the lamp keeps playing what it has in RAM (never dark). loopTask.
+static void fs_map_restore(int k) {
+  const char *path = k == 1 ? kTopoPath : kMapPath;
+  const char *what = k == 1 ? "topology" : "map";
+  const int64_t t0 = esp_timer_get_time();
+  struct stat st;
+  if (stat(path, &st) != 0 || st.st_size <= 0) {
+    if (errno != ENOENT && st.st_size != 0) {
+      Log().printf("[fs] %s restore: %s unreadable (errno %d): keeps playing the one in RAM\n", what, path, errno);
+      return;
+    }
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    if (k == 1) {
+      lm_topology_forget();
+    } else {
+      lm_map_forget();
+    }
+    xSemaphoreGive(player_mutex);
+    Log().printf("[fs] %s restore: none stored: back to no %s\n", what, what);
+    return;
+  }
+  // The map must read back whole before the lamp goes back to it (read without the player
+  // lock: the render plays on).
+  const bool whole = k == 1 || lm_stored_map_whole();
+  stored_files_close();
+  FILE *f = whole ? fs_open(path, "rb") : nullptr;
+  if (f == nullptr) {
+    Log().printf("[fs] %s restore: %s can't be read back: keeps playing the one in RAM\n", what, path);
+    return;
+  }
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const int32_t n = lm_restore_stored(k == 1 ? kArmSubmitTopology : kArmSubmitMap,
+                                      k == 1 ? upload_refill : upload_refill_map, upload_rewind, f,
+                                      (size_t)st.st_size, tx, sizeof tx);
+  xSemaphoreGive(player_mutex);
+  fclose(f);
+  const bool back = n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmResultReady;
+  Log().printf("[fs] %s restore: %s (%ld B) in %d ms\n", what, back ? "back to the stored one" : "stored file refused",
+               (long)st.st_size, (int)((esp_timer_get_time() - t0) / 1000));
+  rx_len = 0;
+  if (k == 0 && back && !lm_map_kept_fixture()) {
+    // The map it went back to has its own topology, as at boot (a failed save keeps topo.pb:
+    // its removal is kIfCommitted). Its groups.pb went with the upload (groups_files_drop, on
+    // loopTask), so it has none, as after a restart; replayed should one be there.
+    fs_replay(kTopoPath);
+    fs_replay(kGroupsPath);
+    gm_seed();
+  }
+}
+
+// Runs the restores due (g_map_restore), unless a newer upload of that kind came meanwhile:
+// the newer one wins. loopTask.
+static void fs_map_restore_run() {
+  for (int k = 0; k < 2; k++) {
+    if (!g_map_restore[k].due) continue;
+    g_map_restore[k].due = false;
+    fs_wq_lock();
+    const bool due = map_reply::restore_due(g_map_reply[k], g_map_restore[k].seq, false);
+    fs_wq_unlock();
+    if (due) fs_map_restore(k);
   }
 }
 
