@@ -165,3 +165,12 @@ fn board_3_glows_calmly() {
     assert!(peak(&p) - low(&p) >= 8, "it breathes");
     assert!(p.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1), "no jumps");
 }
+
+/// The handoff reads the count as a float: an int export crosses the mesh as raw bits
+/// (5 taps read as 7e-45, seen on the owner's board 3), and the light would never move.
+#[test]
+fn the_touch_driver_sends_a_float() {
+    let c = compile(include_str!("mini_effects/touch_driver.fx")).unwrap_or_else(|d| panic!("{d:?}"));
+    let kinds: Vec<_> = c.exports.iter().map(|e| (e.name.clone(), format!("{:?}", e.ty))).collect();
+    assert_eq!(kinds, [("taps".to_string(), "Float".to_string())]);
+}
