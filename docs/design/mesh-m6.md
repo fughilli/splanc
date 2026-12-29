@@ -182,9 +182,14 @@ it arrives and keeps nothing per lamp:
   time has passed its old time, looks newer; the app is told, nothing is overwritten.
 - **Scenes** are compared by the scene cued and when, never by the entry a lamp shows.
 - **A member's word is not an admin's.** A lamp that is behind takes the change only from a
-  gateway with an admin's session. With the phone on the lamp that is behind, the app has to
-  send the change again; `newer_look` says which: it can compute an effect's id half from its
-  `effect_id`.
+  gateway with an admin's session. With the phone on the lamp that is behind, nothing
+  would happen. So once the same `newer_look` has lasted 70 s, the app opens a second
+  connection to the lamp it names, unlocks the mesh there and waits up to 150 s: that lamp
+  sends the catch-up at the next announcement, and no other lamp reloads anything
+  (web/src/store/meshNewerLook.ts). The 70 s are for a phone that is on that lamp already: it
+  would have settled this. A second try follows after 10 min, then none until the next change or
+  connection. `own` lamps are never asked. What can't be corrected is one entry in the lamp's
+  Events.
 
 ### Firmware (firmware/player_app/mesh_blob.rs)
 
