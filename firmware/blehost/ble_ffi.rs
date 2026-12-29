@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use ledmapper_netstack::ble::att::AttPdu;
 use ledmapper_netstack::blemesh::{self, Handles, LinkStats, MeshLink, Rx as MeshRx};
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
-use ledmapper_netstack::ble::{AclPacket, L2capReassembler, ReplyDrain};
+use ledmapper_netstack::ble::{AclPacket, FrameRx, L2capReassembler, ReplyDrain, PLAYER_BUSY_REPLY};
 use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT, LINK_2M};
 use ledmapper_netstack::improv::{Action, ImprovService, IMPROV_SVC_UUID, MAX_PASS, MAX_SSID};
 use ledmapper_netstack::rx::Buf;
@@ -166,142 +166,54 @@ extern "C" {
     fn free(ptr: *mut u8);
 }
 
-/// A heap-backed byte buffer, allocated only WHILE a BLE central is connected and
-/// freed on disconnect. Load-bearing: the player transport's ~3.8 KB of
-/// reassembly + reply storage would otherwise sit permanently in DRAM/BSS. On the
-/// C6 all internal SRAM is DMA-capable and shared, so that permanent BSS shrinks
-/// the contiguous pool the heapless TLS server draws from — during a heavy wss
-/// streaming session (no BLE central connected) it starved the per-record mbedtls
-/// dynamic buffer + the esp-aes HW-AES DMA buffer, dropping the connection
-/// mid-sweep ("board unreachable" in fx_bench, rekeys=0, WiFi still alive). BLE
-/// config and wss streaming never overlap (the central disconnects after
-/// provisioning), so this memory belongs to whichever is active. See the
-/// vendor-build twin of this in improv_ble.cpp (keep BLE static buffers small).
-struct HeapBuf {
-    ptr: *mut u8,
-    len: usize,
-    cap: usize,
-}
-impl HeapBuf {
-    const fn new() -> Self {
-        HeapBuf { ptr: core::ptr::null_mut(), len: 0, cap: 0 }
-    }
-    fn alloc(&mut self, cap: usize) {
-        self.free();
-        let p = unsafe { malloc(cap) };
-        if !p.is_null() {
-            self.ptr = p;
-            self.cap = cap;
-            self.len = 0;
-        }
-    }
-    fn free(&mut self) {
-        if !self.ptr.is_null() {
-            unsafe { free(self.ptr) };
-        }
-        self.ptr = core::ptr::null_mut();
-        self.cap = 0;
-        self.len = 0;
-    }
-    fn ready(&self) -> bool {
-        !self.ptr.is_null()
-    }
-    fn clear(&mut self) {
-        self.len = 0;
-    }
-    fn len(&self) -> usize {
-        self.len
-    }
-    fn as_slice(&self) -> &[u8] {
-        if self.ptr.is_null() {
-            return &[];
-        }
-        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
-    }
-    /// Append; false (no-op) if unallocated or it wouldn't fit.
-    fn extend(&mut self, src: &[u8]) -> bool {
-        if self.ptr.is_null() || self.len + src.len() > self.cap {
-            return false;
-        }
-        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), self.ptr.add(self.len), src.len()) };
-        self.len += src.len();
-        true
-    }
-    /// Drop the first `n` bytes, shifting any remainder down in place.
-    fn drain_front(&mut self, n: usize) {
-        if n >= self.len {
-            self.len = 0;
-            return;
-        }
-        unsafe {
-            let s = core::slice::from_raw_parts_mut(self.ptr, self.len);
-            s.copy_within(n.., 0);
-        }
-        self.len -= n;
-    }
-}
-
-/// Inbound length-prefix reassembler for the player RX characteristic. One
-/// complete frame is exposed at a time (the app's protocol is request/reply).
-/// Backed by a HeapBuf so it costs nothing when no central is connected.
+// Why the player transport's receive buffer is heap, held only WHILE a BLE central is
+// connected and freed on disconnect. Load-bearing: its ~3.5 KB of reassembly storage
+// would otherwise sit permanently in DRAM/BSS. On the C6 all internal SRAM is DMA-capable and shared, so that permanent BSS shrinks
+// the contiguous pool the heapless TLS server draws from — during a heavy wss
+// streaming session (no BLE central connected) it starved the per-record mbedtls
+// dynamic buffer + the esp-aes HW-AES DMA buffer, dropping the connection
+// mid-sweep ("board unreachable" in fx_bench, rekeys=0, WiFi still alive). BLE
+// config and wss streaming never overlap (the central disconnects after
+// provisioning), so this memory belongs to whichever is active. See the
+// vendor-build twin of this in improv_ble.cpp (keep BLE static buffers small).
+//
+/// Inbound length-prefix reassembler for the player RX characteristic (netstack
+/// FrameRx): a request is handed out in place, so answering it needs no second copy.
+/// Its buffer is heap, allocated when a central connects and freed on disconnect, so it
+/// costs nothing when no central is connected.
 struct PlayerRx {
-    buf: HeapBuf,
+    rx: FrameRx,
 }
 impl PlayerRx {
     const fn new() -> Self {
-        PlayerRx { buf: HeapBuf::new() }
+        PlayerRx { rx: FrameRx::new() }
     }
-    /// (Re)allocate the reassembly buffer for a new BLE session.
+    /// (Re)allocate the reassembly buffer for a new BLE session (or retry one that found
+    /// no room).
     fn alloc(&mut self) {
-        self.buf.alloc(PLAYER_RX_CAP);
+        self.release();
+        let p = unsafe { malloc(PLAYER_RX_CAP) };
+        unsafe { self.rx.attach(p, PLAYER_RX_CAP) };
     }
     /// Release the reassembly buffer back to the heap (session ended).
     fn release(&mut self) {
-        self.buf.free();
+        let p = self.rx.detach();
+        if !p.is_null() {
+            unsafe { free(p) };
+        }
     }
-    /// Append a GATT write's bytes; on overflow/desync, resync from empty.
     fn push(&mut self, chunk: &[u8]) {
-        if !self.buf.ready() {
-            return;
-        }
-        if self.buf.len() + chunk.len() > PLAYER_RX_CAP {
-            self.buf.clear();
-            return;
-        }
-        let _ = self.buf.extend(chunk);
+        self.rx.push(chunk);
     }
-    /// If a whole `[u32 BE len][payload]` frame is buffered, copy the payload into
-    /// `out` and return its length (consuming it, keeping any trailing bytes of a
-    /// following frame). 0 if none / bad length / `out` too small.
     fn take(&mut self, out: &mut [u8], mesh: bool) -> usize {
-        let n = self.buf.len();
-        let Some((is_mesh, flen)) = blemesh::frame_head(self.buf.as_slice()) else { return 0 };
-        if is_mesh != mesh {
-            return 0; // the other kind's turn (a mesh link carries only mesh frames)
-        }
-        let s = self.buf.as_slice();
         let max = if mesh { blemesh::FRAME_MAX } else { PLAYER_FRAME_MAX };
-        if flen == 0 || flen > max {
-            self.buf.clear(); // bad length — resync
-            return 0;
-        }
-        if n < 4 + flen {
-            return 0; // frame not fully arrived yet
-        }
-        if out.len() < flen {
-            self.buf.clear();
-            return 0;
-        }
-        out[..flen].copy_from_slice(&s[4..4 + flen]);
-        // (immutable borrow `s` ends above) — drop the consumed frame in place.
-        self.buf.drain_front(4 + flen);
-        flen
+        self.rx.take(out, mesh, max)
     }
 }
 
 static mut PLAYER_RX: PlayerRx = PlayerRx::new();
-// The current reply, length-prefixed, drained to the central in MTU chunks.
-// Heap-backed (see HeapBuf): allocated on connect, freed on disconnect.
+// The current reply, length-prefixed, drained to the central in MTU chunks straight
+// from the caller's buffer (no storage of its own).
 static mut PLAYER_TX: ReplyDrain = ReplyDrain::new();
 
 fn copy_out(src: &[u8], out: *mut u8, cap: u32) -> u32 {
@@ -615,7 +527,7 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     PLAYER_RX.push(&pdu.params[2..]);
                     PLAYER_WRITES = PLAYER_WRITES.wrapping_add(1);
                     PLAYER_ACTIVITY = PLAYER_ACTIVITY.wrapping_add(1);
-                    if !mesh().is_some_and(|m| m.active) && blemesh::frame_head(PLAYER_RX.buf.as_slice()).is_some_and(|(mesh, _)| mesh) {
+                    if !mesh().is_some_and(|m| m.active) && blemesh::frame_head(PLAYER_RX.rx.as_slice()).is_some_and(|(mesh, _)| mesh) {
                         // Another lamp linked to this one for the mesh (it writes mesh frames).
                         if let Some(h) = player_handles() {
                             match mesh_make() {
@@ -904,13 +816,57 @@ pub extern "C" fn ns_ble_mesh_stats(out: *mut u32) {
     o.copy_from_slice(&[flags, mtu, st.frames_tx, st.writes, st.notifies, st.credit_waits]);
 }
 
+/// The next whole player request, in place in the session's receive buffer: its length
+/// (0 if none) and `*frame` pointing at it. Valid until ns_ble_player_consume_frame; the
+/// firmware answers it first (no copy: a request needs no memory beyond the session's
+/// buffer, #2225).
 #[no_mangle]
-pub extern "C" fn ns_ble_player_take_frame(out: *mut u8, cap: u32) -> u32 {
-    if out.is_null() || cap == 0 {
+pub extern "C" fn ns_ble_player_peek_frame(frame: *mut *const u8) -> u32 {
+    if frame.is_null() {
         return 0;
     }
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, cap as usize) };
-    unsafe { PLAYER_RX.take(dst, false) as u32 }
+    unsafe {
+        match PLAYER_RX.rx.peek(false, PLAYER_FRAME_MAX) {
+            Some((p, n)) => {
+                *frame = p;
+                n as u32
+            }
+            None => 0,
+        }
+    }
+}
+
+/// Drop the request ns_ble_player_peek_frame handed out (its reply is sent).
+#[no_mangle]
+pub extern "C" fn ns_ble_player_consume_frame() {
+    unsafe { PLAYER_RX.rx.consume() }
+}
+
+/// 1 if a player request arrived while the session had no receive buffer (no room for it):
+/// the firmware answers it "busy" from a constant, needing no memory, and the buffer is
+/// tried again for the next request. Cleared by the call.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_refused() -> u32 {
+    unsafe {
+        if !PLAYER_RX.rx.take_refused() {
+            return 0;
+        }
+        // Try again for the next request: the heap may have room now (the mesh started).
+        if HOST.conn_handle().is_some() {
+            PLAYER_RX.alloc();
+        }
+        1
+    }
+}
+
+/// The "busy" answer for a refused request (netstack PLAYER_BUSY_REPLY): static bytes, sent
+/// with ns_ble_player_notify like any reply. `*len` gets its length.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_busy_reply(len: *mut u32) -> *const u8 {
+    if !len.is_null() {
+        unsafe { *len = PLAYER_BUSY_REPLY.len() as u32 };
+    }
+    PLAYER_BUSY_REPLY.as_ptr()
 }
 
 /// Queue a player-protocol reply to notify back on the TX characteristic:

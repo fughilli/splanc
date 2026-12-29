@@ -580,6 +580,19 @@ rust_test(
     ],
 )
 
+# The Bluetooth "busy" answer (netstack PLAYER_BUSY_REPLY): decodes as error{busy}, the encoder's bytes.
+rust_test(
+    name = "busy_reply_test",
+    srcs = ["tests/busy_reply.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        "//firmware/netstack",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Kiosk mode (kiosk_ffi.rs): the lock gate's arm table, the persisted record, the
 # owner config / unlock / idle revert / pushes through the C ABI. Own binary.
 rust_test(
