@@ -1112,17 +1112,19 @@ def test_the_workflow_feeds_fleet_health_to_the_verdict():
 def _workflow_verdict_argv(wf: str, t: Path) -> list[str]:
     """The verdict command line exactly as hitl.yaml writes it, with the shell's
     variables bound to files under t: from `python3 pi/hitl/ci/hitl_verdict.py`
-    through `|| rc=1`, "${verdict_args[@]}" expanded from its assignment."""
+    through `|| rc=1`, "${verdict_args[@]}" expanded from its assignments (pool and web lane both ran).
+    """
     import shlex
 
-    m = re.search(r"verdict_args=\((.*?)\)\n", wf)
-    assert m, "hitl.yaml no longer assigns verdict_args=(...)"
+    args = re.findall(r"verdict_args\+?=\((.*?)\)\n", wf)
+    assert len(args) == 3, "hitl.yaml no longer builds verdict_args from targets, pool and web"
     start = wf.index('python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}"')
     cmd = wf[start : wf.index("|| rc=1", start)].replace("\\\n", " ")
-    cmd = cmd.replace('"${verdict_args[@]}"', m.group(1))
+    cmd = cmd.replace('"${verdict_args[@]}"', " ".join(args))
     env = {
         "t": str(t),
         "e1": "0",
+        "ew": "0",
         "GITHUB_SHA": "0" * 40,
         "GITHUB_STEP_SUMMARY": str(t / "summary.md"),
     }
@@ -1138,16 +1140,18 @@ def test_the_workflow_verdict_command_line_runs_against_the_script(tmp_path, cap
     # "unrecognized arguments: --fleet-health"). Run the exact line, fixture inputs.
     wf = _repo_file(".github/workflows/hitl.yaml").read_text()
     argv = _workflow_verdict_argv(wf, tmp_path)
-    (tmp_path / "hitl-targets.txt").write_text(E2E + "\n")
-    (tmp_path / "hitl-bep-1.json").write_text(
-        json.dumps(
-            {
-                "id": {"testSummary": {"label": E2E}},
-                "testSummary": {"overallStatus": "PASSED", "attemptCount": 1},
-            }
+    web = "//pi/hitl/harness:web_ota_journey"
+    (tmp_path / "hitl-targets.txt").write_text(f"{E2E}\n{web}\n")
+    for bep, label in (("hitl-bep-1.json", E2E), ("hitl-bep-web.json", web)):
+        (tmp_path / bep).write_text(
+            json.dumps(
+                {
+                    "id": {"testSummary": {"label": label}},
+                    "testSummary": {"overallStatus": "PASSED", "attemptCount": 1},
+                }
+            )
+            + "\n"
         )
-        + "\n"
-    )
     (tmp_path / "hitl-fleet-health.json").write_text("[]")
     try:
         rc = hitl_verdict.main(argv)

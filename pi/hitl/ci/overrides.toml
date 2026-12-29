@@ -49,6 +49,7 @@ paths = [
   "web/src/net/otaUpdate.ts",
   "web/src/flash/**",
   "web/src/ui/screens/deviceSheet.ts",
+  "web/src/ui/screens/flashSheet.ts",
   "firmware/loader/**",
   "firmware/ota/**",
   "pi/hitl/harness/hitl_web_ota.py",
