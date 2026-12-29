@@ -4817,14 +4817,14 @@ fn a_resent_control_is_not_applied_twice() {
 }
 
 /// Share `op` from the gateway and run until all three have applied it, calling `lose` (which
-/// sets the links' loss) every 10 ms. How long that took, in ms.
+/// sets the links' loss) every ms. How long that took, in ms.
 fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> i64 {
     w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
     let mut ms = 0;
     while !(0..3).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == op)) {
         lose(w, ms);
-        w.run_ms(10);
-        ms += 10;
+        w.run_ms(1);
+        ms += 1;
         assert!(ms < 16_000, "op {op}: not applied everywhere");
     }
     w.air.link_loss_oneway(GW, 2, 0.0);
@@ -4884,18 +4884,17 @@ fn a_share_lost_to_a_deaf_member_is_sent_again() {
 #[test]
 fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
     let mut w = share_mesh(92);
-    // Deaf for 60 ms from the second message on.
+    // Deaf from when it holds the effect (it still answers "have") until the first copy of the
+    // second message has gone out: it gets the second copy.
     let op = 0x4000_0011;
-    let mut from = None;
-    share_with(&mut w, op, |w, ms| {
-        if from.is_none() && w.nodes[GW].stack.dist.is_some_and(|d| d.applying) {
-            from = Some(ms);
-        }
-        w.air.link_loss_oneway(GW, 2, if from.is_some_and(|f| ms < f + 60) { 1.0 } else { 0.0 });
+    let hash = sha256(&effect_bytes(2_000, op as u8));
+    share_with(&mut w, op, |w, _| {
+        let deaf = w.nodes[2].blobs.get(&hash).is_some() && w.nodes[GW].stack.fanout.stats.resent == 0;
+        w.air.link_loss_oneway(GW, 2, if deaf { 1.0 } else { 0.0 });
     });
-    assert!(from.is_some());
+    let copies = w.nodes[GW].stack.fanout.stats.resent;
+    assert!(copies >= 2, "{copies} copies");
     applied_together(&w, op);
-    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1);
 }
 
 /// Answers lost, not messages: the copies reach a member that has them already. It applies
@@ -4904,13 +4903,12 @@ fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
 fn a_resent_share_is_not_applied_twice() {
     let mut w = share_mesh(93);
     let op = 0x4000_0021;
-    let mut from = None;
-    share_with(&mut w, op, |w, ms| {
-        if from.is_none() && w.nodes[GW].stack.dist.is_some_and(|d| d.applying) {
-            from = Some(ms);
-        }
-        w.air.link_loss_oneway(2, GW, if from.is_some() { 1.0 } else { 0.0 });
+    let mut applying = false;
+    share_with(&mut w, op, |w, _| {
+        applying |= w.nodes[GW].stack.dist.is_some_and(|d| d.applying);
+        w.air.link_loss_oneway(2, GW, if applying { 1.0 } else { 0.0 });
     });
+    assert!(applying, "the second message was seen going out");
     w.run_ms(2_000);
     let got = w.nodes[2].stack.blobs.stats.chunks_in;
     let one = effect_bytes(2_000, 0).len().div_ceil(splanc_mesh::blob::CHUNK) as u32;

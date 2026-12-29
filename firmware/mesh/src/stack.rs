@@ -383,8 +383,9 @@ struct PendingScene {
 /// When a share's first message (fetch) goes out again to the members that have not answered,
 /// after the first send (#2332). It is one unacked broadcast like any control ([`RESENDS`]),
 /// and a member that missed it left the whole mesh waiting for [`FETCH_TIMEOUT_US`]. Fetching
-/// an effect takes 0.3 s; a member still at it when a copy comes just goes on.
-const FETCH_AGAIN_US: [i64; 4] = [600_000, 1_500_000, 3_500_000, 7_000_000];
+/// an effect takes 0.3 s, over a BLE link 1.4 s: a copy sent into that takes a control's
+/// place in the link's queue, so the first one waits until such a member is done.
+const FETCH_AGAIN_US: [i64; 3] = [2_000_000, 4_500_000, 8_000_000];
 /// The same for the second message (apply): twice before the switch, which comes 250 ms after
 /// the send unless the app asks for another time, and once after it (late, but not lost).
 const APPLY_AGAIN_US: [i64; 3] = [80_000, 160_000, 600_000];
