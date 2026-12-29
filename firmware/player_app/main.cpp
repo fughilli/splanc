@@ -7720,6 +7720,29 @@ static void boot_mark_poll() {
   }
 }
 
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+// The saved driver loads after the first join, not in setup(): with the mesh's block set aside
+// first, a driver loaded at boot left the Wi-Fi 1.2-1.8 KB of DMA-capable heap at its start, and
+// the boot scan's probe requests were refused (45 x 236 B at 580+580). The boot scan runs in
+// setup() (wifi_scan_cache), so it is done by the first pass. The driver loads at the first
+// lease, at once when no network is stored, and at the latest kDrvBootWaitMs after setup:
+// a touch sensor may be the only way to operate a lamp that never gets a network (offline, a
+// wrong password, the router gone), so it never waits for the join to give up.
+static uint32_t g_drv_boot_at = 0;  // when setup() deferred it (| 1), 0: nothing pending
+constexpr uint32_t kDrvBootWaitMs = 5000;
+static void drv_boot_poll() {
+  if (g_drv_boot_at == 0) return;
+  const bool due = netstack_leased() || !netstack_creds_ready() || millis() - g_drv_boot_at >= kDrvBootWaitMs;
+  if (!due || xSemaphoreTake(player_mutex, 0) != pdTRUE) return;  // (render busy: next pass)
+  const uint32_t waited = millis() - g_drv_boot_at;
+  g_drv_boot_at = 0;
+  fs_replay(kDriverPath);
+  xSemaphoreGive(player_mutex);
+  Log().printf("[drv] saved driver loaded %lu ms after boot's setup (%s)\n", (unsigned long)waited,
+               netstack_leased() ? "joined" : netstack_creds_ready() ? "join not finished" : "no network stored");
+}
+#endif
+
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
@@ -8039,9 +8062,13 @@ void setup() {
     if (fs_ok && safe_start_active()) {
       safe_start_left_off("driver");
     } else if (fs_ok) {
+#if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+      g_drv_boot_at = millis() | 1;  // loaded after the first join (drv_boot_poll)
+#else
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
+#endif
     }
   }
 #endif
@@ -8495,6 +8522,9 @@ void loop() {
   // full pass only: a persist writes flash, which must not land inside a render frame.
   // Until its outcome is taken the next held load can't come due (staged_due).
   LOOP_TIMED("held_load", poll_held_load());
+#if defined(LM_SENSORS) && defined(CONFIG_IDF_TARGET_ESP32C6)
+  drv_boot_poll();
+#endif
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
   // publishes what it staged, for a lamp that isn't rendering (render publishes at each
