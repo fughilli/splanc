@@ -664,6 +664,31 @@ async def push_loader(
         raise OtaError(st.error, "loader write refused at begin")
     if st.state == INSTALLED:
         return st
+    blocks = (m.size + LDR_BLOCK - 1) // LDR_BLOCK
+    first = st.offset // LDR_RECORD
+    for i in range(first, blocks):
+        start = i * LDR_RECORD
+        chunks = [(o, d) for o, d in loader_chunks(stream, m.size, start) if o < start + LDR_RECORD]
+        hurt = False
+        for off, data in chunks:
+            sent = damage(off, data) if damage else data
+            hurt |= sent != data
+            st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=sent)))
+            if st.state == FAILED:
+                raise OtaError(st.error, f"loader chunk at {off}")
+        if hurt:
+            # The app checks a record when its last byte arrives: refused, wanted again.
+            if st.error != "bad_chunk" or st.offset != start:
+                raise OtaError(st.error or "accepted", "a damaged block was not refused")
+            for off, data in chunks:
+                st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=data)))
+                if st.state == FAILED:
+                    raise OtaError(st.error, f"loader chunk at {off}")
+        if st.state == INSTALLED:
+            return st
+        if interrupt is not None and await interrupt(st.offset):
+            return st
+    return st
     for off, data in loader_chunks(stream, m.size, st.offset):
         sent = damage(off, data) if damage else data
         st = await rpc(link, client(ota_chunk=pb.OtaChunk(offset=off, data=sent)))

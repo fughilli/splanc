@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""HITL: the proven app writes a new loader (#1989, docs/design/ota.md "While the app writes a
+new loader"). One C6 per hold, each phase its own hold, back on the release at the end.
+
+  write  a loader write cut by restarts at blocks spread over the image, one damaged block
+         (refused, then sent right), another loader begun mid-write (back to block 0, never a
+         mix); then an update the user starts proves it by a short visit (the dark time is
+         measured), and an update installed through the written loader proves it works.
+  crash  a loader that crashes after its start count: a visit while the lamp is dark ends
+         back in the app with ldr_fail; app updates are refused (loader_unproven), the same
+         loader again too (loader_failed_here); a good loader written again, proven by a
+         dark visit, and an update through it: the way back, without a cable.
+  full   the settings store full (an NVS image built on the host, flashed over USB): the
+         write does not begin (store_full), nothing is erased, the old loader still answers.
+
+Every restart is a console CLOCK RESTART (esp_restart, never counted as a crash). Secrets: the
+rig's Wi-Fi details go only into the 0600 NVS image, never into a log.
+
+    bazel run //pi/hitl/harness:loader_write -- --phases write crash full --bundle B.tar \\
+        --app-ota A.ota --loader L.bin --loader-other L2.bin --loader-crash LC.bin \\
+        --ota-sign ota_sign --key keys/test.key --restore-bundle R.tar --restore-version 1.19.5
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+
+import safe_start_gate_core as core
+from hitl_safe_start import Console, Gate, _runfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RECORD = 4096 + 32
+RENDER = re.compile(r"\[fx\] t=")  # ~1 Hz while an effect renders
+
+
+def _log(s: str) -> None:
+    print(f"[loader-write] {s}", flush=True)
+
+
+def signed(ota_sign: str, key: str, image: str, version: str, out_dir: str) -> tuple[bytes, bytes]:
+    """The loader manifest (signed with `key`) and the stream the client sends."""
+    base = os.path.join(out_dir, os.path.basename(image))
+    subprocess.run(
+        [
+            ota_sign,
+            "sign",
+            "--loader",
+            "--version",
+            version,
+            "--in",
+            image,
+            "--out",
+            base + ".manifest",
+            "--key-file",
+            key,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [ota_sign, "stream", "--in", image, "--out", base + ".stream"],
+        check=True,
+        capture_output=True,
+    )
+    return open(base + ".manifest", "rb").read(), open(base + ".stream", "rb").read()
+
+
+class Hold(Gate):
+    """One reservation's lamp: console, wss through the tunnel, the loader write."""
+
+    restarts = 0
+
+    def restart(self) -> None:
+        Hold.restarts += 1
+        super().restart()
+
+    def link(self):
+        import hitl_ota
+
+        return hitl_ota.WssLink(self.tunnel)
+
+    async def _rpc(self, frame: bytes, want: str = "ota_status", timeout: float = 90):
+        import ota_core as oc
+
+        link = self.link()
+        try:
+            await link.open(time.monotonic() + timeout)
+            return await oc.rpc(link, frame, want)
+        finally:
+            await link.close()
+
+    def status(self):
+        import ota_core as oc
+
+        return asyncio.run(self._rpc(oc.client(get_ota_status=oc.pb.GetOtaStatus())))
+
+    def power(self, on: bool) -> None:
+        import ota_core as oc
+
+        asyncio.run(
+            self._rpc(oc.client(set_power=oc.pb.SetPower(on=on, instant=True)), "power_state")
+        )
+
+    def write(self, manifest: bytes, stream: bytes, *, stop_at=(), damage_at=None):
+        """Stream until done, a restart at each record index in `stop_at` (then resume and
+        check it resumed there), one damaged chunk at record `damage_at`."""
+        import ota_core as oc
+
+        stops = sorted(stop_at)
+        damaged = []
+
+        def damage(off: int, data: bytes) -> bytes:
+            if damage_at is not None and not damaged and off // RECORD == damage_at:
+                damaged.append(off)
+                return bytes([data[0] ^ 0x5A]) + data[1:]
+            return data
+
+        while True:
+
+            async def go():
+                link = self.link()
+                try:
+                    await link.open(time.monotonic() + 120)
+
+                    async def interrupt(offset: int) -> bool:
+                        return bool(stops) and offset // RECORD >= stops[0]
+
+                    return await oc.push_loader(
+                        link, manifest, stream, damage=damage, interrupt=interrupt
+                    )
+                finally:
+                    await link.close()
+
+            st = asyncio.run(go())
+            if st.state == oc.INSTALLED:
+                return st, damaged
+            block = st.offset // RECORD
+            if not stops:
+                # Bounded: one more pass per planned stop, never a loop without an end.
+                raise oc.OtaError(
+                    "not_installed", f"stopped at block {block} with no stop planned there"
+                )
+            _log(f"restart at block {block} (offset {st.offset})")
+            stops.pop(0)
+            t0 = time.monotonic()
+            self.restart()
+            self.con.ask("SAFE", r"\[safe\] active=", 60, since=t0)
+            again = asyncio.run(self._begin(manifest))
+            self.check(
+                again.offset // RECORD == block,
+                f"resumes at block {block} after the restart (got {again.offset // RECORD})",
+            )
+
+    async def _begin(self, manifest: bytes):
+        import ota_core as oc
+
+        link = self.link()
+        try:
+            await link.open(time.monotonic() + 120)
+            return await oc.rpc(link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest)))
+        finally:
+            await link.close()
+
+    def begin_expect(self, manifest: bytes, error: str, what: str) -> None:
+        import ota_core as oc
+
+        st = asyncio.run(self._begin(manifest))
+        self.check(
+            st.state == oc.FAILED and st.error == error, f"{what} ({st.error or 'accepted'})"
+        )
+
+    def update(self, pkg: str, what: str) -> bool:
+        """An app update the user starts, through whatever loader is in place."""
+        import ota_core as oc
+
+        t0 = time.monotonic()
+        try:
+            r = asyncio.run(oc.push(self.link(), open(pkg, "rb").read(), allow_downgrade=True))
+            ok = r.healthy_s is not None
+            _log(
+                f"{what}: {r.version} in {time.monotonic() - t0:.0f} s, healthy after {r.healthy_s} s"
+            )
+        except oc.OtaError as e:
+            _log(f"{what}: refused: {e.code}")
+            return False
+        return self.check(ok, what)
+
+    def proven_and_counted(self, pkg: str) -> None:
+        """A proven app (installed from the loader, its trial passed) with 3 good starts."""
+        self.update(pkg, "the app installed from the loader proves itself")
+        for i in range(2):
+            time.sleep(25)
+            self.restart()
+            self.con.ask("SAFE", r"\[safe\] active=", 60)
+        time.sleep(25)
+
+    def dark_time(self, t0: float) -> float | None:
+        """From the restart into the loader to the app's first frame after it (serial)."""
+        lines = [(at, x) for at, x in self.con.lines if at >= t0]
+        start = next((at for at, x in lines if "restarting into the loader" in x), None)
+        if start is None:
+            return None
+        last = max((at for at, x in lines if at < start and RENDER.search(x)), default=start)
+        back = next((at for at, x in lines if at > start and RENDER.search(x)), None)
+        # The frames are logged once a second: the dark time lies within [back-start, back-last].
+        if back is None:
+            return None
+        _log(f"dark between {back - start:.1f} and {back - last:.1f} s")
+        return back - last
+
+
+def phase_write(h: Hold, a) -> None:
+    good_m, good_s = a.signed_good
+    other_m, other_s = a.signed_other
+    blocks = len(good_s) // RECORD + 1
+    import ota_core as oc
+
+    # Another loader begun, cut after 5 blocks, then this one: back to block 0.
+
+    async def five():
+        link = h.link()
+        try:
+            await link.open(time.monotonic() + 120)
+
+            async def stop(off: int) -> bool:
+                return off // RECORD >= 5
+
+            return await oc.push_loader(link, other_m, other_s, interrupt=stop)
+        finally:
+            await link.close()
+
+    asyncio.run(five())
+    t0 = time.monotonic()
+    h.restart()
+    h.con.ask("SAFE", r"\[safe\] active=", 60, since=t0)
+    st = asyncio.run(h._begin(good_m))
+    h.check(st.offset == 0, "another loader mid-write starts again at block 0, never a mix")
+    # This one, cut 12 times over its length, one damaged block.
+    stops = sorted({max(1, blocks * k // 13) for k in range(1, 13)})
+    st, damaged = h.write(good_m, good_s, stop_at=stops, damage_at=blocks // 2)
+    h.check(bool(damaged), "a damaged block was refused and sent again")
+    h.check(
+        h.con.ask("", r"\[ldrw\] loader v\d+ written and verified", 30) is not None,
+        "the loader is written and verified",
+    )
+    # An update the user starts proves it first: a short visit, the lamp on.
+    t0 = time.monotonic()
+    h.update(a.app_ota, "an update proves the written loader first, then installs through it")
+    dark = h.dark_time(t0)
+    _log(f"DARK the proving visit within an update: {dark if dark is None else f'{dark:.1f} s'}")
+    h.check(
+        h.con.ask("", r"\[ldrw\] loader v\d+ started here and reported back: proven", 5, since=t0)
+        is not None,
+        "the written loader is proven",
+    )
+
+
+def phase_crash(h: Hold, a) -> None:
+    crash_m, crash_s = a.signed_crash
+    good_m, good_s = a.signed_good
+    st, _ = h.write(crash_m, crash_s, stop_at=[3])
+    # Dark and nobody connected: the visit comes by itself.
+    h.power(False)
+    t0 = time.monotonic()
+    got = h.con.ask("", r"\[ldrw\] proving visit 1 to loader", 300, since=t0)
+    h.check(got is not None, "a dark lamp with no app visits the written loader by itself")
+    back = h.con.ask("", r"\[ldrw\] loader v\d+ gave up after failed starts", 600, since=t0)
+    h.check(back is not None, "the loader that crashes after its count ends back in the app")
+    h.power(True)
+    h.begin_expect(crash_m, "loader_failed_here", "the same loader again is refused")
+    import ota_core as oc
+
+    try:
+        asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
+        h.check(False, "an app update with no loader in place is refused")
+    except oc.OtaError as e:
+        h.check(
+            e.code == "loader_unproven",
+            f"an app update with no loader in place is refused ({e.code})",
+        )
+    # The way back: a good loader written again, a dark visit proves it, an update through it.
+    h.write(good_m, good_s, stop_at=[2, 40])
+    h.power(False)
+    t0 = time.monotonic()
+    h.check(
+        h.con.ask("", r"started here and reported back: proven", 300, since=t0) is not None,
+        "the good loader written again is proven by a dark visit",
+    )
+    h.power(True)
+    h.update(a.app_ota, "an update through the loader written again")
+
+
+def phase_full(h: Hold, a, r) -> None:
+    good_m, _ = a.signed_good
+    ssid, psk = r.wifi()
+    with tempfile.TemporaryDirectory() as d:
+        img = os.path.join(d, "nvs.bin")
+        env = dict(os.environ, NVS_SSID=ssid, NVS_PSK=psk)
+        subprocess.run(
+            [sys.executable, a.nvs_full, img], check=True, env=env, capture_output=True, timeout=120
+        )
+        (remote,) = r.scp_to([img])
+    con = h.con
+    con.close()
+    r.ssh_serialized(
+        f"esptool --chip esp32c6 -p /dev/ttyACM0 --before {r.esptool_before} "
+        f"--after hard_reset write_flash 0x9000 {remote} && rm -f {remote}",
+        capture=True,
+        timeout=120,
+    )
+    h.con = Console(r, None)
+    h.ip = ""
+    Hold.restarts += 1
+    h.check(
+        h.con.ask("WIFI", core.LEASE.pattern, 120) is not None, "Wi-Fi works with the store full"
+    )
+    time.sleep(25)
+    h.begin_expect(good_m, "store_full", "a loader write with the store full does not begin")
+    t0 = time.monotonic()
+    h.check(h.con.ask("", r"\[ldrw\] block 0", 3, since=t0) is None, "nothing was erased")
+    st = h.status()
+    h.check(st is not None, "the lamp still answers")
+
+
+def run(a) -> int:
+    from hitl_client import Reservation
+    from provision import wire_provision_dut
+
+    os.environ["HITL_SERIAL_CAPTURE"] = "0"
+    with tempfile.TemporaryDirectory() as d:
+        a.signed_good = signed(a.ota_sign, a.key, a.loader, a.loader_version, d)
+        a.signed_other = signed(a.ota_sign, a.key, a.loader_other, a.loader_version, d)
+        a.signed_crash = signed(a.ota_sign, a.key, a.loader_crash, a.loader_version, d)
+    fails: list[str] = []
+    for phase in a.phases:
+        with ExitStack() as stack:
+            r = Reservation(
+                server=a.server or None, owner=a.owner, sku="esp32c6", device=a.unit or None
+            )
+            try:
+                r.acquire()
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"{phase}: no board ({e!r})")
+                continue
+            stack.callback(r.release)
+            helpers = ("mesh_serial_bridge.py",)
+            try:
+                r.scp_to([a.bundle, a.restore_bundle, *(os.path.join(HERE, f) for f in helpers)])
+            except Exception as e:  # noqa: BLE001
+                # Nothing flashed yet: the board is as it was given.
+                fails.append(f"{phase}: copy to the rig failed ({e!r})")
+                continue
+            h = None
+            try:
+                fp = r.ssh_serialized(
+                    f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{os.path.basename(a.bundle)} "
+                    "--erase-fs --monitor --monitor-seconds 25",
+                    capture=True,
+                    timeout=300,
+                )
+                if fp.returncode != 0:
+                    raise SystemExit(f"flash rc={fp.returncode}")
+                size = re.search(r"(\d+)MB flash", fp.stdout or "")
+                _log(f"phase {phase} on {r._unit}, flash {size.group(1) if size else '?'} MB")
+                wire_provision_dut(r, *r.wifi(), 60)
+                con = Console(r, None)
+                h = Hold(r, stack, con)
+                stack.callback(lambda: h.con.close())
+                assert con.ask("SAFE", r"\[safe\] active=0", 60), "no console"
+                if phase != "full":
+                    h.proven_and_counted(a.app_ota)
+                {
+                    "write": lambda: phase_write(h, a),
+                    "crash": lambda: phase_crash(h, a),
+                    "full": lambda: phase_full(h, a, r),
+                }[phase]()
+            except Exception as e:  # noqa: BLE001
+                (h.fails if h else fails).append(f"{phase}: {e!r}")
+            finally:
+                if h and a.out:
+                    os.makedirs(a.out, exist_ok=True)
+                    with open(os.path.join(a.out, f"serial-{phase}.log"), "w") as f:
+                        f.write("\n".join(x for _, x in h.con.lines))
+                if h:
+                    h.con.close()
+                rb = os.path.basename(a.restore_bundle)
+                ok = False
+                for attempt in (1, 2):  # bounded: one retry, then reported, never a loop
+                    try:
+                        fp = r.ssh_serialized(
+                            f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{rb} --erase-fs "
+                            "--monitor --monitor-seconds 25",
+                            capture=True,
+                            timeout=300,
+                        )
+                        ok = fp.returncode == 0 and a.restore_version in (fp.stdout or "")
+                        _log(
+                            f"[restore] {rb} (try {attempt}): rc={fp.returncode}, {a.restore_version} read back: {ok}"
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        _log(f"[restore] {rb} (try {attempt}): {e!r}")
+                    if ok:
+                        break
+                if not ok:
+                    fails.append(f"{phase}: restore to {a.restore_version} not confirmed")
+            fails += [f"{phase}: {x}" for x in (h.fails if h else [])]
+    _log(f"restarts over all phases: {Hold.restarts}")
+    _log(f"RESULT {'FAIL ' + '; '.join(fails) if fails else 'PASS'}")
+    return 1 if fails else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--phases", nargs="+", default=["write", "crash", "full"])
+    ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "loader_write"))
+    ap.add_argument("--unit", default=os.environ.get("HITL_DEVICE"))
+    ap.add_argument("--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
+    for f in (
+        "bundle",
+        "app-ota",
+        "loader",
+        "loader-other",
+        "loader-crash",
+        "ota-sign",
+        "key",
+        "nvs-full",
+        "restore-bundle",
+    ):
+        ap.add_argument(f"--{f}", required=True)
+    ap.add_argument("--loader-version", default="1020000")
+    ap.add_argument("--restore-version", default="1.19.5")
+    a = ap.parse_args()
+    for f in (
+        "bundle",
+        "app_ota",
+        "loader",
+        "loader_other",
+        "loader_crash",
+        "ota_sign",
+        "key",
+        "nvs_full",
+        "restore_bundle",
+    ):
+        setattr(a, f, _runfile(getattr(a, f)) or getattr(a, f))
+    return run(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

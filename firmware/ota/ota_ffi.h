@@ -233,7 +233,31 @@ int32_t ota_ldrw_block(const OtaLdrIo *io, const uint8_t *block, size_t len, con
 int32_t ota_ldrw_proven(const OtaLdrIo *io);
 bool ota_ldrw_state(const OtaLdrIo *io, OtaLdrwState *out);
 void ota_ldrw_end(void);
-uint8_t ota_ldrw_may_write(uint8_t good_starts, bool stable, uint8_t link, bool big_flash);
+bool ota_ldrw_head_of_factory(const OtaLdrIo *io, uint32_t size, uint8_t out[32]);
+#define OTA_LDRW_USABLE 0    // hand over as always
+#define OTA_LDRW_UNPROVEN 1  // written, not yet started here
+#define OTA_LDRW_FAILED 2    // started and gave up: write a loader again
+#define OTA_LDRW_BROKEN 3    // half written or not verifying: finish, or write another
+uint8_t ota_ldrw_loader_state(const OtaLdrIo *io, bool factory_verifies, bool failed);
+#define OTA_LDRW_WAY_GO 0
+#define OTA_LDRW_WAY_PROVE_FIRST 1
+#define OTA_LDRW_WAY_WRITE_LOADER 2
+uint8_t ota_ldrw_update_way(uint8_t state);
+// 0 may, 1 not proven, 2 Wi-Fi only. link: 0 Wi-Fi, 1 Bluetooth, 2 staged.
+uint8_t ota_ldrw_may_write(uint8_t state, uint8_t good_starts, bool stable, uint8_t link, bool big_flash);
+bool ota_ldrw_forget_waits(uint8_t state);
+
+typedef struct {
+  bool update_started;
+  bool dark;    // power target off
+  bool in_use;  // app connected, something timed due soon, a mesh member's look/cue/beat
+  uint8_t auto_visits;
+  uint64_t since_chance_ms;
+  bool mesh_member;
+  bool mesh_turn;
+} OtaLdrwMoment;
+// 0 not now, 1 the user's update, 2 dark, 3 overdue (off until the dark time is measured).
+uint8_t ota_ldrw_probe_now(uint8_t state, const OtaLdrwMoment *m);
 
 #ifdef __cplusplus
 }

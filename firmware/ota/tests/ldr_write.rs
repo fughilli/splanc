@@ -254,7 +254,7 @@ fn a_store_that_fills_up_mid_write_stops_and_the_write_resumes_from_the_record()
         let kept = nvs.get().unwrap();
         assert_eq!(kept.stage, Stage::Writing);
         assert_eq!(kept.chain.next_block, room - 1);
-        assert!(!ldr_ok(Some(&kept), false));
+        assert_eq!(loader_state(Some(&kept), false, false), Loader::Broken);
         // Room again (GC freed a page, or the next start): the same loader resumes from the
         // record, rewrites that block and finishes.
         nvs.room = None;
@@ -318,66 +318,161 @@ fn a_flash_that_doesnt_verify_after_the_last_block_starts_over() {
 }
 
 #[test]
-fn written_is_not_proven_and_only_proven_is_ldr_ok() {
+fn written_is_not_proven_and_only_a_usable_loader_is_handed_over_to() {
     let img = image(BLOCK * 2, 7);
     let m = manifest(&img, 20);
     let s = stream(&img);
     let mut nvs = Nvs::new(None);
     let mut f = Flash(vec![0xAA; BLOCK * 2]);
-    assert!(ldr_ok(None, true), "the loader the lamp came with");
+    assert_eq!(loader_state(None, true, false), Loader::Usable, "the loader the lamp came with");
     let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    // A record, nothing written yet: the old loader is still in place.
+    assert_eq!(loader_state(nvs.get().as_ref(), true, false), Loader::Usable);
     assert_eq!(sess.proven(&mut nvs), Err(Stop::Refused(Refused::NotALoader)));
+    sess.block(&s[0].0, &s[0].1, &mut nvs, &mut f).unwrap();
+    assert_eq!(loader_state(nvs.get().as_ref(), true, false), Loader::Broken, "half written");
     assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
     let r = nvs.get().unwrap();
     assert_eq!(r.stage, Stage::Written);
-    assert!(!ldr_ok(Some(&r), true), "verifies, not yet started here");
+    assert_eq!(loader_state(Some(&r), true, false), Loader::Unproven);
+    assert!(!ldr_ok(Loader::Unproven), "verifies, not yet started here");
+    assert_eq!(loader_state(Some(&r), true, true), Loader::Failed);
     // A resume of a written loader writes nothing more.
     let mut again = Session::begin(&m, &mut nvs).unwrap();
     assert_eq!(again.block(&s[0].0, &s[0].1, &mut nvs, &mut f), Err(Stop::Refused(Refused::Done)));
     sess.proven(&mut nvs).unwrap();
-    assert!(ldr_ok(nvs.get().as_ref(), true));
-    assert!(!ldr_ok(nvs.get().as_ref(), false));
+    assert!(ldr_ok(loader_state(nvs.get().as_ref(), true, false)));
+    assert_eq!(loader_state(nvs.get().as_ref(), false, false), Loader::Broken);
 }
 
 #[test]
-fn a_broken_factory_may_be_finished_over_bluetooth_but_never_started() {
-    let img = image(BLOCK * 2, 3);
-    let m = manifest(&img, 20);
-    let mut nvs = Nvs::new(None);
-    let sess = Session::begin(&m, &mut nvs).unwrap();
-    // 4 MB: starting over Bluetooth stays forbidden.
-    assert_eq!(may_write(3, true, Link::Bluetooth, false), Err(Wait::WifiOnly));
-    // A write under way with the factory partition torn: finish it any way.
-    assert!(may_resume(Some(&sess.rec), false, Link::Bluetooth, false));
-    // The old loader still verifies (the record exists but nothing torn yet): Wi-Fi only.
-    assert!(!may_resume(Some(&sess.rec), true, Link::Bluetooth, false));
-    assert!(may_resume(Some(&sess.rec), true, Link::Wifi, false));
-    assert!(!may_resume(None, true, Link::Bluetooth, false));
-    assert!(may_resume(None, true, Link::Bluetooth, true));
+fn without_a_loader_in_place_any_link_may_write_one_with_one_only_the_usual_rules() {
+    for st in [Loader::Failed, Loader::Broken] {
+        assert_eq!(may_write_loader(st, 0, false, Link::Bluetooth, false), Ok(()), "{st:?}");
+    }
+    for st in [Loader::Usable, Loader::Unproven] {
+        // 4 MB: starting over Bluetooth stays forbidden.
+        assert_eq!(may_write_loader(st, 3, true, Link::Bluetooth, false), Err(Wait::WifiOnly));
+        assert_eq!(may_write_loader(st, 3, true, Link::Wifi, false), Ok(()));
+        assert_eq!(may_write_loader(st, 2, true, Link::Wifi, false), Err(Wait::NotProven));
+        assert_eq!(may_write_loader(st, 3, true, Link::Bluetooth, true), Ok(()), "8 MB");
+    }
 }
 
 #[test]
-fn forgetting_wifi_waits_only_while_the_factory_partition_does_not_verify() {
-    assert!(forget_wifi_waits(false));
-    assert!(!forget_wifi_waits(true), "written or proven, or no write: at once");
+fn forgetting_wifi_waits_only_while_there_is_no_loader_in_place() {
+    assert!(forget_wifi_waits(Loader::Broken));
+    assert!(forget_wifi_waits(Loader::Failed));
+    assert!(!forget_wifi_waits(Loader::Usable));
+    assert!(!forget_wifi_waits(Loader::Unproven));
 }
 
 #[test]
-fn the_proving_visit_only_for_a_written_loader_and_an_unused_lamp() {
-    let img = image(BLOCK, 5);
-    let m = manifest(&img, 20);
-    let s = stream(&img);
-    let mut nvs = Nvs::new(None);
-    let mut f = Flash(vec![0xAA; BLOCK]);
-    let mut sess = Session::begin(&m, &mut nvs).unwrap();
-    assert!(!may_probe(Some(&sess.rec), false, false), "still writing");
-    feed(&mut sess, &s, &mut nvs, &mut f).unwrap();
-    assert!(may_probe(Some(&sess.rec), false, false));
-    assert!(!may_probe(Some(&sess.rec), true, false), "an app is connected");
-    assert!(!may_probe(Some(&sess.rec), false, true), "a show time or cue is pending");
-    sess.proven(&mut nvs).unwrap();
-    assert!(!may_probe(Some(&sess.rec), false, false), "proven already");
-    assert!(!may_probe(None, false, false));
+fn proving_visits_in_order_dark_then_the_users_update_then_overdue() {
+    let dark = Moment { dark: true, ..Default::default() };
+    assert_eq!(probe_now(Loader::Unproven, &dark, false), Some(Chance::Dark));
+    for st in [Loader::Usable, Loader::Failed, Loader::Broken] {
+        assert_eq!(probe_now(st, &dark, true), None, "{st:?}");
+    }
+    let used = Moment { dark: true, in_use: true, ..Default::default() };
+    assert_eq!(probe_now(Loader::Unproven, &used, false), None, "dark, but an app or a cue");
+    let upd = Moment { update_started: true, in_use: true, auto_visits: 9, ..Default::default() };
+    assert_eq!(probe_now(Loader::Unproven, &upd, false), Some(Chance::Update), "always on the user's update");
+    let spent = Moment { dark: true, auto_visits: AUTO_VISITS, ..Default::default() };
+    assert_eq!(probe_now(Loader::Unproven, &spent, true), None, "automatic visits used up");
+    // (c): a lamp that always plays, 24 h without a chance; off until measured.
+    let busy = Moment { in_use: true, since_chance_ms: OVERDUE_MS, ..Default::default() };
+    assert!(!OVERDUE_ENABLED);
+    assert_eq!(probe_now(Loader::Unproven, &busy, OVERDUE_ENABLED), None);
+    assert_eq!(probe_now(Loader::Unproven, &busy, true), Some(Chance::Overdue));
+    let early = Moment { since_chance_ms: OVERDUE_MS - 1, ..busy };
+    assert_eq!(probe_now(Loader::Unproven, &early, true), None);
+    let member = Moment { mesh_member: true, mesh_turn: false, ..busy };
+    assert_eq!(probe_now(Loader::Unproven, &member, true), None, "another member's turn");
+    let turn = Moment { mesh_turn: true, ..member };
+    assert_eq!(probe_now(Loader::Unproven, &turn, true), Some(Chance::Overdue));
+}
+
+/// The lamp as the app sees it, for the dead-end search below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct World {
+    state: Loader,
+    good_starts: u8,
+    big_flash: bool,
+    wifi: bool, // the stored network is there (else Bluetooth only)
+    auto_visits: u8,
+}
+
+/// What the user (or the lamp) can do wirelessly from `w`, and where each leads. `good`:
+/// the loader written works on this board; a known-good older one always does.
+fn moves(w: World) -> Vec<(&'static str, World)> {
+    let mut out = Vec::new();
+    let link = if w.wifi { Link::Wifi } else { Link::Bluetooth };
+    // An app update offer.
+    match app_update_way(w.state) {
+        UpdateWay::Go => out.push(("update", World { state: Loader::Usable, ..w })),
+        UpdateWay::ProveFirst => {
+            out.push(("prove: starts", World { state: Loader::Usable, ..w }));
+            out.push(("prove: fails", World { state: Loader::Failed, ..w }));
+            out.push(("prove: power cut", w));
+        }
+        UpdateWay::WriteLoader => {}
+    }
+    // Write a loader (the same release, or an older one known to be good).
+    if may_write_loader(w.state, w.good_starts, true, link, w.big_flash).is_ok() {
+        out.push(("write: cut", World { state: Loader::Broken, ..w }));
+        out.push(("write: done", World { state: Loader::Unproven, auto_visits: 0, ..w }));
+        // The lamp's own loader (noted before the first write) back: it has run here.
+        out.push(("write own: done", World { state: Loader::Usable, ..w }));
+    }
+    // Time: starts accumulate, the lamp goes dark now and then.
+    if w.good_starts < GOOD_STARTS {
+        out.push(("a good start", World { good_starts: w.good_starts + 1, ..w }));
+    }
+    let dark = Moment { dark: true, auto_visits: w.auto_visits, ..Default::default() };
+    if probe_now(w.state, &dark, false) == Some(Chance::Dark) {
+        out.push(("dark visit: no answer", World { auto_visits: w.auto_visits + 1, ..w }));
+        out.push(("dark visit: starts", World { state: Loader::Usable, ..w }));
+    }
+    out
+}
+
+#[test]
+fn no_state_ends_in_a_cable() {
+    // From every state, on 4 and 8 MB, with and without the stored network, some sequence
+    // of wireless moves reaches an app update that goes through (Go), the "prove: fails"
+    // branch included: a loader that fails here is replaced by the lamp's own one (it has run
+    // here, so it is in place at once, no visit needed).
+    use std::collections::{HashSet, VecDeque};
+    let mut checked = 0;
+    for state in [Loader::Usable, Loader::Unproven, Loader::Failed, Loader::Broken] {
+        for good_starts in 0..=GOOD_STARTS {
+            for big_flash in [false, true] {
+                for wifi in [false, true] {
+                    for auto_visits in 0..=AUTO_VISITS {
+                        let start = World { state, good_starts, big_flash, wifi, auto_visits };
+                        let mut seen = HashSet::from([start]);
+                        let mut q = VecDeque::from([start]);
+                        let mut ok = false;
+                        while let Some(w) = q.pop_front() {
+                            if app_update_way(w.state) == UpdateWay::Go {
+                                ok = true;
+                                break;
+                            }
+                            for (_, n) in moves(w) {
+                                if seen.insert(n) {
+                                    q.push_back(n);
+                                }
+                            }
+                        }
+                        assert!(ok, "dead end from {start:?}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 4 * 4 * 2 * 2 * 4);
 }
 
 #[test]

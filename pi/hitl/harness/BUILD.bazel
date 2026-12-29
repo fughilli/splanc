@@ -1458,6 +1458,38 @@ py_test(
     ],
 )
 
+# The proven app writes a new loader (#1989, docs/design/ota.md): a write cut by restarts, a
+# damaged block, another loader begun mid-write, a loader that crashes after its start count,
+# and a full settings store; each phase one hold of one C6, back on the release at the end.
+# Images are passed as arguments (see the module docstring). Pure logic: the host dry run.
+py_binary(
+    name = "loader_write",
+    srcs = [
+        "hitl_loader_write.py",
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    imports = ["."],
+    main = "hitl_loader_write.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
 # Wi-Fi: one loader visit, ended over Bluetooth, then the app, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
 # usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:
