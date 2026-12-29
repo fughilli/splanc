@@ -528,6 +528,40 @@ def _get(url: str, timeout: float = 10.0) -> dict:
         return json.load(r)
 
 
+# Counters since the daemon's start that tell a released booking from a lost one.
+_COUNTERS = ("hitl_reservations_total", "hitl_reservation_abandoned_total")
+_HEARTBEAT_FRESH_S = 120.0  # the lease is minutes long: a beat this recent keeps it
+
+
+def queue_counters(metrics: str) -> tuple[float, float] | None:
+    """(bookings made, bookings that left the queue without starting) since the daemon
+    started, from its /metrics text; None if it counts no bookings (pure). The second
+    counter is absent until the first one leaves."""
+    made, gone = (
+        [float(v) for v in re.findall(rf"(?m)^{n}(?:\{{.*\}})? +(\S+)$", metrics)]
+        for n in _COUNTERS
+    )
+    return (sum(made), sum(gone)) if made else None
+
+
+def was_released(before: tuple | None, now: tuple | None, heartbeat_age: float) -> bool:
+    """Whether a waiting booking the daemon no longer knows was released on purpose, not
+    lost (pure). A restart sets the counters back to 0, so counters that went on, with one
+    more booking gone from the queue, mean the same daemon let it go; and our lease did not
+    just run out if a heartbeat got through lately. Unsure = lost: book again."""
+    if before is None or now is None or heartbeat_age > _HEARTBEAT_FRESH_S:
+        return False
+    return now[0] >= before[0] and now[1] > before[1]
+
+
+def _read_counters(server: str) -> tuple[float, float] | None:
+    try:
+        with urllib.request.urlopen(f"{server}/metrics", timeout=10.0) as r:  # noqa: S310
+            return queue_counters(r.read().decode(errors="replace"))
+    except Exception:  # noqa: BLE001 (unknown: the caller books again, as before)
+        return None
+
+
 def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
     data = json.dumps(body).encode() if body is not None else b""
     req = urllib.request.Request(
@@ -792,6 +826,8 @@ class Reservation:
         self._unit: str | None = None
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
+        self._beat_ok = 0.0  # when a heartbeat last got through (see was_released)
+        self._counters: dict[str, tuple | None] = {}  # per rig, first read there
         self._next_upgrade = 0.0  # earliest next try for a higher class (see _try_upgrade)
         self._hb_stop: threading.Event | None = None
         self._held_id: str | None = None  # the active reservation this test holds
@@ -1153,8 +1189,11 @@ class Reservation:
     def _await_active_inner(self, policy: "WaitPolicy") -> None:
         watch = QueueWatch(policy, time.time())
         requeues = 0
+        self._beat_ok = time.time()
         while True:
             now = time.time()
+            if self.server not in self._counters:
+                self._counters[self.server] = _read_counters(self.server)
             reason = watch.verdict(now)
             if reason:
                 break
@@ -1164,12 +1203,21 @@ class Reservation:
             try:
                 r = _get(f"{self.server}/reservation/{self.id}")
             except urllib.error.HTTPError as e:
-                # 404 while QUEUED = the daemon lost our slot (it keeps its queue in
-                # memory; a redeploy/restart drops every waiter). Re-queue on the same
+                # 404 while QUEUED = the daemon lost our slot (an older one keeps its queue
+                # in memory; a restart drops every waiter), or somebody released it on
+                # purpose (was_released: then stop). Lost: re-queue on the same
                 # host instead of failing the test attempt — we lose our position, not
                 # the run. Bounded, so a daemon that keeps forgetting us still fails.
                 if e.code != 404 or not self._reserve_body or requeues >= _MAX_REQUEUES:
                     raise
+                age = time.time() - self._beat_ok
+                if was_released(self._counters.get(self.server), _read_counters(self.server), age):
+                    # Somebody withdrew this booking on the rig. Booking again would bring
+                    # it back as a ghost nobody asked for.
+                    raise ReserveError(
+                        f"reservation released before activating: {self.id} was withdrawn on "
+                        f"the rig while it waited (rig {self.server})"
+                    ) from e
                 old = self.id
                 try:
                     res = _post(f"{self.server}/reserve", self._reserve_body)
@@ -1182,6 +1230,7 @@ class Reservation:
                     time.sleep(5)  # daemon not listening yet; retry the GET loop
                     continue
                 self.id = res.get("id") or old
+                self._counters.pop(self.server, None)  # a new daemon counts from 0
                 requeues += 1
                 print(
                     f"requeued: daemon lost reservation {old} (restart?); now {self.id}", flush=True
@@ -1436,6 +1485,7 @@ class Reservation:
             while not self._hb_stop.wait(20):
                 try:
                     _post(f"{self.server}/reservation/{self.id}/heartbeat")
+                    self._beat_ok = time.time()
                 except Exception:  # noqa: BLE001
                     pass  # transient; the next tick retries, the reaper is the backstop
                 if self._gone_while_held():
