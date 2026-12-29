@@ -108,9 +108,10 @@ def _stage(ws: Path, stage: Path) -> None:
             continue
         _copy(md, stage / "docs" / rel)
 
-    # The design docs' measurement plots, next to the text that shows them.
-    for img in sorted((docs_dir / "design").rglob("*.png")):
-        _copy(img, stage / img.relative_to(ws))
+    # Their pictures (screenshots, measurement plots), next to the text that shows them.
+    for img in sorted(docs_dir.rglob("*")):
+        if img.suffix in {".png", ".svg"} and img.relative_to(docs_dir).parts[0] not in skip_top:
+            _copy(img, stage / img.relative_to(ws))
 
     # The programs the pages show with `literalinclude` (checked by
     # //docs:examples_test).
