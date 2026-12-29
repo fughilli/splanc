@@ -1455,6 +1455,45 @@ py_test(
     ],
 )
 
+# A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
+# Wi-Fi: never the loader, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
+# usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:
+# loader visits without end, answering over Wi-Fi once the network is there. Two holds of
+# under 30 minutes: --phases a b, then --phases c.
+py_test(
+    name = "crash_guard_check",
+    timeout = "eternal",
+    srcs = [
+        "hitl_crash_guard.py",
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_crash_guard.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # A console BOARD change on a fresh install must not cost it its verify window (rig-4's XIAO
 # C6s, 2026-12-24: firmware that restarted to apply BOARD, followed by the port reset of
 # hitl-flash's next console step, left them in the loader's recovery after every full-erase
