@@ -30,9 +30,9 @@ void netstack_mesh_leaving(void) __attribute__((weak));
 extern "C" bool lm_safe_start_active(void) __attribute__((weak));
 // main.cpp (weak, as above): the message being answered came over Bluetooth.
 extern "C" bool lm_reply_over_ble(void) __attribute__((weak));
-// main.cpp (weak, as above): nobody uses the lamp now (no app connected, nothing timed due
-// soon), so a proving visit to a written loader costs no one a dark moment they'd see.
-extern "C" bool lm_lamp_unused(void) __attribute__((weak));
+// main.cpp (weak, as above): what the lamp is doing now, for the timing of a proving visit
+// to a written loader (dark, in use, a mesh member).
+extern "C" void lm_lamp_situation(bool *dark, bool *in_use, bool *mesh_member) __attribute__((weak));
 
 static void planned_restart_prep() {
   if (lm_planned_restart_prepare) lm_planned_restart_prepare();
@@ -459,8 +459,9 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     esp_restart();
   }
   if (g_later) later_poll(now, render_alive, reachable);
-  if (ota_layout() && g_handoff_at == 0 &&
-      lm_ldrw::poll(now, ota_app_proven() && now > 20000, lm_lamp_unused && lm_lamp_unused())) {
+  lm_ldrw::Situation sit = {false, true, false};  // unknown: in use
+  if (lm_lamp_situation) lm_lamp_situation(&sit.dark, &sit.in_use, &sit.mesh_member);
+  if (ota_layout() && g_handoff_at == 0 && lm_ldrw::poll(now, ota_app_proven() && now > 20000, sit)) {
     schedule_handoff(OTA_HANDOFF_PROBE);  // back in seconds; the restart prep runs at the handoff
   }
   if (!g_pending) return;
@@ -505,8 +506,17 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         return ldrw_reply(lm_ldrw::begin(msg + m.manifest_off, m.manifest_len, ota_app_proven(), ble),
                           out, cap);
       }
-      // No app update while a written loader hasn't proven it starts: the update runs in it.
-      if (!lm_ldrw::loader_ok()) return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
+      // The update runs in the loader in place: a written one not yet started here is proven
+      // first, by a short visit within this update; with none in place, one is written first.
+      switch (lm_ldrw::update_way()) {
+        case OTA_LDRW_WAY_PROVE_FIRST:
+          schedule_handoff(OTA_HANDOFF_PROBE);
+          return status_reply(OTA_STATE_REBOOTING, "proving_loader", out, cap);
+        case OTA_LDRW_WAY_WRITE_LOADER:
+          return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
+        default:
+          break;
+      }
       // Shape, size and version order only: the LOADER is the authority on the signature
       // (it holds the trusted key), so a bad signature costs one round trip through it.
       const char *err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size,

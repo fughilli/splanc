@@ -314,33 +314,142 @@ impl Session {
     }
 }
 
-/// `ldr_ok`: the app may hand over to the loader in place and may update itself. No record:
-/// the loader the lamp came with (or the last proven one) and it verifies.
-pub fn ldr_ok(rec: Option<&Record>, loader_verifies: bool) -> bool {
-    loader_verifies && rec.map_or(true, |r| r.stage == Stage::Proven)
+
+
+
+
+// -- No dead end: what the loader in place allows, and the way out of every state ---------
+//
+// docs/design/ota.md "No way into a dead end". The loader in place is the one the app hands
+// over to (an app update, a crash loop, "restart into the loader"); the app itself can't
+// replace its own slot, so an app update needs a loader that starts.
+
+/// The factory partition's loader, as the app sees it at a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Loader {
+    /// The loader the lamp came with, a proven written one, or a write that hasn't touched
+    /// the partition yet: hand over as always.
+    Usable,
+    /// Written and verified, not yet started here: the next update proves it first (a short
+    /// visit and back), or a visit while the lamp is dark.
+    Unproven,
+    /// It started and gave up (`ldr_fail` = its marker's version): never handed over to; write
+    /// a loader again (the same release later, or an older one known to be good).
+    Failed,
+    /// Half written or not verifying: finish the write, or write any other signed loader.
+    Broken,
 }
 
-/// May an unfinished write go on now? Starting follows [`may_write`] (on 4 MB Wi-Fi only).
-/// Finishing a write whose factory partition doesn't verify may use any link, Bluetooth
-/// included (12 minutes): a lamp whose Wi-Fi never comes back must not stay without a loader.
-pub fn may_resume(rec: Option<&Record>, factory_verifies: bool, link: Link, big_flash: bool) -> bool {
+/// `failed`: `ldr_fail` equals the written loader's marker version.
+pub fn loader_state(rec: Option<&Record>, factory_verifies: bool, failed: bool) -> Loader {
+    if !factory_verifies {
+        return Loader::Broken;
+    }
     match rec {
-        Some(r) if r.stage == Stage::Writing && !factory_verifies => true,
-        _ => big_flash || link == Link::Wifi,
+        None => Loader::Usable,
+        Some(r) => match r.stage {
+            Stage::Proven => Loader::Usable,
+            Stage::Writing if r.chain.next_block == 0 => Loader::Usable,
+            Stage::Writing => Loader::Broken,
+            Stage::Written if failed => Loader::Failed,
+            Stage::Written => Loader::Unproven,
+        },
     }
 }
 
-/// A user's "forget Wi-Fi" waits only while the factory partition really doesn't verify (the
-/// app says why, and that it is until the write is finished). Written or Proven, or no write:
-/// at once.
-pub fn forget_wifi_waits(factory_verifies: bool) -> bool {
-    !factory_verifies
+/// The app may hand over to the loader in place (update, crash loop, restart into it).
+pub fn ldr_ok(state: Loader) -> bool {
+    state == Loader::Usable
 }
 
-/// The proving visit stops the effects for its few seconds: only for a Written loader, and
-/// only while nobody uses the lamp (no app connected, no show time or cue pending).
-pub fn may_probe(rec: Option<&Record>, app_connected: bool, timed_pending: bool) -> bool {
-    matches!(rec, Some(r) if r.stage == Stage::Written) && !app_connected && !timed_pending
+/// What an app update offer does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateWay {
+    /// Hand over to the loader in place, as always.
+    Go,
+    /// Visit the written loader first (`OTA_HANDOFF_PROBE`, a few seconds dark, expected in an
+    /// update the user just started), then the client offers the update again.
+    ProveFirst,
+    /// No loader to update in: write one first (`loader_unproven`); over Wi-Fi or Bluetooth.
+    WriteLoader,
+}
+
+pub fn app_update_way(state: Loader) -> UpdateWay {
+    match state {
+        Loader::Usable => UpdateWay::Go,
+        Loader::Unproven => UpdateWay::ProveFirst,
+        Loader::Failed | Loader::Broken => UpdateWay::WriteLoader,
+    }
+}
+
+/// May a loader write begin (or resume) now? With a loader in place: [`may_write`] (proven app,
+/// good starts; Wi-Fi only on 4 MB). Without one (Failed, Broken) there is nothing left to
+/// protect: any link, Bluetooth included, so a lamp whose Wi-Fi never comes back still gets
+/// a loader again.
+pub fn may_write_loader(state: Loader, good_starts: u8, stable: bool, link: Link, big_flash: bool) -> Result<(), Wait> {
+    match state {
+        Loader::Failed | Loader::Broken => Ok(()),
+        Loader::Usable | Loader::Unproven => may_write(good_starts, stable, link, big_flash),
+    }
+}
+
+/// A user's "forget Wi-Fi" waits only while there is no loader in place (the app says why,
+/// and how long: until the write is finished, about 12 minutes over Bluetooth).
+pub fn forget_wifi_waits(state: Loader) -> bool {
+    matches!(state, Loader::Failed | Loader::Broken)
+}
+
+/// Why a proving visit is taken now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chance {
+    /// The user just started an update: a short dark time is expected anyway.
+    Update,
+    /// The lamp is off or dark and nobody uses it.
+    Dark,
+    /// No other chance for [`OVERDUE_MS`]: one lamp at a time, never two of a mesh together.
+    Overdue,
+}
+
+/// (c) is off until the dark time of a visit is measured on the boards.
+pub const OVERDUE_ENABLED: bool = false;
+pub const OVERDUE_MS: u64 = 24 * 3600 * 1000;
+/// Automatic visits without an answer (neither `ldr_up` nor `ldr_fail`) per written loader;
+/// after them only an update the user starts visits again (or a write of a loader).
+pub const AUTO_VISITS: u8 = 3;
+
+/// The lamp's situation for a proving visit.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Moment {
+    pub update_started: bool,
+    /// Off, or dark (power target off).
+    pub dark: bool,
+    /// An app connected, something timed due soon, a mesh member's group look, cue or beat.
+    pub in_use: bool,
+    pub auto_visits: u8,
+    /// Since the written loader's last chance (ms).
+    pub since_chance_ms: u64,
+    pub mesh_member: bool,
+    /// No other member of the mesh is on a visit (the mesh's turn is ours).
+    pub mesh_turn: bool,
+}
+
+pub fn probe_now(state: Loader, m: &Moment, overdue_enabled: bool) -> Option<Chance> {
+    if state != Loader::Unproven {
+        return None;
+    }
+    if m.update_started {
+        return Some(Chance::Update);
+    }
+    if m.auto_visits >= AUTO_VISITS {
+        return None;
+    }
+    if m.dark && !m.in_use {
+        return Some(Chance::Dark);
+    }
+    if overdue_enabled && m.since_chance_ms >= OVERDUE_MS && (!m.mesh_member || m.mesh_turn) {
+        return Some(Chance::Overdue);
+    }
+    None
 }
 
 /// The record's stored form: head[32] version size next_block (u32le) expect[32] stage.
@@ -567,23 +676,114 @@ pub unsafe extern "C" fn ota_ldrw_state(io: *const OtaLdrIo, out: *mut OtaLdrwSt
     true
 }
 
+/// The chain head of the first `size` bytes of the factory partition: the loader in place,
+/// so a later write of exactly it is known (it has run here: proven at once).
+///
+/// # Safety
+/// `io` valid, `out` writable for 32 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_head_of_factory(io: *const OtaLdrIo, size: u32, out: *mut u8) -> bool {
+    let Some(io) = io.as_ref() else { return false };
+    if out.is_null() || size == 0 {
+        return false;
+    }
+    let mut f = IoSectors(io);
+    let mut bad = false;
+    let h = head_of_by(size, |i, h| bad |= f.hash(i, block_len(size, i), h).is_err());
+    if bad {
+        return false;
+    }
+    core::ptr::copy_nonoverlapping(h.as_ptr(), out, 32);
+    true
+}
+
 /// End this session (the record stays: a later begin with the same loader resumes).
 #[no_mangle]
 pub extern "C" fn ota_ldrw_end() {
     unsafe { *core::ptr::addr_of_mut!(SESSION) = None };
 }
 
-/// [`may_write`]: 0 may, 1 not proven, 2 Wi-Fi only. `link`: 0 Wi-Fi, 1 Bluetooth, 2 staged.
-#[no_mangle]
-pub extern "C" fn ota_ldrw_may_write(good_starts: u8, stable: bool, link: u8, big_flash: bool) -> u8 {
-    let l = match link {
+fn state_of(c: u8) -> Loader {
+    match c {
+        0 => Loader::Usable,
+        1 => Loader::Unproven,
+        2 => Loader::Failed,
+        _ => Loader::Broken,
+    }
+}
+
+fn link_of(c: u8) -> Link {
+    match c {
         0 => Link::Wifi,
         1 => Link::Bluetooth,
         _ => Link::Staged,
-    };
-    match may_write(good_starts, stable, l, big_flash) {
+    }
+}
+
+/// [`loader_state`] of the stored record: 0 usable, 1 unproven, 2 failed, 3 broken.
+///
+/// # Safety
+/// `io` valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_loader_state(io: *const OtaLdrIo, factory_verifies: bool, failed: bool) -> u8 {
+    let rec = io.as_ref().and_then(|io| IoStore(io).get());
+    loader_state(rec.as_ref(), factory_verifies, failed) as u8
+}
+
+/// [`app_update_way`]: 0 go, 1 prove first, 2 write a loader first.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_update_way(state: u8) -> u8 {
+    app_update_way(state_of(state)) as u8
+}
+
+/// [`may_write_loader`]: 0 may, 1 not proven, 2 Wi-Fi only. `link`: 0 Wi-Fi, 1 Bluetooth, 2 staged.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_may_write(state: u8, good_starts: u8, stable: bool, link: u8, big_flash: bool) -> u8 {
+    match may_write_loader(state_of(state), good_starts, stable, link_of(link), big_flash) {
         Ok(()) => 0,
         Err(Wait::NotProven) => 1,
         Err(Wait::WifiOnly) => 2,
+    }
+}
+
+/// [`forget_wifi_waits`].
+#[no_mangle]
+pub extern "C" fn ota_ldrw_forget_waits(state: u8) -> bool {
+    forget_wifi_waits(state_of(state))
+}
+
+/// [`Moment`] for C.
+#[repr(C)]
+pub struct OtaLdrwMoment {
+    pub update_started: bool,
+    pub dark: bool,
+    pub in_use: bool,
+    pub auto_visits: u8,
+    pub since_chance_ms: u64,
+    pub mesh_member: bool,
+    pub mesh_turn: bool,
+}
+
+/// [`probe_now`] with [`OVERDUE_ENABLED`]: 0 not now, 1 update, 2 dark, 3 overdue.
+///
+/// # Safety
+/// `m` valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_probe_now(state: u8, m: *const OtaLdrwMoment) -> u8 {
+    let Some(m) = m.as_ref() else { return 0 };
+    let mo = Moment {
+        update_started: m.update_started,
+        dark: m.dark,
+        in_use: m.in_use,
+        auto_visits: m.auto_visits,
+        since_chance_ms: m.since_chance_ms,
+        mesh_member: m.mesh_member,
+        mesh_turn: m.mesh_turn,
+    };
+    match probe_now(state_of(state), &mo, OVERDUE_ENABLED) {
+        None => 0,
+        Some(Chance::Update) => 1,
+        Some(Chance::Dark) => 2,
+        Some(Chance::Overdue) => 3,
     }
 }

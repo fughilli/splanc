@@ -35,15 +35,27 @@ Answer abort();
 Answer status();  // where the session stands (ota_finish: the last record ends it by itself)
 bool active();
 
-// From the loop: counts this start good once stable; true when the proving visit is due now
-// (a Written loader, a lamp nobody uses: the caller hands over with OTA_HANDOFF_PROBE).
-bool poll(uint32_t now, bool stable, bool unused);
+// What the lamp is doing, for a proving visit's timing.
+struct Situation {
+  bool dark;         // off (power target off)
+  bool in_use;       // an app connected, something timed due soon, a mesh look/cue/beat
+  bool mesh_member;  // in a mesh: never two lamps of it on a visit together
+};
 
-// The app may hand over to the loader and may update itself: the loader the lamp came with
-// (no record), or a written one that started here and reported back.
+// From the loop: counts this start good once stable; true when a proving visit is due now
+// (the caller hands over with OTA_HANDOFF_PROBE).
+bool poll(uint32_t now, bool stable, const Situation &sit);
+
+// An app update offer: OTA_LDRW_WAY_GO (hand over as always), _PROVE_FIRST (hand over with
+// OTA_HANDOFF_PROBE; the client offers again after it), _WRITE_LOADER (refuse:
+// loader_unproven, a loader has to be written first).
+uint8_t update_way();
+
+// The app may hand over to the loader in place: the one the lamp came with, a written one
+// that started here and reported back, or one a write hasn't touched yet.
 bool loader_ok();
 
-// A user's "forget Wi-Fi" waits: the factory partition doesn't verify (a write under way).
+// A user's "forget Wi-Fi" waits: no loader in place (half written, or failed here).
 bool forget_waits();
 
 }  // namespace lm_ldrw

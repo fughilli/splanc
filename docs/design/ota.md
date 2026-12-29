@@ -187,6 +187,28 @@ prevention helps: the app checks a new loader's image header against the board b
 erases the old one, and the release tests start every signed loader, `probe` included, on
 every board class.
 
+#### While the app writes a new loader (#1989)
+
+The app writes the factory partition itself (the loader can't replace itself); the loader in
+place is then one of four states (`ldr_write.rs` `loader_state`, host-tested, with a search
+that every state below reaches a working update by wireless moves alone). "Write a loader"
+means any signed loader for the board, over Wi-Fi or Bluetooth: the release's, a later one,
+or the lamp's own (the one it ran before the first write; its chain head is noted in NVS
+`splanc_ldrw/own` before anything is erased, and again whenever a written loader is proven).
+Writing its own back needs no marker and no visit: it has started on this lamp before. The
+release bundle carries both packages (`loader_package` and `loader_return_package`, the
+previous field release's loader), so this works without internet.
+
+| State | What happens | The way back |
+|---|---|---|
+| Write begun, partition not touched yet | the old loader is in place: updates, crash loops and "restart into the loader" as always | none needed; the write resumes later |
+| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); "forget Wi-Fi" waits (about 12 min over Bluetooth); the app keeps running | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
+| Written, not yet started here | no hand-over yet. A visit (`probe`, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group's look), at most 3 automatic visits; (b) within an update the user starts (`proving_loader`), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured | by itself at the next dark moment, or the next update |
+| ... the visit gets no answer (power cut during it) | as above; automatic visits stop after 3 | the next update visits again; or write a loader |
+| **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`); "forget Wi-Fi" waits | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit, it is in place at once), or another release, over Wi-Fi or Bluetooth; then the update |
+| Written and proven (`ldr_up` = its marker version) | the loader in place, as always | none needed |
+| ... and the settings store is full | a write whose record can't be stored doesn't begin (nothing erased); a record that lags keeps at most one block to rewrite | the write resumes once a later start has room |
+
 ### A loader that can't start
 
 The bootloader starts the loader again and again, whatever happens to it, so the loader
