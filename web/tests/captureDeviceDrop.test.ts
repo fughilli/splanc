@@ -332,6 +332,6 @@ test("a map the device refused says why, not 'device offline', and stays in the 
   assert.equal(run.saved.length, 1, "saved to the library all the same");
   assert.deepEqual(run.navigations, ["/map/lib-1"]);
   assert.deepEqual(run.toasts, [
-    `Saved ${LEDS} LEDs. The map is on this phone, but not on the lamp: ${why}. You can send it again from the map.`,
+    `Saved ${LEDS} LEDs. The map is in this app, but not on the lamp. ${why}. You can send it again from the map.`,
   ]);
 });

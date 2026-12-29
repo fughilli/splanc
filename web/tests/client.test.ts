@@ -687,7 +687,7 @@ test("a server error rejects the pending request", async () => {
 
   const stopP = client.stopMapping();
   s.receive({ type: "error", code: "no_session", message: "no active capture session" });
-  await assert.rejects(stopP, /no_session/);
+  await assert.rejects(stopP, { code: "no_session" });
 });
 
 test("detection batches survive a reconnect (M7 acceptance)", async () => {
@@ -1727,7 +1727,7 @@ test("a pipelined upload fails on an out-of-order ack and on a device error", as
   const b = client.submitEffect("fx-b", fxb, true);
   await tick();
   s.receive({ type: "error", code: "upload_failed", message: "no room" });
-  await assert.rejects(b, /upload_failed/);
+  await assert.rejects(b, { code: "upload_failed" });
 });
 
 test("a P4 lamp whose player failed to start: said once, and asked again until it is up", async () => {

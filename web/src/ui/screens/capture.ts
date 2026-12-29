@@ -2759,8 +2759,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
     if (push.to !== null) toast(done);
     else if (push.refused === null) toast(`${done} — device offline, not pushed`);
     else {
-      const why = push.refused.replace(/[.\s]+$/, "");
-      toast(`${done}. The map is on this phone, but not on the lamp: ${why}. You can send it again from the map.`, { error: true, ms: 9000 });
+      const said = push.refused.replace(/[.\s]+$/, "");
+      const why = said.charAt(0).toUpperCase() + said.slice(1);
+      toast(`${done}. The map is in this app, but not on the lamp. ${why}. You can send it again from the map.`, { error: true, ms: 9000 });
     }
   }
 
