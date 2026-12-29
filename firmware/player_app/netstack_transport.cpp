@@ -2536,6 +2536,7 @@ static bool ws_pump() {
         const uint32_t fd0 = (uint32_t)esp_timer_get_time();
         const uint32_t fprio = (uint32_t)uxTaskPriorityGet(nullptr);  // the slow-ws log's
         int tn = lm_ws_dispatch(payload, (size_t)h.payload_len, &reply);
+        if (lm_ws_greeting && g_leased) tn = lm_ws_greeting(payload, (size_t)h.payload_len, reply, tn, g_offer_ip);
         const uint32_t fd1 = (uint32_t)esp_timer_get_time();
         // < 0: the app asks to drop the session (netstack_transport.h): an upload window it
         // could not take, the P4's reply undelivered over the link. The client resumes.
