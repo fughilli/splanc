@@ -2286,6 +2286,11 @@ class GangMember(Reservation):
         # parent's (the whole gang is one reservation).
         return self.parent.wifi_stations(dut_ip)
 
+    def _raise_if_lost(self) -> None:
+        # The daemon knows the gang by the parent's id only: it answers 404 for
+        # "<id>-<i>", so any dropped ssh connection to a member read as rig-lost.
+        self.parent._raise_if_lost()
+
     def acquire(self) -> None:  # pragma: no cover — members come from the parent
         raise ReserveError("a gang member is acquired through its parent reservation")
 
