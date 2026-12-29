@@ -138,11 +138,42 @@ rust.toolchain(
     ]
 ]
 
+# ESP32-C3 (rv32imc): the same toolchain as the C6's without the A extension. The C3 has no
+# atomic instructions, and @rust_toolchains//:all would hand it the C6's, whose swap or
+# fetch_add compiles and then panics on the board (#2292). With -a they are calls to ESP-IDF's
+# __atomic_* functions, which mask interrupts. Not the riscv32imc triple: its core has no
+# compare-and-swap at all. Registered through //firmware/c3/rust.
+[
+    rust.repository_set(
+        name = "rust_{}_esp32c3".format(exec_name),
+        edition = "2021",
+        exec_triple = exec_triple,
+        extra_rustc_flags = ["-Ctarget-feature=-a"],
+        target_compatible_with = [
+            "@platforms//cpu:riscv32",
+            "@platforms//os:none",
+            "@embedded//platforms:esp32c3_board",
+        ],
+        target_triple = "riscv32imac-unknown-none-elf",
+        versions = ["1.85.0"],
+    )
+    for exec_name, exec_triple in [
+        ("macos_aarch64", "aarch64-apple-darwin"),
+        ("macos_x86_64", "x86_64-apple-darwin"),
+        ("linux_aarch64", "aarch64-unknown-linux-gnu"),
+        ("linux_x86_64", "x86_64-unknown-linux-gnu"),
+    ]
+]
+
 use_repo(
     rust,
+    "rust_linux_aarch64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_linux_aarch64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_linux_x86_64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_linux_x86_64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_macos_aarch64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_macos_aarch64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
+    "rust_macos_x86_64_esp32c3__riscv32imac-unknown-none-elf__stable_tools",
     "rust_macos_x86_64_riscv32imafc__riscv32imafc-unknown-none-elf__stable_tools",
     # musl tools per EXEC host (the static player's rust-lld/rustc run on the
     # build host): linux container (aarch64) + x86_64-linux (CI) + macOS deploy
@@ -170,6 +201,8 @@ register_toolchains(
 
 # ESP32-P4 Rust, ahead of the hub (see the repository_set above).
 register_toolchains("//firmware/p4/rust:all")
+
+register_toolchains("//firmware/c3/rust:all")
 
 register_toolchains("@rust_toolchains//:all")
 
