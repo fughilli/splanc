@@ -1,7 +1,7 @@
 // Driver: read one splanc.touch and publish its tap counter to the other pieces.
 export int taps : topic "pad/taps";
 
-int cfg_addr() { return 48; }  // 0x30
+int cfg_addr() { return 49; }  // 0x31: what the bus scan found on the owner's board 3 (factory: 0x30)
 
 void poll() {
   if (i2c_present(cfg_addr()) == 0) { return; }
