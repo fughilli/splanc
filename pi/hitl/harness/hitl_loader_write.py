@@ -189,7 +189,7 @@ class Hold(Gate):
             )
         except oc.OtaError as e:
             _log(f"{what}: refused: {e.code}")
-            return False
+            return self.check(False, f"{what} (refused: {e.code})")
         return self.check(ok, what)
 
     def proven_and_counted(self, pkg: str) -> None:
@@ -310,7 +310,7 @@ def phase_full(h: Hold, a, r) -> None:
     con = h.con
     con.close()
     r.ssh_serialized(
-        f"esptool --chip esp32c6 -p /dev/ttyACM0 --before {r.esptool_before} "
+        f'esptool --chip esp32c6 -p "$HITL_TTY" --before {r.esptool_before} '
         f"--after hard_reset write_flash 0x9000 {remote} && rm -f {remote}",
         capture=True,
         timeout=120,
@@ -367,13 +367,19 @@ def run(a) -> int:
                 )
                 if fp.returncode != 0:
                     raise SystemExit(f"flash rc={fp.returncode}")
-                size = re.search(r"(\d+)MB flash", fp.stdout or "")
+                size = re.search(
+                    r"(\d+)MB flash", (fp.stdout or "") + (getattr(fp, "stderr", None) or "")
+                )
                 _log(f"phase {phase} on {r._unit}, flash {size.group(1) if size else '?'} MB")
                 wire_provision_dut(r, *r.wifi(), 60)
                 con = Console(r, None)
                 h = Hold(r, stack, con)
                 stack.callback(lambda: h.con.close())
+                # The console starts after the lamp got its address: restart it to see the
+                # lease, or the tunnel has nowhere to go (as the safe-start gate does).
+                h.restart()
                 assert con.ask("SAFE", r"\[safe\] active=0", 60), "no console"
+                assert con.ask("", core.LEASE.pattern, 90, since=0) is not None, "no address"
                 if phase != "full":
                     h.proven_and_counted(a.app_ota)
                 {
@@ -396,11 +402,17 @@ def run(a) -> int:
                     try:
                         fp = r.ssh_serialized(
                             f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{rb} --erase-fs "
-                            "--monitor --monitor-seconds 25",
+                            "--monitor --monitor-seconds 45",
                             capture=True,
                             timeout=300,
                         )
-                        ok = fp.returncode == 0 and a.restore_version in (fp.stdout or "")
+                        # 1.19.5 prints no version at boot: its identity line names the build.
+                        out = (fp.stdout or "") + (getattr(fp, "stderr", None) or "")
+                        ok = fp.returncode == 0 and bool(
+                            re.search(rf"identity .*? build {re.escape(a.restore_build)}\b", out)
+                        )
+                        if not ok:
+                            _log(f"[restore] output tail: {out[-600:]}")
                         _log(
                             f"[restore] {rb} (try {attempt}): rc={fp.returncode}, {a.restore_version} read back: {ok}"
                         )
@@ -437,6 +449,7 @@ def main() -> int:
         ap.add_argument(f"--{f}", required=True)
     ap.add_argument("--loader-version", default="1020000")
     ap.add_argument("--restore-version", default="1.19.5")
+    ap.add_argument("--restore-build", default="5cace5a7")  # firmware-v1.19.5
     a = ap.parse_args()
     for f in (
         "bundle",
