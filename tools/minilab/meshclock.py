@@ -1,11 +1,13 @@
 """TEST ONLY: is the shared clock of the three boards good enough to judge a beat test? Reads only.
 
     bazel run //tools/minilab:meshclock -- watch 3=ADDRESS A=ADDRESS B=ADDRESS [--seconds 60]
-    bazel run //tools/minilab:meshclock -- logs RUN-FOLDER [--from 21:30 --to 05:00]
+    bazel run //tools/minilab:meshclock -- logs RUN-FOLDER [--from 21:30 --to 05:00] [--lines]
 
-watch asks every board over Wi-Fi (no cable) and says GOOD or BAD every 5 s. It sends no command that sets a show
-time. logs says per board how long the clock was good in a recorded run. qerr is in microseconds: how far a board is
+watch asks every board over Wi-Fi (no cable) and says GOOD or BAD every 2 s. It sends no command that sets a show
+time. At its end it says which times to leave out of a beat test, and whether the test counts.
+logs says per board how long the clock was good in a recorded run. qerr is in microseconds: how far a board is
 from the others plus how unsure it is of them. A board that trusts nobody shows over 1000, or no sources.
+--lines prints every reading of 200 or more with what was measured then and what else happened within 10 s.
 """
 
 import argparse
@@ -19,6 +21,10 @@ import time
 from records import need, records, run
 
 GOOD, FAULT = 200, 1000
+UNKNOWN = 0xFFFFFFFF  # nothing compared yet: no number
+MARGIN = 5.0  # s left out before and after each bad reading
+MOST = 20.0  # % of a test that may be left out
+LEAST = 480.0  # s that must be left
 SIZE = 64  # what is read of a telemetry record (layout 1; it is longer)
 
 
@@ -37,6 +43,47 @@ def telemetry(rec: bytes) -> dict:
     }
 
 
+def left_out(readings: list) -> list:
+    """(from, to) to leave out: from the last good reading before a bad one to the next good one, and MARGIN more."""
+    out: list = []
+    for i, (t, ok) in enumerate(readings):
+        if ok:
+            continue
+        lo = readings[i - 1][0] if i else t
+        hi = readings[i + 1][0] if i + 1 < len(readings) else t
+        lo, hi = max(lo - MARGIN, readings[0][0]), min(hi + MARGIN, readings[-1][0])
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(hi, out[-1][1]))
+        else:
+            out.append((lo, hi))
+    return out
+
+
+def verdict(readings: list, epoch: bool) -> str:
+    """What a beat test measured during these readings is worth."""
+    if len(readings) < 2:
+        return "BEAT TEST DOESN'T COUNT: fewer than 2 readings"
+    of = readings[-1][0] - readings[0][0]
+    cut = left_out(readings)
+    gone = sum(b - a for a, b in cut)
+    day = lambda t: time.strftime("%H:%M:%S", time.localtime(t))  # noqa: E731
+    text = "leave out: %s\n" % (", ".join("%s-%s" % (day(a), day(b)) for a, b in cut) or "nothing")
+    text += "left out %.0f of %.0f s (%.1f %%), %.0f s remain\n" % (
+        gone,
+        of,
+        100 * gone / of,
+        of - gone,
+    )
+    why = []
+    if epoch:
+        why.append("a show time was set")
+    if gone > of * MOST / 100:
+        why.append("more than %.0f %% left out" % MOST)
+    if of - gone < LEAST:
+        why.append("less than %.0f s remain" % LEAST)
+    return text + ("BEAT TEST DOESN'T COUNT: " + ", ".join(why) if why else "BEAT TEST COUNTS")
+
+
 def fault(b: dict, others: int) -> str:
     """Why this board's clock can't be used for the test ('' = it can)."""
     if not b["known"] or b["sync"] != 2:
@@ -45,6 +92,8 @@ def fault(b: dict, others: int) -> str:
         return "a show time is set: restart all boards at the same time"
     if b["src"] < others or b["agree"] < others:
         return "agrees with %d of %d others" % (b["agree"], others)
+    if b["qerr"] == UNKNOWN:
+        return "qerr unknown"
     if b["qerr"] >= GOOD:
         return "qerr %d" % b["qerr"]
     return ""
@@ -68,7 +117,7 @@ async def watch(lamps: list, seconds: float, every: float) -> int:
             raise
 
     boards = [(n, update.Lamp(h, 443)) for n, h in lamps]
-    end, good, bad = time.monotonic() + seconds, 0, 0
+    end, seen, epoch = time.monotonic() + seconds, [], False
     try:
         while time.monotonic() < end:
             t = time.monotonic()
@@ -84,8 +133,8 @@ async def watch(lamps: list, seconds: float, every: float) -> int:
                     "%s: qerr=%d src=%d/%d%s"
                     % (n, b["qerr"], b["agree"], b["src"], " (%s)" % why if why else "")
                 )
-                ok = ok and not why
-            good, bad = good + ok, bad + (not ok)
+                ok, epoch = ok and not why, epoch or b["epoch"]
+            seen.append((time.time(), ok))
             print(
                 time.strftime("%H:%M:%S"), "GOOD" if ok else "BAD ", " | ".join(words), flush=True
             )
@@ -93,8 +142,10 @@ async def watch(lamps: list, seconds: float, every: float) -> int:
     finally:
         for _, x in boards:
             await x.close()
-    print("good %d, bad %d of %d readings" % (good, bad, good + bad))
-    return int(bad > 0 or not good)
+    good = sum(ok for _, ok in seen)
+    print("good %d, bad %d of %d readings" % (good, len(seen) - good, len(seen)))
+    print(verdict(seen, epoch))
+    return int(good < len(seen) or not good)
 
 
 def stretches(v: list, limit: int) -> list:
@@ -114,7 +165,31 @@ def of_day(t: float, lo: str, hi: str) -> bool:
     return lo <= x < hi if lo <= hi else x >= lo or x < hi
 
 
-def logs(folder: str, lo: str, hi: str) -> int:
+def spikes(path: str, rows: list, near: list, lats: list) -> None:
+    """Every reading of GOOD or more, with what decides its cause."""
+    for t, f in rows:
+        lat = {}
+        for x, peer, v in lats:
+            if t - 10 <= x <= t + 1:
+                lat[peer] = (
+                    v if len(v) < 8 else "none"
+                )  # not measured yet: the smallest number there is
+        by: dict = {}
+        for x, w in near:
+            if abs(x - t) <= 10 and (w not in by or abs(x - t) < abs(by[w])):
+                by[w] = x - t
+        print(
+            "    %s qoff=%s qerr=%s err=%s spread=%s src=%s lat=%s | %s"
+            % (
+                time.strftime("%H:%M:%S", time.localtime(t)),
+                *(f.get(k, "?") for k in ("qoff", "qerr", "err", "spread", "src")),
+                ",".join(lat.values()) or "?",
+                "; ".join("%+.0f s %s" % (d, w) for w, d in by.items()) or "-",
+            )
+        )
+
+
+def logs(folder: str, lo: str, hi: str, lines: bool = False) -> int:
     paths = sorted(glob.glob(os.path.join(folder, "board*.log")))
     if not paths:
         print("no board*.log in %s" % folder)
@@ -122,16 +197,30 @@ def logs(folder: str, lo: str, hi: str) -> int:
     for path in paths:
         v, src, reps, epochs, alone = [], collections.Counter(), collections.Counter(), [], []
         first = last = None
+        unknown, rows, near, lats = 0, [], [], []
         for t, k, rest in records(path):
-            if k != "[mt]" or not of_day(t, lo, hi):
+            if not of_day(t, lo, hi):
                 continue
+            if k in ("[wifi]", "[ble]") or k == "[mesh]" and rest.startswith("channel"):
+                # The kind of line only: the rest can hold addresses and network names.
+                near.append((t, k + (" channel" if k == "[mesh]" else "")))
+            if k != "[mt]":
+                continue
+            if rest.startswith(("sync ", "step ", "state ")):
+                near.append((t, "clock " + " ".join(rest.split()[:2])))
             f = dict(x.split("=", 1) for x in rest.split() if "=" in x)
             if rest.startswith("epoch "):
                 epochs.append((t, rest.split(" gen=")[0]))
             elif rest.startswith("time ") and f.get("epochs", "0") != "0":
                 epochs.append((t, "epochs=" + f["epochs"]))
+            elif rest.startswith("peer "):
+                lats.append((t, f.get("id", "?"), f.get("lat", "?")))
+            elif rest.startswith("st ") and f.get("qerr") == str(UNKNOWN):
+                unknown += 1
             elif rest.startswith("st ") and f.get("qerr", "").isdigit():
                 q = int(f["qerr"])
+                if q >= GOOD:
+                    rows.append((t, f))
                 v.append((t, q))
                 src[f.get("src", "?")] += 1
                 reps[f.get("rep", rest.split()[1])] += 1
@@ -152,6 +241,8 @@ def logs(folder: str, lo: str, hi: str) -> int:
                 q[-1],
             )
         )
+        if unknown:
+            print("  unknown (nothing compared yet): %d readings, not counted" % unknown)
         for limit in (GOOD, FAULT):
             s = stretches(v, limit)
             print(
@@ -184,6 +275,8 @@ def logs(folder: str, lo: str, hi: str) -> int:
                 ),
             )
         )
+        if lines:
+            spikes(path, rows, near, lats)
         print("  agree/sources %s; reported %s" % (dict(src.most_common(6)), dict(reps)))
         print(
             "  show time: %s"
@@ -208,7 +301,8 @@ def main() -> int:
     ap.add_argument("what", choices=("watch", "logs"))
     ap.add_argument("where", nargs="+")
     ap.add_argument("--seconds", type=float, default=60)
-    ap.add_argument("--every", type=float, default=5)
+    ap.add_argument("--every", type=float, default=2)
+    ap.add_argument("--lines", action="store_true", help="logs: every reading of 200 or more")
     ap.add_argument(
         "--from", dest="lo", default="00:00", help="logs: from this time of day (HH:MM)"
     )
@@ -216,7 +310,7 @@ def main() -> int:
     a = ap.parse_args()
     if a.what == "logs":
         base = os.environ.get("BUILD_WORKING_DIRECTORY", ".")
-        return logs(os.path.join(base, os.path.expanduser(a.where[0])), a.lo, a.hi)
+        return logs(os.path.join(base, os.path.expanduser(a.where[0])), a.lo, a.hi, a.lines)
     lamps = [tuple(x.split("=", 1)) for x in a.where]
     if any(len(x) != 2 for x in lamps) or len(lamps) < 2:
         ap.error("watch needs at least two NAME=ADDRESS")

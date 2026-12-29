@@ -35,7 +35,7 @@ class Clock(unittest.TestCase):
         with self.assertRaises(ValueError):
             meshclock.telemetry(b"\1" * 20)
 
-    def page(self, q, extra=""):
+    def page(self, q, extra="", lines=False):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "board1.log"), "w") as f:
                 for i, x in enumerate(q):
@@ -46,7 +46,7 @@ class Clock(unittest.TestCase):
                 f.write(extra)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                self.assertEqual(meshclock.logs(d, "00:00", "24:00"), 0)
+                self.assertEqual(meshclock.logs(d, "00:00", "24:00", lines), 0)
             return out.getvalue()
 
     def test_one_long_stretch_is_told_from_scattered_readings(self):
@@ -65,6 +65,37 @@ class Clock(unittest.TestCase):
             "err under 100): 10 readings in 10 stretches; longest 0 s (1 readings)",
             self.page(spread),
         )
+
+    def test_a_spike_is_shown_with_what_decides_its_cause(self):
+        t = T0 + 5 * 10**7
+        x = "%d [mt] st synced now=1 err=40 qoff=12 qerr=1070 spread=9 src=2/2\n" % t
+        x += "%d [mt] peer id=00aa lat=-1003\n%d [wifi] joined SECRETNAME\n" % (
+            t - 10**6,
+            t - 2 * 10**6,
+        )
+        x += "%d [mt] st synced now=1 err=40 qoff=0 qerr=4294967295 spread=0 src=0/1\n" % t
+        page = self.page([60] * 20, x, lines=True)
+        self.assertIn("qoff=12 qerr=1070 err=40 spread=9 src=2/2 lat=-1003 | -2 s [wifi]", page)
+        self.assertNotIn("SECRETNAME", page)
+        self.assertIn("unknown (nothing compared yet): 1 readings", page)
+        self.assertIn("highest 1070", page)
+
+    def test_short_spikes_cost_their_time_and_many_cost_the_test(self):
+        def run(bad, n=301, epoch=False):
+            return meshclock.verdict([(1000.0 + 2 * i, i not in bad) for i in range(n)], epoch)
+
+        self.assertIn("left out 0 of 600 s", run([]))
+        self.assertEqual(
+            meshclock.left_out([(0.0, True), (20.0, False), (40.0, True), (60.0, True)]),
+            [(0.0, 45.0)],
+        )
+        self.assertIn("left out 14 of 600 s", run([100]))
+        self.assertIn("left out 16 of 600 s", run([100, 101]))
+        self.assertIn("TEST COUNTS", run([100, 200]))
+        self.assertIn("more than 20 %", run(range(0, 300, 10)))
+        self.assertIn("less than 480 s", run([], n=100))
+        self.assertIn("show time", run([], epoch=True))
+        self.assertIn("DOESN'T COUNT", meshclock.verdict([], False))
 
     def test_a_show_time_is_reported(self):
         self.assertIn("none seen", self.page([60] * 20))
