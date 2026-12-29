@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6278,
+    "test_cases": 6279,
     "test_cases_owned": 1072,
-    "test_cases_unowned": 5206,
+    "test_cases_unowned": 5207,
     "test_cases_quarantined": 0,
     "gaps": 126
   },
@@ -488,6 +488,15 @@
         "in_lane": true
       },
       "//agent:relay_e2e_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//agent:relay_erase_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -9268,6 +9277,16 @@
     {
       "case": "//agent:relay_e2e_test#[target]",
       "target": "//agent:relay_e2e_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:relay_erase_test#[target]",
+      "target": "//agent:relay_erase_test",
       "path": "[target]",
       "owner": null,
       "via": null,
