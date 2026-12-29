@@ -88,21 +88,57 @@ def read_elf(path, hp=SRAM, lp=LP_SRAM):
     return sections, syms, abs_syms
 
 
-def elf_u32(path, sym):
-    """The u32 a data symbol holds in the ELF (from its section's file bytes)."""
-    f = open(path, "rb").read()
-    shoff = struct.unpack_from("<I", f, 0x20)[0]
-    shentsize, shnum, _ = struct.unpack_from("<HHH", f, 0x2E)
-    secs = [struct.unpack_from("<10I", f, shoff + i * shentsize) for i in range(shnum)]
-    symtab = next(s for s in secs if s[1] == 2)
-    strtab = secs[symtab[6]]
-    for o in range(symtab[4], symtab[4] + symtab[5], 16):
-        st_name, value, _size, _info, _other, shndx = struct.unpack_from("<IIIBBH", f, o)
-        off = strtab[4] + st_name
-        if f[off : f.index(b"\0", off)] == sym.encode():
-            sec = secs[shndx]  # sh_name, type, flags, addr, offset, size, ...
-            return struct.unpack_from("<I", f, sec[4] + value - sec[3])[0]
-    raise AssertionError("%s not in the ELF" % sym)
+# ns_mesh_size()'s constant, read as mesh_block_budget_test reads it (the firmware link's
+# section GC drops NS_MESH_SIZE_BYTES itself).
+def returned_constant(code):
+    """What a riscv32 function that only loads a constant and returns puts in a0."""
+    a0 = i = 0
+    while i < len(code):
+        (h,) = struct.unpack_from("<H", code, i)
+        if h & 3 == 3:
+            (w,) = struct.unpack_from("<I", code, i)
+            i += 4
+            imm = (w >> 20) - ((w >> 31) << 12)
+            rd, rs1, op = (w >> 7) & 31, (w >> 15) & 31, w & 0x707F
+            if w & 0x7F == 0x37 and rd == 10:  # lui a0
+                a0 = w & 0xFFFFF000
+            elif op == 0x13 and rd == 10 and rs1 in (0, 10):  # addi a0, x0|a0
+                a0 = imm + (a0 if rs1 else 0)
+            else:
+                break
+        else:
+            i += 2
+            if h == 0x8082:  # ret
+                return a0 & 0xFFFFFFFF
+            imm = ((h >> 2) & 31) - ((h >> 12 & 1) << 5)
+            if h & 3 != 1 or (h >> 7) & 31 != 10:
+                break
+            if h >> 13 == 3:  # c.lui a0
+                a0 = imm << 12
+            elif h >> 13 == 2:  # c.li a0
+                a0 = imm
+            elif h >> 13 == 0:  # c.addi a0
+                a0 += imm
+            else:
+                break
+    raise AssertionError(f"ns_mesh_size no longer returns a plain constant: {code.hex()}")
+
+
+def elf_function(elf, name):
+    """The code bytes of `name` in a 32-bit little-endian ELF."""
+    (shoff,) = struct.unpack_from("<I", elf, 32)
+    entsize, count = struct.unpack_from("<HH", elf, 46)
+    sections = [struct.unpack_from("<10I", elf, shoff + i * entsize) for i in range(count)]
+    for s in (s for s in sections if s[1] == 2):  # SHT_SYMTAB
+        names = sections[s[6]][4]
+        for off in range(s[4], s[4] + s[5], 16):
+            st_name, value, size, _, _, shndx = struct.unpack_from("<IIIBBH", elf, off)
+            at = names + st_name
+            if size and elf[at : elf.index(b"\0", at)] == name.encode():
+                sec = sections[shndx]
+                at = sec[4] + value - sec[3]
+                return elf[at : at + size]
+    raise AssertionError(f"no {name} in the ELF")
 
 
 def class_ceil(n):
@@ -242,7 +278,9 @@ class MeshAt580Test(unittest.TestCase):
         delta = -(heap_start - int(cal["heap_start"], 16)) - (
             rtc_end - int(cal["rtc_static_end"], 16)
         )
-        block = mesh_block_heap(elf_u32(elf, "NS_MESH_SIZE_BYTES"))
+        block = mesh_block_heap(
+            returned_constant(elf_function(open(elf, "rb").read(), "ns_mesh_size"))
+        )
         largest = cal["before_on_largest"] + 12 + delta  # heap bytes of the largest block
         after = cal["after_on_free"] + delta - (block - cal["block_heap"])
         summary = (
