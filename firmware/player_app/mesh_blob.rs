@@ -408,7 +408,10 @@ impl Slots {
             h.update(&buf[..got]);
             off += got;
         }
-        if unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize != n {
+        // A write meanwhile (even of the same size) makes the pieces a mix: again later.
+        let mut gen2 = 0u32;
+        let moved = unsafe { lm_mesh_fx_gen(&mut gen2) } == 0 || (known && gen2 != gen);
+        if moved || unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize != n {
             return None;
         }
         Some(h.finish())
@@ -1290,9 +1293,24 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
             return;
         };
         let now_s = look_now_s(m, now_us);
-        let ctl_ms = core::mem::take(&mut m.bs.group_ctl_ms);
+        let ctl_ms = m.bs.group_ctl_ms;
         let by_ctl = ctl_ms != 0 && ((now_us / 1000) as u32).wrapping_sub(ctl_ms) < GROUP_CTL_MS;
         let mesh = m.bs.mesh_fx.filter(|f| f.hash == hash).or(by_ctl.then_some(MeshFx { hash, change_s: None, group: true }));
+        // The group's id wants the frame's bytes: the shared blob still held, else a copy. Before
+        // either mark is used up: when no copy can be had now (no heap), the retry must still
+        // know the effect came from the mesh, or it would be recorded as this lamp's own.
+        let group_id = match mesh.filter(|f| f.group) {
+            None => None,
+            Some(_) => {
+                let held = m.blobs.s.iter().position(|s| s.hash == hash && matches!(s.state, SlotState::Held | SlotState::Staged));
+                let Some(i) = held.or_else(|| m.blobs.load_fxpb()) else {
+                    m.bs.look_unread = true;
+                    return;
+                };
+                Some(GroupLook::id_of(m.blobs.s[i].bytes()))
+            }
+        };
+        m.bs.group_ctl_ms = 0;
         if m.bs.mesh_fx.is_some_and(|f| f.hash == hash) {
             // Used once: the same effect loaded here directly later is this fixture's own.
             // (Not by another effect: a load just before the share's switch comes first.)
@@ -1315,14 +1333,7 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
             LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)))
         };
         m.bs.look_unsynced_us = if now_s == 0 && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
-        if let Some(f) = mesh.filter(|f| f.group) {
-            // The group's id wants the frame's bytes: the shared blob still held, else a copy.
-            let held = m.blobs.s.iter().position(|s| s.hash == hash && matches!(s.state, SlotState::Held | SlotState::Staged));
-            let Some(i) = held.or_else(|| m.blobs.load_fxpb()) else {
-                m.bs.look_unread = true;
-                return;
-            };
-            let id = GroupLook::id_of(m.blobs.s[i].bytes());
+        if let (Some(f), Some(id)) = (mesh.filter(|f| f.group), group_id) {
             m.bs.group = GroupLook { id, at_s: f.change_s.unwrap_or(if now_s != 0 { now_s } else { rec.at_s }) };
         }
         Some(rec)
@@ -2280,6 +2291,32 @@ mod tests {
         assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1));
     }
 
+    /// A shared effect lands while its blob is gone and the copy for the group's id fails once
+    /// (no heap): the retry still knows it came from the mesh. Never recorded as the lamp's own.
+    #[test]
+    fn a_failed_copy_does_not_make_a_shared_effect_the_lamps_own() {
+        for by_ctl in [false, true] {
+            reset_fx();
+            let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+            let mut b = Member::boot();
+            test_fx::MESH_S.with(|c| c.set(Some(101)));
+            test_fx::write(&e2, true);
+            b.tick(500_000);
+            if by_ctl {
+                note_group_control(b.m(), arm::SET_EFFECT, 900_000);
+            } else {
+                b.m().bs.mesh_fx = Some(MeshFx { hash: sha256(&e1), change_s: None, group: true });
+            }
+            test_fx::COPY_FAILS.with(|c| c.set(1));
+            test_fx::write(&e1, true);
+            b.tick(1_000_000);
+            assert_eq!(b.m().bs.look.map(|r| r.hash), Some(sha256(&e2)), "by_ctl {by_ctl}: nothing recorded yet");
+            b.tick(1_000_000 + LOOK_POLL_US);
+            assert_eq!(b.m().bs.look.map(|r| (r.hash, r.local)), Some((sha256(&e1), false)), "by_ctl {by_ctl}");
+            assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1), "by_ctl {by_ctl}");
+        }
+    }
+
     /// Mixed versions. A 1.19.x gateway's catch-up doesn't say whose look it is: applied, as
     /// ever, but nothing is learned about the group. A new one's says it, with its time.
     #[test]
@@ -2437,6 +2474,7 @@ mod tests {
         test_fx::MESH_S.with(|c| c.set(None));
         test_fx::UNREAD.with(|u| u.set(false));
         test_fx::CUED.with(|c| c.borrow_mut().clear());
+        test_fx::COPY_FAILS.with(|c| c.set(0));
     }
 
     use splanc_mesh::look::{LookMsg, Verdict};
