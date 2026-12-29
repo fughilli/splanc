@@ -325,6 +325,17 @@ fn main() -> std::io::Result<()> {
         }
     }
 
+    // Which effects have looks (feature "look_cleanup"): C++ parses the requests and writes
+    // the reply (look_cleanup.h), so the firmware profile drops the keys; the host profile
+    // holds a page (8 effects, 3 names each) and a full request (16 keys).
+    if firmware {
+        g.configure(".ledmapper.v1.RemoveSavedLooks.keys", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.RemoveSavedLooks.keys", Config::new().max_len(16));
+    }
+    g.configure(".ledmapper.v1.SavedLooks.sets", Config::new().max_len(8));
+    g.configure(".ledmapper.v1.SavedLookSet.looks", Config::new().max_len(3).max_bytes(32));
+
     // The effect store (docs/design/effect-store.md). The firmware encodes
     // stored_effect_list zero-copy (effect_store.rs), so its profile drops the repeated
     // fields from the by-value envelope; the host profile holds a full store (16).
@@ -423,6 +434,7 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.ServerMessage.clock_state",
             ".ledmapper.v1.ServerMessage.schedule_state",
             ".ledmapper.v1.ServerMessage.scene_state",
+            ".ledmapper.v1.ServerMessage.saved_looks",
         ] {
             g.configure(arm, Config::new().skip(true));
         }

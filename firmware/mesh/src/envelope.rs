@@ -323,11 +323,75 @@ impl TxCounter {
     }
 }
 
+/// Persisting a counter mark that failed (a full storage): when to try it again. The counter
+/// it would cover stays unused until it is written ([`TxCounter::reserved`]); the pause grows,
+/// so a storage that stays full isn't worn by the tries.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MarkRetry {
+    mark: Option<u64>,
+    next_us: i64,
+    pause_s: u16,
+}
+
+impl MarkRetry {
+    pub const FIRST_S: u16 = 5;
+    pub const MAX_S: u16 = 300;
+
+    pub const NONE: MarkRetry = MarkRetry { mark: None, next_us: 0, pause_s: 0 };
+
+    /// The mark to persist now: `new` (just asked for), else one whose pause is over.
+    pub fn due(&self, new: Option<u64>, now_us: i64) -> Option<u64> {
+        new.or(self.mark.filter(|_| now_us >= self.next_us))
+    }
+
+    /// How persisting `mark` went.
+    pub fn done(&mut self, mark: u64, ok: bool, now_us: i64) {
+        if ok {
+            *self = MarkRetry::NONE;
+            return;
+        }
+        self.pause_s = if self.mark.is_some() { (self.pause_s * 2).min(Self::MAX_S) } else { Self::FIRST_S };
+        self.mark = Some(mark);
+        self.next_us = now_us + i64::from(self.pause_s) * 1_000_000;
+    }
+
+    /// Something made room: the next try is due at once.
+    pub fn soon(&mut self) {
+        self.next_us = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const KEY: [u8; 16] = [0x11; 16];
+
+    /// A failed write of the counter's mark is tried again, 5 s later and then ever more
+    /// seldom, and no counter is used before one succeeds.
+    #[test]
+    fn a_failed_mark_is_retried_with_a_growing_pause() {
+        const S: i64 = 1_000_000;
+        let mut c = TxCounter::new(0);
+        let mut r = MarkRetry::NONE;
+        let mut tries = vec![];
+        for s in 0..2000 {
+            if let Some(m) = r.due(c.wants_reservation(), s * S) {
+                tries.push(s);
+                r.done(m, false, s * S);
+            }
+            assert_eq!(c.take(), Err(CounterNotReserved));
+        }
+        assert_eq!(tries, [0, 5, 15, 35, 75, 155, 315, 615, 915, 1215, 1515, 1815]);
+        r.soon();
+        let m = r.due(None, 2000 * S).expect("room again");
+        c.reserved(m);
+        r.done(m, true, 2000 * S);
+        assert_eq!((c.take(), r.due(None, i64::MAX)), (Ok(0), None));
+        // A failure after that starts with the short pause again.
+        r.done(9, false, 0);
+        assert_eq!((r.due(None, 5 * S - 1), r.due(None, 5 * S)), (None, Some(9)));
+    }
 
     fn hdr(long: bool) -> Header {
         Header { mesh_id: 0x5150_4c41, epoch: 3, src: 0x0102, counter: (7 << 32) | 5, long }
