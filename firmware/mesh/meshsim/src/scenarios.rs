@@ -4915,13 +4915,17 @@ fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
 fn a_resent_share_is_not_applied_twice() {
     let mut w = share_mesh(93);
     let op = 0x4000_0021;
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    // Unheard from the second message on, past the copies before the switch.
     let mut applying = false;
-    share_with(&mut w, op, |w, _| {
+    for _ in 0..1_500 {
         applying |= w.nodes[GW].stack.dist.is_some_and(|d| d.applying);
-        unheard(w, applying);
-    });
+        unheard(&w, applying);
+        w.run_ms(1);
+    }
+    unheard(&w, false);
     assert!(applying, "the second message was seen going out");
-    w.run_ms(2_000);
+    w.run_ms(4_000);
     let got = w.nodes[2].stack.blobs.stats.chunks_in;
     let one = effect_bytes(2_000, 0).len().div_ceil(splanc_mesh::blob::CHUNK) as u32;
     applied_together(&w, op);
