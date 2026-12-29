@@ -317,7 +317,7 @@ class Recorder:
         self.period = a.period_ms
         self.after = a.send
         self.channel = a.channel
-        self.keep, self.watch = a.keep, a.watch
+        self.keep, self.watch, self.quiet = a.keep, a.watch, a.quiet
         self.events = open(os.path.join(self.out, "events.txt"), "a", encoding="utf-8")
         self.restarts, self.restart_every = a.restarts, a.restart_every
         ports = a.port or sorted(glob.glob("/dev/cu.usbmodem*"))
@@ -412,6 +412,13 @@ class Recorder:
             if b.need_setup.is_set():
                 self.setup(b)
                 self.stop.wait(1.0)
+                continue
+            if self.quiet:
+                # Every line of an answer holds the board's main loop for 20 ms (#2176).
+                if n % 30 == 0:
+                    b.send("LOG ID")
+                self.stop.wait(1.0)
+                n += 1
                 continue
             b.send("MESH RANGE")
             self.stop.wait(0.35)
@@ -1002,6 +1009,11 @@ def main() -> int:
     r.add_argument("port", nargs="*")
     r.add_argument("--out", required=True, help="folder for this run")
     r.add_argument("--note", default="")
+    r.add_argument(
+        "--quiet",
+        action="store_true",
+        help="no status questions to the board (for a walk over channels); its own records go on",
+    )
     r.add_argument(
         "--wifi", action="store_true", help="ask for the Wi-Fi and send it to the boards"
     )
