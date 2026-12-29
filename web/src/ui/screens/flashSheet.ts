@@ -53,6 +53,7 @@ import {
 } from "../../flash/boardMatch";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { deviceStore } from "../../store/deviceStore";
 import { pendingName } from "../../store/newFixture";
 import type { LedMapperClient } from "../../net/client";
@@ -407,7 +408,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
                   // The lamp takes one Bluetooth connection: free it for the set-up.
                   sheet.close();
                   appState.disconnect();
-                  void import("./addDevice").then((m) => m.openAddDevice("ble"));
+                  void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble"));
                 },
               })]
             : []),
@@ -842,7 +843,7 @@ async function startOtaUpdate(
       block: true,
       onClick: () => {
         sheet.close();
-        void import("./recoverLamp").then((m) => m.openRecoverLamp(id));
+        void openScreen(() => import("./recoverLamp"), (m) => m.openRecoverLamp(id));
       },
     });
   const help: { el: HTMLElement | null } = { el: null };
@@ -1034,7 +1035,7 @@ function renderDone(
     onClick: () => {
       keepName();
       sheet.close();
-      void import("./addDevice").then((m) => m.openAddDevice("ble"));
+      void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble"));
     },
   });
   sheet.body.append(
