@@ -51,7 +51,9 @@ const QUESTION = { questions: [{ name: SERVICE, type: "PTR" }] };
 describe("browse on two networks", () => {
   test("asks on both: a lamp on the Wi-Fi is found from a machine whose default route is the cable", async () => {
     const n = networks({ [WIFI]: "lamp" });
-    const ads = await browse(400, { addresses: [CABLE, WIFI], open: n.open, quietMs: 20 });
+    // Long enough for the repeated question: the lamp answers twice and is listed once.
+    const ads = await browse(400, { addresses: [CABLE, WIFI], open: n.open, quietMs: 400 });
+    assert.ok(n.sent[WIFI]!.length > 1);
     assert.deepEqual(ads.map((a) => [a.instance, a.addresses]), [[`lamp.${SERVICE}`, ["10.0.7.50"]]]);
     assert.deepEqual(n.closed.sort(), [WIFI, CABLE].sort());
   });

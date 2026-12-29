@@ -172,13 +172,18 @@ describe("handshakes per call", () => {
     await first.players();
     first.close();
     let probes = 0;
+    const listens: { ms: number; quietMs: number | undefined }[] = [];
+    const hear = timedBrowse([
+      { at: 50, advert: advertOf(ps[0]!) },
+      { at: 900, advert: advertOf(ps[1]!) },
+    ]);
     const hub = hubFor([], cfg, {
       registryDeps: {
         probePort: async () => (probes++, true),
-        browse: timedBrowse([
-          { at: 50, advert: advertOf(ps[0]!) },
-          { at: 900, advert: advertOf(ps[1]!) },
-        ]),
+        browse: (ms: number, o: BrowseOptions = {}) => {
+          listens.push({ ms, quietMs: o.quietMs });
+          return hear(ms, o);
+        },
       },
     });
     const names = (l: { name: string }[]) => l.map((p) => p.name).sort();
@@ -194,10 +199,12 @@ describe("handshakes per call", () => {
       // ...and listening longer touches no lamp more often: one check of the known one (a
       // connection takes an idle lamp's only Wi-Fi session), none of one that named itself.
       assert.equal(probes, 1);
-      // A look someone waits for still ends once the known players answered.
-      const t0 = performance.now();
+      // A look someone waits for keeps its short listen and its early stops.
       await hub.refresh({ sweep: "off" });
-      assert.ok(performance.now() - t0 < 1500, `quick look took ${performance.now() - t0} ms`);
+      assert.deepEqual(listens, [
+        { ms: 3000, quietMs: 3000 },
+        { ms: 1500, quietMs: undefined },
+      ]);
     } finally {
       hub.close();
     }

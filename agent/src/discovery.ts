@@ -114,7 +114,7 @@ export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Adve
           }
           txt.set(a.name, rec);
         } else if (a.type === "A" || a.type === "AAAA") {
-          addrs.set(a.name, [...(addrs.get(a.name) ?? []), String(a.data)]);
+          addrs.set(a.name, [...new Set([...(addrs.get(a.name) ?? []), String(a.data)])]);
         }
       }
       for (const inst of ptrs) {
