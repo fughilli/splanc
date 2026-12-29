@@ -1058,7 +1058,11 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
             block: true,
             onClick: () => {
               closeSummary();
-              void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
+              const client = appState.client;
+              // Over Bluetooth it has its own page: the flash sheet talks about Wi-Fi.
+              if (client && isBleUrl(client.url)) {
+                void openScreen(() => import("./bluetoothRescue"), (m) => m.continueOverBluetooth(record.id, client));
+              } else void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
             },
           }));
         }
