@@ -224,7 +224,7 @@ fn a_held_upload_loads_on_its_set_effects_frame() {
     assert!(hold(&c, 61_000).1);
     let share = submit("share", &shade("0.7"));
     let mut rep: *const u8 = core::ptr::null();
-    assert_eq!(unsafe { lm_fx_stage(share.as_ptr(), share.len(), 60_000, 61_010, &mut rep) }, -1, "the held one stays");
+    assert_eq!(unsafe { lm_fx_stage(share.as_ptr(), share.len(), 60_000, 61_010, i64::MAX, &mut rep) }, -1, "the held one stays");
     assert!(unsafe { lm_fx_stage_cancel() }.is_null(), "the mesh turning off leaves it");
     assert_eq!(unsafe { lm_fx_direct_pending() }, c.as_ptr());
     // Started without a time: loaded before the reply (what follows it lands on it).
@@ -234,7 +234,7 @@ fn a_held_upload_loads_on_its_set_effects_frame() {
     assert!((shown() - 0.5).abs() < 0.01);
     assert_eq!(unsafe { lm_fx_direct_take(&mut f, &mut n, &mut d) }, 1);
     // Now the mesh stages one: a hold waits its turn ("busy"), the mesh's frame untouched.
-    assert_eq!(unsafe { lm_fx_stage(share.as_ptr(), share.len(), 60_000, 61_200, &mut rep) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(share.as_ptr(), share.len(), 60_000, 61_200, i64::MAX, &mut rep) }, 1);
     let (r, kept, _) = hold(&held("d", &shade("0.9")), 61_210);
     assert!(!kept);
     assert_eq!(error_code(r), "busy");

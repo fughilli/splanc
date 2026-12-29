@@ -51,7 +51,9 @@ extern "C" {
     fn lm_mesh_effect_unread() -> u32;
     // main.cpp: stage an effect frame for the render task (under the player mutex):
     // 1 staged (*replaced: an earlier one handed back), 0 its time has passed, -1 refused.
-    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, replaced: *mut *const u8) -> i32;
+    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, since_us: i64, replaced: *mut *const u8) -> i32;
+    /// Did this lamp's user choose something for `deck` after `since_us` (ffi.rs, #1939)?
+    fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool;
     // main.cpp: the staged frame the render task applied, if any (persisted when it
     // loaded): 1 loaded, 2 refused, 0 none yet (or the player is busy: try again).
     fn lm_mesh_staged_take(frame: *mut *const u8) -> u32;
@@ -519,7 +521,8 @@ impl BlobStore for Slots {
 /// What the tick reported for the firmware to do after it (on loopTask's stack).
 #[derive(Clone, Copy, Default)]
 pub struct Work {
-    pub scene: Option<(NodeId, SceneMsg)>,
+    /// The scene, its origin, and when this member first heard of its op (esp_timer us).
+    pub scene: Option<(NodeId, SceneMsg, i64)>,
     pub fetched: Option<(u32, usize, usize)>,
     pub catch_up: Option<NodeId>,
 }
@@ -643,6 +646,11 @@ pub struct BlobState {
     pub staged: u32,
     pub loaded: u32,
     pub refused: u32,
+    /// Shares not loaded here because this lamp's user chose something else for the deck
+    /// after the share reached it (#1939: the later choice wins).
+    pub superseded: u32,
+    /// The op this member last applied (or held) and when it first heard of it.
+    pub op_since: Option<(u32, i64)>,
     pub catchups_sent: u32,
     /// The queued frames are a kiosk visitor's play (D-720): gated as one.
     pub dq_visitor: bool,
@@ -695,8 +703,14 @@ fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8
 /// A scene whose blobs are all held (member): apply it.
 // Out of line: its frame is not on the dispatch path's stack (loopTask's bound).
 #[inline(never)]
-fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
+fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, since_us: i64, now_us: i64) {
     m.blobs.now_us = now_us;
+    // When this member first heard of the op: its hold phase, or this message (#1939).
+    let since_us = match m.bs.op_since {
+        Some((op, t)) if op == msg.op_id => t.min(since_us),
+        _ => since_us,
+    };
+    m.bs.op_since = Some((msg.op_id, since_us));
     let fetch_ms = m.bs.fetch_since.take().map_or(0, |t| (now_us - t) / 1000);
     let heap_min = core::mem::replace(&mut m.bs.heap_min, u32::MAX);
     let heap = unsafe { esp_get_free_heap_size() };
@@ -792,6 +806,13 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
                 skipped += 1;
                 continue;
             }
+            if user_chose_since(bytes, since_us) {
+                // This lamp's user chose something else for that deck after this member heard
+                // of the share: the later choice wins here (answered ok: nothing failed).
+                m.bs.superseded += 1;
+                m.log(format_args!("[mesh] scene apply op={:x}: a newer choice here wins, not loaded", msg.op_id));
+                continue;
+            }
             if !visitor && submit_field(bytes, 4).map_or(0, |(v, _)| v) != 1 {
                 // A deck-A load from the mesh: when fx.pb turns into it, it is the group's
                 // look, not this fixture's own ([`LocalLook::observe`]). One sent to some
@@ -805,7 +826,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             }
             if !now {
                 let mut replaced: *const u8 = core::ptr::null();
-                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, &mut replaced) } {
+                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, since_us, &mut replaced) } {
+                    STAGE_SUPERSEDED => {
+                        m.bs.superseded += 1;
+                        continue;
+                    }
                     1 => {
                         staged = true;
                         m.blobs.s[i].state = SlotState::Staged;
@@ -831,6 +856,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             for f in blob::frames(bytes) {
                 if catch_up && unsafe { lm_loop_owns(f.as_ptr(), f.len()) } {
                     skipped += 1;
+                    continue;
+                }
+                if user_chose_since(f, since_us) {
+                    // A cued scene's choice for a deck the user chose since: theirs wins here.
+                    m.bs.superseded += 1;
                     continue;
                 }
                 if relay_arm(f).is_ok() {
@@ -952,7 +982,7 @@ fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
     }
     // This fixture switches on the same frame.
     let local = match i.filter(|_| sh.local) {
-        Some(i) => stage_local(m, i, at, sh.group),
+        Some(i) => stage_local(m, i, at, sh.group, sh.started_us),
         None => "none",
     };
     let ms = (now_us - sh.started_us) / 1000;
@@ -1027,16 +1057,40 @@ pub fn lone_share(m: &mut Mesh, inner: &[u8]) {
     m.bs.mesh_fx = Some(MeshFx { hash: sha256(inner), change_s: Some(m.stack.scene_s), group: true });
 }
 
+/// lm_mesh_stage's answer: this lamp's user chose something else for the deck since.
+const STAGE_SUPERSEDED: i32 = 2;
+
+/// Whether `frame` chooses a deck (submit_effect / set_effect / load_stored_effect) for which
+/// this lamp's user chose something after `since_us` (#1939: the later choice wins).
+fn user_chose_since(frame: &[u8], since_us: i64) -> bool {
+    let Some((a, _)) = client_arm(frame) else { return false };
+    let deck = match a {
+        arm::SUBMIT_EFFECT if !is_store(frame) => submit_field(frame, 4).map_or(0, |(v, _)| v),
+        arm::SET_EFFECT | arm::LOAD_STORED_EFFECT => submit_field(frame, 2).map_or(0, |(v, _)| v),
+        _ => return false,
+    };
+    unsafe { lm_mesh_user_chose_since(deck.min(1) as u32, since_us) }
+}
+
 /// The gateway loads its own copy (slot `i`) at `at` on the show clock (None, or passed:
 /// now, through the dispatch queue). Returns what it did, for the log.
-fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool) -> &'static str {
+fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool, since_us: i64) -> &'static str {
     let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
+    // SAFETY: the slot owns the bytes; nothing frees it during this call.
+    if user_chose_since(unsafe { core::slice::from_raw_parts(ptr as *const u8, len) }, since_us) {
+        m.bs.superseded += 1;
+        return "superseded";
+    }
     m.bs.mesh_fx = group.then_some(MeshFx { hash: m.blobs.s[i].hash, change_s: Some(m.stack.scene_s), group: true });
     let mut replaced: *const u8 = core::ptr::null();
     let st = match at {
-        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
+        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, since_us, &mut replaced) },
         None => 0,
     };
+    if st == STAGE_SUPERSEDED {
+        m.bs.superseded += 1;
+        return "superseded";
+    }
     if st == 1 {
         m.blobs.s[i].state = SlotState::Staged;
         if let Some(j) = m.blobs.s.iter().position(|s| s.ptr as *const u8 == replaced && !replaced.is_null()) {
@@ -1398,10 +1452,10 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
                 s.state = SlotState::Held;
                 s.used_us = now_us;
             }
-            if r == 1 {
-                m.bs.loaded += 1;
-            } else {
-                m.bs.refused += 1;
+            match r {
+                1 => m.bs.loaded += 1,
+                3 => m.bs.superseded += 1, // a newer direct load: not loaded over it
+                _ => m.bs.refused += 1,
             }
             m.log(format_args!("[mesh] staged effect r={r}"));
         }
@@ -1415,7 +1469,7 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
 /// the effect it restored at boot).
 #[inline(never)]
 fn scene_work(m: &mut Mesh, now_us: i64) {
-    let Some((_, msg)) = m.bs.work.scene else { return };
+    let Some((_, msg, _)) = m.bs.work.scene else { return };
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && msg.flags & SceneMsg::VISITOR == 0;
     if catch_up {
         let since = match m.bs.catchup_wait {
@@ -1449,8 +1503,8 @@ fn scene_work(m: &mut Mesh, now_us: i64) {
         }
     }
     m.bs.catchup_wait = None;
-    if let Some((origin, msg)) = m.bs.work.scene.take() {
-        apply_scene(m, origin, &msg, now_us);
+    if let Some((origin, msg, since_us)) = m.bs.work.scene.take() {
+        apply_scene(m, origin, &msg, since_us, now_us);
     }
 }
 
@@ -1728,7 +1782,7 @@ fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::S
         }
         "none"
     } else {
-        stage_local(m, i, Some(at), group)
+        stage_local(m, i, Some(at), group, h.since_us)
     };
     let ms = (now_us - h.since_us) / 1000;
     m.log(format_args!("[mesh] gw cue apply op={op:x} at={at} cued_ms={ms} local={local}"));
@@ -2083,7 +2137,27 @@ mod tests {
                 n: 1,
                 blobs,
             };
-            m.bs.work.scene = Some((7, msg));
+            m.bs.work.scene = Some((7, msg, 0));
+        }
+        /// A share of `fx` (op `op`) whose blob is held here, due: `now` loads it at once
+        /// (else it stages); `since_us` when this member first heard of the op.
+        fn share(&mut self, fx: &[u8], op: u32, now: bool, since_us: i64) {
+            let m = self.m();
+            let i = m.blobs.held(&sha256(fx)).unwrap_or_else(|| m.blobs.put(fx, false).expect("room"));
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, fx.len() as u16);
+            let flags = SceneMsg::APPLY | if now { SceneMsg::NOW } else { 0 };
+            let msg = SceneMsg { op_id: op, flags, apply_at: 9_000, targets: Targets::All, n: 1, blobs };
+            m.bs.work.scene = Some((7, msg, since_us));
+        }
+        /// The hold phase of a two-phase share (fetch, no apply yet) of `fx`, op `op`.
+        fn hold(&mut self, fx: &[u8], op: u32, since_us: i64) {
+            let m = self.m();
+            let i = m.blobs.put(fx, false).expect("room");
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, fx.len() as u16);
+            let msg = SceneMsg { op_id: op, flags: 0, apply_at: 0, targets: Targets::All, n: 1, blobs };
+            m.bs.work.scene = Some((7, msg, since_us));
         }
         /// What the catch-up put on the dispatch queue (a load of the gateway's look) and
         /// whether it left the local look: (frames queued, catch-ups kept).
@@ -3211,4 +3285,68 @@ mod tests {
         // No show clock here: the usual fetch window.
         assert_eq!(fetch_until(12_000_000, 5_000, None), 12_000_000);
     }
+
+    // --- #1939: the later user choice wins over an older share, at every stage -----------
+
+    /// A deck-A submit_effect frame (as the blob a share carries).
+    fn fx_frame(tag: u8) -> Vec<u8> {
+        // ClientMessage{submit_effect{effect_id: [tag], fxb: [tag], activate}}
+        let body = [0x0a, 1, tag, 0x12, 1, tag, 0x18, 1];
+        let mut f = std::vec![0xaa, 0x01, body.len() as u8]; // field 21, LEN (a 2-byte key)
+        f.extend_from_slice(&body);
+        f
+    }
+
+    fn reset_choice() {
+        test_fx::CHOSE.with(|c| c.set([i64::MIN; 2]));
+        test_fx::STAGE.with(|c| c.set(1));
+        test_fx::STAGE_SINCE.with(|c| c.set(None));
+    }
+
+    #[test]
+    fn a_member_drops_a_share_its_user_chose_over_after_hearing_of_it() {
+        reset_choice();
+        let mut b = Member::boot();
+        // Heard of the share at 1.0 s; the user loaded C here at 2.0 s (during the fetch):
+        // the share neither stages nor loads now.
+        test_fx::CHOSE.with(|c| c.set([2_000_000, i64::MIN]));
+        b.share(&fx_frame(1), 0x61, false, 1_000_000);
+        b.tick(3_000_000);
+        assert_eq!(test_fx::STAGE_SINCE.with(|c| c.get()), None, "never staged");
+        assert_eq!((b.m().bs.dq_n, b.m().bs.superseded), (0, 1));
+        // Loading at once (no show clock): the same.
+        b.share(&fx_frame(2), 0x62, true, 1_000_000);
+        b.tick(4_000_000);
+        assert_eq!((b.m().bs.dq_n, b.m().bs.superseded), (0, 2));
+    }
+
+    #[test]
+    fn a_choice_before_the_share_or_on_the_other_deck_leaves_it() {
+        reset_choice();
+        let mut b = Member::boot();
+        // C at 0.5 s, the share first heard of at 1.0 s: the share is newer, it stages (and
+        // carries its since to the player, which checks again at its time).
+        test_fx::CHOSE.with(|c| c.set([500_000, 2_000_000]));
+        b.share(&fx_frame(3), 0x63, false, 1_000_000);
+        b.tick(3_000_000);
+        assert_eq!(test_fx::STAGE_SINCE.with(|c| c.get()), Some(1_000_000));
+        assert_eq!(b.m().bs.superseded, 0, "deck B's later choice is another deck");
+    }
+
+    #[test]
+    fn a_two_phase_share_counts_from_its_hold_not_its_apply() {
+        reset_choice();
+        let mut b = Member::boot();
+        // The hold (fetch) reached this member at 1.0 s, the apply at 3.0 s; the user chose
+        // at 2.0 s, between them: the share is older than that choice.
+        let fx = fx_frame(4);
+        b.hold(&fx, 0x64, 1_000_000);
+        b.tick(1_500_000);
+        test_fx::CHOSE.with(|c| c.set([2_000_000, i64::MIN]));
+        b.share(&fx, 0x64, false, 3_000_000);
+        b.tick(3_100_000);
+        assert_eq!(test_fx::STAGE_SINCE.with(|c| c.get()), None, "never staged");
+        assert_eq!(b.m().bs.superseded, 1);
+    }
+
 }

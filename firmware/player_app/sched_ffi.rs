@@ -87,6 +87,9 @@ pub const RES_NOT_FOUND: u8 = 4;
 pub const SKIP_LIVE: u8 = 1;
 pub const SKIP_NO_EFFECT: u8 = 2;
 pub const SKIP_BUSY: u8 = 3;
+/// A scene cue the user overtook with a later choice of what shows (#1939): the log's
+/// "[sched] skip id=0 why=4" only, not a ScheduleSkip (no rule was skipped).
+const SKIP_OVERTAKEN: u8 = 4;
 
 /// lm_sched_tick bits.
 pub const TICK_NEED_FILE: u32 = 1;
@@ -137,12 +140,27 @@ struct ScenePend {
     level: f32,
 }
 static mut SCENE_PEND: Option<ScenePend> = None;
+/// When the cue staged last reached this lamp (raw mono us): a user's choice of either deck
+/// after it drops the cue's load and glide (#1939).
+static mut CUE_SINCE_US: i64 = i64::MAX;
+
+/// The user chose what shows since the cue staged last arrived.
+unsafe fn cue_overtaken() -> bool {
+    let t = CUE_SINCE_US;
+    super::lm_fx_user_chose_since(DECK_A_IDX as u32, t) || super::lm_fx_user_chose_since(DECK_B_IDX as u32, t)
+}
 
 /// Stage a scene entry (scene_ffi.rs): stored effect `id` onto the hidden deck, glided to
 /// from `due_ms` over `fade_ms`, the output ramped to `level` (> 0) with it. The record is
 /// read by main.cpp on its next schedule pass ([`lm_sched_tick`] asks for it). Replaces a
 /// scene entry still waiting.
 pub(crate) unsafe fn stage_scene(id: &[u8], due_ms: i64, fade_ms: u32, level: f32) {
+    // A cue is the user's choice of what shows (both decks: it glides from one to the
+    // other), from when it reached this lamp; one they make later wins over it (#1939).
+    let at = clock_ffi::raw_mono_us();
+    CUE_SINCE_US = at;
+    super::note_user_load_at(DECK_A_IDX, true, at);
+    super::note_user_load_at(DECK_B_IDX, true, at);
     let mut b = [0u8; scenes::MAX_ID];
     let n = id.len().min(scenes::MAX_ID);
     b[..n].copy_from_slice(&id[..n]);
@@ -840,6 +858,10 @@ pub unsafe extern "C" fn lm_sched_load(
     let Some((p, target)) = (*addr_of_mut!(STAGE)).take() else {
         return false;
     };
+    if p.id == SCENE_ID && cue_overtaken() {
+        note(SCENE_ID, NOTE_SKIP, SKIP_OVERTAKEN as i64);
+        return false;
+    }
     if rec.is_null() {
         skip(p.id, SKIP_NO_EFFECT);
         return false;
@@ -930,6 +952,11 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
         f.get(HDR + i..HDR + i + 4)
             .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     };
+    // A cue's glide and ramp: not if the user chose what shows after the cue arrived.
+    if id == SCENE_ID && matches!(f[1], K_XFADE | K_BRIGHT) && cue_overtaken() {
+        note(SCENE_ID, NOTE_SKIP, SKIP_OVERTAKEN as i64);
+        return 0;
+    }
     let p0 = f.get(HDR).copied();
     let mut bits = super::SCHED_APPLIED;
     match f[1] {

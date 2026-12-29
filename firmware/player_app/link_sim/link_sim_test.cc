@@ -675,4 +675,24 @@ RR_CASE(p4_that_does_not_come_back_is_reported) {
   RR_CHECK(linksim::incidents()[1].kind == lm_incident::kP4LinkLost && linksim::incidents()[1].tag == "p4_no_start");
 }
 
+// A mesh share staged on the P4 carries how long ago it reached the front end (its fetch
+// included, #1939): the P4 counts a user choice against that moment, not the stage's arrival,
+// and its "the user chose over it" (2) comes back to the front end.
+RR_CASE(a_shares_age_reaches_the_p4_and_its_answer_comes_back) {
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(3000);  // a HEARTBEAT: the P4 takes LK_MQ_STAGE_AGED
+  const Bytes f = message(120, 40);
+  int8_t r = 0;
+  uint32_t replaced = 0;
+  const int64_t t0 = linksim::now_us();
+  RR_CHECK(frontend_mesh_stage(7, 5000, 4000, f.data(), f.size(), &r, &replaced) == 0);
+  RR_CHECK(r == 1 && replaced == 0 && linksim::p4_stage_len() == f.size());
+  const int64_t since = linksim::p4_stage_since_us();
+  RR_CHECK(since >= t0 - 4000000 && since <= linksim::now_us() - 4000000);
+  linksim::p4_stage_result(2);
+  RR_CHECK(frontend_mesh_stage(8, 5000, 0, f.data(), f.size(), &r, &replaced) == 0);
+  RR_CHECK(r == 2);
+  linksim::p4_stage_result(1);
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }

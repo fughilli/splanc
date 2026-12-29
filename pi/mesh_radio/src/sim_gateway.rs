@@ -116,7 +116,7 @@ fn tick_fx(f: &mut SimFixture, t: i64) {
         }
         Event::Fetched { op_id, .. } => *fetched = Some(op_id),
         Event::Control { origin, header, .. } if header.want_reply() => answer.push((origin, ReplyMsg { op_id: header.op_id, status: Status::Ok, arm: 31, code: 0 })),
-        Event::Scene { origin, msg } if msg.want_reply() => answer.push((origin, ReplyMsg { op_id: msg.op_id, status: Status::Ok, arm: 21, code: 0 })),
+        Event::Scene { origin, msg, .. } if msg.want_reply() => answer.push((origin, ReplyMsg { op_id: msg.op_id, status: Status::Ok, arm: 21, code: 0 })),
         _ => {}
     });
     for (o, r) in answer {

@@ -108,6 +108,12 @@ uint32_t lost_to_c6();
 // The current virtual time, in microseconds.
 int64_t now_us();
 
+// The stand-in for the P4's lm_mesh_stage: what it answers (default 1, staged), and the
+// `since_us` (the P4's clock) and frame length of the last stage it got.
+void p4_stage_result(int32_t r);
+int64_t p4_stage_since_us();
+size_t p4_stage_len();
+
 // What the P4 dispatched so far, oldest first; and the OSC datagrams it received.
 const std::vector<Delivered> &delivered();
 const std::vector<std::vector<uint8_t>> &osc_received();

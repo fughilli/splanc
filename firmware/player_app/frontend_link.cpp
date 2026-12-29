@@ -722,16 +722,20 @@ int32_t frontend_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms) {
   return lk_tb_op(&g_tb, op, epoch_ms, shift_ms);
 }
 
-int frontend_mesh_stage(uint32_t id, uint32_t apply_at_ms, const uint8_t *frame, size_t len, int8_t *r,
-                        uint32_t *replaced_id) {
-  uint8_t *m = static_cast<uint8_t *>(malloc(LK_STAGE_HDR + len));
+int frontend_mesh_stage(uint32_t id, uint32_t apply_at_ms, uint32_t age_ms, const uint8_t *frame, size_t len,
+                        int8_t *r, uint32_t *replaced_id) {
+  // The share's age goes along to a P4 that takes it (#1939): its user's choices are there.
+  const bool aged = g_p4_status_valid && (g_p4_status.flags & LK_ST_STAGE_AGE);
+  const size_t hdr = aged ? LK_STAGE_AGED_HDR : LK_STAGE_HDR;
+  uint8_t *m = static_cast<uint8_t *>(malloc(hdr + len));
   if (!m) return -1;
-  m[0] = LK_MQ_STAGE;
+  m[0] = aged ? LK_MQ_STAGE_AGED : LK_MQ_STAGE;
   lk_put32(m + 1, id);
   lk_put32(m + 5, apply_at_ms);
-  memcpy(m + LK_STAGE_HDR, frame, len);
+  if (aged) lk_put32(m + 9, age_ms);
+  memcpy(m + hdr, frame, len);
   uint8_t res[LK_STAGE_RESULT_LEN + 1];
-  const int n = forward(LK_MESH_REQ, kMeshSession, m, LK_STAGE_HDR + len, res, sizeof res, 1000);
+  const int n = forward(LK_MESH_REQ, kMeshSession, m, hdr + len, res, sizeof res, 1000);
   free(m);
   return n > 0 && lk_stage_result_parse(res, (size_t)n, r, replaced_id) ? 0 : -1;
 }

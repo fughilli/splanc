@@ -845,6 +845,22 @@ rust_test(
     ],
 )
 
+# #1939: the later user choice wins over a mesh share (during its fetch or its wait), not
+# the reverse; automatic loads, other decks and failed loads are no choice. Own binary.
+rust_test(
+    name = "direct_load_supersedes_share_test",
+    srcs = ["tests/direct_load_supersedes_share.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# #1939: a loop step inside a share's wait is no user choice (the share still wins). Own binary.
 # #1946: a group share pauses a running loop at its switch, as on a lamp alone. Own binary.
 rust_test(
     name = "share_vs_loop_step_test",
@@ -4558,6 +4574,33 @@ rust_test(
 rust_test(
     name = "damaged_files_test",
     srcs = ["tests/damaged_files.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+rust_test(
+    name = "scene_cue_vs_choice_test",
+    srcs = ["tests/scene_cue_vs_choice.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+rust_test(
+    name = "share_vs_schedule_step_test",
+    srcs = ["tests/share_vs_schedule_step.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

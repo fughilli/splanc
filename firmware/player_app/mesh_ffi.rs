@@ -1565,7 +1565,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             Event::SessionSynced { session, gateway } => synced = Some((session, gateway)),
             Event::GrantRenewalDue { session, not_after } => renew = Some((session, not_after)),
             // Effect sharing (M6): applied after the tick, on loopTask's stack.
-            Event::Scene { origin, msg } => bs.work.scene = Some((origin, msg)),
+            Event::Scene { origin, msg, since_us } => bs.work.scene = Some((origin, msg, since_us)),
             Event::Fetched { op_id, have, of } => bs.work.fetched = Some((op_id, have, of)),
             Event::CatchUp { node } => bs.work.catch_up = Some(node),
             Event::SceneFailed { origin, op_id, code } => blob_log = Some((origin, op_id, code)),
@@ -2393,6 +2393,11 @@ pub(crate) mod test_fx {
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
         pub static READS: Cell<u32> = const { Cell::new(0) };
+        /// When this lamp's user last chose deck A / B (esp_timer us; #1939).
+        pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
+        /// lm_mesh_stage's answer, and the since_us it was last given.
+        pub static STAGE: Cell<i32> = const { Cell::new(0) };
+        pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
     }
     /// fx.pb is written (the counter moves); `known`: the mesh can read it now.
     pub fn write(bytes: &[u8], known: bool) {
@@ -2446,8 +2451,14 @@ mod stubs {
         })
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
-        0
+    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, since_us: i64, _: *mut *const u8) -> i32 {
+        use crate::test_fx::{STAGE, STAGE_SINCE};
+        STAGE_SINCE.with(|c| c.set(Some(since_us)));
+        STAGE.with(|c| c.get())
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool {
+        crate::test_fx::CHOSE.with(|c| c.get()[deck as usize & 1] > since_us)
     }
     #[no_mangle]
     extern "C" fn lm_mesh_staged_take(_: *mut *const u8) -> u32 {

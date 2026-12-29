@@ -163,7 +163,9 @@ static void test_mesh_bodies() {
   int8_t sres = 0;
   uint32_t rid = 0;
   assert(lk_stage_result_parse(sr, sizeof sr, &sres, &rid) && sres == -1 && rid == 0x01020304);
-  sr[0] = 2;
+  sr[0] = 2;  // the user chose over it since it arrived (LK_MQ_STAGE_AGED, #1939)
+  assert(lk_stage_result_parse(sr, sizeof sr, &sres, &rid) && sres == 2);
+  sr[0] = 3;
   assert(!lk_stage_result_parse(sr, sizeof sr, &sres, &rid));
   assert(!lk_stage_result_parse(sr, sizeof sr - 1, &sres, &rid));
 

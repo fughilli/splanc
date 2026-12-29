@@ -17,7 +17,8 @@ use ledmapper_player_ffi::loop_ffi::{
 };
 use ledmapper_player_ffi::sched_ffi::lm_sched_effect_slot;
 use ledmapper_player_ffi::{
-    lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_player_handle, lm_player_init, lm_sched_apply,
+    lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_user_chose_since, lm_player_handle, lm_player_init,
+    lm_sched_apply,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -274,7 +275,7 @@ fn share_frame(id: &str, src: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_group_share_pauses_a_running_loop_at_its_switch() {
+fn a_loop_step_during_a_shares_wait_is_no_user_choice() {
     *FS.lock().unwrap() = Some(HashMap::new());
     *LOOPS.lock().unwrap() = Some(HashMap::new());
     lm_player_init(16);
@@ -314,6 +315,7 @@ fn a_group_share_pauses_a_running_loop_at_its_switch() {
         t += 8;
     }
     assert!(log.iter().any(|l| l.starts_with("[loop] stage id=1 idx=1")), "the loop stepped in A's wait: {log:?}");
+    assert!(!unsafe { lm_fx_user_chose_since(0, 18_000_000) }, "a loop step is no user choice");
     assert!(loaded, "A switched in at its time");
     let (mut f, mut n, mut d) = (core::ptr::null(), 0usize, 0u32);
     assert_eq!(unsafe { lm_fx_staged_take(&mut f, &mut n, &mut d) }, 1, "loaded, not superseded");

@@ -58,7 +58,8 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
 // main.cpp (mesh_blob.rs's contract on a C6 player; here the front end's mesh asks over the
 // link, LK_MESH_REQ): stage a shared effect for the render task, its outcome, forget it, the
 // persisted deck-A frame, and the time base (op 0: get, try-lock).
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced);
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced);
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame);
 extern "C" void lm_mesh_staged_cancel();
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap);
@@ -466,6 +467,7 @@ void send_heartbeat() {
   lk_status s = {};
   lm_mesh_status_fill(&s.fps, &s.brightness, &s.firmware);
   if (lm_kiosk_enabled()) s.flags |= LK_ST_KIOSK;
+  s.flags |= LK_ST_STAGE_AGE;
   g_hb_unlock = unlock_bits();
   s.flags |= g_hb_unlock;
   int64_t e = 0;
@@ -520,10 +522,12 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
   g_stats.dispatched++;
   if (len < 1) return;
   switch (msg[0]) {
-    case LK_MQ_STAGE: {
+    case LK_MQ_STAGE:
+    case LK_MQ_STAGE_AGED: {
       int8_t r = -1;
       uint32_t replaced_id = 0;
-      if (len > LK_STAGE_HDR && g_n_staged < kStagedMax) {
+      const size_t hdr = msg[0] == LK_MQ_STAGE_AGED ? LK_STAGE_AGED_HDR : LK_STAGE_HDR;
+      if (len > hdr && g_n_staged < kStagedMax) {
         if (!g_load_stack) {
           const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
           if (free_now >= kLoadStackFree) {
@@ -542,15 +546,18 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
           }
         }
         const uint32_t id = lk_get32(msg + 1), at = lk_get32(msg + 5);
-        const size_t n = len - LK_STAGE_HDR;
+        // When the share reached the front end (its fetch included), in this chip's clock.
+        const int64_t age_us = hdr == LK_STAGE_AGED_HDR ? (int64_t)lk_get32(msg + 9) * 1000 : 0;
+        const size_t n = len - hdr;
         uint8_t *copy = g_load_stack ? static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
                                      : nullptr;
         if (!copy) {
           r = 0;  // no room to stage it: the mesh loads it now (the relayed control path)
         } else {
-          memcpy(copy, msg + LK_STAGE_HDR, n);
+          memcpy(copy, msg + hdr, n);
           const uint8_t *replaced = nullptr;
-          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, &replaced);
+          // A user choice on this P4 since the share reached the front end wins (#1939): 2.
+          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, esp_timer_get_time() - age_us, &replaced);
           if (r == 1) {
             for (int i = 0; i < g_n_staged; i++) {
               if (replaced && g_staged[i].copy == replaced) {
