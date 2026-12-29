@@ -20,11 +20,11 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6519,
+    "test_cases": 6532,
     "test_cases_owned": 1158,
-    "test_cases_unowned": 5361,
+    "test_cases_unowned": 5374,
     "test_cases_quarantined": 0,
-    "gaps": 251
+    "gaps": 255
   },
   "attribution": {
     "mode": "model",
@@ -4417,7 +4417,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1861,
+        "cases": 1867,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -5107,7 +5107,7 @@
         "ran": true
       },
       "//web:aiCredits_test": {
-        "cases": 14,
+        "cases": 17,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -5450,6 +5450,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//web:chipUpdate_test": {
+        "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
       "//web:client_test": {
         "cases": 64,
         "owned": 0,
@@ -5672,7 +5680,7 @@
         "ran": true
       },
       "//web:deviceDiscovery_test": {
-        "cases": 15,
+        "cases": 16,
         "owned": 8,
         "quarantined": 0,
         "owners": [
@@ -8859,8 +8867,56 @@
       {
         "code": "unclaimed-tag",
         "severity": "warning",
+        "message": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:chipUpdate_test#chipUpdate::a lamp without the flag, or last heard long ago, is just away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:chipUpdate_test#chipUpdate::a lamp without the flag, or last heard long ago, is just away",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:chipUpdate_test#chipUpdate::said from the moment it is gone, for five minutes at most declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:chipUpdate_test#chipUpdate::said from the moment it is gone, for five minutes at most",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
         "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
         "case": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update",
+        "entities": [
+          "PR-13"
+        ],
+        "declared": [
+          "PR-13"
+        ]
+      },
+      {
+        "code": "unclaimed-tag",
+        "severity": "warning",
+        "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+        "case": "//web:deviceDiscovery_test#deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away",
         "entities": [
           "PR-13"
         ],
@@ -32056,6 +32112,56 @@
       "file": "pi/hitl/tests/test_hitl_verdict.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_a_wrong_lamp_is_never_named_an_analyzer_stop",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_a_wrong_lamp_is_never_named_an_analyzer_stop",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_gates_like_any_failure_and_shows_in_the_flake",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_gates_like_any_failure_and_shows_in_the_flake",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\nverdict=FAIL\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\nverdict=FAIL\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[mesh_lone_gateway] run: FAIL RuntimeError('wire a next_before: [capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\n[mesh_lone_gateway] RESULT FAIL ['run: RuntimeError(...)']\\n]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_hitl_verdict::test_an_analyzer_stop_is_a_failure_under_its_own_name[reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 waited=3s\\n[mesh_lone_gateway] run: FAIL RuntimeError('wire a next_before: [capture] the logic analyzer returned no samples twice (the broker acquired again itself): an analyzer failure, not a finding about the lamp\\n[mesh_lone_gateway] RESULT FAIL ['run: RuntimeError(...)']\\n]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_hitl_verdict.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_hitl_verdict::test_an_unresolved_dut_name_is_rig_down",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_hitl_verdict::test_an_unresolved_dut_name_is_rig_down",
@@ -34001,6 +34107,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_other_failures_are_not_retried",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_led_capture_core::test_other_failures_are_not_retried",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_capture_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_capture_core::test_the_note_keeps_the_end_of_sigroks_debug_log_and_the_reset",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_capture_core::test_the_note_keeps_the_end_of_sigroks_debug_log_and_the_reset",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -49403,6 +49519,16 @@
       "file": "web/dist-test/tests/aiCredits.test.js"
     },
     {
+      "case": "//web:aiCredits_test#aiCredits::no dialog available, or the request is cancelled while it is open: nothing is sent",
+      "target": "//web:aiCredits_test",
+      "path": "aiCredits::no dialog available, or the request is cancelled while it is open: nothing is sent",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/aiCredits.test.js"
+    },
+    {
       "case": "//web:aiCredits_test#aiCredits::off by default: the credits kind falls back to Cloud and is never ready",
       "target": "//web:aiCredits_test",
       "path": "aiCredits::off by default: the credits kind falls back to Cloud and is never ready",
@@ -49436,6 +49562,26 @@
       "case": "//web:aiCredits_test#aiCredits::the credits provider calls our proxy with the session token only",
       "target": "//web:aiCredits_test",
       "path": "aiCredits::the credits provider calls our proxy with the session token only",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/aiCredits.test.js"
+    },
+    {
+      "case": "//web:aiCredits_test#aiCredits::the first credits request asks before anything is sent, once per account",
+      "target": "//web:aiCredits_test",
+      "path": "aiCredits::the first credits request asks before anything is sent, once per account",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/aiCredits.test.js"
+    },
+    {
+      "case": "//web:aiCredits_test#aiCredits::the question names who gets the data, what is sent and for how long it is kept",
+      "target": "//web:aiCredits_test",
+      "path": "aiCredits::the question names who gets the data, what is sent and for how long it is kept",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -53207,6 +53353,42 @@
       "file": "web/dist-test/tests/chatTurnOutcome.test.js"
     },
     {
+      "case": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it",
+      "target": "//web:chipUpdate_test",
+      "path": "chipUpdate::a dropped connection that is back at once never says it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/chipUpdate.test.js"
+    },
+    {
+      "case": "//web:chipUpdate_test#chipUpdate::a lamp without the flag, or last heard long ago, is just away",
+      "target": "//web:chipUpdate_test",
+      "path": "chipUpdate::a lamp without the flag, or last heard long ago, is just away",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/chipUpdate.test.js"
+    },
+    {
+      "case": "//web:chipUpdate_test#chipUpdate::said from the moment it is gone, for five minutes at most",
+      "target": "//web:chipUpdate_test",
+      "path": "chipUpdate::said from the moment it is gone, for five minutes at most",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/chipUpdate.test.js"
+    },
+    {
       "case": "//web:client_test#client::a P4 lamp whose player failed to start: said once, and asked again until it is up",
       "target": "//web:client_test",
       "path": "client::a P4 lamp whose player failed to start: said once, and asked again until it is up",
@@ -56555,6 +56737,18 @@
       "via": "model",
       "status": "passed",
       "level": "simulation",
+      "declared": [
+        "PR-13"
+      ],
+      "file": "web/dist-test/tests/deviceDiscovery.test.js"
+    },
+    {
+      "case": "//web:deviceDiscovery_test#deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away",
+      "target": "//web:deviceDiscovery_test",
+      "path": "deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away",
+      "owner": null,
+      "via": null,
+      "status": "passed",
       "declared": [
         "PR-13"
       ],
@@ -90660,7 +90854,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 635,
+          "line": 682,
           "symbol": "def test_lane_junit_one_case_per_requested_test_rig_down_fails_flake_classified"
         },
         {
@@ -90669,7 +90863,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 668,
+          "line": 715,
           "symbol": "def test_lane_junit_applies_quarantine_but_never_hides_a_down_rig"
         },
         {
@@ -90678,7 +90872,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 685,
+          "line": 732,
           "symbol": "def test_lane_junit_is_read_by_rules_requirements"
         },
         {
@@ -90687,7 +90881,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_hitl_verdict.py",
-          "line": 705,
+          "line": 752,
           "symbol": "def test_cli_writes_the_lane_junit"
         },
         {
@@ -94844,7 +95038,31 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::a lamp without the flag, or last heard long ago, is just away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::said from the moment it is gone, for five minutes at most declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
       "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
       "route": "autonomous"
     },
     {

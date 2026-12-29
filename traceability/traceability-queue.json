@@ -1055,7 +1055,31 @@
     {
       "kind": "unclaimed-tag",
       "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::a dropped connection that is back at once never says it declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::a lamp without the flag, or last heard long ago, is just away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:chipUpdate_test#chipUpdate::said from the moment it is gone, for five minutes at most declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
       "message": "//web:deviceDiscovery_test#deviceDiscovery::a connected lamp waiting in its updater offers to finish the update declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unclaimed-tag",
+      "entity": "PR-13",
+      "message": "//web:deviceDiscovery_test#deviceDiscovery::a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away declares PR-13, but no claim selects it (attribution: model); add a selector for it to PR-13, or drop the tag",
       "route": "autonomous"
     },
     {
