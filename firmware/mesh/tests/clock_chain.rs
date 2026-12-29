@@ -60,7 +60,7 @@ impl Lamp {
 }
 
 fn record(gen: u32, origin: u16, ahead_us: i64, err_us: u32) -> WallRecord {
-    WallRecord { gen, origin, wall_minus_mesh_us: T0 + ahead_us, err_us, source: 3, zone: Zone::UTC }
+    WallRecord { gen, origin, wall_minus_mesh_us: T0 + ahead_us, err_us, source: 3, zone: Zone::UTC, time: Default::default(), place: Default::default() }
 }
 
 /// Today's 07:00 and 07:05 rules ran once each, and nothing ran twice for one instant. (Other runs

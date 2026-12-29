@@ -52,7 +52,7 @@ use crate::node::{MtuTooSmall, Node, NodeConfig, Rx};
 use crate::ports::{ControlHeader, Inbound, Port, Role, RouteCtx, RouteReject, Router, Targets, SESSION_ENVELOPE};
 use crate::rekey::{NewKeys, RekeyMember, RekeyMsg, RekeyOrder, Rekeyer};
 use crate::security::{Domain, FrameGuard, MeshSecurity};
-use crate::wallclock::{ClockStatus, LocalWall, WallMesh, WallRecord, Zone, RECORD_MAX, T_CLOCK_STATUS};
+use crate::wallclock::{ClockStatus, LocalWall, WallMesh, WallRecord, Zone, RECORD_MAX, T_CLOCK_STATUS, T_CLOCK_TELL};
 
 /// Largest plain frame (a `JoinAccept` in its envelope) plus room.
 pub const PLAIN_MAX: usize = 192;
@@ -1632,6 +1632,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
+        if !sent_status && self.node.net.mesh.can_send() {
+            if let Some((to, r)) = self.wall.tells(now_us, self.me()) {
+                let mut b = [T_CLOCK_TELL; 1 + RECORD_MAX];
+                if let Some(n) = r.encode(self.time.mesh_us(now_us), &mut b[1..]) {
+                    self.node.net.send(to, Port::Status as u8, &b[..1 + n], true);
+                    sent_status = true;
+                }
+            }
+        }
         // 6f. What this device can hold (CapsMsg): once a minute and on a change, not in the
         // same pass as the others.
         if !sent_status && self.membership.is_member() && self.node.net.mesh.can_send() {
@@ -1772,7 +1781,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let msg = SceneMsg::new(fetch_op, SceneMsg::WANT_REPLY, 0, targets, &[blob]).ok_or(SendError::TooBig)?;
         let n = self.share(now_us, conn, &msg, fetch_timeout_us)?;
         self.dist = Some(Distribution { conn, op_id, fetch_op, targets, blob, fetched: false });
-        self.scene_changed(now_us);
+        if matches!(targets, Targets::All) {
+            self.scene_changed(now_us); // (a change for some fixtures is theirs)
+        }
         Ok(n)
     }
 
@@ -1912,6 +1923,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// whose clock is set and not from the mesh originates the record from it.
     pub fn set_local_wall(&mut self, l: Option<LocalWall>, zone: Zone) {
         self.wall.set_local(l, zone);
+    }
+
+    /// [`crate::wallclock::WallMesh::follow_pick`], once mesh time is known.
+    pub fn wall_follow_pick(&mut self, now_us: i64) {
+        if self.time.synced() {
+            self.wall.follow_pick(now_us, self.time.mesh_us(now_us), self.time.err_us);
+        }
     }
 
     /// The wall clock in force here mapped onto the local clock: `(UTC − local µs, UTC − mesh
@@ -2101,7 +2119,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Clock => match WallRecord::decode(body) {
                 Some((r, sent_ms)) => {
                     #[cfg(feature = "host")]
-                    let sent_ms = sent_ms.filter(|_| !self.wall.v1);
+                    let (r, sent_ms) = if self.wall.v1 { (WallRecord { time: Default::default(), place: Default::default(), ..r }, None) } else { (r, sent_ms) };
                     let r = if self.wall.late(now_us, &r, sent_ms) {
                         None
                     } else if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
@@ -2114,6 +2132,21 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
                 None => self.wall.stats.bad += 1,
             },
+            // A member knows a later decision of the user than this gateway sent.
+            Port::Status if body.first() == Some(&T_CLOCK_TELL) => {
+                #[cfg(feature = "host")]
+                if self.wall.v1 {
+                    return None;
+                }
+                if let (Some((r, sent_ms)), true) = (WallRecord::decode(&body[1..]), self.clock_conn().is_some()) {
+                    let r = if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
+                    if let Some(r) = r.filter(|r| self.wall.knows_less(r)) {
+                        if self.wall.take(now_us, self.me(), r) {
+                            on(Event::WallClock { gen: r.gen, origin: r.origin });
+                        }
+                    }
+                }
+            }
             Port::Status if body.first() == Some(&T_PROBE) => {}
             Port::Status if body.first() == Some(&T_NEARBY_ASK) => {
                 if let Some(a) = NearbyAsk::decode(body) {
@@ -2158,6 +2191,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {
                 if let Some(c) = ClockStatus::decode(body) {
                     self.fanout.on_clock(now_us, origin, c);
+                    self.wall.heard(origin, &c);
                 }
             }
             Port::Status if body.first() == Some(&T_TOPO) => {
@@ -2510,6 +2544,36 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.resend[i] = Some(r);
     }
 
+    /// Keep an awaited control nobody could get yet (an empty roster): sealed for no recipient,
+    /// so [`MeshStack::resend_due`] sends it whole once waiting members are in the roster. One
+    /// too big to keep is not sent at all: its operation reports the members missing.
+    fn keep_unsent(&mut self, now_us: i64, conn: usize, h: &ControlHeader, inner: &[u8]) -> Result<(), SendError> {
+        let session = self.gate.session(conn).ok_or(SendError::Locked)?;
+        let mut b = [0u8; 256];
+        let n = h.encode(inner, &mut b).ok_or(SendError::TooBig)?;
+        let mut buf = [0u8; RESEND_BYTES];
+        if let Some(len) = admin::seal_command(self.node.guard.mesh_id, session, 0, Port::Control as u8, &b[..n], &[], &mut buf) {
+            self.keep_resend(now_us, conn, h.op_id, Port::Control as u8, &buf[..len]);
+        }
+        Ok(())
+    }
+
+    /// Send a control kept by [`MeshStack::keep_unsent`] to the members it waits for that are in
+    /// the roster now, sealed as a first send (any number of them); from then on it is kept as
+    /// any other. False: none is there yet, or there is no room; try again shortly.
+    fn send_unsent(&mut self, now_us: i64, r: &Resend) -> bool {
+        let Some(cmd) = admin::Command::parse(&r.buf[..r.len as usize]) else { return false };
+        let mut wait = [0 as NodeId; R];
+        let nw = self.fanout.waiting_nodes(r.conn, r.op_id, &mut wait);
+        self.keep_for = Some((r.conn, r.op_id));
+        let sent = self.send_admin(now_us, r.conn, Port::Control, cmd.body, Some(&wait[..nw]));
+        self.keep_for = None;
+        if sent.is_err() {
+            self.prompt_grant(now_us);
+        }
+        sent.is_ok()
+    }
+
     /// Send the kept commands that are due again while their operation still waits for a
     /// member; forget those whose operation finished, ran out of tries or of time.
     fn resend_due(&mut self, now_us: i64) {
@@ -2532,6 +2596,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 continue;
             }
             let r = *r;
+            if admin::Command::parse(&r.buf[..r.len as usize]).is_some_and(|c| c.recipients().next().is_none()) {
+                // Sent: kept anew by the send, or (more than one packet) not kept at all.
+                self.resend[i] = None;
+                if !self.send_unsent(now_us, &r) {
+                    self.resend[i] = Some(Resend { due_us: now_us + RESEND_US / 8, ..r });
+                }
+                continue;
+            }
             let (sent, late) = self.resend_copies(now_us, &r);
             let Some(slot) = self.resend[i].as_mut() else { continue };
             if let Some((seq, ids, n)) = late {
@@ -2711,7 +2783,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.keep_for = Some((conn, op_id));
         let sent = self.send_control_with(now_us, conn, h, inner);
         self.keep_for = None;
-        sent?;
+        match sent {
+            // The session's roster is empty: it was unlocked moments ago and no member has
+            // answered its grant yet (or there is no other member). The members listed get the
+            // command once they are in the roster (resend_due), and the caller gets its answer
+            // either way: at once if nobody is listed.
+            Err(SendError::NoRecipients) => self.keep_unsent(now_us, conn, &h, inner)?,
+            sent => {
+                sent?;
+            }
+        }
         let me = self.me();
         let n = self.fanout.begin(now_us, conn, op_id, arm, &targets, timeout_us, me);
         // A member it waits for that the roster lacks (listed before its session handshake) got
