@@ -131,6 +131,27 @@ static void test_rejoin_after_a_silent_drop_resends_goodbye() {
   assert(!w.resend_due(60000 + 10 * lm_join::kResendMs));
 }
 
+static void test_answered_then_silent_resends_after_the_hold() {
+  // #2215: the AP answered, then ignored every auth for over a minute; no goodbye went out.
+  AuthWatch w;
+  w.on_auth_sent(1000);
+  w.on_auth_response();
+  for (uint32_t t = 2000; t < 2000 + lm_join::kAnsweredHoldMs; t += 200) {
+    w.on_auth_sent(t);
+    assert(!w.resend_due(t));
+  }
+  const uint32_t due = 2000 + lm_join::kAnsweredHoldMs;
+  assert(w.resend_due(due));
+  assert(!w.resend_due(due + 10));  // rate-limited as before
+  assert(w.resend_due(due + lm_join::kResendMs));
+  assert(!w.fall_back(due + 10 * lm_join::kFallbackMs));  // a known MAC keeps its address
+  // An answer starts the hold again.
+  w.on_auth_response();
+  w.on_auth_sent(due + 2000);
+  assert(!w.resend_due(due + 2000 + lm_join::kAnsweredHoldMs - 1));
+  assert(w.resend_due(due + 2000 + lm_join::kAnsweredHoldMs));
+}
+
 static void test_reset_keeps_answered() {
   // A new AP/channel restarts the clock but the MAC is still one the AP answered.
   AuthWatch w;
@@ -193,6 +214,8 @@ int main(int argc, char **argv) {
                            test_answered_auth_never_resends_or_falls_back},
                           {"unanswered_auth_resends_every_period", test_unanswered_auth_resends_every_period},
                           {"falls_back_within_seconds_not_a_minute", test_falls_back_within_seconds_not_a_minute},
+                          {"answered_then_silent_resends_after_the_hold",
+                           test_answered_then_silent_resends_after_the_hold},
                           {"reset_keeps_answered", test_reset_keeps_answered},
                           {"rejoin_after_a_silent_drop_resends_goodbye",
                            test_rejoin_after_a_silent_drop_resends_goodbye},

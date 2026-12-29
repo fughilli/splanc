@@ -4251,6 +4251,7 @@ void netstack_loop() {
             st = AUTH;             // restart the join from AUTH (mirrors the BLE take path)
             inited = false;        // the 4-way re-inits for the new AP / PMK
             drop_link_for_new_network();
+            join_target_changed();  // as an Improv write: a fresh auth clock + goodbye (#2215)
             on_provisioned();
             ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass,
                          strlen(g_pass));
