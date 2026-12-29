@@ -828,6 +828,17 @@ http_archive(
     urls = ["https://github.com/TouchDesigner/CustomOperatorSamples/archive/refs/heads/main.tar.gz"],
 )
 
+# littlefs (BSD-3-Clause), for HOST tests only: the device's littlefs comes with its SDK.
+# //firmware/player_app:map_commit_powerloss_test runs a map commit's exact op sequence on a
+# RAM block device and cuts the power at every program / erase. Bump: version + sha256.
+http_archive(
+    name = "littlefs_host",
+    build_file = "//third_party/littlefs:littlefs.BUILD",
+    sha256 = "47048bf9b90fda041467ea581ae2f8bfc90aa233082d2ddedcfec5a5073cad47",
+    strip_prefix = "littlefs-2.11.2",
+    urls = ["https://github.com/littlefs-project/littlefs/archive/refs/tags/v2.11.2.tar.gz"],
+)
+
 # ---------------------------------------------------------------------------
 # ibazel (bazel-watcher) — the file watcher that drives `//web:dev`'s live
 # reload. Fetched as a standalone Go binary per host platform so the dev loop

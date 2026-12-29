@@ -4113,7 +4113,10 @@ message ServerMessage {
     SceneState scene_state = 85;
     // Reply to get_storage.
     StorageInfo storage_info = 86;
+    // 91: reserved (effect_saved: a deck-A effect is on the flash; it comes back with the
+    // app part that reads it, #1933).
   }
+  reserved 91;
 }
 
 // Why a device last restarted (Welcome.last_reset), from the chip's reset reason.
