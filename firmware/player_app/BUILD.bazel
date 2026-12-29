@@ -2114,6 +2114,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
+        "heap_fail_log.h",
         "main.cpp",
         "safe_start.cpp",
         "safe_start.h",
@@ -2165,6 +2166,9 @@ cc_library(
         "LM_NETSTACK",
         # Sensor core (sensor_bus.cpp): I2C IMU probe at boot + sensor task.
         "LM_SENSORS",
+        # The heap-failure records in RTC no-init, not .bss (heap_fail_log.h Slots). C6 player
+        # only: the P4 and its radio-chip front end keep their program unchanged.
+        "LM_HEAP_FAIL_RTC",
     ] + extra + led_cap_defines() + select({
         # Selects the C3 controller HCI ABI (un-prefixed libbt.a symbols) in
         # improv_ble_netstack.cpp; the C6 keeps the ROM r_-prefixed transport.
@@ -2439,6 +2443,7 @@ cc_library(
         "devlog_keep.h",
         "devlog_wire.h",
         "dhcp_reply.h",
+        "heap_fail_log.h",
         "icmp_echo.h",
         "join_guard.h",
         "mdns_schedule.h",
@@ -2835,6 +2840,7 @@ P4_PLAYER_MODULES = select({
         "eth_p4.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
@@ -3093,6 +3099,7 @@ cc_binary(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -3196,6 +3203,7 @@ cc_binary(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -3498,6 +3506,18 @@ cc_test(
 cc_library(
     name = "safe_start_core",
     hdrs = ["safe_start_core.h"],
+)
+
+cc_library(
+    name = "heap_fail_log",
+    hdrs = ["heap_fail_log.h"],
+)
+
+cc_test(
+    name = "heap_fail_log_test",
+    srcs = ["heap_fail_log_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [":heap_fail_log"],
 )
 
 cc_test(
@@ -4094,6 +4114,7 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "heap_fail_log.h",
         "mesh_block_class.h",
         "mesh_disc_pause.h",
         "mesh_glue.h",
@@ -4225,6 +4246,7 @@ py_test(
         "eth_p4.cpp",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "link_transport.cpp",
         "main.cpp",
         "net_output.cpp",
@@ -4270,6 +4292,7 @@ py_test(
         "devlog_wire.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "heap_fail_log.h",
         "main.cpp",
         "mini_board.cpp",
         "mini_board.h",

@@ -129,6 +129,7 @@
 #endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
+#include "firmware/player_app/heap_fail_log.h"
 #include "firmware/player_app/never_pins.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
 #if defined(LM_NETOUT)
@@ -323,33 +324,63 @@ static inline unsigned heap_largest() {
   return (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
 }
 
-// Rough backtrace for the alloc-failed hook. The C6 is RISC-V and the image is
-// built -O2 with no frame pointer, so a precise unwind isn't available without
-// EH-frame in the sdkconfig. Instead scan a small window of the current stack
-// and print words that point into executable memory — candidate return addresses
-// to run through addr2line. Not exact (there can be false positives), but enough
-// to see which call site attempted the failing allocation.
-static void heap_fail_backtrace() {
+// The failed-allocation hook (heap_caps_register_failed_alloc_callback) runs on whatever task
+// or interrupt was refused, BLE's 2,560 B ble_ll_task included. It only records (heap_fail_log.h):
+// printing there took ~1.7 KB of that stack, and a refused line buffer called the hook again
+// without end. loopTask prints the records (heap_fail_print), with the allocator's name, the
+// size, the caps, the free heap at the failure and the first code address on the refused
+// task's stack (run it through addr2line: the call site, or near it).
+#if defined(LM_HEAP_FAIL_RTC)
+// The C6 player: the slots in RTC no-init, only the shared counter in .bss (heap_fail_log.h
+// Slots: 200 B of .bss cost the mesh its start at 580+580). Last in RTC no-init (rtc-last:,
+// ld/esp32c6_iram_to_flash.txt), past everything an older version left there; cleared in
+// setup() before the hook is registered.
+static std::atomic<uint32_t> g_heap_fail_head{0};
+// Only the C6's linker script places .rtc_noinit_last.* (rtc-last:); on another target that
+// section is an orphan, which ld put between .flash.rodata and .eh_frame_hdr (the C3 link failed).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+__attribute__((section(".rtc_noinit_last.heap_fails"))) static heap_fail::Slots g_heap_fail_slots;
+#else
+__attribute__((section(".rtc_noinit.heap_fails"))) static heap_fail::Slots g_heap_fail_slots;
+#endif
+#else
+static heap_fail::Log g_heap_fails;
+#endif
+
+// The first word in a short window of the current stack that points into code: a candidate
+// return address. No calls and no locals beyond registers: safe on the smallest stack.
+static inline uintptr_t heap_fail_first_pc() {
   const uintptr_t *sp = (const uintptr_t *)__builtin_frame_address(0);
-  unsigned shown = 0;
-  for (unsigned i = 0; i < 96 && shown < 8; i++) {
-    uintptr_t w = sp[i];
-    if (esp_ptr_executable((void *)w)) {
-      Log().printf("  [heap] pc#%u 0x%08x\n", shown++, (unsigned)w);
-    }
+  for (unsigned i = 0; i < 32; i++) {
+    if (esp_ptr_executable((void *)sp[i])) return sp[i];
   }
+  return 0;
 }
 
-// Fires on ANY heap allocation failure (heap_caps_register_failed_alloc_callback):
-// the exact requested size + caps + the allocator's immediate caller, plus the
-// live free heap and largest contiguous block and a rough backtrace. This is how
-// we pin the REAL size of the mbedtls TLS-session allocation that -0x7F00s on a
-// fragmented heap — vs the stale ~28 KiB / ~17 KB estimates in the comments.
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
-  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u)\n",
-               (unsigned)size, (unsigned)caps, fn ? fn : "?",
-               (unsigned)esp_get_free_heap_size(), heap_largest());
-  heap_fail_backtrace();
+#if defined(LM_HEAP_FAIL_RTC)
+  heap_fail::record(g_heap_fail_head, g_heap_fail_slots, (uint32_t)size, caps, fn ? fn : "?",
+                    (uint32_t)esp_get_free_heap_size(), heap_fail_first_pc());
+#else
+  heap_fail::record(g_heap_fails, (uint32_t)size, caps, fn ? fn : "?", (uint32_t)esp_get_free_heap_size(),
+                    heap_fail_first_pc());
+#endif
+}
+
+// loopTask, every pass: the recorded failures, the ones it can't show counted. The same line
+// as before ("[heap] alloc FAILED: <n> B caps=..."), which the HITL harnesses read.
+static void heap_fail_print() {
+#if defined(LM_HEAP_FAIL_RTC)
+  if (heap_fail::pending(g_heap_fail_head, g_heap_fail_slots) == 0) return;
+  const uint32_t lost = heap_fail::drain(g_heap_fail_head, g_heap_fail_slots, 8, [](const heap_fail::Rec &r) {
+#else
+  if (heap_fail::pending(g_heap_fails) == 0) return;
+  const uint32_t lost = heap_fail::drain(g_heap_fails, 8, [](const heap_fail::Rec &r) {
+#endif
+    Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) pc 0x%08x\n", (unsigned)r.size,
+                 (unsigned)r.caps, r.fn, (unsigned)r.free_b, heap_largest(), (unsigned)r.pc);
+  });
+  if (lost) Log().printf("[heap] %u more allocation failures not shown (faster than the log)\n", (unsigned)lost);
 }
 
 // LED cap (LM_MAX_LEDS, the SSOT in //firmware/player_app:led_caps.bzl): the most
@@ -7863,6 +7894,9 @@ void setup() {
   // Capture the exact size of any failing allocation — above all the mbedtls TLS
   // session on a fragmented heap (-0x7F00) — with a rough backtrace to its call
   // site. Registered before anything allocates so no early failure is missed.
+#if defined(LM_HEAP_FAIL_RTC)
+  heap_fail::clear(g_heap_fail_slots);  // RTC no-init: garbage at power-on, the last boot's after a reset
+#endif
   heap_caps_register_failed_alloc_callback(on_heap_alloc_failed);
   // WS2812 driver on LED_DATA_PIN (replaces FastLED's blocking clockless driver).
   // Frames are staged into its own buffer (the transmit snapshot), so the async
@@ -8463,6 +8497,7 @@ void loop() {
 
 static void loop_pre() {
   boot_mark_poll();
+  heap_fail_print();
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
   {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
