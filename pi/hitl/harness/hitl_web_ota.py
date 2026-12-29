@@ -541,7 +541,9 @@ def run(args) -> int:
             if args.start_app:
                 asyncio.run(_to_updater(ws_port))
                 time.sleep(3)
-                assert oc.in_loader(asyncio.run(_welcome(ws_port, 120))), "the DUT is not in its updater"
+                assert oc.in_loader(
+                    asyncio.run(_welcome(ws_port, 120))
+                ), "the DUT is not in its updater"
             t_start = time.monotonic()
             web = run_browser(
                 site_port,
@@ -555,7 +557,9 @@ def run(args) -> int:
             if args.start_app:
                 checks.append(oc.Check("web.started_without_update", bool(web.get("started")), ""))
             if args.unsteady:
-                checks.append(oc.Check("web.unsteady_wifi_named", bool(web.get("unsteady_seen")), ""))
+                checks.append(
+                    oc.Check("web.unsteady_wifi_named", bool(web.get("unsteady_seen")), "")
+                )
             if args.stall >= 60:
                 checks.append(oc.Check("web.stop_explained", bool(web.get("stopped")), ""))
             report["web"] = {k: v for k, v in web.items() if k != "console_tail"}
