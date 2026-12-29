@@ -4,7 +4,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_agent_manifest, lm_effect_saved_build, lm_encode_storage_full, lm_mdns_announce,
+    lm_agent_manifest, lm_mdns_announce,
     lm_mdns_respond, lm_player_handle, lm_player_init, lm_player_set_build_info, lm_player_set_identity,
     lm_encode_map_not_saved, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info, lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
@@ -198,17 +198,9 @@ fn the_agent_surface() {
     assert!(lm_take_storage_reset() && !lm_take_storage_reset());
     lm_set_storage_lost(false);
     assert!(FEATURES.contains(&"storage_reset"));
-    // effect_saved: the push main.cpp sends once a deck-A effect's fx.pb is on the flash.
+    // effect_saved is not sent (it comes back with the app part that reads it, #1933).
     let mut out = [0u8; 128];
-    let id = b"fx-lantern";
-    let n = unsafe { lm_effect_saved_build(id.as_ptr(), id.len(), out.as_mut_ptr(), out.len()) };
-    assert!(n > 0);
-    let mut m = pb::ServerMessage::default();
-    m.decode_from_bytes(&out[..n as usize]).expect("decodes");
-    let Some(SMsg::EffectSaved(e)) = m.r#msg else { panic!("effect_saved") };
-    assert_eq!(e.r#effect_id.as_str(), "fx-lantern");
-    assert_eq!(unsafe { lm_effect_saved_build(id.as_ptr(), id.len(), out.as_mut_ptr(), 2) }, -2);
-    assert!(FEATURES.contains(&"effect_saved"));
+    assert!(!FEATURES.contains(&"effect_saved"));
 
     // A map / topology upload whose flash commit didn't land: its held reply becomes an error.
     for (full, sup, code) in [(true, false, "storage_full"), (false, false, "map_not_saved"), (false, true, "map_superseded")] {
@@ -219,12 +211,8 @@ fn the_agent_surface() {
         assert!(matches!(m.r#msg, Some(SMsg::Error(ref e)) if e.r#code == code && !e.r#message.is_empty()), "{code}");
     }
     assert!(!FEATURES.contains(&"map_stored"));
-    // A window littlefs had no room for: error storage_full.
-    let n = unsafe { lm_encode_storage_full(out.as_mut_ptr(), out.len()) };
-    let mut m = pb::ServerMessage::default();
-    m.decode_from_bytes(&out[..n as usize]).expect("decodes");
-    let Some(SMsg::Error(e)) = m.r#msg else { panic!("error") };
-    assert_eq!(e.r#code.as_str(), "storage_full");
+    // (A window littlefs had no room for answers the same storage_full: main.cpp encodes it
+    // with lm_encode_map_not_saved(full).)
 
     // mDNS: the service carries the player's live identity.
     let ip = [192u8, 168, 4, 23];

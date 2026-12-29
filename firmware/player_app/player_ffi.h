@@ -666,15 +666,9 @@ bool lm_fps_take_lag_notify(bool *lagging);
 // Encode the live FpsState into out. Returns the length, -1 bad args, -2
 // out_cap too small.
 int32_t lm_fps_build_state(uint8_t *out, size_t out_cap);
-// Deck A's effect id into out (its length; 0: none loaded). Loop task.
-size_t lm_deck_a_effect_id(uint8_t *out, size_t cap);
-// The effect_saved push for effect id[0..len) into out: its length, < 0 on error.
-int32_t lm_effect_saved_build(const uint8_t *id, size_t len, uint8_t *out, size_t cap);
 // The error a map / topology upload gets when its flash commit didn't land (full:
 // storage_full, else map_not_saved; superseded: map_superseded): its length, < 0 on error.
 int32_t lm_encode_map_not_saved(bool full, bool superseded, uint8_t *out, size_t cap);
-// The error{storage_full} reply (a map / topology window littlefs had no room for).
-int32_t lm_encode_storage_full(uint8_t *out, size_t out_cap);
 // main.cpp: a map / topology flash commit still queued (get_stored_map answers map_saving).
 bool lm_map_commit_pending(void);
 // -- Wi-Fi rejoin policy (wifi_ffi.rs, docs/design/wifi-rejoin-policy.md) ------

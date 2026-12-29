@@ -688,18 +688,6 @@ message SetUniforms {
 // answers it. Reply: tls_info.
 message GetTlsInfo {}
 
-// Pushed (feature "effect_saved") once a deck-A effect a submit_effect, set_effect,
-// load_stored_effect or mesh share loaded is on the device's flash, so it comes back after a
-// power cut. The reply to the load (result_ready, playback_state, ...) still means "loaded":
-// with a background writer the flash write can follow it by a few seconds, or come before it
-// (then this push follows the reply right away). Only the newest effect is reported: a save
-// replaced by a newer one before it reached the flash is never pushed. Sent to the open
-// wss and Bluetooth sessions.
-message EffectSaved {
-  // The effect's id, as the load named it.
-  string effect_id = 1;
-}
-
 // How full the device's own storage (its littlefs: the map, saved effects, keypoints,
 // groups, settings) is (feature "storage"). Reply: storage_info.
 message GetStorage {}
@@ -4100,9 +4088,10 @@ message ServerMessage {
     SceneState scene_state = 85;
     // Reply to get_storage.
     StorageInfo storage_info = 86;
-    // A deck-A effect is on the flash (feature "effect_saved"; pushed, never a reply).
-    EffectSaved effect_saved = 91;
+    // 91: reserved (effect_saved: a deck-A effect is on the flash; it comes back with the
+    // app part that reads it, #1933).
   }
+  reserved 91;
 }
 
 // Why a device last restarted (Welcome.last_reset), from the chip's reset reason.
