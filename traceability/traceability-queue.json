@@ -1445,7 +1445,7 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
-      "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

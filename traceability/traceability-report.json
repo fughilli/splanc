@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6563,
+    "test_cases": 6574,
     "test_cases_owned": 1159,
-    "test_cases_unowned": 5404,
+    "test_cases_unowned": 5415,
     "test_cases_quarantined": 0,
     "gaps": 256
   },
@@ -187,6 +187,14 @@
         "ran": true
       },
       "//agent:deploy_sync_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//agent:discovery_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -5080,7 +5088,7 @@
         "ran": true
       },
       "//web:addDeviceFlow_test": {
-        "cases": 15,
+        "cases": 16,
         "owned": 6,
         "quarantined": 0,
         "owners": [
@@ -6467,6 +6475,14 @@
         "ran": true
       },
       "//web:kiosk_test": {
+        "cases": 9,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:lampAddress_test": {
         "cases": 9,
         "owned": 0,
         "quarantined": 0,
@@ -9505,8 +9521,8 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
-        "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
-        "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+        "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered",
         "entities": [
           "PR-35"
         ]
@@ -9884,6 +9900,16 @@
     {
       "case": "//agent:deploy_sync_test#[target]",
       "target": "//agent:deploy_sync_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//agent:discovery_test#[target]",
+      "target": "//agent:discovery_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -48957,6 +48983,16 @@
       "file": "web/dist-test/tests/addDeviceFlow.test.js"
     },
     {
+      "case": "//web:addDeviceFlow_test#addDeviceFlow::a network without a password: the sheet says lamps can't join it, and says so when the join fails",
+      "target": "//web:addDeviceFlow_test",
+      "path": "addDeviceFlow::a network without a password: the sheet says lamps can't join it, and says so when the join fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/addDeviceFlow.test.js"
+    },
+    {
       "case": "//web:addDeviceFlow_test#addDeviceFlow::adding a device by address connects to the typed address",
       "target": "//web:addDeviceFlow_test",
       "path": "addDeviceFlow::adding a device by address connects to the typed address",
@@ -58096,9 +58132,9 @@
       "file": "web/dist-test/tests/deviceRedial.test.js"
     },
     {
-      "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+      "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered",
       "target": "//web:deviceRedial_test",
-      "path": "deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+      "path": "deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered",
       "owner": "PR-35",
       "via": "model",
       "status": "passed",
@@ -65234,6 +65270,96 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/kiosk.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::a lamp saved at its address keeps no second one",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::a lamp saved at its address keeps no second one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::a lamp that doesn't tell its address (firmware up to 1.19.5): the last known one stays",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::a lamp that doesn't tell its address (firmware up to 1.19.5): the last known one stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::a new address after a reconnect replaces the last one",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::a new address after a reconnect replaces the last one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::an address this browser never trusted: its page is the first one offered",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::an address this browser never trusted: its page is the first one offered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::another lamp answers at that address: not adopted, and the address is dropped",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::another lamp answers at that address: not adopted, and the address is dropped",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::asked for on the direct Wi-Fi connection only: not through a bridge, not over Bluetooth",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::asked for on the direct Wi-Fi connection only: not through a bridge, not over Bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::only an address of a home network is taken",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::only an address of a home network is taken",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::the lamp adds it behind the greeting it had: read as one",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::the lamp adds it behind the greeting it had: read as one",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
+    },
+    {
+      "case": "//web:lampAddress_test#lampAddress::the lamp's new address is kept, and used by itself when the phone loses the name",
+      "target": "//web:lampAddress_test",
+      "path": "lampAddress::the lamp's new address is kept, and used by itself when the phone loses the name",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampAddress.test.js"
     },
     {
       "case": "//web:lampRecovery_test#lampRecovery::a backup never carries the id of this phone, and never replaces it",
@@ -90037,7 +90163,7 @@
           "level": "simulation"
         },
         {
-          "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened",
+          "case": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered",
           "target": "//web:deviceRedial_test",
           "selector": "*",
           "via": "model",
@@ -95789,7 +95915,7 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-35",
-      "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found; both pages can be opened is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "message": "//web:deviceRedial_test#deviceRedial::another lamp at the last address is not adopted while the name isn't found, and its page isn't offered is a member of PR-35's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
