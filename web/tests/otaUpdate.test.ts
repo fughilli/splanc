@@ -559,6 +559,19 @@ test("the new firmware never coming back after install is a clear failure, not a
   });
 });
 
+test("a P4 lamp that isn't back in time: the message says it may still come back by itself", async () => {
+  const dev = FakeDevice.inAppDevice();
+  const real = dev.otaFinish.bind(dev);
+  dev.otaFinish = async () => {
+    const st = await real();
+    dev.neverBack = true;
+    return st;
+  };
+  await assert.rejects(updateFirmware(dev, pkg(image(30_000), 7, true, 16), fast), (e: unknown) => {
+    return e instanceof OtaError && e.code === "reboot_timeout" && /may still come back by itself/.test(e.message);
+  });
+});
+
 test("a stalled chunk (no reply, socket open) resumes on a fresh connection", async () => {
   const dev = new FakeDevice();
   dev.stallChunkAt = 40_000;
