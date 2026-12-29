@@ -124,6 +124,7 @@ import {
   meshRoute,
   deviceCanGateway,
   deviceHasMesh,
+  isMeshReceipt,
   MESH_DIRECT_FALLBACK,
   MESH_GATEWAY_LAMPS,
   MESH_NO_GATEWAY,
@@ -2264,6 +2265,7 @@ export class LedMapperClient {
       let endLong: (() => void) | null = null;
       const off = this.onMeshResult((r) => {
         if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
+        if (opts.skipGateway && isMeshReceipt(r)) return;
         clearTimeout(t);
         off();
         endLong?.();
