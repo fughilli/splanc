@@ -95,6 +95,10 @@ test("the record decodes as the firmware packs it [rr:PR-49]", () => {
   assert.equal(rows.get("Time sync"), "time sync degraded");
   assert.equal(rows.get("Loaded by"), "the gateway's catch-up, 2 s ago");
   assert.equal(rows.get("Loop stalls"), "12 (3 over 0.5 s), longest 730 ms");
+  assert.equal(rows.get("Offset from peers"), "-312 µs ± 356 µs");
+  // It heard another lamp too briefly to compare their clocks.
+  const alone = telemetryRows({ ...t, time: { ...t.time!, errUs: 0xffffffff } });
+  assert.equal(new Map(alone).get("Offset from peers"), "unknown");
 });
 
 test("reset reasons map onto the app's reset kinds", () => {
