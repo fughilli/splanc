@@ -199,22 +199,34 @@ async def push(
         raise OtaError("legacy_layout", "this device needs the one-time USB migration first")
     if not in_loader(w):
         progress("handoff", {"from": status_dict(st)})
-        st = await rpc(
-            link,
-            client(
-                ota_begin=pb.OtaBegin(
-                    manifest=manifest, allow_downgrade=allow_downgrade, key_epoch=key_epoch
-                )
-            ),
-        )
-        if st.state == FAILED:
-            raise OtaError(st.error, "refused by the app")
-        if st.state != REBOOTING:
-            raise OtaError(
-                "protocol", f"app answered ota_begin with {pb.OtaStatus.State.Name(st.state)}"
+        for _ in range(3):  # bounded, as the app's client (MAX_HANDOFFS)
+            st = await rpc(
+                link,
+                client(
+                    ota_begin=pb.OtaBegin(
+                        manifest=manifest, allow_downgrade=allow_downgrade, key_epoch=key_epoch
+                    )
+                ),
             )
-        await link.close()
-        w = await _reopen_until(link, lambda w: in_loader(w), reconnect_s, "the loader")
+            if st.state == FAILED:
+                raise OtaError(st.error, "refused by the app")
+            if st.state != REBOOTING:
+                raise OtaError(
+                    "protocol", f"app answered ota_begin with {pb.OtaStatus.State.Name(st.state)}"
+                )
+            await link.close()
+            if st.error != "proving_loader":
+                w = await _reopen_until(link, lambda w: in_loader(w), reconnect_s, "the loader")
+                break
+            # A written loader not started here yet (#1989): a short visit proves it and the
+            # app comes back by itself; then the same offer again, as the app's client does.
+            progress("proving_loader", {})
+            await asyncio.sleep(3.0)
+            w = await _reopen_until(
+                link, lambda w: not in_loader(w), reconnect_s, "the app after the proving visit"
+            )
+        else:
+            raise OtaError("back_in_app", "the app kept coming back instead of its loader")
         r.handoff_s = time.monotonic() - t0
 
     # In the loader: begin (or resume) and stream.
