@@ -74,7 +74,7 @@ export interface KnownDevice {
 }
 
 /** An address that only resolves by mDNS. */
-function isLocalName(url: string): boolean {
+export function isLocalName(url: string): boolean {
   return labelForUrl(url).replace(/:\d+$/, "").toLowerCase().endsWith(".local");
 }
 

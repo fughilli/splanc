@@ -59,7 +59,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, mdnsHostName, probeIdentity, type RedialResult } from "../../net/redial";
+import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
 import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
@@ -804,6 +804,7 @@ class AppState {
         pinFor: (mac) => certPins.get(mac),
         skipSaved: beside,
         nameConfirmed,
+        nameOnTap: nameOnTapOnly(),
         onAttempt: (a) => {
           if (a.source === "last_addr") {
             if (a.outcome === "failed" && a.ms < REFUSED_AT_ONCE_MS) this.lastAddrAnswers.add(devId);

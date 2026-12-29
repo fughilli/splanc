@@ -18,6 +18,9 @@
  *      (firmware/mdns host_label). Its certificate's only SAN is that name
  *      (docs/design/per-device-cert.md), so a browser's trust in it survives every
  *      later address change: once a lamp is reached by its name, F3 cannot recur.
+ *      Not by itself on a phone or tablet ({@link nameOnTapOnly}): one lookup while the
+ *      lamp is off can make the phone lose that name, for every app on it, until its Wi-Fi
+ *      reconnects (#2168). There the user is offered the page under the name instead.
  *
  * Not tried, on purpose:
  *   - a sweep of the /24: in a browser, a lamp whose certificate this browser has not
@@ -40,7 +43,8 @@ import { LedMapperClient, ConnectFailedError, type SocketFactory } from "./clien
 import { connectionRegistry, deviceHostKey } from "./connectionRegistry";
 import { decideCert } from "./deviceTrust";
 import { normalizeMac, type FoundFixture } from "./discovery";
-import type { KnownDevice } from "../store/deviceStore";
+import { isNativePlatform } from "./native";
+import { isLocalName, type KnownDevice } from "../store/deviceStore";
 
 /** How a candidate address was proposed. */
 export type RedialSource = "saved" | "last_addr" | "discovery" | "mdns_name";
@@ -82,9 +86,9 @@ export type RedialResult =
   | {
       kind: "not_found";
       tried: RedialAttempt[];
-      /** The lamp's mDNS name failed fast (not a timeout): in a browser that is what a
-       * certificate not yet trusted under that name looks like, so the trust prompt
-       * should point there (https://<name>/). */
+      /** The lamp's mDNS name, when the trust prompt should point there (https://<name>/): it
+       * failed fast (not a timeout), which in a browser is what a certificate not yet trusted
+       * under that name looks like, or it was left to the user ({@link RedialDeps.nameOnTap}). */
       nameUntrusted: string | null;
       /** The lamp answered (its MAC) with a certificate other than the pinned one: only the
        * user can say whether it was reset, so the caller asks. */
@@ -106,6 +110,22 @@ export interface RedialDeps {
    * a few times. The browser keeps spare connections to the page they confirmed it on, and
    * each holds the lamp's one connection for seconds: a try is refused or not answered. */
   nameConfirmed?: boolean;
+  /** Look up no `.local` name unless the user just opened the lamp's page under it
+   * ({@link nameOnTapOnly}); a lamp saved under its name is still dialed there. */
+  nameOnTap?: boolean;
+}
+
+/** Whether this is a phone or tablet, where a lamp's `.local` name is looked up only when the
+ * user asks for it: Android's system remembers a name it once didn't find, and iOS is treated
+ * alike until measured. A touch screen on plain Linux counts too: that is how an Android
+ * tablet's browser presents itself when it asks for desktop pages. */
+export function nameOnTapOnly(
+  nav: { userAgent?: string; platform?: string; maxTouchPoints?: number } | undefined = globalThis.navigator,
+  native = isNativePlatform(),
+): boolean {
+  const ua = nav?.userAgent ?? "";
+  const touch = (nav?.maxTouchPoints ?? 0) > 1;
+  return native || /Android|iP(hone|ad|od)/i.test(ua) || (touch && (nav?.platform === "MacIntel" || /X11; Linux/.test(ua)));
 }
 
 const NAME_TRIES = 4;
@@ -163,7 +183,9 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac" | "l
   if (!mac) return { kind: "not_found", tried, nameUntrusted, certChanged };
 
   const byName = (c: RedialCandidate): boolean => deviceHostKey(c.url).toLowerCase() === mdnsHostName(mac);
-  const wanted = (c: RedialCandidate): boolean => !(deps.skipSaved && c.source === "saved");
+  const noName = !!deps.nameOnTap && !deps.nameConfirmed;
+  const wanted = (c: RedialCandidate): boolean =>
+    !(deps.skipSaved && c.source === "saved") && !(noName && c.source !== "saved" && isLocalName(c.url));
   const known = redialCandidates(dev, []).filter(wanted);
   const names = known.filter(byName);
   const stop = new AbortController();
@@ -234,6 +256,8 @@ export async function findDevice(dev: Pick<KnownDevice, "wssUrl" | "bleMac" | "l
   };
 
   await Promise.all([addressLane(), nameLane()]);
+  // Not looked up: the user can still try it, with one tap.
+  if (noName && !isLocalName(dev.wssUrl)) nameUntrusted = mdnsHostName(mac);
   return hit ?? { kind: "not_found", tried, nameUntrusted, certChanged };
 }
 
