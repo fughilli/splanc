@@ -106,6 +106,11 @@ inline void alternate_mac(const uint8_t factory[6], uint8_t out[6]) {
 // --- Unanswered authentication ---------------------------------------------------------
 constexpr uint32_t kResendMs = 500;     // re-send disassoc + deauth (+ seq jump) this often
 constexpr uint32_t kFallbackMs = 3000;  // then move down the MAC ladder
+// How long an earlier answer holds the goodbye back once the AP has gone quiet. Longer than
+// an association takes with all its tries (kAssocTries), so it never cuts into one the AP is
+// building. Without an end, a lamp whose AP had answered once and then went quiet never said
+// goodbye again and stayed off (#2215: > 60 s of unanswered auth).
+constexpr uint32_t kAnsweredHoldMs = 10000;
 
 inline bool at_or_after(uint32_t a, uint32_t b) { return (int32_t)(a - b) >= 0; }
 
@@ -137,9 +142,10 @@ class AuthWatch {
     tries_ = acked_ = 0;
   }
   // Re-send the disassoc + deauth now? Not while the AP is building the association it
-  // answered this join attempt for.
+  // answered this join attempt for: up to kAnsweredHoldMs of silence.
   bool resend_due(uint32_t now) {
-    if (answered_ || !waiting_ || !at_or_after(now, last_resend_ + kResendMs)) return false;
+    if (!waiting_ || !at_or_after(now, last_resend_ + kResendMs)) return false;
+    if (answered_ && !at_or_after(now, since_ + kAnsweredHoldMs)) return false;
     last_resend_ = now;
     return true;
   }

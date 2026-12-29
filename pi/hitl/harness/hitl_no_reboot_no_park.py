@@ -32,6 +32,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -223,7 +224,9 @@ def run(args) -> int:
                 f.write(text)
     if g["verdict"] == "FAIL":
         for name, text in logs.items():
-            _log(f"----- {name} console window -----")
+            wifi = [x for x in text.splitlines() if re.search(r"\[(wifi|join|scan|wire)\]|auth", x)]
+            _log(f"----- {name} console window: every Wi-Fi line, then the end -----")
+            _log("\n".join(wifi[:200]))
             _log(text[-6000:])
         tail = res.serial_tail()
         if tail:
