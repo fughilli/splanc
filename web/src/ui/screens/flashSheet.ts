@@ -70,6 +70,7 @@ import {
   pullsImage,
   startInstalled,
   unsteadyWifiText,
+  awaitConnected,
   updateFirmware,
   updaterText,
   updatesInApp,
@@ -868,6 +869,15 @@ async function startOtaUpdate(
     if (lampId && client.isConnected && !inLoader(client.welcome)) deviceStore.setUnfinishedUpdate(lampId, null);
   };
   try {
+    // The connection may be down right now, above all after "Update anyway" on unsteady Wi-Fi.
+    await awaitConnected(client, {
+      onWait: (text) => {
+        status.textContent = text;
+        if (!log.textContent) appendLog(text);
+      },
+      stillWanted: () => appState.client === client,
+    });
+    keepOn.textContent = keepPoweredText(deviceBoard(client.welcome));
     status.textContent = "Downloading firmware…";
     const { pkg, keyEpoch } = pullsImage(client.welcome)
       ? await maxPackage(client, entry)
@@ -928,7 +938,7 @@ async function startOtaUpdate(
     status.classList.add("flash-status--err");
     help.el?.remove();
     fill.classList.add("flash-bar-fill--err");
-    if (err instanceof OtaError && err.code === "needs_wifi") keepOn.remove(); // it never started
+    if (err instanceof OtaError && ["needs_wifi", "not_connected"].includes(err.code)) keepOn.remove(); // it never started
     sheet.body.append(note(err instanceof OtaError && err.code === "legacy_layout" ? legacyLayoutText("This device") : msg));
     settled();
     const lamp = lampId ? deviceStore.get(lampId) : undefined;

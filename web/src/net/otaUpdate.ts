@@ -41,6 +41,8 @@ export const MANIFEST_LEN = 108;
 /** What the updater needs from a connection (LedMapperClient has all of it). */
 export interface OtaDevice {
   readonly welcome: WelcomeMessage | null;
+  /** Its connection is up; absent: as long as there is a welcome. */
+  readonly isConnected?: boolean;
   getOtaStatus(): Promise<OtaStatusFlat>;
   /** How the device is reached, and whether it is on its own Wi-Fi (updateWifiProblem). */
   updateLink(): Promise<UpdateLink>;
@@ -446,6 +448,26 @@ async function awaitDevice(
   }
 }
 
+const connected = (dev: OtaDevice): boolean => dev.welcome !== null && dev.isConnected !== false;
+
+/** The device, connected: at once, or when its connection is back (it reconnects by itself). For
+ * the time before an update starts, when a drop must not end it. */
+export async function awaitConnected(
+  dev: OtaDevice,
+  opts: { timeoutMs?: number; onWait?: (text: string) => void; stillWanted?: () => boolean } = {},
+): Promise<WelcomeMessage> {
+  if (dev.welcome && connected(dev)) return dev.welcome;
+  opts.onWait?.("Waiting for the lamp to reconnect…");
+  return awaitDevice(dev, () => true, opts.timeoutMs ?? 180_000,
+    (sec) => opts.onWait?.(`Waiting for the lamp to reconnect (${sec} s)`),
+    "not_connected", "The lamp's connection didn't come back, so the update didn't start. Nothing was changed.", undefined, opts.stillWanted);
+}
+
+/** How often a question before the update is asked while the connection keeps dropping, and how
+ * often one that gets no answer over a connection that looks open. */
+const MAX_ASKS = 5;
+const MAX_UNANSWERED = 2;
+
 /** A request that got no reply in time (the link stalled; the socket may still
  * look open) — as opposed to one that failed because the socket closed. */
 function timedOut(e: unknown): boolean {
@@ -549,8 +571,27 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   /** From the app: ask it to restart into the loader and wait for the loader. An
    * in-app device takes the image where it is. */
   const handoff = async (): Promise<void> => {
+    let unanswered = 0;
+    /** Asked again when the connection drops meanwhile: the update hasn't started yet. */
+    const ask = async <T>(question: () => Promise<T>): Promise<T> => {
+      for (let n = 1; ; n++) {
+        await awaitConnected(dev, {
+          timeoutMs: reconnectMs,
+          onWait: (text) => report("wait", 0, text),
+          ...(opts.stillWanted ? { stillWanted: opts.stillWanted } : {}),
+        });
+        try {
+          return await question();
+        } catch (e) {
+          if (n >= MAX_ASKS) throw e;
+          if (timedOut(e) && dev.expectRestart && ++unanswered < MAX_UNANSWERED) dev.expectRestart();
+          else if (connected(dev)) throw e;
+        }
+      }
+    };
     if (inLoader(dev.welcome)) return;
-    const st = await dev.getOtaStatus();
+    const st = await ask(() => dev.getOtaStatus());
+    if (inLoader(dev.welcome)) return; // it came back there
     if (st.error === "legacy_layout") {
       throw new OtaError("legacy_layout", "This device needs a one-time USB update before it can update over Wi-Fi.");
     }
@@ -558,8 +599,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     // Here, so that no way to start an update can skip it (the app, the agent, the bridge).
     let link: UpdateLink;
     try {
-      link = await dev.updateLink();
+      link = await ask(() => dev.updateLink());
     } catch (e) {
+      if (e instanceof OtaError) throw e;
       throw new OtaError("needs_wifi", `The lamp didn't say whether its Wi-Fi works, so the update didn't start. Try again. (${String(e)})`);
     }
     const problem = updateWifiProblem(link);
