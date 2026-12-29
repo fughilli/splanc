@@ -10,8 +10,9 @@
  * over is what gets checked against the remembered pin, never the manifest's claim.
  */
 
-import makeMdns from "multicast-dns";
+import makeMdns, { type ResponsePacket } from "multicast-dns";
 
+import { lanAddrs } from "./lan";
 import { httpsGet, type TlsPolicy } from "./socket";
 import { decideTrust, trusted, type TrustVerdict } from "./trust";
 
@@ -26,6 +27,10 @@ export interface Advert {
 export const SERVICE = "_splanc._tcp.local";
 
 export interface BrowseOptions {
+  /** One mDNS socket, asking on the network where this address is ours. Tests replace it. */
+  open?: (address: string) => MdnsSocket;
+  /** Our addresses, one per network to ask on (default: every local network, lan.ts). */
+  addresses?: string[];
   /** Called once per advert as soon as it is complete (PTR + SRV), so callers can
    * start connecting while the browse is still listening. */
   onAdvert?: (a: Advert) => void;
@@ -36,17 +41,31 @@ export interface BrowseOptions {
   signal?: AbortSignal;
 }
 
+export type MdnsSocket = Pick<ReturnType<typeof makeMdns>, "on" | "query" | "destroy">;
+
+/** Bound to every address: bound to its own, a socket gets no multicast on Linux. */
+const openMdns = (address: string): MdnsSocket => makeMdns({ interface: address, bind: "0.0.0.0" });
+
 /**
  * Browse the LAN for `_splanc._tcp` adverts: at most `timeoutMs`, but returns
  * `quietMs` after the last new advert once any arrived, or on `signal`. The
- * query goes out twice (at 0 and 250 ms) to ride out one lost multicast frame.
+ * query goes out twice (at 0 and 250 ms) to ride out one lost multicast frame, and
+ * again every second while it still listens.
  */
 export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Advert[]> {
   return new Promise((resolve) => {
-    let mdns: ReturnType<typeof makeMdns>;
-    try {
-      mdns = makeMdns();
-    } catch {
+    // A multicast question leaves by one network only (left to the system: the default
+    // route's), so a machine on two (a bridge on a cable whose lamps are on Wi-Fi) asks
+    // on each. It only asks: nothing heard on one network is passed to another.
+    const sockets = new Set<MdnsSocket>();
+    for (const address of new Set(opts.addresses ?? lanAddrs().map((a) => a.address))) {
+      try {
+        sockets.add((opts.open ?? openMdns)(address));
+      } catch {
+        // this network can't be asked; the others can
+      }
+    }
+    if (sockets.size === 0) {
       resolve([]);
       return;
     }
@@ -55,17 +74,20 @@ export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Adve
     const timers: ReturnType<typeof setTimeout>[] = [];
     let quiet: ReturnType<typeof setTimeout> | null = null;
     let done = false;
+    const close = (s: MdnsSocket) => {
+      try {
+        s.destroy();
+      } catch {
+        // already closed
+      }
+    };
     const finish = () => {
       if (done) return;
       done = true;
       for (const t of timers) clearTimeout(t);
       if (quiet) clearTimeout(quiet);
       opts.signal?.removeEventListener("abort", finish);
-      try {
-        mdns.destroy();
-      } catch {
-        // already closed
-      }
+      for (const s of sockets) close(s);
       resolve([...found.values()]);
     };
     if (opts.signal?.aborted) {
@@ -73,12 +95,11 @@ export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Adve
       return;
     }
     opts.signal?.addEventListener("abort", finish);
-    mdns.on("error", finish);
     const srv = new Map<string, { target: string; port: number }>();
     const txt = new Map<string, Record<string, string>>();
     const addrs = new Map<string, string[]>();
     const ptrs = new Set<string>();
-    mdns.on("response", (res) => {
+    const onResponse = (res: ResponsePacket) => {
       for (const a of [...(res.answers ?? []), ...(res.additionals ?? [])]) {
         if (a.type === "PTR" && a.name === SERVICE) ptrs.add(String(a.data));
         else if (a.type === "SRV") {
@@ -93,7 +114,7 @@ export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Adve
           }
           txt.set(a.name, rec);
         } else if (a.type === "A" || a.type === "AAAA") {
-          addrs.set(a.name, [...(addrs.get(a.name) ?? []), String(a.data)]);
+          addrs.set(a.name, [...new Set([...(addrs.get(a.name) ?? []), String(a.data)])]);
         }
       }
       for (const inst of ptrs) {
@@ -114,17 +135,29 @@ export function browse(timeoutMs = 1500, opts: BrowseOptions = {}): Promise<Adve
           quiet = setTimeout(finish, quietMs);
         }
       }
-    });
+    };
+    for (const s of sockets) {
+      s.on("response", onResponse);
+      s.on("error", () => {
+        // One network failing leaves the others listening.
+        sockets.delete(s);
+        close(s);
+        if (sockets.size === 0) finish();
+      });
+    }
     const query = () => {
       if (done) return;
-      try {
-        mdns.query({ questions: [{ name: SERVICE, type: "PTR" }] });
-      } catch {
-        // no multicast route: the timeout ends the browse
+      for (const s of sockets) {
+        try {
+          s.query({ questions: [{ name: SERVICE, type: "PTR" }] });
+        } catch {
+          // no multicast route: the timeout ends the browse
+        }
       }
     };
     query();
     timers.push(setTimeout(query, Math.min(250, timeoutMs / 2)));
+    for (let at = 1000; at < timeoutMs; at += 1000) timers.push(setTimeout(query, at));
     timers.push(setTimeout(finish, timeoutMs));
   });
 }
