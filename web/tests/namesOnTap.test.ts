@@ -21,7 +21,7 @@ import { discovery } from "../src/net/discovery";
 import { mdnsHostName, nameOnTapOnly } from "../src/net/redial";
 import { deviceStore } from "../src/store/deviceStore";
 import { REDIAL_COOLDOWN_MS, appState } from "../src/ui/app/state";
-import { openDeviceSheet } from "../src/ui/screens/deviceSheet";
+import { NAME_LOST_TEXT, openDeviceSheet } from "../src/ui/screens/deviceSheet";
 import { FakeLan, advance, settle } from "./deviceFakes";
 
 const PHONES = {
@@ -123,6 +123,7 @@ for (const [how, mode] of [["never answers", "silent"], ["fails after 3 s", "abs
   assert.deepEqual(lookups(), []);
   assert.equal(appState.status.certUrl, `https://${NAME}/`);
   assert.equal(appState.status.trustKind, "moved");
+  assert.equal(appState.nameLost(), false, "nobody tried the name yet");
   appState.disconnect();
   appState.redialDevice(id, true); // what the card does once its page was opened
   await advance(20_000, 100);
@@ -136,4 +137,57 @@ test("a lamp saved under its name is still dialed there", async () => {
   appState.connect(`wss://${NAME}/ws`, undefined, { coldRetryLimit: 6 });
   await advance(3_000, 100);
   assert.equal(appState.status.state, "connected", appState.status.text);
+});
+
+/** The phone lost the name of a lamp the app reached by it. */
+async function lostName(): Promise<string> {
+  const id = saved(OLD, MAC_A, "Desk Lamp");
+  const lamp = lan.add(NAME, { mac: MAC_A, deviceName: "Desk Lamp" });
+  lan.add(OLD, { mac: MAC_A, deviceName: "" }).mode = "absent";
+  appState.redialDevice(id, true);
+  await advance(20_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(appState.nameLost(), false);
+  lamp.mode = "refuse"; // not found: fails at once
+  lan.dropAll(NAME);
+  await advance(60_000, 100);
+  return deviceStore.activeId()!;
+}
+
+test("the phone lost the name: the card says what helps, and reconnecting the Wi-Fi brings the lamp back", async () => {
+  await lostName();
+  openDeviceSheet();
+  await advance(1_000, 100);
+  assert.ok(dom.document.body.textContent.includes(NAME_LOST_TEXT));
+  assert.equal(appState.status.certUrl, `https://${NAME}/`);
+  lan.players.get(NAME)!.mode = "answer"; // found again
+  await advance(30_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.equal(appState.nameLost(), false);
+  assert.ok(!dom.document.body.textContent.includes(NAME_LOST_TEXT));
+});
+
+test("the phone lost the name: a typed address connects, and the lamp keeps one record", async () => {
+  await lostName();
+  lan.add("192.168.2.12", { mac: MAC_A, deviceName: "Desk Lamp" });
+  appState.connect("wss://192.168.2.12/ws"); // Add device, Connect by network address
+  await advance(10_000, 100);
+  assert.equal(appState.status.state, "connected", appState.status.text);
+  assert.deepEqual(deviceStore.list().map((d) => [d.wssUrl, d.bleMac]), [["wss://192.168.2.12/ws", MAC_A]]);
+});
+
+test("a tapped name that isn't found says it too; a computer never does", async () => {
+  const id = saved(OLD, MAC_A, "Desk Lamp");
+  lan.add(OLD, { mac: MAC_A, deviceName: "" }).mode = "absent";
+  lan.add(NAME, { mac: MAC_A, deviceName: "" }).mode = "refuse";
+  appState.redialDevice(id, true);
+  await advance(40_000, 100);
+  assert.equal(appState.nameLost(), true);
+  appState.disconnect();
+  replace(globalThis, "navigator", { ...COMPUTERS["Linux computer"], onLine: true, language: "en" });
+  const strip = saved("splanc-0000bb.local", MAC_B, "Hall Strip");
+  appState.connect("wss://splanc-0000bb.local/ws", undefined, { coldRetryLimit: 6 });
+  await advance(60_000, 100);
+  assert.equal(deviceStore.activeId(), strip);
+  assert.equal(appState.nameLost(), false);
 });

@@ -21,7 +21,7 @@ import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
 import { LampPath, type LampPathName } from "../../net/lampPath";
-import { deviceStore, type KnownDevice } from "../../store/deviceStore";
+import { deviceStore, isLocalName, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
@@ -133,6 +133,9 @@ class AppState {
   /** Lamps whose saved address refused the last attempt, instead of not answering: something
    * is there, so most likely the lamp itself with a certificate not trusted yet. */
   private readonly savedRefused = new Set<string>();
+  /** Lamps not reached by their own name on this phone or tablet since they last answered: it
+   * may have lost the name while the lamp was off (#2168, {@link nameLost}). */
+  private readonly nameMissed = new Set<string>();
   /** The changed certificate was met under the lamp's own name (see {@link retrustCert}). */
   private certChangedAtName = false;
   /** When a lamp's link went, by device id; until it is connected again. */
@@ -394,6 +397,7 @@ class AppState {
         // (An address nobody has fails too, only later.)
         if (kind === "failed" && Date.now() - attemptAt < REFUSED_AT_ONCE_MS) this.savedRefused.add(dev.id);
         else this.savedRefused.delete(dev.id);
+        if (redialable && isLocalName(wssUrl) && nameOnTapOnly()) this.nameMissed.add(dev.id);
         if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
         else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
@@ -457,6 +461,7 @@ class AppState {
         this.lostAt.delete(dev.id);
         this.redialTrust.delete(dev.id);
         this.lastAddrAnswers.delete(dev.id);
+        this.nameMissed.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
         // the device sheet shows it, and every boot seen goes into the lamp's events
@@ -845,6 +850,7 @@ class AppState {
       else this.connect(url, undefined, { coldRetryLimit: 6, ...(factory ? {} : { trustedBefore: true }) });
       return;
     }
+    if (nameConfirmed && nameOnTapOnly()) this.nameMissed.add(devId);
     logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
     if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
     // It is there, with another certificate than before: ask, or the lamp just looks gone.
@@ -914,6 +920,13 @@ class AppState {
     if (!dev || !shown || !named) return null;
     const other = shown === named ? certApprovalUrl(dev.wssUrl) : named;
     return other === shown ? null : other;
+  }
+
+  /** The active lamp was looked for by its name on this phone and not found: reconnecting the
+   * phone's Wi-Fi may be what helps. */
+  nameLost(): boolean {
+    const id = deviceStore.activeId();
+    return id !== null && this.nameMissed.has(id);
   }
 
   /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
