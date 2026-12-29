@@ -123,6 +123,7 @@ export const INCIDENT_KINDS: readonly string[] = [
   "loop_stall",
   "boot_died",
   "storage_lost",
+  "effect_cut",
 ];
 
 export const MESH_ROLES = ["off", "listening", "member", "gateway"] as const;
@@ -308,6 +309,8 @@ export function incidentTitle(r: IncidentRecord): string {
       return "stopped while starting, then started again";
     case 11:
       return storageLostText(r);
+    case 12:
+      return `couldn't finish the effect for ${r.arg} LED${r.arg === 1 ? "" : "s"}. It may contain a loop that never ends: choose another effect or turn the lamp off`;
     default:
       return r.kindName.replace(/_/g, " ");
   }
