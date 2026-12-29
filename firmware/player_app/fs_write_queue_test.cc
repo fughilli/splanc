@@ -640,17 +640,18 @@ int main() {
     release(gone);                                // who closes a commit's open file (fs_wq_discard)
     Op *drop_topo = rm(TOPO);
     drop_topo->flags = fs_wq::kIfCommitted;
+    drop_topo->after = fs_wq::commit_id(0, 1);
     assert(q.put(drop_topo, &gone) && gone == nullptr);
     // A read sees the save (main.cpp serves its frame, or waits for a windowed one).
     assert(q.find(MAP) == save && (q.find(MAP)->flags & fs_wq::kCommit));
     // Order: the map's commit first, then the removal (applied only if the commit took).
     std::vector<std::string> order;
-    bool committed = false;
+    fs_wq::CommitLog log;
     auto ap = [&](const Op &op) {
       if (op.flags & fs_wq::kCommit) {
-        committed = false;  // (this one fails: the flash is full)
+        log.done(fs_wq::commit_id(0, 1), false);  // (this one fails: the flash is full)
         order.push_back(std::string("commit ") + op.path);
-      } else if ((op.flags & fs_wq::kIfCommitted) && !committed) {
+      } else if (!log.runs(op)) {
         order.push_back(std::string("kept ") + op.path);
       } else {
         order.push_back(std::string("rm ") + op.path);
@@ -719,54 +720,122 @@ int main() {
     assert(commits == 1 && kept == 1);
     assert(g_returned.size() == 1 && g_returned[0] == 2);  // the lent half came back once
   }
-  {  // a new map's LED groups and group modules go only once it is committed (#2177): queued
-     // kIfCommitted after the commit. A failed commit keeps them for the map the lamp goes back
-     // to; a groups upload meanwhile (a synchronous write: drop()) takes the queued drop out, so
-     // it never removes the newer groups.
-    const char *MAP = "/lfs/map.pb", *GROUPS = "/lfs/groups.pb", *GM = "/lfs/gm";
-    for (int ok = 0; ok < 2; ok++) {
-      for (int regroup = 0; regroup < 2; regroup++) {
-        Queue<8> q;
+  {  // a new map's topology, LED groups and group modules go only once THAT map is committed
+     // (#2177): kIfCommitted on its save's number (commit_id). A failed save keeps them for the
+     // map the lamp goes back to, whatever other save took meanwhile; a groups upload meanwhile
+     // (a synchronous write: drop()) takes the queued drop out, so it never removes newer groups.
+    static constexpr const char *MAP = "/lfs/map.pb", *TOPO = "/lfs/topo.pb", *GROUPS = "/lfs/groups.pb",
+                                *GM = "/lfs/gm";
+    using fs_wq::commit_id;
+    struct Run {
+      Queue<8> q;
+      fs_wq::CommitLog log;
+      std::map<const Op *, std::pair<uint32_t, bool>> commits;  // a queued save: its number, result
+      std::vector<std::string> order;
+      void save(const char *path, uint32_t id, bool ok) {
         Op *gone = nullptr;
-        Op *save = w(MAP, "rec");
-        save->flags = fs_wq::kCommit;
-        assert(q.put(save, &gone) && gone == nullptr);
-        Op *drop_groups = rm(GROUPS);
-        drop_groups->flags = fs_wq::kIfCommitted;
-        assert(q.put(drop_groups, &gone) && gone == nullptr);
-        Op *drop_gm = rm(GM);
-        drop_gm->flags = fs_wq::kIfCommitted;
-        assert(q.put(drop_gm, &gone) && gone == nullptr);
-        if (regroup) {  // the app sends the new map's groups (and a module) before the writer ran
-          release(q.drop(GROUPS));
-          release(q.drop(GM));
+        Op *op = w(path, "rec");
+        op->flags = fs_wq::kCommit;
+        commits[op] = {id, ok};
+        assert(q.put(op, &gone));
+        if (gone != nullptr) commits.erase(gone);
+        release(gone);
+      }
+      void drops(uint32_t after) {  // main.cpp map_files_drop()
+        for (const char *p : {TOPO, GROUPS, GM}) {
+          Op *gone = nullptr;
+          Op *op = rm(p);
+          op->flags = fs_wq::kIfCommitted;
+          op->after = after;
+          assert(q.put(op, &gone));
+          release(gone);
         }
-        std::vector<std::string> order;
-        bool committed = false;
+      }
+      void drain() {
         auto ap = [&](const Op &op) {
           if (op.flags & fs_wq::kCommit) {
-            committed = ok != 0;
-            order.push_back(std::string(committed ? "commit " : "failed ") + op.path);
-          } else if ((op.flags & fs_wq::kIfCommitted) && !committed) {
-            order.push_back(std::string("kept ") + op.path);
+            const auto c = commits.at(&op);
+            log.done(c.first, c.second);
+            order.push_back(std::string(c.second ? "commit " : "failed ") + op.path);
           } else {
-            order.push_back(std::string("rm ") + op.path);
+            order.push_back(std::string(log.runs(op) ? "rm " : "kept ") + op.path);
           }
         };
         auto nolock = [] {};
         while (fs_wq::step(q, nolock, nolock, ap, release) == 1) {
         }
-        if (regroup) {
-          assert(order.size() == 1);  // the newer groups and module are never removed
-        } else if (ok) {
-          assert(order.size() == 3 && order[0] == "commit /lfs/map.pb" && order[1] == "rm /lfs/groups.pb" &&
-                 order[2] == "rm /lfs/gm");
-        } else {
-          assert(order.size() == 3 && order[0] == "failed /lfs/map.pb" && order[1] == "kept /lfs/groups.pb" &&
-                 order[2] == "kept /lfs/gm");
-        }
         assert(q.idle());
       }
+      int count(const char *prefix) const {
+        int n = 0;
+        for (const auto &o : order) n += o.rfind(prefix, 0) == 0;
+        return n;
+      }
+    };
+    Op probe = {};
+    probe.flags = fs_wq::kIfCommitted;
+    probe.after = commit_id(0, 0);
+    assert(!fs_wq::CommitLog{}.runs(probe));  // (nothing stored yet: nothing goes)
+    for (int ok = 0; ok < 2; ok++) {  // queued map save, then its drops
+      for (int regroup = 0; regroup < 2; regroup++) {
+        Run r;
+        r.save(MAP, commit_id(0, 1), ok != 0);
+        r.drops(commit_id(0, 1));
+        if (regroup) {  // the app sends the new map's groups (and a module) before the writer ran
+          release(r.q.drop(GROUPS));
+          release(r.q.drop(GM));
+        }
+        r.drain();
+        assert(r.order.size() == (regroup ? 2u : 4u));  // newer groups / modules: never removed
+        assert(r.order[0] == std::string(ok ? "commit " : "failed ") + MAP);
+        assert(r.count("rm ") == (ok ? (regroup ? 1 : 3) : 0));
+        assert(r.count("kept ") == (ok ? 0 : (regroup ? 1 : 3)));
+      }
+    }
+    {  // a topology save queued earlier takes; this map, saved in place (queue full), doesn't:
+       // the groups stay (the topology's success is not the map's)
+      Run r;
+      r.save(TOPO, commit_id(1, 3), true);
+      r.log.done(commit_id(0, 7), false);  // (fs_map_answer, in place, on loopTask)
+      Op *gone = nullptr;
+      for (const char *p : {GROUPS, GM}) {  // (the topology's own removal would displace its save)
+        Op *op = rm(p);
+        op->flags = fs_wq::kIfCommitted;
+        op->after = commit_id(0, 7);
+        assert(r.q.put(op, &gone) && gone == nullptr);
+      }
+      r.drain();
+      assert(r.order.size() == 3 && r.order[0] == "commit /lfs/topo.pb");
+      assert(r.order[1] == "kept /lfs/groups.pb" && r.order[2] == "kept /lfs/gm");
+    }
+    {  // an earlier map save, still queued, takes AFTER a newer map's in-place save failed:
+       // the newer map's drops stay (an older save's success never deletes the newer's groups)
+      Run r;
+      r.save(MAP, commit_id(0, 4), true);
+      r.drops(commit_id(0, 4));
+      r.log.done(commit_id(0, 5), false);  // the newer map, in place (queue full), failed
+      r.drops(commit_id(0, 5));            // (its drops displace the older map's)
+      r.drain();
+      assert(r.order.size() == 4 && r.order[0] == "commit /lfs/map.pb");
+      assert(r.count("kept ") == 3 && r.count("rm ") == 0);
+      assert(r.log.seq[0] == 5 && !r.log.ok[0]);  // (the late older result didn't overwrite it)
+    }
+    {  // and the other way: the newer in-place save takes, the older queued one fails late
+      Run r;
+      r.save(MAP, commit_id(0, 4), false);
+      r.log.done(commit_id(0, 5), true);
+      r.drops(commit_id(0, 5));
+      r.drain();
+      assert(r.order[0] == "failed /lfs/map.pb" && r.count("rm ") == 3);
+    }
+    {  // a superseded save (a newer one of the same path displaced it) never ran: its drops,
+       // if still queued, can't match and keep the files; the newer save's own drops decide
+      Run r;
+      r.save(MAP, commit_id(0, 8), true);
+      r.drops(commit_id(0, 8));
+      r.save(MAP, commit_id(0, 9), true);  // the same fixture again (#1453): no drops of its own
+      r.drain();
+      assert(r.count("kept ") == 3 && r.order.back() == "commit /lfs/map.pb");
     }
   }
   assert(g_live == 0);

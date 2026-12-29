@@ -179,6 +179,23 @@ fn stored_groups_load_only_onto_their_map() {
     assert!(matches!(replay(&groups), SMsg::ResultReady(_)));
     assert!(unsafe { lm_groups_stored() } && unsafe { lm_groups_hash() } == hash);
 
+    // Back to 1.19.5 and forward again: 1.19.5 reads the tagged groups.pb (its reader takes the
+    // submit_groups field and stops there), the user changes the groups, and 1.19.5 stores the
+    // frame as the app sent it, without the tag. The new firmware, on the same stored map, takes
+    // it: no tag means "the stored map's" (still checked against its map_id and LED count).
+    let changed = groups_frame(Some(&body("m-fixture", &[("door", &[0, 8]), ("roof", &[12, 4])])), false);
+    lm_player_init(LEDS);
+    assert!(matches!(handle(&map_a), SMsg::ResultReady(_)));
+    assert!(matches!(replay(&changed), SMsg::ResultReady(_)), "1.19.5's rewrite loads");
+    assert!(unsafe { lm_groups_stored() } && unsafe { lm_groups_hash() } != hash, "the changed groups");
+    assert!(!unsafe { lm_groups_map_mismatch() });
+    // ...and once saved again here, it carries the tag once more and still loads.
+    let retagged = stored_groups(&changed);
+    lm_player_init(LEDS);
+    assert!(matches!(handle(&map_a), SMsg::ResultReady(_)));
+    assert!(matches!(replay(&retagged), SMsg::ResultReady(_)));
+    assert!(!unsafe { lm_groups_map_mismatch() });
+
     // Groups refused for another reason (bad ranges) are not "another map's": main.cpp keeps
     // the file.
     let bad = groups_frame(Some(&body("m-fixture", &[("door", &[60, 10])])), false);
