@@ -205,6 +205,9 @@ export interface SocketLike {
   readonly unsentBytes?: number;
   /** SHA-256 of the certificate the handshake proved, for a transport that knows it. */
   readonly certSha256?: string;
+  /** The connection failed because the server's certificate wasn't accepted (a server outside
+   * the user's networks, in the iOS app). */
+  readonly certRejected?: boolean;
   /** Asked with the first welcome: why this lamp must not be used (lampCert.ts), or null.
    * A refused socket is closed with nothing but the hello sent on it. */
   refuses?(w: WelcomeMessage): CertRefusal | null;
@@ -947,6 +950,11 @@ export class LedMapperClient {
   /** The certificate this connection's handshake proved, if the transport knows it. */
   get certSha256(): string | undefined {
     return this.sock?.certSha256;
+  }
+
+  /** The latest attempt failed on the server's certificate ({@link SocketLike.certRejected}). */
+  get certRejected(): boolean {
+    return this.sock?.certRejected === true;
   }
 
   /** Whether the socket comes from an explicit factory (BLE, the native bridge). */

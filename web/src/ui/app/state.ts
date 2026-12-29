@@ -432,6 +432,10 @@ class AppState {
           else this.setStatus({ error: `${name()} isn't answering. Retrying…` });
           return;
         }
+        if (this.client === client && client.certRejected) {
+          this.setStatus({ error: publicAddressMessage(name(), hostOf(wssUrl)) });
+          return;
+        }
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
           unreachable = true;
@@ -747,7 +751,7 @@ class AppState {
           text: !certUrl ? "connection failed" : trustedBefore ? this.unreachableText(dev.id, true) : "trust needed",
           certUrl,
           trustKind: !trustedBefore ? "first" : deviceStore.get(dev.id)?.certNew ? "renewed" : "again",
-          error: certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
+          error: client.certRejected ? publicAddressMessage(name(), hostOf(wssUrl)) : certUrl ? null : path ? `${name()} isn't answering. Retrying…` : "connection failed — retrying",
         });
         // Watch for a background reconnect in BOTH cases. A cert-trust target whose
         // client was given a retry budget (the trust flow / the HITL journey pass
@@ -1432,6 +1436,15 @@ export function notAnsweringMessage(name: string, host: string): string {
   return (
     `${name} isn't answering at ${host}. It may be restarting, off this Wi-Fi network, or ` +
     "on a new address. Retrying… (or connect over Bluetooth)"
+  );
+}
+
+/** Status detail for a lamp dialled at a public address, where its own certificate isn't enough. */
+export function publicAddressMessage(name: string, host: string): string {
+  return (
+    `${host} is a public internet address, and the certificate ${name} uses there isn't one this phone accepts. ` +
+    "Connect on the lamp's own Wi-Fi network, or through a VPN into that network. To use the public address, " +
+    "give it a valid certificate."
   );
 }
 
