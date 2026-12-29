@@ -118,7 +118,7 @@ def lost_and_back(lines: list[tuple[float | None, str]]) -> dict | None:
             continue
         if t0 is None:
             t0 = t if TAKEN in text else None
-        elif "[wss] closed: tcp fin" in text:
+        elif held is None and "[wss] closed: tcp fin" in text:
             held = round(t - t0, 3)
         elif "WS UPGRADED" in text:
             return {"held_s": held, "back_s": round(t - t0, 3)}

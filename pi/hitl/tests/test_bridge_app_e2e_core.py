@@ -105,5 +105,7 @@ def test_lost_and_back() -> None:
         (21.024, "[wss] closed: tcp fin (0) session 1 ws=0 tls=0 (counted)"),
     ]
     assert core.lost_and_back(lines) is None
+    # The browser's first connection for a certificate it was told to accept ends early.
+    lines.append((22.2, "[wss] closed: tcp fin (0) session 1 ws=0 tls=0 (counted)"))
     back = [*lines, (22.6, "*** WS UPGRADED - LED Mapper protocol over heapless TLS ***")]
     assert core.lost_and_back(back) == {"held_s": 1.024, "back_s": 2.6}
