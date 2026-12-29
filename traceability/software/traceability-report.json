@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6281,
+    "test_cases": 6285,
     "test_cases_owned": 1072,
-    "test_cases_unowned": 5209,
+    "test_cases_unowned": 5213,
     "test_cases_quarantined": 0,
     "gaps": 127
   },
@@ -1389,6 +1389,15 @@
         "in_lane": true
       },
       "//firmware/player_app:boot_replay_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:c3_no_atomics_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -4456,7 +4465,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1827,
+        "cases": 1830,
         "owned": 209,
         "quarantined": 0,
         "owners": [
@@ -11038,6 +11047,16 @@
     {
       "case": "//firmware/player_app:boot_replay_test#[target]",
       "target": "//firmware/player_app:boot_replay_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:c3_no_atomics_test#[target]",
+      "target": "//firmware/player_app:c3_no_atomics_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -23770,6 +23789,36 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_c3_boot_core::test_crash_loop_at_bluetooth",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_effect_crashes_the_board",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_effect_crashes_the_board",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_effect_refused_or_never_drawn",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_effect_refused_or_never_drawn",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_c3_boot_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_c3_boot_core::test_effects_play",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_c3_boot_core::test_effects_play",
       "owner": null,
       "via": null,
       "status": "passed",
