@@ -810,3 +810,20 @@ test("a lamp already in its updater, and one that updates in its app, aren't ask
     assert.equal(r.outcome, "ok");
   }
 });
+
+test("a P4 lamp that can't take an old version says why, without a code", async () => {
+  const dev = FakeDevice.inAppDevice();
+  dev.otaBegin = async () => dev.status("STATE_FAILED", "radio_layout");
+  await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError);
+    assert.equal(e.code, "radio_layout");
+    assert.equal(e.message, "This lamp can't go back to a version before 1.19.4.");
+    return true;
+  });
+});
+
+test("a refusal without a text of its own still shows its code", async () => {
+  const dev = FakeDevice.inAppDevice();
+  dev.otaBegin = async () => dev.status("STATE_FAILED", "bad_signature");
+  await assert.rejects(updateFirmware(dev, pkg(new Uint8Array(9000).fill(0xe9), 7, true, 16), fast), /refused the image: bad_signature/);
+});
