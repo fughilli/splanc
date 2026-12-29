@@ -309,6 +309,8 @@ struct Medium {
     /// Extra loss per (from, to); None = no link at all.
     extra: Vec<Vec<Option<f64>>>,
     loss: Vec<Vec<f64>>,
+    /// Stations that stamp every frame they receive this much late (µs): one late direction.
+    late: Vec<i64>,
     air: Vec<Tx>,
     /// Shadowing (dB, until) per link while people walk.
     shadow: Vec<Vec<(f64, i64)>>,
@@ -488,7 +490,9 @@ impl Medium {
             let meta = RxMeta {
                 len: self.air[tx_i].bytes.len(),
                 rssi_dbm: rssi.round().clamp(-128.0, 0.0) as i8,
-                rx_us: self.local(to, end) + jitter,
+                // The 802.11 RX vector's stamp: the start of the frame, not its end.
+                rx_us: self.local(to, start) + jitter + self.late[to],
+                air_us: air as u16,
                 src_mac,
                 backhaul: BackhaulId(0),
             };
@@ -548,7 +552,7 @@ impl Medium {
                     // 30 µs after the frame ends, reported as the bracket's midpoint.
                     let end = self.local(i, self.now + air);
                     let poll = (self.rand() * 30.0) as i64;
-                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15 });
+                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15, air_us: air as u16 });
                 }
                 self.sniffer.push(Sniffed { from: i, start_us: self.now, bytes: bytes.clone() });
                 self.air.push(Tx { from: i, start: self.now, end: self.now + air, bytes, dst, rate });
@@ -606,6 +610,7 @@ impl Air {
             st: Vec::new(),
             extra: Vec::new(),
             loss: Vec::new(),
+            late: Vec::new(),
             air: Vec::new(),
             shadow: Vec::new(),
             next_walk: 0,
@@ -633,6 +638,7 @@ impl Air {
         }
         m.extra.push(vec![Some(0.0); n]);
         m.loss.push(vec![0.0; n]);
+        m.late.push(0);
         i
     }
 
@@ -641,6 +647,11 @@ impl Air {
         let mut m = self.0.borrow_mut();
         m.extra[a][b] = extra_db;
         m.extra[b][a] = extra_db;
+    }
+
+    /// `to` stamps every frame it receives `us` late.
+    pub fn stamps_late(&self, to: usize, us: i64) {
+        self.0.borrow_mut().late[to] = us;
     }
 
     /// Random loss on a link, both ways.
@@ -1712,10 +1723,12 @@ mod air_tests {
         air.0.borrow_mut().advance(10_010_000);
         let mut buf = [0u8; 256];
         let m = pb.recv(&mut buf).expect("heard");
-        let end_guess = 10_000_000 + RadioModel::default().rate.airtime_us(100);
+        let air_us = RadioModel::default().rate.airtime_us(100);
+        assert_eq!(i64::from(m.air_us), air_us);
+        let start_guess = 10_000_000;
         // Local clock: +1 s offset and +100 ppm of 10 s (1 ms), give or take backoff + jitter.
         let local = m.rx_us - 1_000_000 - 1_000;
-        assert!((end_guess..end_guess + 1_000).contains(&local), "{}", m.rx_us);
+        assert!((start_guess..start_guess + 1_000).contains(&local), "{}", m.rx_us);
         // 15 dBm - (40 + 30 log10(3 m)) = -39 dBm.
         assert_eq!(m.rssi_dbm, -39);
         assert!(pa.recv(&mut buf).is_none(), "no self-reception");

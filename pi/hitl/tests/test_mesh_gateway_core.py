@@ -7,6 +7,8 @@ from mesh_gateway_core import (
     absent_reasons,
     absent_windows,
     all_ok,
+    clock_errors,
+    clock_reasons,
     cluster_rounds,
     devlog_verdict,
     get_device_log_frame,
@@ -145,6 +147,28 @@ def test_device_log_frames():
     assert parse_device_log(err)["error"] == "busy"
     assert parse_device_log(bytes([0xBA, 0x03, 0])) is None
     assert parse_device_log(raw[:-1]) is None
+
+
+def _st(qerr: int, heard: int = 2, state: str = "synced") -> str:
+    return (
+        f"9 [mt] st {state} now=1 mesh=2 off=1 err=40 agree=2 conf=High rep=synced qoff=4 "
+        f"qerr={qerr} spread=9 src={heard}/{heard}"
+    )
+
+
+def test_clocks_that_run_free_fail():
+    # What three C6 on Wi-Fi logged: healthy, and with the fault of #2221.
+    lines = [_st(76), _st(300_000_000, state="forming"), _st(1_055, heard=1), _st(74)]
+    assert clock_errors(lines) == [76, 74]
+    ok = {"a": [74] * 30, "b": [76] * 28 + [2_814] * 2}
+    phases = {"gateway": {"clock_err_us": ok}, "drag": {"clock_err_us": ok}}
+    assert clock_reasons(phases) == []
+    assert verdict(phases, 2) == (True, [])
+    bad = {"gateway": {"clock_err_us": {"a": [74] * 30, "b": [1_178] * 30, "c": [75] * 5}}}
+    why = clock_reasons(bad)
+    assert len(why) == 2 and "b is off by a median of 1178 us" in why[0] and "c" in why[1]
+    assert not verdict(bad, 2)[0]
+    assert verdict(bad, 1)[0], "two lamps: nobody has two others to compare with"
 
 
 def test_device_log_verdict():
