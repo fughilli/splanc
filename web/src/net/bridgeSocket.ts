@@ -7,8 +7,7 @@
  * frame of a tick in one message.
  */
 
-import type { SocketFactory, SocketLike } from "./client";
-import type { BridgeLiveClient } from "./bridgeLive";
+import type { SocketLike } from "./client";
 import type { AppFrame } from "./liveProtocol";
 
 const CONNECTING = 0;
@@ -40,6 +39,8 @@ export class BridgeSocket implements SocketLike {
   /** Requests sent and not answered (the link changes path only while there are none). */
   awaiting = 0;
   lastActive = 0;
+  /** Called once when the socket is over, whoever ended it (bridgeHub.ts). */
+  onEnd: (() => void) | null = null;
 
   constructor(
     private readonly link: FrameLink,
@@ -94,13 +95,10 @@ export class BridgeSocket implements SocketLike {
   lost(code: number, reason: string): void {
     if (this.readyState === CLOSED) return;
     this.readyState = CLOSED;
+    this.onEnd?.();
+    this.onEnd = null;
     this.onclose?.({ code, reason, wasClean: code === 1000 });
   }
-}
-
-/** Sockets to one of the bridge's lamps, for LedMapperClient. */
-export function bridgeSocketFactory(link: () => BridgeLiveClient, playerId: string): SocketFactory {
-  return () => new BridgeSocket(link(), playerId);
 }
 
 function toBase64(b: Uint8Array): string {

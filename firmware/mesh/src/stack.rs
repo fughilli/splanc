@@ -52,7 +52,7 @@ use crate::node::{MtuTooSmall, Node, NodeConfig, Rx};
 use crate::ports::{ControlHeader, Inbound, Port, Role, RouteCtx, RouteReject, Router, Targets, SESSION_ENVELOPE};
 use crate::rekey::{NewKeys, RekeyMember, RekeyMsg, RekeyOrder, Rekeyer};
 use crate::security::{Domain, FrameGuard, MeshSecurity};
-use crate::wallclock::{ClockStatus, LocalWall, WallMesh, WallRecord, Zone, RECORD_MAX, T_CLOCK_STATUS};
+use crate::wallclock::{ClockStatus, LocalWall, WallMesh, WallRecord, Zone, RECORD_MAX, T_CLOCK_STATUS, T_CLOCK_TELL};
 
 /// Largest plain frame (a `JoinAccept` in its envelope) plus room.
 pub const PLAIN_MAX: usize = 192;
@@ -1632,6 +1632,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
+        if !sent_status && self.node.net.mesh.can_send() {
+            if let Some((to, r)) = self.wall.tells(now_us, self.me()) {
+                let mut b = [T_CLOCK_TELL; 1 + RECORD_MAX];
+                if let Some(n) = r.encode(self.time.mesh_us(now_us), &mut b[1..]) {
+                    self.node.net.send(to, Port::Status as u8, &b[..1 + n], true);
+                    sent_status = true;
+                }
+            }
+        }
         // 6f. What this device can hold (CapsMsg): once a minute and on a change, not in the
         // same pass as the others.
         if !sent_status && self.membership.is_member() && self.node.net.mesh.can_send() {
@@ -1772,7 +1781,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let msg = SceneMsg::new(fetch_op, SceneMsg::WANT_REPLY, 0, targets, &[blob]).ok_or(SendError::TooBig)?;
         let n = self.share(now_us, conn, &msg, fetch_timeout_us)?;
         self.dist = Some(Distribution { conn, op_id, fetch_op, targets, blob, fetched: false });
-        self.scene_changed(now_us);
+        if matches!(targets, Targets::All) {
+            self.scene_changed(now_us); // (a change for some fixtures is theirs)
+        }
         Ok(n)
     }
 
@@ -1912,6 +1923,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// whose clock is set and not from the mesh originates the record from it.
     pub fn set_local_wall(&mut self, l: Option<LocalWall>, zone: Zone) {
         self.wall.set_local(l, zone);
+    }
+
+    /// [`crate::wallclock::WallMesh::follow_pick`], once mesh time is known.
+    pub fn wall_follow_pick(&mut self, now_us: i64) {
+        if self.time.synced() {
+            self.wall.follow_pick(now_us, self.time.mesh_us(now_us), self.time.err_us);
+        }
     }
 
     /// The wall clock in force here mapped onto the local clock: `(UTC − local µs, UTC − mesh
@@ -2101,7 +2119,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Clock => match WallRecord::decode(body) {
                 Some((r, sent_ms)) => {
                     #[cfg(feature = "host")]
-                    let sent_ms = sent_ms.filter(|_| !self.wall.v1);
+                    let (r, sent_ms) = if self.wall.v1 { (WallRecord { time: Default::default(), place: Default::default(), ..r }, None) } else { (r, sent_ms) };
                     let r = if self.wall.late(now_us, &r, sent_ms) {
                         None
                     } else if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
@@ -2114,6 +2132,21 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
                 None => self.wall.stats.bad += 1,
             },
+            // A member knows a later decision of the user than this gateway sent.
+            Port::Status if body.first() == Some(&T_CLOCK_TELL) => {
+                #[cfg(feature = "host")]
+                if self.wall.v1 {
+                    return None;
+                }
+                if let (Some((r, sent_ms)), true) = (WallRecord::decode(&body[1..]), self.clock_conn().is_some()) {
+                    let r = if self.time.shared() { self.wall.to_ours(self.time.mesh_us(now_us), self.time.gap_us(), r, sent_ms) } else { Some(r) };
+                    if let Some(r) = r.filter(|r| self.wall.knows_less(r)) {
+                        if self.wall.take(now_us, self.me(), r) {
+                            on(Event::WallClock { gen: r.gen, origin: r.origin });
+                        }
+                    }
+                }
+            }
             Port::Status if body.first() == Some(&T_PROBE) => {}
             Port::Status if body.first() == Some(&T_NEARBY_ASK) => {
                 if let Some(a) = NearbyAsk::decode(body) {
@@ -2158,6 +2191,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {
                 if let Some(c) = ClockStatus::decode(body) {
                     self.fanout.on_clock(now_us, origin, c);
+                    self.wall.heard(origin, &c);
                 }
             }
             Port::Status if body.first() == Some(&T_TOPO) => {

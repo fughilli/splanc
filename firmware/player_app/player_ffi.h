@@ -812,7 +812,7 @@ int32_t lm_power_console(const uint8_t *line, size_t len, uint32_t now_ms, uint8
 // -- Wall clock (clock_ffi.rs, docs/design/wall-clock.md) ----------------------
 // Loop task only. The carry buffer is LM_CLOCK_CARRY_BYTES of RTC no-init RAM.
 #define LM_CLOCK_CARRY_BYTES 28
-#define LM_CLOCK_TZ_RECORD_MAX 130
+#define LM_CLOCK_TZ_RECORD_MAX 140
 #define LM_CLOCK_TICK_TZ_CHANGED 1u
 #define LM_CLOCK_TICK_STATUS 2u
 // Boot: the NVS zone record (null = none) and, after a SOFT reset, the carried time.

@@ -5,6 +5,7 @@ re-resets and re-reads the serial a bounded number of times before declaring a
 boot failure. No hardware: a fake reservation feeds `ensure_booted` a scripted
 sequence of serial logs and records the `hitl-monitor --reset` calls it makes."""
 
+import os
 import shlex
 import subprocess
 import sys
@@ -481,3 +482,19 @@ def test_check_flash_fails_firmware_that_falls_back_by_itself():
     provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res, expect_app=False)
     with pytest.raises(provision.DutInLoaderError):
         provision.check_not_in_loader("[loader] recovery: reason=no_app last=\n", res)
+
+
+def test_tty_probe_tells_a_dead_serial_node_from_a_live_one(tmp_path):
+    # The probe a silent board gets before its reset (rig-5 12-28: the board came back as
+    # ttyACM5 while the reservation still read ttyACM6): an unopenable node says so.
+    def probe(tty):
+        env = dict(os.environ, HITL_TTY=tty)
+        return subprocess.run(
+            ["bash", "-c", provision.TTY_PROBE], env=env, capture_output=True, text=True
+        ).stdout
+
+    assert "[tty-probe] /dev/null open ok" in probe("/dev/null")
+    gone = str(tmp_path / "ttyACM6")
+    assert f"[tty-probe] {gone} open failed errno 2" in probe(gone)
+    assert provision.SILENT_RESET.startswith(provision.TTY_PROBE)
+    assert provision.SILENT_RESET.endswith("hitl-monitor --reset --seconds 12")

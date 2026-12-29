@@ -18,7 +18,10 @@ load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 package(default_visibility = ["//visibility:public"])
 
 # The tracker's stack sizes, for //firmware/player_app:p4_stack_bound_test.
-exports_files(["tracker_service.cpp"])
+exports_files([
+    "tracker_service.cpp",
+    "usb_tracker.h",
+])
 
 _P4_ONLY = select({
     "@embedded//platforms:is_esp32p4": [],
@@ -109,9 +112,11 @@ cc_library(
         "tracker_service.cpp",
         "tracker_start.h",
         "usb_tracker.cpp",
+    ],
+    hdrs = [
+        "tracker_service.h",
         "usb_tracker.h",
     ],
-    hdrs = ["tracker_service.h"],
     # The bench's code (here, tracker_module.cpp and main.cpp, which link this) only with
     # --//firmware/p4:tracker_bench.
     defines = select({
@@ -146,6 +151,7 @@ cc_library(
     target_compatible_with = _P4_ONLY,
     deps = [
         ":tracker_service",
+        "//firmware/player_app:incident_ring",
         "//firmware/player_app:player_ffi_hdr",
         "//firmware/player_app:player_module_hdr",
     ],

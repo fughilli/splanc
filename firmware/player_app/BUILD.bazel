@@ -460,6 +460,20 @@ rust_test(
     ],
 )
 
+# What the user sets wins: a picked time and zone against the app's sync, network time and a
+# restart, back to automatic, and decisions from the mesh. Own binary.
+rust_test(
+    name = "clock_user_test",
+    srcs = ["tests/clock_user.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The wall clock's effect uniforms (uniform_pool.rs CLOCK_ENTRIES): clock / clock_day /
 # clock_date / clock_valid, local time, per-frame extrapolation. Own binary.
 rust_test(
@@ -817,6 +831,20 @@ rust_test(
 rust_test(
     name = "staged_first_dt_test",
     srcs = ["tests/staged_first_dt.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# #1946: a group share pauses a running loop at its switch, as on a lamp alone. Own binary.
+rust_test(
+    name = "share_vs_loop_step_test",
+    srcs = ["tests/share_vs_loop_step.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -1365,6 +1393,16 @@ cc_test(
     srcs = [
         "restart_quiesce.h",
         "restart_quiesce_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
+# The P4's auto-suspend policy (#1925): exact-id allow-list + SFDP suspend fields.
+cc_test(
+    name = "lm_sfdp_test",
+    srcs = [
+        "flash_suspend/lm_sfdp.h",
+        "flash_suspend/lm_sfdp_test.cc",
     ],
     copts = ["-UNDEBUG"],
 )
@@ -1937,15 +1975,21 @@ rust_test(
 # ESP-IDF v5.5.4's spi_flash_os_func_app.c with the SPI1 lock mode chosen at run time,
 # linked ahead of the prebuilt libspi_flash.a member (--allow-multiple-definition takes the
 # first). The prebuilt SDK is built without CONFIG_SPI_FLASH_AUTO_SUSPEND, so a littlefs
-# erase disabled the cache and stalled every task for tens of ms.
+# erase disabled the cache and stalled every task for tens of ms. The P4 too (#1925): an
+# update's 64 KB erases stalled the render 110-160 ms each; there only for an allow-listed
+# flash whose SFDP table shows suspend support (flash_suspend/lm_sfdp.h).
 cc_library(
     name = "flash_suspend",
     srcs = ["flash_suspend/spi_flash_os_func_app.c"],
-    hdrs = ["flash_suspend/lm_flash_suspend.h"],
+    hdrs = [
+        "flash_suspend/lm_flash_suspend.h",
+        "flash_suspend/lm_sfdp.h",
+    ],
     defines = ["LM_FLASH_SUSPEND"],
     includes = ["flash_suspend"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
+        "@embedded//platforms:is_esp32p4": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = ["@embedded//libs/board:arduino_core"],
@@ -2788,6 +2832,7 @@ P4_PLAYER_MODULES = select({
         ":board_caps_res",
         ":color_correction",
         ":device_cert_core",
+        ":flash_suspend",  # the SPI1 lock: an update's erases don't stall the render (#1925)
         ":fs_mount",
         ":identify_blink",
         ":improv_codec",
@@ -3749,6 +3794,25 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The same check on the P4 player (#2082): the auto-suspend setup's windows, esp_timer and
+# the P4's suspend-done counter (suspend_isr, ESP_INTR_FLAG_IRAM), on the P4 memory map.
+py_test(
+    name = "cache_off_iram_p4_test",
+    srcs = ["tests/test_cache_off_iram.py"],
+    data = [
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "CHIP": "esp32p4",
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_cache_off_iram.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The per-frame render path stays pinned at the start of .flash.text (ld/
 # esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
 # is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
@@ -3829,6 +3893,30 @@ py_test(
     },
     main = "tests/test_boot_heap_budget.py",
     # Builds the firmware image, like stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# MESH ON's one piece of heap on the C6 against mesh_ffi.rs BLOCK_PIECE: prints the bytes
+# left (the build itself fails above it).
+py_test(
+    name = "mesh_block_budget_test",
+    size = "small",
+    srcs = ["tests/test_mesh_block_budget.py"],
+    data = [
+        "mesh_block_class.h",
+        "mesh_ffi.rs",
+        "mesh_glue.h",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "MESH_BLOCK_CLASS_H": "$(rlocationpath mesh_block_class.h)",
+        "MESH_FFI_RS": "$(rlocationpath mesh_ffi.rs)",
+        "MESH_GLUE_H": "$(rlocationpath mesh_glue.h)",
+    },
+    main = "tests/test_mesh_block_budget.py",
+    # Builds the firmware image, like boot_heap_budget_test (Linux CI).
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
@@ -3964,6 +4052,39 @@ py_test(
     imports = ["tests"],
     main = "tests/test_p4_internal_ram_budget.py",
     # Builds the firmware image, like p4_stack_bound_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Every permitted combination of LED counts, Ethernet and the tracker on that heap, in every
+# order: what is left at the lowest point.
+py_test(
+    name = "p4_reachable_test",
+    srcs = [
+        "tests/test_boot_heap_budget.py",
+        "tests/test_p4_internal_ram_budget.py",
+        "tests/test_p4_reachable.py",
+    ],
+    data = [
+        "link_transport.cpp",
+        "main.cpp",
+        "net_arena.h",
+        "p4_internal_ram_budget.json",
+        ":esp32p4_player_c6_elf_released",
+        "//firmware/p4/tracker:tracker_service.cpp",
+        "//firmware/p4/tracker:usb_tracker.h",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf_released)",
+        "LINK_TRANSPORT_CPP": "$(rlocationpath link_transport.cpp)",
+        "MAIN_CPP": "$(rlocationpath main.cpp)",
+        "MANIFEST": "$(rlocationpath p4_internal_ram_budget.json)",
+        "NET_ARENA_H": "$(rlocationpath net_arena.h)",
+        "TRACKER_CPP": "$(rlocationpath //firmware/p4/tracker:tracker_service.cpp)",
+        "USB_TRACKER_H": "$(rlocationpath //firmware/p4/tracker:usb_tracker.h)",
+    },
+    imports = ["tests"],
+    main = "tests/test_p4_reachable.py",
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
