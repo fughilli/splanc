@@ -428,6 +428,9 @@ pub struct Distribution {
     pub now: bool,
     /// Copies of this phase's message sent so far.
     pub again: u8,
+    /// The copy being sent takes several packets, one a tick: the last node it went to
+    /// (0: none is under way).
+    pub reached: NodeId,
 }
 
 impl Distribution {
@@ -1873,7 +1876,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // unused (0; older members ignore it). Every lamp then stores the same time.
         let whole = matches!(targets, Targets::All);
         let at = if whole { self.synced_mesh_s(now_us).map_or(0, |t| t.saturating_add(1)) } else { 0 };
-        let d = Distribution { conn, op_id, apply_at: at, targets, blob, fetched: false, applying: false, now: false, again: 0 };
+        let d = Distribution { conn, op_id, apply_at: at, targets, blob, fetched: false, applying: false, now: false, again: 0, reached: 0 };
         let n = self.share(now_us, conn, &d.msg().ok_or(SendError::TooBig)?, fetch_timeout_us)?;
         self.dist = Some(d);
         if matches!(targets, Targets::All) {
@@ -1886,7 +1889,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// collecting answers for `timeout_us`. The share is over (its result is `op_id`'s).
     pub fn distribute_apply(&mut self, now_us: i64, apply_at: Option<u32>, timeout_us: i64) -> Result<SceneMsg, SendError> {
         let d = self.dist.take().filter(|d| !d.applying).ok_or(SendError::NoRecipients)?;
-        let d = Distribution { apply_at: apply_at.unwrap_or(0), applying: true, now: apply_at.is_none(), again: 0, ..d };
+        let d = Distribution { apply_at: apply_at.unwrap_or(0), applying: true, now: apply_at.is_none(), again: 0, reached: 0, ..d };
         let msg = d.msg().ok_or(SendError::TooBig)?;
         self.share(now_us, d.conn, &msg, timeout_us)?;
         self.dist = Some(d);
@@ -1901,7 +1904,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Gateway: send this phase's message of the share again when a copy is due, only to the
     /// targets that have not answered (#2332). Sealed anew: a member that missed it may have
     /// taken a later control since, and refuses the old sequence. One that took it but whose
-    /// answer was lost knows the copy ([`PendingScene::done`]).
+    /// answer was lost knows the copy ([`PendingScene::done`]). One packet a tick, in node
+    /// order, and only while that leaves a control a free slot in the outbox: a large mesh's copy takes more
+    /// packets than the outbox holds.
     fn share_again(&mut self, now_us: i64) {
         let Some(d) = self.dist else { return };
         if d.fetched && !d.applying {
@@ -1918,22 +1923,45 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if after.get(d.again as usize).is_none_or(|&t| now_us - started < t) {
             return;
         }
-        let mut wait = [0 as NodeId; R];
-        let n = self.fanout.waiting_nodes(d.conn, op, &mut wait);
-        let Some(msg) = d.msg().filter(|_| n > 0) else { return };
+        let mesh = &self.node.net.mesh;
+        if mesh.outbox_free() < mesh.outbox_cap().min(2) {
+            return; // the next tick looks again
+        }
+        let Some(msg) = d.msg() else { return };
         let mut b = [0u8; SceneMsg::MAX_LEN];
         let Some(len) = msg.encode(&mut b) else { return };
-        match self.send_admin(now_us, d.conn, Port::Scene, &b[..len], Some(&wait[..n])) {
-            Ok(_) => {
-                self.fanout.stats.resent += 1;
-                if let Some(d) = self.dist.as_mut() {
-                    d.again += 1;
-                }
+        let mut wait = [0 as NodeId; R];
+        let n = self.fanout.waiting_nodes(d.conn, op, &mut wait);
+        // Envelope trust has no roster, and one packet reaches everybody.
+        let envelope = self.gate.session(d.conn) == Some(SESSION_ENVELOPE);
+        let synced = |x: NodeId| envelope || self.gateway.as_ref().is_some_and(|g| g.entry(x).is_some());
+        let mut to = [0 as NodeId; 16];
+        let per = if envelope { 1 } else { admin::recipients_per_packet(self.node.max_payload(), len).min(to.len()) };
+        let (mut k, mut reached) = (0, d.reached);
+        while k < per {
+            let Some(x) = wait[..n].iter().copied().filter(|&x| x > reached && synced(x)).min() else { break };
+            to[k] = x;
+            reached = x;
+            k += 1;
+        }
+        if k == 0 && d.reached == 0 {
+            if n > 0 {
+                // Listed, but their session handshake is still to come: it goes out as soon as
+                // that ran.
+                self.prompt_grant(now_us);
             }
-            // Listed, but its session handshake is still to come: it goes out as soon as it did.
-            Err(SendError::NoRecipients) => self.prompt_grant(now_us),
-            // No room in the outbox (or the session is over): the next tick looks again.
-            Err(_) => {}
+            return;
+        }
+        if k > 0 {
+            if self.send_admin(now_us, d.conn, Port::Scene, &b[..len], Some(&to[..k])).is_err() {
+                return; // (the session is over: so is the operation, soon)
+            }
+            self.fanout.stats.resent += 1;
+        }
+        let all = envelope || k < per;
+        if let Some(d) = self.dist.as_mut() {
+            d.reached = if all { 0 } else { reached };
+            d.again += all as u8;
         }
     }
 
