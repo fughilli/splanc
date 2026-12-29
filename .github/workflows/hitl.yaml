@@ -103,6 +103,11 @@ on:
         type: boolean
         required: false
         default: true
+      repeat:
+        description: 'Run every test even if another full run has already tested this commit'
+        type: boolean
+        required: false
+        default: false
   # NOTE: the periodic "warm the perf-drift dashboards + catch between-merge flakes"
   # run is NO LONGER a GitHub `schedule:` cron — GitHub drops/heavily delays
   # scheduled runs on this repo (last seen 2.7-5.6h late, then skipped entirely). It
@@ -149,7 +154,9 @@ jobs:
     # suite is skipped (the job shows "skipped"; the run still concludes success).
     # train_gate is skipped for every other event, and `!cancelled()` lets this job
     # run past a skipped/failed gate (a broken gate runs the suite, never skips it).
-    needs: [train_gate]
+    # The scheduled run on main likewise waits on full_run_gate (below), which never skips the
+    # job: it only names a run whose tests this one can leave out.
+    needs: [train_gate, full_run_gate]
     if: >-
       !cancelled() && (needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false') &&
       (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name))))
@@ -357,6 +364,8 @@ jobs:
           SKIP_SCHEDULED_ONLY: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
+          COVERED: ${{ needs.full_run_gate.outputs.covered }}
+          GH_TOKEN: ${{ github.token }}
           TD_VERSION: v0.34.0
           TD_SHA256: 115e1c63d39e2cd0d0b011c9fadc80f059f021176a4ae0de2232cdd83b1f8011
         run: |
@@ -438,8 +447,18 @@ jobs:
               echo "DUT image query failed (soak tests stay in):"; tail -n 5 "$t/image-query.log"
             fi
           fi
+          # Another full run has this commit (full_run_gate): leave out what it tests.
+          covered=""
+          if [ -n "$COVERED" ]; then
+            if gh run download "$COVERED" -R "$GITHUB_REPOSITORY" -n hitl-test-selection -D "$t/covered"; then
+              covered="$t/covered/hitl-selection.json"
+            else
+              echo "::warning::could not read the selection of run $COVERED; running every test"
+            fi
+          fi
           python3 pi/hitl/ci/hitl_select.py \
             --pool "$t/hitl-pool.txt" \
+            ${covered:+--covered-by "$covered" --covered-run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$COVERED"} \
             ${image:+--image-files "$image"} \
             ${CHANGED:+--changed-files "$CHANGED"} \
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
@@ -1173,6 +1192,31 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: python3 pi/hitl/ci/train_gate.py
+
+  # The scheduled run on main: is another full run testing this commit, or has one passed
+  # lately? Books nothing. A failed or timed-out gate leaves `covered` empty: everything runs.
+  full_run_gate:
+    name: Full-run gate
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.server == '' && !inputs.repeat
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.gate.outputs.covered }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+      - name: Has another full run already tested this commit?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 pi/hitl/ci/full_run_gate.py
 
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",

@@ -104,6 +104,13 @@ failure is still main's and pauses merges. The next push to main cancels it if i
 (all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
 behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
 
+**The scheduled run on main** doesn't repeat that suite on the same commit (`full_run_gate.py`). If
+another full run of the commit passed in the last 6 hours, or is running, the scheduled run leaves out
+the tests that one has selected, and links to it. It still does what only a scheduled run does: the
+quarantined and `[scheduled]` tests and the phone lanes. A running one is waited for (up to 2 hours,
+without holding a board), because a run that is cancelled or fails covers nothing. Neither does one
+that ran only part of the pool. Any error runs everything, and so does the dispatch input `repeat`.
+
 **What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
 for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop
 for both; it always runs every test.

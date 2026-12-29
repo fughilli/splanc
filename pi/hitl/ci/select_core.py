@@ -486,6 +486,13 @@ def skip_scheduled_only(sel: Selection, tests: set[str]) -> Selection:
     )
 
 
+def skip_covered(sel: Selection, other: dict, run: str) -> Selection:
+    """Drop the pool tests that another run of this commit has selected (`other`: its
+    hitl-selection.json). full_run_gate.py decides whether that run counts."""
+    names = {t for t, v in other["tests"].items() if v["lane"] == "pool" and v["kept"]}
+    return _skip(sel, names, "covered", f"run {run} tests it on this same commit")
+
+
 def _skip(sel: Selection, names: set[str], stage: str, why: str) -> Selection:
     skipped = sorted(t for t in sel.pool if t in names)
     if not skipped:

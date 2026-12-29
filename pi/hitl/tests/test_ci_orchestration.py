@@ -281,11 +281,31 @@ def test_post_merge_suite_is_gated_on_the_merge_train_and_fails_safe():
         assert scope in body, scope
     assert "write" not in body.split("steps:")[0]
     hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)\n    runs-on:", text).group(1)
-    assert "needs: [train_gate]" in hitl
+    assert "needs: [train_gate, full_run_gate]" in hitl
     # !cancelled(), not always(): a cancelled run must not start the suite; and a
     # skipped (non-push) or broken gate must run it.
     assert "!cancelled()" in hitl and "always()" not in hitl
     assert "needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false'" in hitl
+
+
+def test_the_scheduled_run_leaves_out_only_what_another_full_run_covers():
+    text = _text()
+    body = re.search(r"(?ms)^  full_run_gate:\n(.*?)(?=^  [a-z_]+:\n|\Z)", text)[1]
+    # A pinned rig, a branch or an explicit repeat always runs everything.
+    for term in (
+        "github.event_name == 'workflow_dispatch'",
+        "github.ref == 'refs/heads/main'",
+        "inputs.server == ''",
+        "!inputs.repeat",
+    ):
+        assert term in body, term
+    assert "run: python3 pi/hitl/ci/full_run_gate.py" in body and "timeout-minutes:" in body
+    assert "write" not in body.split("steps:")[0]
+    hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)(?=^  [a-z_]+:\n)", text)[1]
+    # The gate only names a run: it can never skip the job, and an empty name covers nothing.
+    assert "full_run_gate" not in hitl.split("if: >-")[1].split("runs-on:")[0]
+    assert "COVERED: ${{ needs.full_run_gate.outputs.covered }}" in hitl
+    assert 'if [ -n "$COVERED" ]; then' in hitl and "running every test" in hitl
 
 
 def test_a_merge_train_is_compared_with_its_own_base_and_anything_else_with_main():

@@ -66,6 +66,7 @@ py_test(
         "test_flash_stop.py",
         "test_fpga_ws281x_core.py",
         "test_frontend_relay_core.py",
+        "test_full_run_gate.py",
         "test_fx_bench.py",
         "test_fx_debug_core.py",
         "test_hardware_config_pattern.py",

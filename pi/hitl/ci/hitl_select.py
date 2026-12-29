@@ -105,6 +105,12 @@ def main(argv=None) -> int:
         metavar="QUARANTINE_TOML",
         help="drop the tests this quarantine list names (PR, push and merge-queue runs)",
     )
+    p.add_argument(
+        "--covered-by",
+        metavar="SELECTION_JSON",
+        help="drop the pool tests this selection of another run on the same commit kept",
+    )
+    p.add_argument("--covered-run", default="", help="that run's URL, for the summary")
     p.add_argument("--out-json")
     p.add_argument("--out-pool", help="selected pool tests, one per line")
     p.add_argument("--github-output", help="append step outputs here ($GITHUB_OUTPUT)")
@@ -150,6 +156,13 @@ def main(argv=None) -> int:
             sel = select_core.skip_quarantined(sel, q)
         except Exception as e:  # noqa: BLE001 - fail safe: keep them (costs bench time only)
             print(f"could not read {a.skip_quarantined}: {e}; running quarantined tests too")
+
+    if a.covered_by:
+        try:
+            with open(a.covered_by) as f:
+                sel = select_core.skip_covered(sel, json.load(f), a.covered_run)
+        except Exception as e:  # noqa: BLE001 - fail safe: keep them (costs bench time only)
+            print(f"could not read {a.covered_by}: {e}; running every test")
 
     changed = _maybe_lines(a.changed_files)
     md = select_core.summary_markdown(sel, len(changed) if changed is not None else None)

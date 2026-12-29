@@ -121,10 +121,12 @@ py_library(
 )
 
 # Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
-# (did a train already test this main commit's tree?).
+# (did a train already test this main commit's tree?). And full_run_gate: is another full run
+# testing the scheduled run's commit?
 py_library(
     name = "train_gate_lib",
     srcs = [
+        "full_run_gate.py",
         "train_base.py",
         "train_gate.py",
     ],
