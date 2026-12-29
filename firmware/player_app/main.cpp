@@ -7846,7 +7846,10 @@ void setup() {
     safe_start_left_off("tracker");
   }
 #else
-  if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
+  // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+  // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
+  const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
+  if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
   safe_fault_at(kSafeFaultCrashEarly);

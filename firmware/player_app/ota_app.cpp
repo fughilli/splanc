@@ -199,17 +199,36 @@ void ota_app_boot() {
 // A pending install that crashes is the bootloader's to roll back.
 bool ota_app_has_loader() { return ota_layout() && !g_pending; }
 
+bool ota_app_loader_reachable() {
+  // The loader joins with what the app stored (NVS "ledmapper" ssid/pass, loader_main.cpp).
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return false;
+  const bool has = p.isKey("ssid") && p.getString("ssid", "").length() > 0;
+  p.end();
+  return has;
+}
+
 // It keeps dying soon after boot, with safe settings too, and rollback covers only a fresh
 // install: hand the fixture to the loader (recovery, reason crash_loop) instead of looping.
 void ota_app_to_loader() {
   Log().printf("[ota] crash loop: handing over to the loader\n");
+  // The note only after the loader was selected: a failed selection must not leave a note
+  // for a later loader to act on. A cut between the two: no note, the app again.
+  const esp_err_t sel = esp_ota_set_boot_partition(g_loader);
+  if (sel != ESP_OK) {
+    Log().printf("[ota] crash loop: selecting the loader failed (%d): staying\n", (int)sel);
+    return;
+  }
   Preferences w;
   if (w.begin(kOtaNs, false)) {
-    w.putUChar("handoff", OTA_HANDOFF_CRASH_LOOP);
+    // "update", not crash_loop: every loader since the first (firmware 1.12.0) returns to the
+    // app by itself after 5 minutes without an update session (boot.rs idle_timeout_ms), and
+    // at any reset (the note is one-shot). A crash loop then never ends in a lamp that can't
+    // be reached: Wi-Fi in the loader for 5 minutes, Bluetooth in the app between loops.
+    w.putUChar("handoff", OTA_HANDOFF_UPDATE);
     w.end();
   }
   delay(100);
-  esp_ota_set_boot_partition(g_loader);
   esp_restart();  // in setup(): nothing runs yet that would have to stop
 }
 
