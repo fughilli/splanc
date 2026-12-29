@@ -440,9 +440,10 @@ def catch_up(app: App, a, b, b_name: str, timeout: float, s: dict) -> None:
         s["fail"] = "; ".join(k for k, v in checks.items() if not v)
 
 
-def behind(app: App, duts, label, push, timeout: float, s: dict) -> None:
+def behind(app: App, duts, label, push, restart, timeout: float, s: dict) -> None:
     """The connected lamp missed the group's change: the app has a lamp that shows it pass it
-    on (web/src/store/meshNewerLook.ts). That one isn't asked while an app is connected to it."""
+    on (web/src/store/meshNewerLook.ts). b restarts in between: a lamp that keeps
+    the grant of an app connected to it earlier passes the change on without the app."""
     a, b, c = duts
     page = app.page
 
@@ -468,12 +469,22 @@ def behind(app: App, duts, label, push, timeout: float, s: dict) -> None:
     push(s["second"], "behind-second", [b, c])
     connect("a")
     s["a_missed_it"] = not applied(a, ma)
-    marks = {d.label: d.mark() for d in duts}
+    restart(b)
     a.cmd("MESH ON", "ok", 8.0)
+    page.wait_for_timeout(20_000)  # a hears the mesh again
+    marks = {d.label: d.mark() for d in duts}
+    page.reload(wait_until="load")
+    s["unlock"] = a.wait_raw(r"\[mesh\] unlock conn=.* -> ok", 40.0, marks["a"])
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout and not applied(a, marks["a"]):
         page.wait_for_timeout(2000)
     s["after_s"] = round(time.monotonic() - t0, 1)
+    s["passed_on_by"] = {
+        d.label: [
+            x for x in d.since(marks[d.label]) if "[mesh] unlock conn" in x or "gw catch-up" in x
+        ]
+        for d in (b, c)
+    }
     page.wait_for_timeout(15_000)
     s["a"] = applied(a, marks["a"])
     s["others"] = {d.label: applied(d, marks[d.label]) for d in (b, c)}
@@ -488,6 +499,9 @@ def behind(app: App, duts, label, push, timeout: float, s: dict) -> None:
         "both changes landed": all(s["first"]["got"].values()) and all(s["second"]["got"].values()),
         "a missed the second": s["a_missed_it"],
         "a got it": bool(s["a"]),
+        "through a second connection of the app": any(
+            "-> ok" in x for v in s["passed_on_by"].values() for x in v
+        ),
         "the others weren't touched": not any(s["others"].values()),
         "the app is still on a": s["still_on_a"],
     }
@@ -987,9 +1001,21 @@ def run(args: argparse.Namespace) -> int:
                 s["got"] = {k: bool(v) for k, v in got.items()}
                 s["scenes"] = {d.label: scenes(d.since(marks[d.label])) for d in (b, c)}
 
+            def restart(d: TimeDut) -> None:
+                stop_bridge(d)
+                pr = d.res.ssh("hitl-monitor --reset --seconds 20", capture=True, timeout=120)
+                with open(os.path.join(args.out, f"restart-{d.label}.log"), "w") as f:
+                    f.write((pr.stdout or "") + (pr.stderr or ""))
+                m0 = d.mark()
+                d.start(args.bridge_seconds)
+                d.send(f"PROV {ssid} {psk}", secret=True)
+                lease(d, m0)
+                if info(d).get("phase") != "member":
+                    raise RuntimeError(f"{d.label} is not back in the mesh")
+
             if args.behind_only:
                 with step("behind") as s:
-                    behind(app, duts, label, push_effect, args.behind_timeout, s)
+                    behind(app, duts, label, push_effect, restart, args.behind_timeout, s)
                 raise CatchUpDone
 
             with step("effect") as s:
