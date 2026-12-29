@@ -69,8 +69,24 @@ def test_ai_send_needs_every_member() -> None:
     s["ai_send"]["result"]["members"][1]["status"] = "MESH_MEMBER_TIMEOUT"
     assert not core.verdict(s, 2)[0]
     s = copy.deepcopy(good())
+    s["ai_send"]["result"]["error"] = "MESH_SEND_LOCKED"
+    assert not core.verdict(s, 2)[0]
+    s = copy.deepcopy(good())
+    s["ai_send"]["result"]["complete"] = False
+    assert not core.verdict(s, 2)[0]
+    s = copy.deepcopy(good())
+    s["ai_send"]["result"]["gatewayStatus"] = 3
+    assert not core.verdict(s, 2)[0]
+    s = copy.deepcopy(good())
     s["ai_send"] = {"fail": "RuntimeError: relay down"}
     assert not core.verdict(s, 2)[0]
+
+
+def test_the_wires_ok_is_no_error() -> None:
+    s = good()
+    s["ai_send"]["result"].update(error="MESH_SEND_OK", complete=True, gatewayStatus=0)
+    ok, why = core.verdict(s, 2)
+    assert ok, why
 
 
 def test_restore_is_gated() -> None:

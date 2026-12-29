@@ -71,6 +71,7 @@ from bridge_app_e2e_core import (
     mcp_result,
     mesh_id_int,
     route_mesh_id,
+    send_ok,
     sse_json,
     verdict,
 )
@@ -867,7 +868,7 @@ def run(args: argparse.Namespace) -> int:
                     "mesh_send", {"message": {"type": "set_brightness", "brightness": 0.5}}
                 )
                 s["result"] = r
-                s["ok"] = not r.get("error") and bool(r.get("members"))
+                s["ok"] = send_ok(r, len(duts))[0]
         finally:
             restore()
 

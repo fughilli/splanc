@@ -126,11 +126,17 @@ def sse_json(body: str) -> list[dict]:
     return out
 
 
+SEND_OK = (None, "", 0, "MESH_SEND_OK")
+
+
 def send_ok(r: dict, want_members: int) -> tuple[bool, str]:
-    """A mesh_send result: no error, at least `want_members` member answers, all OK (an
-    answer without a status is OK, as the agent reads it: agent/src/meshDeploy.ts)."""
-    if r.get("error"):
+    """A mesh_send result: no error (none, or the wire's own MESH_SEND_OK), applied by the
+    gateway, complete, at least `want_members` member answers, all OK (an answer without a
+    status is OK, as the agent reads it: agent/src/meshDeploy.ts)."""
+    if r.get("error") not in SEND_OK:
         return False, f"error {r['error']!r}"
+    if r.get("gatewayStatus") or r.get("complete") is False:
+        return False, f"gateway {r.get('gatewayStatus')}, complete {r.get('complete')}"
     members = r.get("members") or []
     bad = [m for m in members if m.get("status", "MESH_MEMBER_OK") not in MEMBER_OK]
     if len(members) < want_members:
