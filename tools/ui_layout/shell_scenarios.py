@@ -15,6 +15,8 @@ RAIL_KEY = "splanc.desktop-nav.collapsed"
 DETAILS_KEY = "splanc.desktop-details.collapsed"
 TILES = {"splanc.library-view.effects": "tiles", "splanc.library-view.maps": "tiles"}
 LIST = ("wait_for", ".map-row", 15000)
+# Tiles sit side by side at every size, a phone's included.
+TILE_ROW = ("side_by_side", ".maps-list--tiles .map-row", 3)
 
 SCENARIOS = [
     Scenario(
@@ -38,7 +40,7 @@ SCENARIOS = [
         "shell-tiles-effects",
         "#/effects",
         seed={DETAILS_KEY: "true", **TILES},
-        steps=[LIST],
+        steps=[LIST, TILE_ROW],
         settle_ms=600,
         expect=".maps-list--tiles",
     ),
@@ -47,7 +49,7 @@ SCENARIOS = [
         "#/maps",
         search="?demo=device",
         seed={DETAILS_KEY: "true", **TILES},
-        steps=[LIST],
+        steps=[LIST, TILE_ROW],
         settle_ms=600,
         expect=".maps-list--tiles",
     ),
