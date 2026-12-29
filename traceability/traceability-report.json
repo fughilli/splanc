@@ -20,9 +20,9 @@
     "risks_mitigated": 6,
     "mitigations": 16,
     "mitigations_verified": 6,
-    "test_cases": 6247,
+    "test_cases": 6263,
     "test_cases_owned": 1107,
-    "test_cases_unowned": 5140,
+    "test_cases_unowned": 5156,
     "test_cases_quarantined": 0,
     "gaps": 116
   },
@@ -4125,7 +4125,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1796,
+        "cases": 1812,
         "owned": 207,
         "quarantined": 0,
         "owners": [
@@ -31109,6 +31109,166 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_local_tunnel_port.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_ble_rename_latency_across_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_ble_rename_latency_across_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_connect_render_across_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_connect_render_across_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_flash_render_across_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_flash_render_across_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[clock_app_core]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[clock_app_core]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[clock_sntp_core]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[clock_sntp_core]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[loop_core]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[loop_core]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[schedule_core]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_frames_of_a_phase_across_midnight[schedule_core]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_identify_blink_across_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_identify_blink_across_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_map_stream_across_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_map_stream_across_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_midnight_constant",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_midnight_constant",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_stamp_helper",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_stamp_helper",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[0.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[0.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[3600.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[3600.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[-3600.0]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_stamps_resolve_to_the_run[-3600.0]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_stamps_without_a_run_time_count_on_past_midnight",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_stamps_without_a_run_time_count_on_past_midnight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_log_time::test_wrapped_diff",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_log_time::test_wrapped_diff",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_log_time.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_crossfade_is_held_to_a_frame",
