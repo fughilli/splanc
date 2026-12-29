@@ -1,5 +1,6 @@
 # Proves, from a CI runner, that CI cannot log in as root on the rig hosts
-# (pi/hitl/ci/rig_root_login.py). Green: every host answered and refused the login.
+# (pi/hitl/ci/rig_root_login.py). Green: every host is up and refused the login,
+# or doesn't let CI reach its SSH port.
 # Red: a login worked, or a host gave no clear answer (which proves nothing).
 #
 # By hand only, for now: it is red as long as the tailnet's SSH rules let the CI tag in.
