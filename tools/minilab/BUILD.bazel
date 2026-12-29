@@ -153,3 +153,36 @@ py_test(
     ],
     imports = ["."],
 )
+
+py_binary(
+    name = "load_mini",
+    srcs = [
+        "load_mini.py",
+        "minilab.py",
+        "triangles.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)
+
+# The step on board 3 alone, against a lamp made of a local server.
+py_test(
+    name = "load_mini_test",
+    size = "small",
+    srcs = [
+        "load_mini.py",
+        "load_mini_test.py",
+        "minilab.py",
+        "triangles.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)
