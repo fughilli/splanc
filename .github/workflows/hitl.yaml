@@ -850,22 +850,23 @@ jobs:
             return $prc
           }
           # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
-          # the update driven through the real web app in headless Chromium. Runs only
-          # when the selection's override map picks it (rule web-ota-journey). REPORT-ONLY
-          # for now — it has no CI history yet, so a failure warns instead of gating.
-          # With pool tests it runs BESIDE the pool, after the phone lanes in the same
-          # second output base: run after the pool it added 5.7 min p50 (26 min p90) to
-          # the gate's critical path for a result that gates nothing (ciperf).
+          # the update driven through the real web app in headless Chromium. It runs when
+          # the selection's override map picks it (rule web-ota-journey) and in every
+          # scheduled run, and GATES: its events and bazel's exit code go to the verdict
+          # below with the pool's. With pool tests it runs BESIDE the pool, after the phone
+          # lanes in the same second output base: run after the pool it added 5.7 min p50
+          # (26 min p90) to the gate's critical path (ciperf).
           t="$RUNNER_TEMP"
           web="${{ steps.select.outputs.web_tests }}"
           run_web_lane() {
-            echo "::group::web-OTA journey (REPORT-ONLY)"
+            local erc=0
+            echo "::group::web-OTA journey (GATING)"
             install_chromium_libs "web-OTA journey"
-            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
-              || echo "::warning title=web-OTA journey failed (report-only)::$web"
+            BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" || erc=$?
+            echo "$erc" > "$t/hitl-web-exit"  # a file: this may run in a background shell
             echo "::endgroup::"
           }
-          # Phones (gating) then web (report-only): only the phones decide the status.
+          # Phones, then web. The status is the phones'; the web lane's goes to the verdict.
           run_side_lanes() {
             local prc=0
             if [ -n "$android$ios" ]; then run_phone_lanes || prc=1; fi
@@ -888,29 +889,18 @@ jobs:
             phone_pid=$!
             echo "side lanes (phones: ${android:+android }${ios:+ios }${web:+web}) running alongside the pool (pid $phone_pid, output base $phone_ob)"
           fi
+          # Everything the verdict judges: the pool's tests and the web lane's.
+          echo "$all $web" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
+          verdict_args=(--targets "$t/hitl-targets.txt")
           echo "::group::HITL tests (GATING)"
           if [ -n "$all" ]; then
-            echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
-            verdict_args=(--targets "$t/hitl-targets.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
+            verdict_args+=(--bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
           else
             echo "No pool test can be affected by this change: none run (see the step summary)."
           fi
           echo "::endgroup::"
-          if [ -n "$all" ]; then
-            # The rigs' suspended units (hitl-reserve health checks), named in the
-            # verdict with why and since when. Best effort: an unreachable rig shows
-            # as such, and the tests that needed it already failed as rig down.
-            timeout 60 python3 pi/hitl/harness/hitl_client.py health --json \
-              > "$t/hitl-fleet-health.json" 2>/dev/null || echo '[]' > "$t/hitl-fleet-health.json"
-            python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
-              --junit-out "$t/hitl-verdict-junit.xml" --artifact dut_git_sha="$GITHUB_SHA" \
-              --fleet-health "$t/hitl-fleet-health.json" \
-              --summary "$GITHUB_STEP_SUMMARY" || rc=1
-          fi
-
-          # No pool test: the web lane runs here, in this output base (report-only).
+          # No pool test: the web lane runs here, in this output base.
           if [ -z "$all" ] && [ -n "$web" ]; then run_web_lane; fi
 
           if [ -n "$phone_pid" ]; then
@@ -928,6 +918,24 @@ jobs:
             bazel --output_base="$phone_ob" shutdown || true
           elif [ -n "$android$ios" ]; then
             run_phone_lanes || rc=1
+          fi
+
+          # The verdict waits for the side lanes: the web lane's result is part of it.
+          if [ -n "$web" ]; then
+            ew=$(cat "$t/hitl-web-exit" 2>/dev/null || echo 1)
+            verdict_args+=(--bep "$t/hitl-bep-web.json" --bazel-exit "$ew")
+          fi
+          if [ -s "$t/hitl-targets.txt" ]; then
+            # The rigs' suspended units (hitl-reserve health checks), named in the
+            # verdict with why and since when. Best effort: an unreachable rig shows
+            # as such, and the tests that needed it already failed as rig down.
+            timeout 60 python3 pi/hitl/harness/hitl_client.py health --json \
+              > "$t/hitl-fleet-health.json" 2>/dev/null || echo '[]' > "$t/hitl-fleet-health.json"
+            python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
+              --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --junit-out "$t/hitl-verdict-junit.xml" --artifact dut_git_sha="$GITHUB_SHA" \
+              --fleet-health "$t/hitl-fleet-health.json" \
+              --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
           exit $rc
 

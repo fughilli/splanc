@@ -36,6 +36,9 @@ ALL = "all"
 SOME = "some"
 NONE = "none"
 LANES = ("android", "ios")  # the single-unit phone lanes (boolean opt-ins)
+# The web lane (tag `hitl_web`): not in the pool, picked by path; without a diff (the scheduled
+# runs) all of it runs.
+WEB_TESTS = ("//pi/hitl/harness:web_ota_journey",)
 
 
 class RulesError(ValueError):
@@ -366,6 +369,8 @@ def select(
             for lane in LANES:
                 lanes[lane] = True
                 lane_why[lane].append({"stage": "all", "why": reason})
+            for t in WEB_TESTS:
+                web[t] = [{"stage": "all", "why": reason}]
     else:
         # 1. Bazel impact.
         imp = set(impacted)

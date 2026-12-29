@@ -9,6 +9,7 @@ targets Target Determinator reported for them, recorded in testdata).
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,27 @@ def test_unsure_inputs_run_everything(rules, files, impacted, kw, why, lanes_on)
 def test_unusable_override_map_runs_everything():
     s = sc.select(POOL, ["web/src/main.ts"], [], rules=None, rules_error="bad toml")
     assert s.mode == sc.ALL and "bad toml" in s.fail_safe
+    assert s.web == [WEB_OTA]
+
+
+def test_a_run_without_a_diff_runs_the_web_lane(rules):
+    s = _sel(None, None, rules, force_all="workflow_dispatch: the full suite")
+    assert s.web == [WEB_OTA] and s.pool == POOL
+    assert s.tests[WEB_OTA]["lane"] == "web"
+
+
+def test_web_tests_names_every_test_of_the_web_lane():
+    build = _repo_file("pi/hitl/harness/BUILD.bazel").read_text()
+    rules = [r for r in re.split(r"(?m)^\)$", build) if '"hitl_web"' in r]
+    names = [re.search(r'(?m)^    name = "([^"]+)"', r)[1] for r in rules]
+    assert sorted(f"//pi/hitl/harness:{n}" for n in names) == sorted(sc.WEB_TESTS)
+
+
+def test_the_web_lanes_result_reaches_the_verdict():
+    wf = _repo_file(".github/workflows/hitl.yaml").read_text()
+    assert 'echo "$all $web" | tr' in wf and '--bep "$t/hitl-bep-web.json"' in wf
+    # judged after the side lanes (the web lane is one of them) have finished
+    assert wf.index('wait "$phone_pid"') < wf.index("python3 pi/hitl/ci/hitl_verdict.py")
 
 
 @pytest.mark.parametrize(
