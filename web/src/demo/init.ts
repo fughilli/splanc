@@ -98,6 +98,8 @@
  *                "Device log" reads a canned log, closes and incidents, and its Events
  *                hold a lost connection the lamp explained plus its incidents
  *                (demo/deviceLogDemo.ts).
+ *   missed     — (with `device`) the lamp's Events hold a schedule rule, a loop and a scene
+ *                it missed while it was off (demo/missedDemo.ts).
  *   kiosk-visitor[-connect|-ios|-desktop|-busy|-refused|-nopass|-make] — the
  *                kiosk visitor screen (`#/kiosk`) on a simulated kiosk v2 fixture;
  *                see demo/kioskVisitorDemo.ts.
@@ -120,6 +122,7 @@ import { setupLoopDemo } from "./loopDemo";
 import { setupSceneDemo } from "./sceneDemo";
 import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
 import { setupDeviceLogDemo } from "./deviceLogDemo";
+import { setupMissedDemo } from "./missedDemo";
 import { setupStorageDemo } from "./storageDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
@@ -149,6 +152,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   if (scenarios.has("scenes")) setupSceneDemo();
   if (scenarios.has("devlog")) setupDeviceLogDemo();
+  if (scenarios.has("missed")) setupMissedDemo();
   const storage = [...scenarios].find((s) => s.startsWith("storage-"));
   if (storage) setupStorageDemo(storage.slice("storage-".length));
   if (scenarios.has("bluetooth")) setupWebBluetooth();

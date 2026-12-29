@@ -132,6 +132,7 @@ import {
   MESH_TARGET_NODES_MAX,
   MESH_VISITOR_EXTRA_TYPES,
   MESH_VISITOR_FALLBACK,
+  meshOpId,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
@@ -1578,7 +1579,7 @@ export class LedMapperClient {
     if (inner.length <= MESH_INNER_MAX) {
       return this.meshSend(innerMsg, { nodes: o.nodes, skipGateway, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) });
     }
-    const opId = o.opId || (((Date.now() & 0xffff) << 12) | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const opId = o.opId || this.nextMeshOp();
     const wait = (o.timeoutMs || 12_000) + 5000;
     let off: () => void = () => undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2238,6 +2239,11 @@ export class LedMapperClient {
     return run;
   }
 
+  /** The number of a new mesh command, from the clock so two apps rarely share one. */
+  private nextMeshOp(): number {
+    return meshOpId(Date.now(), this.meshOps_++);
+  }
+
   /** Relay one ClientMessage to this fixture's mesh (mesh_send, want_reply; the agent's
    * mesh_send tool): `inner` must be on the relay allow-list (net/mesh.ts MESH_RELAY_TYPES)
    * and fit one mesh packet. Resolves with the MeshResult the gateway pushes once its
@@ -2250,7 +2256,7 @@ export class LedMapperClient {
   ): Promise<MeshResultInfo> {
     if (this.gatewayless()) throw this.noGatewayRefusal();
     const bytes = encodeClient(inner);
-    const opId = ((Date.now() & 0xffff) << 12 | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const opId = this.nextMeshOp();
     const wait = (opts.timeoutMs ?? 2000) + 3000;
     const wire = {
       type: "mesh_send",
@@ -2548,7 +2554,7 @@ export class LedMapperClient {
   ): Promise<{ reply: ResultReadyMessage; mesh: MeshResultInfo | null }> {
     this.checkFxbFormat(fxb);
     for (const fn of this.activitySubs) fn();
-    const opId = ((Date.now() & 0xffff) << 12 | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const opId = this.nextMeshOp();
     const inner = encodeClient({ type: "submit_effect", effectId, fxb, store: true, name } as unknown as ClientMessage);
     const wait = (opts.timeoutMs ?? 12_000) + 3000;
     let off: () => void = () => {};

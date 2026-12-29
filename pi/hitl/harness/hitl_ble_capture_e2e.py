@@ -35,6 +35,7 @@ import sys
 
 import hitl_e2e  # flash() + default_bundle()
 from ble_link_core import MAX_LINK_LOSSES, link_loss_summary
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 from hitl_client import Reservation
 from mapping_trigger_core import frame_ticks_in
 from provision import reserved_board_ble_mac
@@ -219,18 +220,19 @@ def main() -> int:
             raise SystemExit("no flash bundle in runfiles; pass --bundle")
         hitl_e2e.flash(res, bundle, monitor_seconds=12)
         mac = reserved_board_ble_mac(res)
-        if mac:
-            print(f"[ble-capture] pinning scan to reserved board {mac}", flush=True)
+        print(f"[ble-capture] pinning scan to reserved board {mac}", flush=True)
         res.scp_to([_DRIVER, _IMPROV, _CODEC])
         cmd = (
             f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
-            f"--frames-b64 {frames_b64} --timeout {args.timeout:g} --gap-ms {args.gap_ms:g}"
+            f"--frames-b64 {frames_b64} --timeout {args.timeout:g} --gap-ms {args.gap_ms:g} "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g}"
         )
         cmd += f" --max-link-losses {args.max_link_losses} --upload-start {len(seq)}"
-        if mac:
-            cmd += f" --address {mac}"
+        cmd += f" --address {mac}"
         proc = res.ssh(
-            cmd, capture=True, timeout=args.timeout * 2 + 300 + 120 * args.max_link_losses
+            cmd,
+            capture=True,
+            timeout=args.timeout * 2 + 300 + 120 * args.max_link_losses + PROVISION_LOCK_WAIT_S,
         )
         out = (proc.stdout or "").strip()
         if proc.stderr:

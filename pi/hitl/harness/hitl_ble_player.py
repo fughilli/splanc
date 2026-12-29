@@ -364,13 +364,19 @@ def main() -> int:
         default=None,
         help="0-based index of the first sharded-upload window (a loss in the upload restarts it)",
     )
+    ex.add_argument(
+        "--lock-wait",
+        type=float,
+        required=True,
+        help="s to wait for the rig's BLE-adapter lock (ble_lock_core.PROVISION_LOCK_WAIT_S)",
+    )
     a = ap.parse_args()
     try:
         frames = [base64.b64decode(f) for f in a.frames_b64.split(",") if f]
         # The rig's adapter lock for the scan and the link, as Improv provisioning takes it:
         # BlueZ refuses a second discovery on the adapter (org.bluez.Error.InProgress), so
         # an unlocked exchange failed other runs' provisioning on the same rig.
-        with _adapter_lock(timeout=90):
+        with _adapter_lock(timeout=a.lock_wait):
             result = asyncio.run(
                 exchange(
                     frames,

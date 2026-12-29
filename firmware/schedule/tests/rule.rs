@@ -210,3 +210,24 @@ fn a_file_is_repeated_rules() {
         .collect();
     assert_eq!(ids, [1, 2, 3]);
 }
+
+/// The fingerprint is the encoded message's FNV-1a: the same after a round trip, another one
+/// for any change (the label and names too, which the engine's table does not keep).
+#[test]
+fn the_sum_tells_two_versions_apart() {
+    let fnv = |b: &[u8]| b.iter().fold(0x811c_9dc5u32, |h, &x| (h ^ x as u32).wrapping_mul(0x0100_0193));
+    let a = rule(3, Action::Power { on: true, duration_ms: 500 });
+    assert_eq!(a.sum(), fnv(&enc(&a)));
+    assert_eq!(Rule::decode(&enc(&a)).unwrap().sum(), a.sum());
+    let mut all = vec![a.sum(), rule(3, Action::Power { on: false, duration_ms: 500 }).sum(), rule(4, a.action).sum()];
+    let mut b = a;
+    b.enabled = !b.enabled;
+    all.push(b.sum());
+    let mut b = a;
+    b.label = Str::new("other").unwrap();
+    all.push(b.sum());
+    let n = all.len();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), n);
+}

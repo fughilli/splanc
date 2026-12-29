@@ -26,6 +26,7 @@ import sys
 import hitl_e2e  # flash() + default_bundle()
 import hitl_metrics
 from ble_link_core import MAX_LINK_LOSSES, link_loss_summary
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 from hitl_client import Reservation
 from provision import reserved_board_ble_mac
 
@@ -102,22 +103,23 @@ def main() -> int:
         # serial) so a stray Improv board in RF range can't answer instead. The
         # reset also drops it to a clean advertising state.
         mac = reserved_board_ble_mac(res)
-        if mac:
-            print(f"[ble-e2e] pinning scan to reserved board {mac}", flush=True)
-        else:
-            print("[ble-e2e] WARN: no reserved-board MAC; scanning by name", flush=True)
+        print(f"[ble-e2e] pinning scan to reserved board {mac}", flush=True)
 
         res.scp_to([_DRIVER, _IMPROV, _CODEC])
         cmd = (
             f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
-            f"--frames-b64 {frames_b64} --timeout {args.timeout:g}"
+            f"--frames-b64 {frames_b64} --timeout {args.timeout:g} "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g}"
             # Ride out a dropped BLE link like the app (see ble_link_core); frames 1.. are
             # the sharded map, which restarts from window 0 after a drop.
             f" --max-link-losses {MAX_LINK_LOSSES} --upload-start 1"
         )
-        if mac:
-            cmd += f" --address {mac}"
-        proc = res.ssh(cmd, capture=True, timeout=args.timeout + 180 + 120 * MAX_LINK_LOSSES)
+        cmd += f" --address {mac}"
+        proc = res.ssh(
+            cmd,
+            capture=True,
+            timeout=args.timeout + 180 + 120 * MAX_LINK_LOSSES + PROVISION_LOCK_WAIT_S,
+        )
         out = (proc.stdout or "").strip()
         if proc.stderr:
             sys.stderr.write(proc.stderr)

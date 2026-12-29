@@ -362,7 +362,7 @@ export function telemetryRows(t: MeshTelemetry): [string, string][] {
   const rows: [string, string][] = [];
   if (t.time) {
     rows.push(["Time sync", syncLabel(t.time.sync)]);
-    rows.push(["Offset from peers", `${us(t.time.offsetUs)} ± ${us(t.time.errUs)}`]);
+    rows.push(["Offset from peers", t.time.errUs === 0xffffffff ? "unknown" : `${us(t.time.offsetUs)} ± ${us(t.time.errUs)}`]);
     rows.push(["Peers agreeing", `${t.time.agree} of ${t.time.sources}`]);
     rows.push(["Clock steps", `${t.time.steps}${t.time.lastStepAgeS !== null ? ` (last ${us(t.time.lastStepUs)}, ${ago(t.time.lastStepAgeS)})` : ""}`]);
   }
