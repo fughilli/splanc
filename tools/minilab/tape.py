@@ -466,6 +466,7 @@ def main() -> int:
     ap.add_argument("--sides", action="append", default=[], help="STEP=3A,AB,B3 in metres")
     ap.add_argument("--skip", type=int, action="append", default=[], help="leave a step out")
     a = ap.parse_args()
+    os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))  # bazel run starts elsewhere
     real = {int(s.split("=")[0]): [float(x) for x in s.split("=")[1].split(",")] for s in a.sides}
     given = {v.lower(): k for k, v in (x.split("=") for x in a.ids.split(",") if x)}
     steps, reads, missing = {}, {}, []

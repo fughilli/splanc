@@ -287,6 +287,7 @@ def main() -> int:
     ap.add_argument("--names", default="")
     ap.add_argument("--tape", default="")
     a = ap.parse_args()
+    os.chdir(os.environ.get("BUILD_WORKING_DIRECTORY", "."))  # bazel run starts elsewhere
     names = {v.lower(): k for k, v in (x.split("=") for x in a.names.split(",") if x)}
     tape = {k: float(v) for k, v in (x.split("=") for x in a.tape.split(",") if x)}
     logs = sorted(glob.glob(os.path.join(a.run, "board*.log")))
