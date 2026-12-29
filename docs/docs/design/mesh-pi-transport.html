@@ -206,9 +206,58 @@
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Pieces that work together</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../network/mesh.html">Mesh networking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/time.html">Time sync</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/localization.html">Localization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../network/example.html">One wave across the room</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Connect hardware</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/overview.html">Connecting hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/qwiic.html">Sensors over Qwiic and I2C</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../hardware/usb.html">USB devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/engine.html">How the driver engine works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/line-by-line.html">A driver, line by line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../drivers/agent.html">Write a driver with an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/README.html">The peripheral registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/CONTRIBUTING.html">Add a module to the registry</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../peripherals/splanc.touch/REGISTERS.html">splanc.touch registers</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Interactive pieces</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/touch.html">splanc.touch</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../modules/recipes.html">Recipes for interactive pieces</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../user-guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Work on Splanc</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
@@ -221,37 +270,16 @@
 <li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
 </ul>
-<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
 <ul>
-<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
-</ul>
-<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
@@ -269,6 +297,21 @@
 <li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh.html">Mesh networking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-discovery-invite.html">Finding and inviting pieces</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-messaging.html">Topics, neighbors and scenes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m4.html">Mesh time, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m5.html">The gateway, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m6.html">Effect sharing, measured</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-m7.html">Membership and admin sessions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-led-heap.html">LEDs and mesh memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="synced-show.html">A synced show without a mesh</a></li>
+<li class="toctree-l2"><a class="reference internal" href="schedule.html">Schedules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="wall-clock.html">Wall clock</a></li>
+<li class="toctree-l2"><a class="reference internal" href="multi-fixture-localization.html">Locating several pieces in one capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mapping-solve-paths.html">How a map is solved</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mesh-ftm.html">Distance by radio</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sensor-core.html">Sensors and drivers</a></li>
 <li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
@@ -276,10 +319,13 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../infra-risk-analysis.html">Infrastructure risk analysis</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -460,14 +506,20 @@ Frame” (the P2P default of 200 ms makes the firmware answer <code class="docut
 Tested on the DUT Pis with brcmfmac rebuilt for their 6.12.87 kernel: <code class="docutils literal notranslate"><span class="pre">NL80211_CMD_FRAME</span></code>
 unicast 100/100 ACKed, absent peer 20/20 NO_ACK, broadcast 100/100 reported sent (94/100
 distinct received), <code class="docutils literal notranslate"><span class="pre">NL80211_CMD_REGISTER_FRAME</span></code> 92/100 received with
-<code class="docutils literal notranslate"><span class="pre">NL80211_ATTR_RX_SIGNAL_DBM</span></code>. Two limits remain: ~50 ms per send (the driver’s 40 ms
-<code class="docutils literal notranslate"><span class="pre">P2P_AF_RETRY_DELAY_TIME</span></code> sleep before the first attempt, left alone), and the 6.12 trees lack
+<code class="docutils literal notranslate"><span class="pre">NL80211_ATTR_RX_SIGNAL_DBM</span></code>. Two limits remained: ~50 ms per send (the driver’s 40 ms
+<code class="docutils literal notranslate"><span class="pre">P2P_AF_RETRY_DELAY_TIME</span></code> sleep before the first attempt; fixed locally by 0006, below), and the 6.12 trees lack
 upstream’s mgmt_tx channel fix (f2d7c3c380bf): without it, <code class="docutils literal notranslate"><span class="pre">NL80211_CMD_FRAME</span></code> without a
 frequency sends with a bogus channel and the firmware answers <code class="docutils literal notranslate"><span class="pre">BCME_BUSY</span></code>. The passthrough
 is faster (~1–5 ms per send).</p>
 <p><strong>Carried in the Pi images (owner’s decision).</strong> The player image
 (<code class="docutils literal notranslate"><span class="pre">pi/provisioning/nix/brcmfmac-actframe.nix</span></code>) carries the four patches plus a backport of the
-f2d7c3c380bf channel hunk (<code class="docutils literal notranslate"><span class="pre">brcmfmac-actframe/0005-*.patch</span></code>). Only the driver is rebuilt, from
+f2d7c3c380bf channel hunk (<code class="docutils literal notranslate"><span class="pre">brcmfmac-actframe/0005-*.patch</span></code>) and a local sixth patch
+(<code class="docutils literal notranslate"><span class="pre">0006-*.patch</span></code>, owner decision D-357) that sends non-P2P action frames without the 40 ms
+delay before the first attempt (P2P/GAS frames and every retry keep it). On a DUT Pi 3B+, A/B
+against 0001-0005, 100 frames each: unicast send p50 54.8 → 8.8 ms (100/100 ACKed, 100/100
+received), broadcast 51.2 → 5.7 ms (93/100 distinct received vs 97), ping/pong RTT p50 61.8 →
+18.0 ms (150/150), absent peer 20/20 NO_ACK both (its retries still wait), AP link unharmed.
+Only the driver is rebuilt, from
 the image kernel’s own source, config and patches; the modules go to
 <code class="docutils literal notranslate"><span class="pre">lib/modules/&lt;ver&gt;/updates</span></code>, which depmod prefers over the kernel’s. The kernel’s <code class="docutils literal notranslate"><span class="pre">dev</span></code> output
 is in no binary cache we pull from (the kernel itself is, on fugstudio.cachix.org), so the
@@ -830,7 +882,7 @@ mesh frames at 20 Hz unless noted):</p>
 </tbody>
 </table>
 </div>
-<p><img alt="RSSI, RTT, completion latency and per-send cost" src="docs/design/img/mesh-pi-brcmfmac-tap.png" /></p>
+<p><img alt="RSSI, RTT, completion latency and per-send cost" src="../../images/mesh-pi-brcmfmac-tap.png" /></p>
 </section>
 <section id="pi-c6">
 <h3>4.4 Pi ↔ C6<a class="headerlink" href="#pi-c6" title="Link to this heading">¶</a></h3>
@@ -875,7 +927,7 @@ absolute values differ by receiver position and antenna, as expected. The A3 fin
 §4.3’s AP-mode result: a Pi associated to another AP filters frames carrying a foreign BSSID,
 while the C6 (promiscuous) takes them. The mesh’s C6 receive path (mesh.md §4.1) matches on
 the action body, not A3, so it is unaffected.</p>
-<p><img alt="Pi and C6 RSSI views, and one-hop delivery" src="docs/design/img/mesh-pi-c6-interop.png" /></p>
+<p><img alt="Pi and C6 RSSI views, and one-hop delivery" src="../../images/mesh-pi-c6-interop.png" /></p>
 </section>
 <section id="what-it-means">
 <h3>4.3 What it means<a class="headerlink" href="#what-it-means" title="Link to this heading">¶</a></h3>
@@ -963,7 +1015,7 @@ OFDM (a sixth of the airtime).</p></li>
 <p>The mesh crates are <code class="docutils literal notranslate"><span class="pre">no_std</span></code> and build unchanged for the host. A Pi node is
 <code class="docutils literal notranslate"><span class="pre">splanc_mesh::Node&lt;WifiBackhaul&lt;R&gt;,</span> <span class="pre">P&gt;</span></code> with <code class="docutils literal notranslate"><span class="pre">R</span></code> = <code class="docutils literal notranslate"><span class="pre">Nl80211Mgmt</span></code> on the image’s patched
 brcmfmac, else <code class="docutils literal notranslate"><span class="pre">BrcmActframe</span></code> (<code class="docutils literal notranslate"><span class="pre">radio::auto_via</span></code>), driven every ≤ 5 ms; sends should move to a
-TX thread so the loop never waits on SDIO (or, on the patched driver, its ~50 ms per send).
+TX thread so the loop never waits on SDIO (or, on the patched driver, its ~6–9 ms p50 per send, up to ~60–80 ms at p99).
 Needs root (or <code class="docutils literal notranslate"><span class="pre">CAP_NET_ADMIN</span></code> for the registration and the vendor command, plus tracefs access
 for the tap on a stock kernel). The patched driver comes with the image (§2.1).</p>
 <section id="the-pi-bridge-as-a-member-issue-697">
@@ -1004,9 +1056,9 @@ members enforce the delegate rules (<code class="docutils literal notranslate"><
 <h2>8. Decisions for the owner<a class="headerlink" href="#decisions-for-the-owner" title="Link to this heading">¶</a></h2>
 <ol class="arabic simple">
 <li><p><strong>Kernel patch</strong>: decided (carry it in our Pi kernels now; the tap and passthrough stay
-as the fallback for stock kernels, §2.1). Open: the ~50 ms per send on the plain path. A
-local sixth patch could skip the 40 ms <code class="docutils literal notranslate"><span class="pre">P2P_AF_RETRY_DELAY_TIME</span></code> before the first attempt
-for non-P2P action frames (not tested on hardware).</p></li>
+as the fallback for stock kernels, §2.1). The ~50 ms per send on the plain path:
+decided (D-357), local patch 0006 skips the 40 ms <code class="docutils literal notranslate"><span class="pre">P2P_AF_RETRY_DELAY_TIME</span></code> before the first
+attempt for non-P2P action frames (DUT-tested, §2.1).</p></li>
 <li><p><strong>Buy one AR9271 adapter</strong> (~$15–35) for a HITL mesh sniffer. Nothing else is needed.</p></li>
 <li><p><strong>Open UDP 47811</strong> in the Pi images when the IP backhaul ships (M10).</p></li>
 </ol>

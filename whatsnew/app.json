@@ -3,10 +3,591 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.23.0",
+   "tag": "app-v1.23.0",
+   "name": "app-v1.23.0",
+   "date": "2026-12-29T09:26:33Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.23.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      "Your lamp is easier to reach, updates are safer, and Show mode got a big overhaul."
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "New"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Show mode, reworked."
+         ]
+        },
+        " The effect list stays in view, effects can be dragged onto a deck, and you can adjust the effects on both decks. The app asks before it cues something live. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1773"
+         },
+         "c": [
+          "#1773"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1695"
+         },
+         "c": [
+          "#1695"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2001"
+         },
+         "c": [
+          "#2001"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2008"
+         },
+         "c": [
+          "#2008"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Your Splanc bridge is now in Devices,"
+         ]
+        },
+        " with its fixtures listed under it, each one once. Tap the bridge to rename it, see its software, change its Wi-Fi or unpair it. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2062"
+         },
+         "c": [
+          "#2062"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Show mode plays on several fixtures at once."
+         ]
+        },
+        " Switch each one on or off, and set its brightness. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2074"
+         },
+         "c": [
+          "#2074"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Better previews."
+         ]
+        },
+        " Effects play live in the library at full resolution, and in Show mode the previews run in step with each other and with the lamp. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1686"
+         },
+         "c": [
+          "#1686"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2000"
+         },
+         "c": [
+          "#2000"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Libraries as a list or as tiles,"
+         ]
+        },
+        " with a details panel you can fold away. On a touch screen, pinch to change the tile size. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1731"
+         },
+         "c": [
+          "#1731"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1733"
+         },
+         "c": [
+          "#1733"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Watch in the effect editor:"
+         ]
+        },
+        " follow values over time, pause and step through them. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/684"
+         },
+         "c": [
+          "#684"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Safer updates"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "An update only starts when your lamp is on its Wi-Fi,"
+         ]
+        },
+        " so it can't be left halfway through. Keep the lamp switched on until it is done. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2006"
+         },
+         "c": [
+          "#2006"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If a lamp is stuck in its updater,"
+         ]
+        },
+        " the app guides you through bringing it back. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2006"
+         },
+         "c": [
+          "#2006"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The USB installer no longer overwrites settings"
+         ]
+        },
+        " that haven't been copied yet. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2049"
+         },
+         "c": [
+          "#2049"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Clearer when something is wrong"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp that is switched off is shown as \"not reachable\","
+         ]
+        },
+        " with how long, instead of asking you to trust its certificate again. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2100"
+         },
+         "c": [
+          "#2100"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "A lamp has a new address, or your phone can't find it any more?"
+         ]
+        },
+        " The app now offers to find it over Bluetooth, in browsers that support it. The lamp joins your Wi-Fi again and the app saves its current address. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2229"
+         },
+         "c": [
+          "#2229"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "The app notices within about 10 seconds that a lamp is gone,"
+         ]
+        },
+        " also when you aren't doing anything in it. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2088"
+         },
+         "c": [
+          "#2088"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If your browser blocks the local network,"
+         ]
+        },
+        " the app says so and shows where to allow it. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2052"
+         },
+         "c": [
+          "#2052"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "If the direct Wi-Fi link to a fixture drops,"
+         ]
+        },
+        " the app connects again by itself. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2062"
+         },
+         "c": [
+          "#2062"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "After a lamp gets a new certificate,"
+         ]
+        },
+        " for example after a reset, the app asks you to confirm it instead of failing to connect. If the lamp's page doesn't open, there is a second address to try. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2048"
+         },
+         "c": [
+          "#2048"
+         ]
+        },
+        " ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2100"
+         },
+         "c": [
+          "#2100"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "An effect upload that gets no answer"
+         ]
+        },
+        " ends with a clear message. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1923"
+         },
+         "c": [
+          "#1923"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Fixed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "Fading from a colourful effect to a dark one no longer washes out its colours. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2013"
+         },
+         "c": [
+          "#2013"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Changes made for all lamps of a mesh no longer sometimes show \"Couldn't save\" although they were saved. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2199"
+         },
+         "c": [
+          "#2199"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Acid mode stays readable in the light appearance. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1928"
+         },
+         "c": [
+          "#1928"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "The accent colour picker works on iPhone and iPad. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1770"
+         },
+         "c": [
+          "#1770"
+         ]
+        },
+        ")"
+       ]
+      }
+     ]
+    },
+    {
+     "t": "h2",
+     "c": [
+      "Good to know"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Away from home,"
+         ]
+        },
+        " keep using Live via bridge to control your bridge's fixtures. (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/2062"
+         },
+         "c": [
+          "#2062"
+         ]
+        },
+        ")"
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        {
+         "t": "strong",
+         "c": [
+          "Tested with lamps on firmware 1.19.5."
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.22.1",
    "tag": "app-v1.22.1",
    "name": "app-v1.22.1",
-   "date": "2026-12-28T05:02:17Z",
+   "date": "2026-12-28T05:20:26Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.22.1",
    "prerelease": false,
    "body": [

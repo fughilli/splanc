@@ -203,9 +203,11 @@ accepted, persisted even as a preview, answered `reboot_required = true`
 into buffers sized for it (`HardwareConfigState.led_capacity` reports the
 current size). `board.max_leds` is computed at boot as the largest total whose
 buffers still leave a **24 KB floor** after the running board's own heap use
-(`kRuntimeHeapReserve` = 62 KB, measured: 155,200 B free before the buffers −
-63,800 B of buffers at 2048 − 29,676 B loaded minimum = 61,724 B); a total past
-it is refused (`led_count exceeds the board's max_leds`). On this image every
+(`kRuntimeHeapReserve` = 59 KB: the heaviest measured state, an Improv
+re-provision at 2048, draws 167,804 B free before the buffers − 63,800 B of
+buffers − 45,184 B minimum = 58,820 B, + 1 KB; `boot_heap_budget_test` holds the
+reserve to that measurement, ram-refactor.md C2. It was 62 KB from a loaded
+61,724 B before the vendor task stacks were sized, C1); a total past it is refused (`led_count exceeds the board's max_leds`). On this image every
 config up to the 2048 cap fits.
 
 Measured on HITL rig-2 (c6-fa0324, `//pi/hitl/harness:led_capacity --improv`:
@@ -232,3 +234,114 @@ frame through two small DMA buffers instead of encoding it whole (−18 KB at
 cache-safe, so a flash write mid-frame would stall the refill and glitch the
 wire (the Bug A failure class the whole-frame DMA fixed), unless flash writes
 are gated to the inter-frame gap.
+
+## The ESP32-P4's internal DMA heap
+
+The P4 has 32 MB of PSRAM, but the LED buffers, the SDIO link to its C6 and the Ethernet
+driver need internal, DMA-capable RAM, and static RAM comes straight out of it.
+`//firmware/player_app:p4_internal_ram_budget_test` predicts what each configuration leaves
+from the ELF and measured line items (`p4_internal_ram_budget.json`). Each must keep 16 KB. On 2026-12-26,
+with the reserves below and the mesh load stack (below), for the released image (built with
+`--//firmware/p4:tracker`, as CI and releases are; without the tracker module's statics every row
+has 5.6 KB more):
+
+| Configuration | Left over |
+| --- | ---: |
+| 1024 + 1024 LEDs, C6 link | 53,668 |
+| 512 + 512 LEDs, C6 link, Ethernet | 40,608 |
+| 512 + 512 LEDs, C6 link, Vive tracker | 61,348 |
+| 1024 + 1024 LEDs, C6 link, Vive tracker | 39,844 |
+| 512 + 512 LEDs, C6 link, Ethernet, Vive tracker | 37,528 |
+| 1024 + 1024 LEDs, C6 link, Ethernet | 19,104 |
+| 1024 + 1024 LEDs, C6 link, Ethernet, Vive tracker (known gap, below; no mesh load stack) | 12,568 |
+
+Before the reserves, boards had 2 to 3.5 KB less than predicted at 1024 + 1024 with Ethernet
+(29.8 KB free, 25.5 KB on the released build).
+
+### Reserves
+
+The C6 link and Ethernet don't take this heap at run time: each has a reserve, set aside before
+the LED buffers, that only its own code allocates from (`net_arena.h`). Before, the link's driver
+and Ethernet took it from the shared heap after the LED buffers, and Ethernet's start could fail
+with 30 KB free in pieces too small for its buffers.
+
+- **Link:** the DMA buffers are static (`g_tx_wire`, `g_rx_wire`, 24,648 B), and what the SDIO
+  host and ESSL allocate while the link opens comes from a 3 KB static reserve. Measured peak
+  1,876 B, through a C6 update and its four open retries; 1,196 B stay free at that point.
+- **Ethernet:** a 29 KB block taken at boot when the stored configuration has Ethernet on
+  (otherwise when it is switched on, or `no_memory` and a retry). Everything the EMAC driver,
+  its receive task and the network interface allocate comes from it. The bring-up runs on the
+  DDP sender's task (`net_out`: it has nothing to send while Ethernet changes, and its 4 KB
+  stack covers a bring-up, `stack_bound_p4.json`), so no task stack of its own is in the
+  reserve. Measured peak 26,208 B on the released image, the same brought up at boot or
+  switched on later: at 343 + 1277 LEDs over DDP at 96 fps, at 810 + 810, at 1024 + 1024, and
+  through four cable pulls and a C6 reset. lwIP's start, the default event loop and the
+  handlers stay in the shared heap (4,804 B measured, their own line in the model). With
+  Ethernet configured, a configuration that doesn't fit costs strip LEDs, not Ethernet.
+
+How it works: `heap_caps_*` and `xTaskCreatePinnedToCore` are wrapped at link time. While a
+task holds a reserve (`NetArenaScope`), its DMA-capable internal allocations come from that
+reserve's private heap; a task it creates allocates from it for life, and leaves the routing
+table when it is deleted (`vTaskDelete` is wrapped too: tasks are keyed by their control block's
+address, which the next task can reuse). Such a task starts in a trampoline that waits until its
+route is in the table: a new task can run before `xTaskCreatePinnedToCore` returns (above its
+creator's priority, or on the other core), and its first allocations would miss the reserve.
+lwIP's tcpip task and the default event loop are made outside the reserve, by the caller of
+`eth_p4_apply`: inside it they took 4.8 to 10 KB of it depending on whether Ethernet came up at
+boot or was switched on later. A request the reserve
+can't serve goes to the shared heap and is counted (`fb=` in the `[ram] reserve` status line),
+so a sizing mistake shows instead of failing. On the 2026-12-26 runs every phase had 0
+fallbacks. `p4_internal_ram_budget_test` holds each reserve to its measured peak plus its margin.
+
+### What still uses it at run time, and what the 16 KB protects
+
+With both reserves in, these still allocate from the shared heap after boot:
+
+| What | Peak | Basis | If it can't |
+| --- | ---: | --- | --- |
+| Mesh load stack (`link_transport.cpp` `kLoadStack`), while a share is staged | 7,168 + mutex | `stack_bound_p4.json` `mesh_load`: 5,200 B bound | Taken only while 16 KB is free (`kLoadStackFree`); otherwise a share loads when it arrives instead of at its time, logged once. In the model, every gated profile. |
+| A connected tracker's USB transfers | up to ~4.6 KB | code: 4 interfaces x 4 in flight + control + endpoints; not measured | Tracker input lost |
+| Firmware update buffers | 4 KB + ~11 KB | code | Only taken while 16 KB stays free after them; else PSRAM (slower) |
+
+Saving takes nothing from it: the file writer's task (`fsw`) is static on the P4. The dithering
+buffers, a sensor driver's VM and the stacks of a WLED scan and of the tracker's recording are in
+PSRAM. The tracker takes all it needs at once or doesn't start (and asks again); it and Ethernet
+switched on live leave 8 KB: `running_needs` in `p4_internal_ram_budget.json` lists what a running
+lamp takes at the same time, and `p4_reachable_test` walks every permitted setup.
+
+The load stack was 16 KB, unbudgeted and unguarded: on any setup, its first staged share could
+take the last 16 KB. It runs `lm_fx_staged_apply`, the held load's function (7 KB, same
+bound). It stays internal: a load can read flash (a due schedule frame's `set_effect` bakes a map
+source from littlefs), and a PSRAM stack must not.
+
+The 16 KB floor now covers the file writer and a connected tracker's transfers (~8.1 KB), the
+first boot after a full erase (about 3 KB less) and fragmentation. It no longer covers the link or
+Ethernet: their reserves hold their own peaks.
+
+**The tracker's stack is in PSRAM.** The tracker task's 32 KB stack took internal RAM that the
+LED buffers, the link and Ethernet need: a lamp with a tracker and Ethernet was short from 306
+strip LEDs, and one with a tracker alone at 1952 and more. The task runs no flash operation,
+which a PSRAM stack must not (the cache, and PSRAM with it, is off while one runs):
+`p4_stack_bound_test` walks every call from the task in the released image and fails if one
+reaches flash, lists the indirect calls it can't follow, and fails if a new one appears; IDF's
+flash-op entry asserts the caller's stack is internal at run time, and the test checks the
+released image keeps that assert. Its control block, the USB host's tasks and transfers stay
+internal: the tracker takes 13.8 KB there now, not 46.6 KB, and starts with 20 KB free and an
+8 KB block. `p4_tracker_bench` runs the task on a synthetic tracker on a rig P4 (none has a real
+one) with the stack in each placement: time per filter step and the lights' frame rate, quiet
+and while saving to flash.
+
+**Known gap: tracker + Ethernet above about 1500 strip LEDs.** With the mesh load stack less than
+16 KB is left, and from about 1866 LEDs the load stack is refused, so in a mesh those lamps load
+shared effects when they arrive. What has to succeed after the tracker (~8.1 KB: the file
+writer's task and a connected tracker's USB transfers) still fits at 2048 LEDs (12.6 KB). Not a
+step back: main can't start the tracker with Ethernet above 335 strip LEDs at all. Gated at
+10 KB (`known_floor`). Not tested with a real tracker.
+
+**What is not in this heap.** The per-LED store (positions and topology, 19 B per LED) is in
+PSRAM: it is read in order as a frame is shaded, and frames cost the same as with it in
+internal RAM. The firmware update's 31 KB of buffers exist only while an update runs, the
+16 KB output buffer in PSRAM.
+
+Who gets this heap first, and what a lamp does when its configuration doesn't fit:
+[p4-c6-split.md](p4-c6-split.md) §3.2.

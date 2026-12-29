@@ -21,8 +21,8 @@ held-out programs (`profileValidation.ts`), gated at the same tolerance as
 
 | SoC     | Device        | MHz | Fit | Held-out | RMS  | Max   | Tolerance | Verdict |
 | ------- | ------------- | --- | --- | -------- | ---- | ----- | --------- | ------- |
-| esp32c6 | esp32c6       | 160 | 65  | 7        | 3.8% | 6.2%  | 13%       | PASS    |
-| esp32c6 | esp32c6 (JIT) | 160 | 65  | 7        | 6.3% | 11.2% | 13%       | PASS    |
+| esp32c6 | esp32c6       | 160 | 65  | 7        | 3.9% | 6.3%  | 13%       | PASS    |
+| esp32c6 | esp32c6 (JIT) | 160 | 65  | 7        | 6.4% | 11.1% | 13%       | PASS    |
 
 ## esp32c6 — esp32c6
 
@@ -35,8 +35,8 @@ held-out programs (`profileValidation.ts`), gated at the same tolerance as
 | Programs           | 65 fit + 7 held-out                              |
 | Regression margins | default 10%, sweep16 15%, or within 8,000 cycles |
 | Fit residual       | ±26.8%                                           |
-| Held-out accuracy  | RMS 3.8% · mean 3.1% · max 6.2% · R² 0.993       |
-| Verdict            | PASS (RMS 3.8% vs 13% tolerance)                 |
+| Held-out accuracy  | RMS 3.9% · mean 3.2% · max 6.3% · R² 0.992       |
+| Verdict            | PASS (RMS 3.9% vs 13% tolerance)                 |
 
 ### Fixed overheads
 
@@ -44,8 +44,8 @@ Per-phase framing costs the fit isolates from the per-opcode slopes.
 
 | Overhead     | Cycles  | ns       |
 | ------------ | ------- | -------- |
-| update_fixed | 19004.5 | 118777.8 |
-| shade_fixed  | 770.5   | 4815.5   |
+| update_fixed | 2434.8  | 15217.5  |
+| shade_fixed  | 795.5   | 4971.9   |
 | show_fixed   | 72774.1 | 454837.9 |
 | show_per_led | 348.1   | 2175.6   |
 
@@ -59,59 +59,59 @@ benchmark actually exercised). Sorted by cost.
 | ------------- | ------- | -------- | ------ |
 | SampleTex     | 4300.00 | 26875.00 |        |
 | FloodFrom     | 2000.00 | 12500.00 |        |
-| BinMath:pow   | 1537.28 | 9608.01  | yes    |
-| UnMath:tan    | 969.41  | 6058.82  | yes    |
-| BinMath:atan2 | 955.46  | 5971.62  | yes    |
-| Hsv2Rgb       | 850.05  | 5312.84  | yes    |
-| UnMath:log    | 778.17  | 4863.56  | yes    |
+| BinMath:pow   | 1539.30 | 9620.65  | yes    |
+| UnMath:tan    | 971.42  | 6071.40  | yes    |
+| BinMath:atan2 | 957.48  | 5984.22  | yes    |
+| Hsv2Rgb       | 851.41  | 5321.33  | yes    |
+| UnMath:log    | 778.01  | 4862.55  | yes    |
 | @ctxfix       | 700.00  | 4375.00  |        |
 | NormalizeFix  | 700.00  | 4375.00  |        |
 | PowFix        | 650.00  | 4062.50  |        |
-| UnMath:sqrt   | 617.36  | 3858.53  | yes    |
+| UnMath:sqrt   | 619.37  | 3871.05  | yes    |
 | BinMath       | 600.00  | 3750.00  |        |
 | UnMath        | 600.00  | 3750.00  |        |
-| Smoothstep    | 578.64  | 3616.51  | yes    |
-| UnMath:exp    | 572.85  | 3580.32  | yes    |
-| Cross         | 563.23  | 3520.20  | yes    |
-| Normalize     | 507.36  | 3171.01  | yes    |
+| Smoothstep    | 579.31  | 3620.72  | yes    |
+| UnMath:exp    | 573.37  | 3583.54  | yes    |
+| Cross         | 565.24  | 3532.73  | yes    |
+| Normalize     | 508.04  | 3175.22  | yes    |
 | DistanceFix   | 450.00  | 2812.50  |        |
 | LengthFix     | 450.00  | 2812.50  |        |
-| UnMath:cos    | 440.42  | 2752.65  | yes    |
-| Palette       | 417.45  | 2609.08  | yes    |
+| UnMath:cos    | 442.42  | 2765.12  | yes    |
+| Palette       | 419.42  | 2621.40  | yes    |
 | SqrtFix       | 414.00  | 2587.50  |        |
-| UnMath:sin    | 369.24  | 2307.75  | yes    |
-| BinMath:mod   | 364.85  | 2280.29  | yes    |
-| Distance      | 364.52  | 2278.27  | yes    |
-| Length        | 315.13  | 1969.57  | yes    |
+| UnMath:sin    | 371.22  | 2320.15  | yes    |
+| BinMath:mod   | 366.83  | 2292.69  | yes    |
+| Distance      | 365.19  | 2282.47  | yes    |
+| Length        | 315.80  | 1973.77  | yes    |
 | Hsv2RgbFix    | 300.00  | 1875.00  |        |
 | LogFix        | 300.00  | 1875.00  |        |
 | TanFix        | 300.00  | 1875.00  |        |
 | Atan2Fix      | 279.00  | 1743.75  |        |
-| Div           | 257.76  | 1611.00  | yes    |
+| Div           | 259.73  | 1623.30  | yes    |
 | F2Fix         | 249.00  | 1556.25  |        |
 | F2I           | 249.00  | 1556.25  |        |
 | Fix2F         | 249.00  | 1556.25  |        |
 | FixFromF      | 249.00  | 1556.25  |        |
 | FixToF        | 249.00  | 1556.25  |        |
 | I2F           | 249.00  | 1556.25  |        |
-| Mix           | 241.42  | 1508.85  | yes    |
+| Mix           | 241.87  | 1511.68  | yes    |
 | CrossFix      | 200.00  | 1250.00  |        |
 | PaletteFix    | 200.00  | 1250.00  |        |
 | SmoothstepFix | 150.00  | 937.50   |        |
-| Hash3         | 143.33  | 895.79   | yes    |
+| Hash3         | 145.24  | 907.72   | yes    |
 | Scale         | 126.00  | 787.50   |        |
-| UnMath:fract  | 123.71  | 773.16   | yes    |
-| UnMath:ceil   | 119.13  | 744.57   | yes    |
-| Dot           | 118.23  | 738.94   | yes    |
-| Sub           | 113.50  | 709.35   | yes    |
-| Clamp         | 113.43  | 708.94   | yes    |
-| Mul           | 110.00  | 687.48   | yes    |
-| Hash1         | 106.91  | 668.22   | yes    |
-| Add           | 105.11  | 656.94   | yes    |
-| BinMath:step  | 102.06  | 637.85   | yes    |
+| UnMath:fract  | 125.62  | 785.12   | yes    |
+| UnMath:ceil   | 121.04  | 756.48   | yes    |
+| Dot           | 118.68  | 741.77   | yes    |
+| Sub           | 115.40  | 721.24   | yes    |
+| Clamp         | 114.34  | 714.60   | yes    |
+| Mul           | 112.20  | 701.23   | yes    |
+| Hash1         | 108.81  | 680.08   | yes    |
+| Add           | 107.29  | 670.56   | yes    |
+| BinMath:step  | 103.95  | 649.68   | yes    |
+| BinMath:max   | 101.06  | 631.61   | yes    |
+| BinMath:min   | 100.69  | 629.34   | yes    |
 | ExpFix        | 100.00  | 625.00   |        |
-| BinMath:max   | 99.17   | 619.81   | yes    |
-| BinMath:min   | 98.81   | 617.54   | yes    |
 | DivFix        | 80.00   | 500.00   |        |
 | DivFixN       | 80.00   | 500.00   |        |
 | DivI          | 80.00   | 500.00   |        |
@@ -120,9 +120,9 @@ benchmark actually exercised). Sorted by cost.
 | PaintTex      | 80.00   | 500.00   |        |
 | CosFix        | 79.00   | 493.75   |        |
 | SinFix        | 79.00   | 493.75   |        |
-| UnMath:floor  | 74.35   | 464.67   | yes    |
+| UnMath:floor  | 76.23   | 476.45   | yes    |
 | @dispatch     | 69.00   | 431.25   |        |
-| UnMath:sign   | 66.96   | 418.49   | yes    |
+| UnMath:sign   | 68.81   | 430.04   | yes    |
 | Cmp           | 60.00   | 375.00   |        |
 | HashFix       | 60.00   | 375.00   |        |
 | LoadBuf       | 60.00   | 375.00   |        |
@@ -135,7 +135,7 @@ benchmark actually exercised). Sorted by cost.
 | MulFixN       | 45.00   | 281.25   |        |
 | MulI          | 45.00   | 281.25   |        |
 | ScaleFix      | 45.00   | 281.25   |        |
-| UnMath:abs    | 40.13   | 250.81   | yes    |
+| UnMath:abs    | 41.92   | 262.00   | yes    |
 | CallImport    | 40.00   | 250.00   |        |
 | ClampI        | 40.00   | 250.00   |        |
 | ClampVFix     | 40.00   | 250.00   |        |
@@ -159,13 +159,13 @@ benchmark actually exercised). Sorted by cost.
 | Call          | 30.00   | 187.50   |        |
 | GraphQuery    | 30.00   | 187.50   |        |
 | StoreLedCache | 30.00   | 187.50   |        |
+| Neg           | 20.68   | 129.25   | yes    |
 | LoadLocal     | 18.00   | 112.50   |        |
 | LoadState     | 18.00   | 112.50   |        |
 | LoadUniform   | 18.00   | 112.50   |        |
 | StoreLocal    | 18.00   | 112.50   |        |
 | StoreState    | 18.00   | 112.50   |        |
 | TeeLocal      | 18.00   | 112.50   |        |
-| Neg           | 17.96   | 112.28   | yes    |
 | BrCmpI        | 10.00   | 62.50    |        |
 | BrFalse       | 10.00   | 62.50    |        |
 | CmpI          | 10.00   | 62.50    |        |
@@ -193,7 +193,7 @@ in-editor AI is fed, relative to a float multiply (each runs once per LED in
 
 ```text
 BUILTIN COSTS on this device (esp32c6 @ 160 MHz, measured on your board) — per call, relative to a float multiply. shade() runs each ONCE PER LED, so favor the cheap ones:
-  abs 0.4x, sign 0.6x, floor 0.7x, min 0.9x, max 0.9x, step 0.9x, add 1.0x, hash 1.0x, mul 1.0x, clamp 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.9x, distance 3.3x, mod 3.3x, sin 3.4x, palette0 3.8x, cos 4.0x, normalize 4.6x, cross 5.1x, exp 5.2x, smoothstep 5.3x, sqrt 5.6x, log 7.1x, hsv2rgb 7.7x, atan2 8.7x, tan 8.8x, pow 14x
+  abs 0.4x, sign 0.6x, floor 0.7x, min 0.9x, max 0.9x, step 0.9x, add 1.0x, hash 1.0x, mul 1.0x, clamp 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.8x, distance 3.3x, mod 3.3x, sin 3.3x, palette0 3.7x, cos 3.9x, normalize 4.5x, cross 5.0x, exp 5.1x, smoothstep 5.2x, sqrt 5.5x, log 6.9x, hsv2rgb 7.6x, atan2 8.5x, tan 8.7x, pow 14x
 Hoist the pricey builtins (pow/atan2/log/exp/length/normalize/distance/smoothstep) out of shade() into update() or precompute into state; do per-LED maths in fixed (fixed() around every literal; sin/cos of a fixed phase in turns is an integer LUT) or step/mix/polynomials; avoid length/normalize where a squared distance works (hidden sqrt). Every op also pays ~70 cycles of dispatch, so fewer ops is faster.
 ```
 
@@ -204,15 +204,15 @@ programs the fit never saw. Cycles are the wall-time re-expressed at the device 
 
 | Program  | LEDs | Measured (ms) | Predicted (ms) | Error | Measured cyc | Predicted cyc |
 | -------- | ---- | ------------- | -------------- | ----- | ------------ | ------------- |
-| clamp32M | 128  | 52.85         | 51.92          | -1.8% | 8.46M        | 8.31M         |
-| dot3M    | 128  | 22.95         | 22.84          | -0.5% | 3.67M        | 3.65M         |
-| expf2M   | 128  | 53.93         | 53.48          | -0.8% | 8.63M        | 8.56M         |
-| hsv2rgbM | 128  | 35.49         | 33.30          | -6.2% | 5.68M        | 5.33M         |
-| lavalamp | 200  | 102.48        | 107.33         | +4.7% | 16.40M       | 17.17M        |
-| mix3M    | 128  | 39.34         | 37.14          | -5.6% | 6.29M        | 5.94M         |
-| neg2M    | 128  | 12.15         | 12.38          | +1.8% | 1.94M        | 1.98M         |
+| clamp32M | 128  | 52.85         | 51.99          | -1.6% | 8.46M        | 8.32M         |
+| dot3M    | 128  | 22.95         | 22.81          | -0.6% | 3.67M        | 3.65M         |
+| expf2M   | 128  | 53.93         | 53.55          | -0.7% | 8.63M        | 8.57M         |
+| hsv2rgbM | 128  | 35.49         | 33.26          | -6.3% | 5.68M        | 5.32M         |
+| lavalamp | 200  | 102.48        | 107.81         | +5.2% | 16.40M       | 17.25M        |
+| mix3M    | 128  | 39.34         | 37.11          | -5.7% | 6.29M        | 5.94M         |
+| neg2M    | 128  | 12.15         | 12.45          | +2.4% | 1.94M        | 1.99M         |
 
-Held-out **RMS 3.8%**, mean 3.1%, max 6.2% against the **13%** tolerance — **PASS**.
+Held-out **RMS 3.9%**, mean 3.2%, max 6.3% against the **13%** tolerance — **PASS**.
 
 No held-out program exceeds 10% error.
 
@@ -224,9 +224,9 @@ LED transmit path, excluded from the gate as transmit-bound noise).
 
 | Program       | Set      | LEDs | Frame cycles | Show cycles |
 | ------------- | -------- | ---- | ------------ | ----------- |
-| empty         | fit      | 128  | 146,537      | 599,840     |
-| sweep16       | fit      | 16   | 37,348       | 84,230      |
-| sweep256      | fit      | 256  | 318,477      | 1,190,070   |
+| empty         | fit      | 128  | 131,622      | 599,840     |
+| sweep16       | fit      | 16   | 21,055       | 84,230      |
+| sweep256      | fit      | 256  | 314,554      | 1,190,070   |
 | hash1M        | fit      | 128  | 1,877,883    | 90,460      |
 | hash3M        | fit      | 128  | 2,185,609    | 99,005      |
 | hash12M       | fit      | 128  | 2,582,566    | 106,410     |
@@ -314,8 +314,8 @@ off.
 | Programs           | 65 fit + 7 held-out                              |
 | Regression margins | default 10%, sweep16 15%, or within 8,000 cycles |
 | Fit residual       | ±26.4%                                           |
-| Held-out accuracy  | RMS 6.3% · mean 4.7% · max 11.2% · R² 0.970      |
-| Verdict            | PASS (RMS 6.3% vs 13% tolerance)                 |
+| Held-out accuracy  | RMS 6.4% · mean 4.8% · max 11.1% · R² 0.968      |
+| Verdict            | PASS (RMS 6.4% vs 13% tolerance)                 |
 
 ### Fixed overheads
 
@@ -323,8 +323,8 @@ Per-phase framing costs the fit isolates from the per-opcode slopes.
 
 | Overhead     | Cycles  | ns       |
 | ------------ | ------- | -------- |
-| update_fixed | 18126.2 | 113289.0 |
-| shade_fixed  | 777.9   | 4861.9   |
+| update_fixed | 2590.2  | 16188.8  |
+| shade_fixed  | 798.6   | 4991.5   |
 | show_fixed   | 72445.4 | 452783.4 |
 | show_per_led | 335.0   | 2093.7   |
 
@@ -338,59 +338,59 @@ benchmark actually exercised). Sorted by cost.
 | ------------- | ------- | -------- | ------ |
 | SampleTex     | 4300.00 | 26875.00 |        |
 | FloodFrom     | 2000.00 | 12500.00 |        |
-| BinMath:pow   | 1537.73 | 9610.83  | yes    |
-| UnMath:tan    | 969.16  | 6057.25  | yes    |
-| BinMath:atan2 | 955.18  | 5969.89  | yes    |
-| Hsv2Rgb       | 849.78  | 5311.14  | yes    |
-| UnMath:log    | 777.37  | 4858.55  | yes    |
+| BinMath:pow   | 1539.68 | 9623.02  | yes    |
+| UnMath:tan    | 971.10  | 6069.38  | yes    |
+| BinMath:atan2 | 957.12  | 5982.03  | yes    |
+| Hsv2Rgb       | 851.09  | 5319.31  | yes    |
+| UnMath:log    | 777.20  | 4857.53  | yes    |
 | @ctxfix       | 700.00  | 4375.00  |        |
 | NormalizeFix  | 700.00  | 4375.00  |        |
 | PowFix        | 650.00  | 4062.50  |        |
-| UnMath:sqrt   | 617.11  | 3856.97  | yes    |
+| UnMath:sqrt   | 619.04  | 3869.03  | yes    |
 | BinMath       | 600.00  | 3750.00  |        |
 | UnMath        | 600.00  | 3750.00  |        |
-| UnMath:exp    | 572.94  | 3580.89  | yes    |
-| Cross         | 562.49  | 3515.54  | yes    |
-| Smoothstep    | 562.34  | 3514.63  | yes    |
-| Normalize     | 507.30  | 3170.63  | yes    |
+| UnMath:exp    | 573.43  | 3583.96  | yes    |
+| Cross         | 564.42  | 3527.62  | yes    |
+| Smoothstep    | 563.00  | 3518.76  | yes    |
+| Normalize     | 507.95  | 3174.69  | yes    |
 | DistanceFix   | 450.00  | 2812.50  |        |
 | LengthFix     | 450.00  | 2812.50  |        |
-| UnMath:cos    | 439.94  | 2749.63  | yes    |
-| Palette       | 417.43  | 2608.96  | yes    |
+| UnMath:cos    | 441.86  | 2761.62  | yes    |
+| Palette       | 419.33  | 2620.82  | yes    |
 | SqrtFix       | 414.00  | 2587.50  |        |
-| UnMath:sin    | 369.23  | 2307.69  | yes    |
-| BinMath:mod   | 365.08  | 2281.74  | yes    |
-| Distance      | 364.37  | 2277.32  | yes    |
-| Length        | 314.75  | 1967.21  | yes    |
+| UnMath:sin    | 371.14  | 2319.64  | yes    |
+| BinMath:mod   | 366.99  | 2293.70  | yes    |
+| Distance      | 365.02  | 2281.36  | yes    |
+| Length        | 315.40  | 1971.25  | yes    |
 | Hsv2RgbFix    | 300.00  | 1875.00  |        |
 | LogFix        | 300.00  | 1875.00  |        |
 | TanFix        | 300.00  | 1875.00  |        |
 | Atan2Fix      | 279.00  | 1743.75  |        |
-| Div           | 257.87  | 1611.68  | yes    |
+| Div           | 259.76  | 1623.52  | yes    |
 | F2Fix         | 249.00  | 1556.25  |        |
 | F2I           | 249.00  | 1556.25  |        |
 | Fix2F         | 249.00  | 1556.25  |        |
 | FixFromF      | 249.00  | 1556.25  |        |
 | FixToF        | 249.00  | 1556.25  |        |
 | I2F           | 249.00  | 1556.25  |        |
-| Mix           | 241.48  | 1509.28  | yes    |
+| Mix           | 241.92  | 1512.00  | yes    |
 | CrossFix      | 200.00  | 1250.00  |        |
 | PaletteFix    | 200.00  | 1250.00  |        |
 | SmoothstepFix | 150.00  | 937.50   |        |
-| Hash3         | 143.43  | 896.45   | yes    |
+| Hash3         | 145.27  | 907.94   | yes    |
 | Scale         | 126.00  | 787.50   |        |
-| UnMath:fract  | 123.88  | 774.27   | yes    |
-| UnMath:ceil   | 119.10  | 744.40   | yes    |
-| Dot           | 118.21  | 738.80   | yes    |
-| Sub           | 113.47  | 709.22   | yes    |
-| Mul           | 109.83  | 686.41   | yes    |
-| Hash1         | 106.82  | 667.63   | yes    |
-| Add           | 105.80  | 661.23   | yes    |
+| UnMath:fract  | 125.72  | 785.77   | yes    |
+| UnMath:ceil   | 120.94  | 755.87   | yes    |
+| Dot           | 118.64  | 741.52   | yes    |
+| Sub           | 115.31  | 720.67   | yes    |
+| Mul           | 111.95  | 699.69   | yes    |
+| Hash1         | 108.65  | 679.07   | yes    |
+| Add           | 107.90  | 674.40   | yes    |
+| BinMath:max   | 100.83  | 630.16   | yes    |
+| BinMath:min   | 100.64  | 629.01   | yes    |
 | ExpFix        | 100.00  | 625.00   |        |
-| BinMath:max   | 99.01   | 618.79   | yes    |
-| BinMath:min   | 98.82   | 617.61   | yes    |
-| Clamp         | 80.52   | 503.27   | yes    |
-| BinMath:step  | 80.12   | 500.78   | yes    |
+| BinMath:step  | 81.80   | 511.22   | yes    |
+| Clamp         | 81.40   | 508.73   | yes    |
 | DivFix        | 80.00   | 500.00   |        |
 | DivFixN       | 80.00   | 500.00   |        |
 | DivI          | 80.00   | 500.00   |        |
@@ -399,9 +399,9 @@ benchmark actually exercised). Sorted by cost.
 | PaintTex      | 80.00   | 500.00   |        |
 | CosFix        | 79.00   | 493.75   |        |
 | SinFix        | 79.00   | 493.75   |        |
-| UnMath:floor  | 74.28   | 464.27   | yes    |
+| UnMath:floor  | 76.10   | 475.62   | yes    |
 | @dispatch     | 69.00   | 431.25   |        |
-| UnMath:sign   | 66.68   | 416.75   | yes    |
+| UnMath:sign   | 68.46   | 427.89   | yes    |
 | Cmp           | 60.00   | 375.00   |        |
 | HashFix       | 60.00   | 375.00   |        |
 | LoadBuf       | 60.00   | 375.00   |        |
@@ -414,7 +414,7 @@ benchmark actually exercised). Sorted by cost.
 | MulFixN       | 45.00   | 281.25   |        |
 | MulI          | 45.00   | 281.25   |        |
 | ScaleFix      | 45.00   | 281.25   |        |
-| UnMath:abs    | 40.46   | 252.85   | yes    |
+| UnMath:abs    | 42.18   | 263.63   | yes    |
 | CallImport    | 40.00   | 250.00   |        |
 | ClampI        | 40.00   | 250.00   |        |
 | ClampVFix     | 40.00   | 250.00   |        |
@@ -438,13 +438,13 @@ benchmark actually exercised). Sorted by cost.
 | Call          | 30.00   | 187.50   |        |
 | GraphQuery    | 30.00   | 187.50   |        |
 | StoreLedCache | 30.00   | 187.50   |        |
+| Neg           | 20.49   | 128.06   | yes    |
 | LoadLocal     | 18.00   | 112.50   |        |
 | LoadState     | 18.00   | 112.50   |        |
 | LoadUniform   | 18.00   | 112.50   |        |
 | StoreLocal    | 18.00   | 112.50   |        |
 | StoreState    | 18.00   | 112.50   |        |
 | TeeLocal      | 18.00   | 112.50   |        |
-| Neg           | 17.87   | 111.71   | yes    |
 | BrCmpI        | 10.00   | 62.50    |        |
 | BrFalse       | 10.00   | 62.50    |        |
 | CmpI          | 10.00   | 62.50    |        |
@@ -472,7 +472,7 @@ in-editor AI is fed, relative to a float multiply (each runs once per LED in
 
 ```text
 BUILTIN COSTS on this device (esp32c6 @ 160 MHz, measured on your board) — per call, relative to a float multiply. shade() runs each ONCE PER LED, so favor the cheap ones:
-  abs 0.4x, sign 0.6x, floor 0.7x, step 0.7x, clamp 0.7x, min 0.9x, max 0.9x, add 1.0x, hash 1.0x, mul 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.9x, distance 3.3x, mod 3.3x, sin 3.4x, palette0 3.8x, cos 4.0x, normalize 4.6x, smoothstep 5.1x, cross 5.1x, exp 5.2x, sqrt 5.6x, log 7.1x, hsv2rgb 7.7x, atan2 8.7x, tan 8.8x, pow 14x
+  abs 0.4x, sign 0.6x, floor 0.7x, clamp 0.7x, step 0.7x, min 0.9x, max 0.9x, add 1.0x, hash 1.0x, mul 1.0x, sub 1.0x, dot 1.1x, ceil 1.1x, fract 1.1x, mix 2.2x, div 2.3x, length 2.8x, distance 3.3x, mod 3.3x, sin 3.3x, palette0 3.7x, cos 3.9x, normalize 4.5x, smoothstep 5.0x, cross 5.0x, exp 5.1x, sqrt 5.5x, log 6.9x, hsv2rgb 7.6x, atan2 8.5x, tan 8.7x, pow 14x
 Hoist the pricey builtins (pow/atan2/log/exp/length/normalize/distance/smoothstep) out of shade() into update() or precompute into state; do per-LED maths in fixed (fixed() around every literal; sin/cos of a fixed phase in turns is an integer LUT) or step/mix/polynomials; avoid length/normalize where a squared distance works (hidden sqrt). Every op also pays ~70 cycles of dispatch, so fewer ops is faster.
 ```
 
@@ -483,17 +483,17 @@ programs the fit never saw. Cycles are the wall-time re-expressed at the device 
 
 | Program  | LEDs | Measured (ms) | Predicted (ms) | Error  | Measured cyc | Predicted cyc |
 | -------- | ---- | ------------- | -------------- | ------ | ------------ | ------------- |
-| clamp32M | 128  | 52.75         | 46.85          | -11.2% | 8.44M        | 7.50M         |
-| dot3M    | 128  | 22.87         | 22.83          | -0.2%  | 3.66M        | 3.65M         |
-| expf2M   | 128  | 53.90         | 53.47          | -0.8%  | 8.62M        | 8.56M         |
-| hsv2rgbM | 128  | 35.47         | 33.28          | -6.2%  | 5.68M        | 5.32M         |
-| lavalamp | 200  | 97.38         | 107.29         | +10.2% | 15.58M       | 17.17M        |
-| mix3M    | 128  | 38.06         | 37.13          | -2.4%  | 6.09M        | 5.94M         |
-| neg2M    | 128  | 12.15         | 12.36          | +1.7%  | 1.94M        | 1.98M         |
+| clamp32M | 128  | 52.75         | 46.92          | -11.1% | 8.44M        | 7.51M         |
+| dot3M    | 128  | 22.87         | 22.80          | -0.3%  | 3.66M        | 3.65M         |
+| expf2M   | 128  | 53.90         | 53.54          | -0.7%  | 8.62M        | 8.57M         |
+| hsv2rgbM | 128  | 35.47         | 33.24          | -6.3%  | 5.68M        | 5.32M         |
+| lavalamp | 200  | 97.38         | 107.75         | +10.7% | 15.58M       | 17.24M        |
+| mix3M    | 128  | 38.06         | 37.10          | -2.5%  | 6.09M        | 5.94M         |
+| neg2M    | 128  | 12.15         | 12.43          | +2.3%  | 1.94M        | 1.99M         |
 
-Held-out **RMS 6.3%**, mean 4.7%, max 11.2% against the **13%** tolerance — **PASS**.
+Held-out **RMS 6.4%**, mean 4.8%, max 11.1% against the **13%** tolerance — **PASS**.
 
-Outliers (|error| > 10%): `clamp32M` -11.2%, `lavalamp` +10.2%. The linear sum-of-op-costs model
+Outliers (|error| > 10%): `clamp32M` -11.1%, `lavalamp` +10.7%. The linear sum-of-op-costs model
 over-predicts the cheapest real effects.
 
 ### Raw measured costs
@@ -504,9 +504,9 @@ LED transmit path, excluded from the gate as transmit-bound noise).
 
 | Program       | Set      | LEDs | Frame cycles | Show cycles |
 | ------------- | -------- | ---- | ------------ | ----------- |
-| empty         | fit      | 128  | 146,851      | 599,330     |
-| sweep16       | fit      | 16   | 36,528       | 83,630      |
-| sweep256      | fit      | 256  | 317,056      | 1,189,800   |
+| empty         | fit      | 128  | 131,734      | 599,330     |
+| sweep16       | fit      | 16   | 21,259       | 83,630      |
+| sweep256      | fit      | 256  | 314,872      | 1,189,800   |
 | hash1M        | fit      | 128  | 1,876,724    | 98,376      |
 | hash3M        | fit      | 128  | 2,187,062    | 106,600     |
 | hash12M       | fit      | 128  | 2,583,568    | 106,650     |

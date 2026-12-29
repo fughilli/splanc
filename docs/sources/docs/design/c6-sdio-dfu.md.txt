@@ -92,9 +92,38 @@ read (rig-5 board A); ESP-Hosted doesn't mind. Only for a C6 of ours does the pl
   5 s … 5 min).
 
 **The player never migrates a C6.** A factory ESP-Hosted C6 gets one log line pointing at
-c6migrate. A front end from before the flasher layout (a bodged board's) is used as it is,
-with a log line. The player no longer calls the ROM path at all. That replaces main's
-unconditional `c6_flash` and its endless EN pulses.
+c6migrate.
+
+**An older front end** (one whose HELLO has no `LK_FE_DFU`) still gets updated, the way its
+board allows (`c6_update_older`). Every P4 lamp in the field is one of these: firmware
+1.18.0–1.19.3 wrote the C6 only through the ROM path (IO9 strap), on Arduino's huge_app
+layout, so a P4-only update from a release that lacked this would have left their front
+ends (and every fix in them, such as the #1083 gateway relay) behind for good, quietly.
+
+1. **A board known to have the IO9 wire** (`c6dfu/bodged`): the ROM path at every release,
+   as 1.18/1.19 did. `c6_flash_huge_app` checks the C6's partition table is huge_app (the
+   MD5 of its five entries) and writes the front end into huge_app's `app0` at 0x10000.
+   Nothing else is written. The table, otadata and the bootloader stay.
+2. **Otherwise, once per (running image, carried image) pair** (`c6dfu/older`, set before
+   trying, so a reset mid-try can't loop):
+   - the SDIO D2 strap: a bench front end from before the flasher's command still has the
+     strap hook, so on our layout the flasher answers and installs the front end (rig-5
+     boards A and B, 12-20);
+   - else the ROM path through IO9. If the ROM answers, the board is marked bodged before
+     anything is written, and the front end goes into huge_app's `app0`;
+   - else (no flasher, no wire) the front end is used as it is.
+3. **Whatever runs is reported.** The Welcome's features carry `fe:<hex>` (the front end's
+   image) and `fe_stale` when it isn't the one the P4 carries. The app shows the Wi-Fi
+   chip's firmware in the device details, warns while it is out of date, and the mesh
+   section says why whole-mesh control is off (`web/src/net/frontEnd.ts`).
+
+A front end on huge_app doesn't claim `LK_FE_DFU` (`relay_main.cpp`: only when the table
+has the flasher), so its P4 keeps using the ROM path for it.
+
+**Power loss on the ROM path.** The wire is in mask ROM, so nothing a cut does is final: the
+P4 remembers the wire before it writes, and a torn `app0` (no front end answers) is written
+again through the ROM at the next boot and from the retry loop (every sixth backoff step),
+as the stuck-front-end recovery does with the strap on our layout.
 
 ## 3. The flasher protocol
 
@@ -214,10 +243,12 @@ After that, the player keeps it up to date (§2.4).
 
 ### 5.3 Bodged boards
 
-A board with the IO9 wire, running an older front end on the huge_app layout, moves over
+A board with the IO9 wire, running an older front end on the huge_app layout, can move over
 once with c6migrate's `C6 BRINGUP`. That is the ROM path (`c6_flash` with
-`kWaveshareP4Wifi6Bodged`), writing the full bundle. The player only uses its old front end
-as it is.
+`kWaveshareP4Wifi6Bodged`), writing the full bundle. Until then the player keeps its front end
+current through the same ROM path, in huge_app's `app0` (§2.4): the field's P4 lamps need no
+visit. Moving them onto the flasher layout over the air would need the flasher (~170 KB
+compressed) inside the P4 image, which its OTA slot has no room for today.
 
 ## 6. Hardware plan
 
