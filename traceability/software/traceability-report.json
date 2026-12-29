@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6343,
+    "test_cases": 6352,
     "test_cases_owned": 1098,
-    "test_cases_unowned": 5245,
+    "test_cases_unowned": 5254,
     "test_cases_quarantined": 0,
     "gaps": 157
   },
@@ -5301,7 +5301,7 @@
         "in_lane": true
       },
       "//web:aiSettingsModels_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 4,
         "quarantined": 0,
         "owners": [
@@ -5766,6 +5766,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:creditsAccount_test": {
+        "cases": 7,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:creditsFlow_test": {
         "cases": 22,
         "owned": 0,
@@ -6021,7 +6030,7 @@
         "in_lane": true
       },
       "//web:diagnosticExport_test": {
-        "cases": 18,
+        "cases": 19,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -47381,6 +47390,16 @@
       "file": "web/dist-test/tests/aiSettingsModels.test.js"
     },
     {
+      "case": "//web:aiSettingsModels_test#aiSettingsModels::sent problem reports: shown here as soon as one was sent from this device, gone when none is left",
+      "target": "//web:aiSettingsModels_test",
+      "path": "aiSettingsModels::sent problem reports: shown here as soon as one was sent from this device, gone when none is left",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/aiSettingsModels.test.js"
+    },
+    {
       "case": "//web:aiSettingsModels_test#aiSettingsModels::the WebGPU model browser starts on tool-capable models, and a browser without WebGPU is steered to the CPU option",
       "target": "//web:aiSettingsModels_test",
       "path": "aiSettingsModels::the WebGPU model browser starts on tool-capable models, and a browser without WebGPU is steered to the CPU option",
@@ -52801,6 +52820,76 @@
       "file": "web/dist-test/tests/costModel.test.js"
     },
     {
+      "case": "//web:creditsAccount_test#creditsAccount::a relay that never answers doesn't hold up the page",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::a relay that never answers doesn't hold up the page",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::an account that is already linked keeps its sign-in section while sign-in is off",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::an account that is already linked keeps its sign-in section while sign-in is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::restoring starts with the recovery email while sign-in is off",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::restoring starts with the recovery email while sign-in is off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::sign-in off: no sign-in is offered, the recovery email is",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::sign-in off: no sign-in is offered, the recovery email is",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::sign-in on: offered with the providers the relay names, no app release needed",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::sign-in on: offered with the providers the relay names, no app release needed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::the relay doesn't answer about sign-in: the same as off",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::the relay doesn't answer about sign-in: the same as off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
+      "case": "//web:creditsAccount_test#creditsAccount::without an account, and signed out elsewhere: the texts follow the setting",
+      "target": "//web:creditsAccount_test",
+      "path": "creditsAccount::without an account, and signed out elsewhere: the texts follow the setting",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/creditsAccount.test.js"
+    },
+    {
       "case": "//web:creditsFlow_test#creditsFlow::Back pops visited steps (skipped steps aren't revisited); Back on the first step exits",
       "target": "//web:creditsFlow_test",
       "path": "creditsFlow::Back pops visited steps (skipped steps aren't revisited); Back on the first step exits",
@@ -55621,6 +55710,16 @@
       "case": "//web:diagnosticExport_test#diagnosticExport::a partial failure in the sheet says so and offers Retry failed",
       "target": "//web:diagnosticExport_test",
       "path": "diagnosticExport::a partial failure in the sheet says so and offers Retry failed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/diagnosticExport.test.js"
+    },
+    {
+      "case": "//web:diagnosticExport_test#diagnosticExport::a sent AI problem report can be deleted; a failed try keeps it in the list",
+      "target": "//web:diagnosticExport_test",
+      "path": "diagnosticExport::a sent AI problem report can be deleted; a failed try keeps it in the list",
       "owner": null,
       "via": null,
       "status": "passed",
