@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6157,
+    "test_cases": 6158,
     "test_cases_owned": 1060,
-    "test_cases_unowned": 5097,
+    "test_cases_unowned": 5098,
     "test_cases_quarantined": 0,
     "gaps": 113
   },
@@ -1030,6 +1030,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": false,
+        "ran": true
+      },
+      "//firmware/p4:flash_launcher_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
         "ran": true
       },
       "//firmware/pattern:golden_pattern_test": {
@@ -9425,6 +9433,16 @@
       "status": "passed",
       "declared": [],
       "file": "firmware/p4/tracker/tracker_start_test.cc"
+    },
+    {
+      "case": "//firmware/p4:flash_launcher_test#[target]",
+      "target": "//firmware/p4:flash_launcher_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
     },
     {
       "case": "//firmware/pattern:golden_pattern_test#[target]",
