@@ -4,9 +4,9 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_agent_manifest, lm_effect_saved_build, lm_encode_storage_full, lm_map_stored_build, lm_mdns_announce,
+    lm_agent_manifest, lm_effect_saved_build, lm_encode_storage_full, lm_mdns_announce,
     lm_mdns_respond, lm_player_handle, lm_player_init, lm_player_set_build_info, lm_player_set_identity,
-    lm_reply_map_id, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info, lm_take_storage_reset,
+    lm_encode_map_not_saved, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info, lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -210,30 +210,15 @@ fn the_agent_surface() {
     assert_eq!(unsafe { lm_effect_saved_build(id.as_ptr(), id.len(), out.as_mut_ptr(), 2) }, -2);
     assert!(FEATURES.contains(&"effect_saved"));
 
-    // map_stored: the push after a map / topology commit, with the map_id of its result_ready.
-    let mut rr = pb::ResultReady::default();
-    let _ = rr.r#map_id.push_str("map-7f3a");
-    let reply = {
-        let m = pb::ServerMessage { r#msg: Some(SMsg::ResultReady(rr)) };
-        let mut enc = PbEncoder::new(micropb::heapless::Vec::<u8, 64>::new());
-        m.encode(&mut enc).expect("encodes");
-        enc.into_writer().to_vec()
-    };
-    let rn = reply.len();
-    let mut id = [0u8; 48];
-    let idn = unsafe { lm_reply_map_id(reply.as_ptr(), rn, id.as_mut_ptr(), id.len()) };
-    assert_eq!(&id[..idn], b"map-7f3a");
-    assert_eq!(unsafe { lm_reply_map_id(out.as_ptr(), n as usize, id.as_mut_ptr(), id.len()) }, 0, "not a result_ready");
-    let err = b"storage_full";
-    let n = unsafe {
-        lm_map_stored_build(1, id.as_ptr(), idn, false, err.as_ptr(), err.len(), out.as_mut_ptr(), out.len())
-    };
-    assert!(n > 0);
-    let mut m = pb::ServerMessage::default();
-    m.decode_from_bytes(&out[..n as usize]).expect("decodes");
-    let Some(SMsg::MapStored(ms)) = m.r#msg else { panic!("map_stored") };
-    assert_eq!((ms.r#kind, ms.r#stored, ms.r#map_id.as_str(), ms.r#error.as_str()), (1, false, "map-7f3a", "storage_full"));
-    assert!(FEATURES.contains(&"map_stored"));
+    // A map / topology upload whose flash commit didn't land: its held reply becomes an error.
+    for (full, sup, code) in [(true, false, "storage_full"), (false, false, "map_not_saved"), (false, true, "map_superseded")] {
+        let n = unsafe { lm_encode_map_not_saved(full, sup, out.as_mut_ptr(), out.len()) };
+        assert!(n > 0);
+        let mut m = pb::ServerMessage::default();
+        m.decode_from_bytes(&out[..n as usize]).expect("decodes");
+        assert!(matches!(m.r#msg, Some(SMsg::Error(ref e)) if e.r#code == code && !e.r#message.is_empty()), "{code}");
+    }
+    assert!(!FEATURES.contains(&"map_stored"));
     // A window littlefs had no room for: error storage_full.
     let n = unsafe { lm_encode_storage_full(out.as_mut_ptr(), out.len()) };
     let mut m = pb::ServerMessage::default();

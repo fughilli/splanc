@@ -113,6 +113,7 @@
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
+#include "firmware/player_app/map_reply.h"  // a map upload's reply waits for its flash commit
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
 #if defined(LM_SENSORS)
@@ -887,7 +888,7 @@ static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // to 1.7 s measured, over 2 s from its measured parts (fx.pb 1.26 s + mesh_look.bin 1.0 s).
 static void fs_wq_loop_pass();
 static void fs_effect_saved_push();
-static void fs_map_stored_push();
+static void fs_map_reply_push();
 
 // Open a littlefs file with stdio buffering OFF. Every access here is a whole buffer
 // or a block-sized chunk and littlefs caches internally, so newlib's per-FILE 4 KB
@@ -1051,16 +1052,20 @@ static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op, bool next = false, uint8_t flags = 0);
-static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len, const uint8_t *reply, size_t reply_len);
+static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len);
+static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n);
+// The last commit failed (kIfCommitted ops after it are skipped), and whether for want of room.
+// Whoever applies ops (one at a time: the queue has one op in flight).
+static bool g_commit_failed = false;
+static bool g_commit_full = false;
 static bool fs_wq_wait_path(const char *path, uint32_t max_ms);
 static void fs_wq_write_now(const char *path);
 // A map / topology save (fs_map_save): the op's data is this record, then (single-frame) the
 // frame itself. `f`: a windowed upload's temp file, still open (w+b), to close and rename.
 struct UploadCommit {
   FILE *f;
-  int8_t kind;  // 0 map, 1 topology
-  uint8_t id_len;
-  char map_id[48];
+  int8_t kind;   // 0 map, 1 topology
+  uint32_t seq;  // its held reply's number (map_reply.h)
 };
 
 #if defined(LM_NETSTACK)
@@ -2196,6 +2201,13 @@ static void groups_files_drop() {
 // Persist state after a SUCCESSFUL upload/selection so it survives a reboot:
 // the map+topology (fixture) and the effect + its selection (auto-resume the show).
 // A new map invalidates any stored topology.
+// persist_if_upload's answer for a map / topology (fs_map_answer): the reply's length as it
+// was, 0 when it is held for the commit, or an error's length (in tx) when the save failed.
+// -1: not a map / topology save (the reply goes as it was).
+static int32_t g_persist_answer = -1;
+// Whether this dispatch's reply can still be held (it hasn't been sent yet, and goes to a
+// connection fs_map_reply_push can reach later).
+static bool g_can_hold_reply = false;
 static void persist_if_upload(const uint8_t *req, size_t req_len,
                               const uint8_t *reply, size_t reply_len) {
   const int32_t req_arm = lm_envelope_arm(req, req_len);
@@ -2227,8 +2239,9 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   if (reply_arm == kArmResultReady && req_arm == kArmSubmitMap) {
     // To the writer task, in this order (ctrldrop loopstall: the synchronous write and the
     // usage walk after it held loopTask 60-90 ms per map upload). A read sees the queued map.
-    // The reply means "live"; map_stored follows once it is on the flash (or failed).
-    if (!fs_map_save(0, nullptr, req, req_len, reply, reply_len)) fs_write_file(kMapPath, req, req_len);
+    // The reply waits for the commit (fs_map_answer): "saved" only once it is on the flash.
+    const bool queued = g_can_hold_reply && fs_map_save(0, nullptr, req, req_len);
+    g_persist_answer = fs_map_answer(0, queued, queued || fs_write_file(kMapPath, req, req_len), (int32_t)reply_len);
     if (!lm_map_kept_fixture()) {
       // The previous topology no longer matches this map; kept if the flash didn't take it.
       if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
@@ -2251,7 +2264,8 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     gm_log_bake("module");
     gm_persist(req, req_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitTopology) {
-    if (!fs_map_save(1, nullptr, req, req_len, reply, reply_len)) fs_write_file(kTopoPath, req, req_len);
+    const bool queued = g_can_hold_reply && fs_map_save(1, nullptr, req, req_len);
+    g_persist_answer = fs_map_answer(1, queued, queued || fs_write_file(kTopoPath, req, req_len), (int32_t)reply_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect &&
              lm_fx_last_deck() == 0 && !lm_fxs_last_was_store()) {
     // A validated deck-A effect upload: persist the raw .fxb frame (the effect
@@ -2886,7 +2900,13 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
     if (lm_last_was_live_control()) g_tr_cur->flags |= 1;
   }
 #endif
-  if (n > 0) persist_if_upload(msg, len, tx, (size_t)n);
+  if (n > 0) {
+    g_persist_answer = -1;
+    g_can_hold_reply = g_kiosk_src == LM_KIOSK_SRC_WSS || g_kiosk_src == LM_KIOSK_SRC_BLE;
+    persist_if_upload(msg, len, tx, (size_t)n);
+    g_can_hold_reply = false;
+    if (g_persist_answer >= 0) n = g_persist_answer;
+  }
   const uint32_t t3 = (uint32_t)micros();
   poll_after_message();
   {
@@ -3019,8 +3039,9 @@ static int32_t process_upload_chunk_(const LmUploadChunk *ch, const uint8_t *pay
 // flash, through the same handle, then hand the file to the writer task, which closes it and
 // renames it over map.pb / topo.pb (fs_map_save). No littlefs metadata commit runs on loopTask
 // (the create, close, remove and rename each could compact a block: 208 / 231 ms measured).
-// The reply means "live"; map_stored follows. A reset before the writer's rename leaves the
-// old map whole (and the new one in the temp file, unused).
+// The reply waits for the rename (fs_map_answer): "saved" only once the map is on the flash,
+// an error if it never gets there. A reset before the rename leaves the old map whole (and the
+// new one in the temp file, unused).
 static int32_t upload_fixture_last(FILE *f) {
   if (f == nullptr) return -1;
   fseek(f, 0, SEEK_SET);
@@ -3041,15 +3062,24 @@ static int32_t upload_fixture_last(FILE *f) {
     fclose(f);  // not stored (refused: rare, and no rename follows)
     return n;
   }
-  if (!fs_map_save(upload_kind, f, nullptr, 0, tx, (size_t)n)) {
-    // No heap / queue full: commit here, as before (close, then the atomic rename).
+  const bool can_hold = g_kiosk_src == LM_KIOSK_SRC_WSS || g_kiosk_src == LM_KIOSK_SRC_BLE;
+  const bool queued = can_hold && fs_map_save(upload_kind, f, nullptr, 0);
+  bool saved = queued;
+  if (!queued) {
+    // No heap / queue full (or a connection a later answer can't reach): commit here, as
+    // before (close, then the atomic rename), and answer with its result.
     const char *dest = (upload_kind == 1) ? kTopoPath : kMapPath;
     const char *tmp = (upload_kind == 1) ? kTopoUpTmp : kMapUpTmp;
     fs_wq_supersede(dest);
+    errno = 0;
     const bool closed = fclose(f) == 0;
-    if (!closed || rename(tmp, dest) != 0) Log().printf("littlefs: commit %s -> %s failed\n", tmp, dest);
+    saved = closed && rename(tmp, dest) == 0;
+    if (!saved) Log().printf("littlefs: commit %s -> %s failed\n", tmp, dest);
+    g_commit_failed = !saved;
+    g_commit_full = !saved && errno == ENOSPC;
     fs_changed(dest);
   }
+  n = fs_map_answer(upload_kind, queued, saved, n);
   if (upload_kind == 0 && !lm_map_kept_fixture()) {
     // The previous topology no longer matches this map; kept if the flash didn't take it.
     if (!fs_wq_put(kTopoPath, nullptr, 0, nullptr, 0, true, false, fs_wq::kIfCommitted)) fs_remove(kTopoPath);
@@ -8607,7 +8637,7 @@ void loop() {
     LOOP_TIMED("fx_sel_save", flush_fx_sel_save());
     LOOP_TIMED("fs_wq", fs_wq_loop_pass());
     fs_effect_saved_push();
-    fs_map_stored_push();
+    fs_map_reply_push();
   }
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
@@ -8976,19 +9006,17 @@ static int fs_wq_open(const char *path, FILE **out) {
   return -1;
 }
 
-// The last commit failed (kIfCommitted ops after it are skipped). Whoever applies ops (one at
-// a time: the queue has one op in flight).
-static bool g_commit_failed = false;
-// map_stored (feature): one result per kind, set by whichever task committed (under
-// fs_wq_lock), pushed by loopTask (fs_map_stored_push).
-struct MapStoredNote {
+// A map / topology upload's reply, held until its commit (map_reply.h), and the commit's
+// result per kind: set by whichever task committed (under fs_wq_lock), sent by loopTask
+// (fs_map_reply_push).
+struct MapCommitDone {
   bool due;
   bool ok;
   bool full;
-  uint8_t id_len;
-  char map_id[48];
+  uint32_t seq;
 };
-static MapStoredNote g_map_stored[2] = {};
+static map_reply::Slot g_map_reply[2];
+static MapCommitDone g_map_done[2] = {};
 
 static void fs_commit_apply(const fs_wq::Op &op) {
   UploadCommit c;
@@ -9010,6 +9038,7 @@ static void fs_commit_apply(const fs_wq::Op &op) {
   }
   const bool full = !ok && errno == ENOSPC;
   g_commit_failed = !ok;
+  g_commit_full = full;
   g_fs_usage_stale = true;
   if (c.f != nullptr) {
     if (ok) {
@@ -9026,11 +9055,10 @@ static void fs_commit_apply(const fs_wq::Op &op) {
     Log().printf("[fs] %s NOT stored (%s): the previous one is kept\n", op.path, full ? "storage full" : "write failed");
   }
   fs_wq_lock();
-  MapStoredNote &m = g_map_stored[c.kind == 1 ? 1 : 0];
+  MapCommitDone &m = g_map_done[c.kind == 1 ? 1 : 0];
   m.ok = ok;
   m.full = full;
-  m.id_len = c.id_len;
-  memcpy(m.map_id, c.map_id, c.id_len);
+  m.seq = c.seq;
   m.due = true;
   fs_wq_unlock();
 }
@@ -9312,40 +9340,85 @@ static void fs_effect_saved_push() {
   if (improv_ble_central_connected()) player_ble_push(tx, (size_t)n);
 }
 
-// A map (kind 0) or topology (1) the player answered with `reply` (result_ready: live now),
-// onto the flash on the writer task: a windowed upload's open temp file `f` (closed and
-// renamed over map.pb / topo.pb), else the single `frame`. Its result is pushed as map_stored (fs_map_stored_push). false: not queued (no heap / queue
-// full): the caller does it in place.
-static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len, const uint8_t *reply, size_t reply_len) {
+// A map (kind 0) or topology (1) the player answered (result_ready: live now), onto the flash
+// on the writer task: a windowed upload's open temp file `f` (closed and renamed over map.pb /
+// topo.pb), else the single `frame`. Its reply is held until then (fs_map_answer). false: not
+// queued (no heap / queue full): the caller does it in place.
+static bool fs_map_save(int kind, FILE *f, const uint8_t *frame, size_t len) {
+  if (g_fs_wq_mtx == nullptr) return false;
   UploadCommit c = {};
   c.f = f;
   c.kind = (int8_t)kind;
-  if (reply != nullptr) c.id_len = (uint8_t)lm_reply_map_id(reply, reply_len, (uint8_t *)c.map_id, sizeof c.map_id);
+  fs_wq_lock();
+  c.seq = map_reply::next_seq(g_map_reply[kind == 1 ? 1 : 0]);
+  fs_wq_unlock();
   return fs_wq_put(kind == 1 ? kTopoPath : kMapPath, (const uint8_t *)&c, sizeof c, frame, f ? 0 : len, false,
                    false, fs_wq::kCommit);
 }
 
-// map_stored: a map / topology save finished on the flash (fs_commit_apply): tell the open
-// sessions, so the app can say when a map is really kept (result_ready means "live").
-static void fs_map_stored_push() {
+// One answer of a map / topology upload to the connection `src`, sent from tx (the transports
+// send from its headroom). loopTask.
+static void fs_map_send(uint8_t src, const uint8_t *bytes, size_t n) {
+  if (n == 0 || n > sizeof tx) return;
+  if (bytes != tx) memmove(tx, bytes, n);
+  if (src == LM_KIOSK_SRC_BLE) {
+    if (improv_ble_central_connected()) player_ble_push(tx, n);
+    return;
+  }
+#if defined(LM_NETSTACK)
+  if (netstack_ws_open()) netstack_ws_send(tx, n);
+#else
+  if (ws_state == WsState::kOpen) ws_send_frame(WS_OP_BINARY, tx, n);
+#endif
+}
+
+// The answer to a map / topology upload whose reply (tx[0..n), result_ready) is ready: when its
+// commit is `queued` on the writer, the reply is held (0: nothing to send now) and goes out once
+// the commit is done (fs_map_reply_push); a save done here answers its result at once (`ok`:
+// the reply as it was, else an error in tx). An older upload still held for this kind is
+// told it was replaced.
+static int32_t fs_map_answer(int kind, bool queued, bool ok, int32_t n) {
+  const int k = kind == 1 ? 1 : 0;
+  if (queued) {
+    map_reply::Release prev;
+    fs_wq_lock();
+    const bool held = map_reply::hold(g_map_reply[k], map_reply::next_seq(g_map_reply[k]), g_kiosk_src, tx,
+                                      (size_t)n, &prev);
+    fs_wq_unlock();
+    if (!held) return n;  // (too big to hold: answered now, as before)
+    if (prev.out == map_reply::Out::kSuperseded) {  // (tx is free: this reply is held)
+      const int32_t en = lm_encode_map_not_saved(false, true, tx, sizeof tx);
+      if (en > 0) fs_map_send(prev.src, tx, (size_t)en);
+    }
+    return 0;
+  }
+  if (ok) return n;
+  const int32_t en = lm_encode_map_not_saved(g_commit_full, false, tx, sizeof tx);
+  Log().printf("[upload] %s not saved: answered %s\n", kind == 1 ? "topology" : "map",
+               g_commit_full ? "storage_full" : "map_not_saved");
+  return en > 0 ? en : n;
+}
+
+// A map / topology commit finished (fs_commit_apply): its held reply goes out now, as it was
+// when the save is on the flash, as an error when it isn't (the previous map is kept). loopTask.
+static void fs_map_reply_push() {
   if (g_fs_wq_mtx == nullptr) return;
   for (int k = 0; k < 2; k++) {
     fs_wq_lock();
-    MapStoredNote m = g_map_stored[k];
-    g_map_stored[k].due = false;
+    const MapCommitDone d = g_map_done[k];
+    g_map_done[k].due = false;
+    map_reply::Release r;
+    if (d.due) r = map_reply::done(g_map_reply[k], d.seq, d.ok);
     fs_wq_unlock();
-    if (!m.due) continue;
-    const char *err = m.ok ? "" : m.full ? "storage_full" : "write_failed";
-    const int32_t n = lm_map_stored_build((uint32_t)k, (const uint8_t *)m.map_id, m.id_len, m.ok,
-                                          (const uint8_t *)err, strlen(err), tx, sizeof tx);
-    Log().printf("[fs] map_stored kind %d %.*s %s\n", k, (int)m.id_len, m.map_id, m.ok ? "stored" : err);
-    if (n <= 0) continue;
-#if defined(LM_NETSTACK)
-    if (netstack_ws_open()) netstack_ws_send(tx, (size_t)n);
-#else
-    if (ws_state == WsState::kOpen) ws_send_frame(WS_OP_BINARY, tx, (size_t)n);
-#endif
-    if (improv_ble_central_connected()) player_ble_push(tx, (size_t)n);
+    if (!d.due) continue;
+    Log().printf("[fs] %s commit %s: reply %s\n", k == 1 ? "topology" : "map", d.ok ? "stored" : "FAILED",
+                 r.out == map_reply::Out::kReply ? "sent" : r.out == map_reply::Out::kError ? "error" : "none held");
+    if (r.out == map_reply::Out::kReply) {
+      fs_map_send(r.src, r.bytes, r.len);
+    } else if (r.out == map_reply::Out::kError) {
+      const int32_t en = lm_encode_map_not_saved(d.full, false, tx, sizeof tx);
+      if (en > 0) fs_map_send(r.src, tx, (size_t)en);
+    }
   }
 }
 

@@ -1324,6 +1324,16 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# A map upload's reply waits for its flash commit; a failed commit answers an error (map_reply.h).
+cc_test(
+    name = "map_reply_test",
+    srcs = [
+        "map_reply.h",
+        "map_reply_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # A map upload's flash commit (main.cpp upload_fixture_last / fs_commit_apply) leaves the old
 # map or the new one at every power-cut point, never none; a full flash keeps the old map. Its
 # littlefs op sequence on host littlefs over a RAM block device.
@@ -2030,6 +2040,7 @@ cc_library(
         "pdm.h",
         "unmapped_layout.h",
         "fs_write_queue.h",
+        "map_reply.h",
         "fx_sel_tag.h",
         "planned_restart.h",
         "restart_quiesce.h",
@@ -2740,6 +2751,7 @@ P4_PLAYER_MODULES = select({
         "link_stubs.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "map_reply.h",
         "mini_board.cpp",
         "mini_board.h",
         "mini_power.h",
@@ -2994,6 +3006,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "map_reply.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -3095,6 +3108,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "map_reply.h",
         "never_pins.h",
         "pdm.h",
         "planned_restart.h",
@@ -4032,6 +4046,7 @@ py_test(
         "fx_sel_tag.h",
         "link_transport.cpp",
         "main.cpp",
+        "map_reply.h",
         "net_output.cpp",
         "pdm.h",
         "planned_restart.h",
@@ -4076,6 +4091,7 @@ py_test(
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "main.cpp",
+        "map_reply.h",
         "mini_board.cpp",
         "mini_board.h",
         "mini_power.h",

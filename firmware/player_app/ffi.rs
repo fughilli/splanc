@@ -4706,9 +4706,6 @@ macro_rules! features {
         // effect_saved pushes: a deck-A effect is on the flash (main.cpp, once its fx.pb
         // write is done; the load's reply means "loaded").
         "effect_saved",
-        // map_stored pushes: a map / topology upload's flash commit is done, or failed
-        // (main.cpp; result_ready means "live", the commit follows on the writer task).
-        "map_stored",
         // Rolling stride (docs/design/rolling-stride.md): start_mapping
         // strideMode "rolling" masks with stride_lit_rolling at the ABSOLUTE
         // pattern frame, which main.cpp passes to lm_pattern_color.
@@ -9070,86 +9067,27 @@ pub unsafe extern "C" fn lm_effect_saved_build(id: *const u8, len: usize, out: *
     encode_reply(&pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::EffectSaved(e)) }, out, cap)
 }
 
-/// The map_id of a `result_ready` reply (`reply[..len]`, an encoded ServerMessage) into `out`:
-/// its length; 0 when the reply is not a result_ready or names no map (the id is cut at `cap`).
-/// Walks the two field headers in place (no ServerMessage on the stack).
+/// Encode the error a map / topology upload gets when its flash commit (main.cpp, writer
+/// task) did not land: `full` the littlefs had no room (storage_full), else a write error
+/// (map_not_saved); `superseded` a newer upload of the same kind replaced it before its commit
+/// (map_superseded). Either way the stored map is the previous one; the upload's own map stays
+/// live until the next boot. Its length, -1 bad args, -2 `cap` too small.
 ///
 /// # Safety
-/// `reply` readable for `len`, `out` writable for `cap`.
+/// `out` writable for `cap`.
 #[no_mangle]
-pub unsafe extern "C" fn lm_reply_map_id(reply: *const u8, len: usize, out: *mut u8, cap: usize) -> usize {
-    if reply.is_null() || out.is_null() {
-        return 0;
-    }
-    let b = core::slice::from_raw_parts(reply, len);
-    // ServerMessage.result_ready = 8 (length-delimited), then ResultReady.map_id = 1.
-    let mut o = 0usize;
-    let Some(tag) = rd_varint(b, &mut o) else { return 0 };
-    if tag != (8 << 3) | 2 {
-        return 0;
-    }
-    let Some(n) = rd_varint(b, &mut o) else { return 0 };
-    let end = o.saturating_add(n as usize).min(b.len());
-    while o < end {
-        let Some(t) = rd_varint(b, &mut o) else { return 0 };
-        match t & 7 {
-            0 => {
-                if rd_varint(b, &mut o).is_none() {
-                    return 0;
-                }
-            }
-            2 => {
-                let Some(l) = rd_varint(b, &mut o) else { return 0 };
-                let l = l as usize;
-                if o + l > end {
-                    return 0;
-                }
-                if t >> 3 == 1 {
-                    let k = l.min(cap);
-                    core::ptr::copy_nonoverlapping(b.as_ptr().add(o), out, k);
-                    return k;
-                }
-                o += l;
-            }
-            5 => o += 4,
-            1 => o += 8,
-            _ => return 0,
-        }
-    }
-    0
-}
-
-/// Encode the map_stored push into `out`: a map (`kind` 0) or topology (1) upload answered
-/// with result_ready for `map_id` (`id_len` bytes) is on the flash (`stored`), or its commit
-/// failed with `error` (`err_len` bytes: "storage_full", "write_failed"). Its length, -1 bad
-/// args, -2 `cap` too small.
-///
-/// # Safety
-/// `map_id` readable for `id_len`, `error` for `err_len`, `out` writable for `cap`.
-#[no_mangle]
-pub unsafe extern "C" fn lm_map_stored_build(
-    kind: u32,
-    map_id: *const u8,
-    id_len: usize,
-    stored: bool,
-    error: *const u8,
-    err_len: usize,
-    out: *mut u8,
-    cap: usize,
-) -> i32 {
-    if out.is_null() || (map_id.is_null() && id_len > 0) || (error.is_null() && err_len > 0) {
+pub unsafe extern "C" fn lm_encode_map_not_saved(full: bool, superseded: bool, out: *mut u8, cap: usize) -> i32 {
+    if out.is_null() {
         return -1;
     }
-    let mut m = pb::MapStored { r#kind: kind, r#stored: stored, ..Default::default() };
-    if id_len > 0 {
-        let s = core::str::from_utf8(core::slice::from_raw_parts(map_id, id_len)).unwrap_or("");
-        let _ = m.r#map_id.push_str(s);
-    }
-    if err_len > 0 {
-        let s = core::str::from_utf8(core::slice::from_raw_parts(error, err_len)).unwrap_or("");
-        let _ = m.r#error.push_str(s);
-    }
-    encode_reply(&pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::MapStored(m)) }, out, cap)
+    let e = if superseded {
+        fx_error("map_superseded", "A newer upload replaced this one before it was saved")
+    } else if full {
+        fx_error("storage_full", "The lamp's storage is full: this upload was not saved and the stored map is unchanged")
+    } else {
+        fx_error("map_not_saved", "The lamp could not write this upload: it was not saved and the stored map is unchanged")
+    };
+    encode_reply(&e, out, cap)
 }
 
 /// Encode the `error{storage_full}` reply to a map / topology window the device could not
