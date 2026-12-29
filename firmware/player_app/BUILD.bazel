@@ -841,6 +841,20 @@ rust_test(
     ],
 )
 
+# #1946: a group share pauses a running loop at its switch, as on a lamp alone. Own binary.
+rust_test(
+    name = "share_vs_loop_step_test",
+    srcs = ["tests/share_vs_loop_step.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # D-684 phase_sync() through the C ABI render loop: a fixture that boots an
 # hour into the show lights what the early one does. Own binary (FFI globals).
 rust_test(

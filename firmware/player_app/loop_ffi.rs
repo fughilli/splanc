@@ -351,6 +351,20 @@ pub(crate) unsafe fn note_frame(frame: &[u8]) {
     }
 }
 
+/// A mesh share (a group change) switched in on its frame (ffi.rs apply_staged): a manual
+/// change, as the same change on this lamp alone, so it pauses the run (D-713's 15 min
+/// resume applies) at the switch, not on arrival (a share the user chose over pauses
+/// nothing). Render task, under the player mutex.
+pub(crate) unsafe fn share_applied() {
+    if run().is_none() || super::REPLAYING {
+        return;
+    }
+    if PAUSE != PAUSE_HELD && PAUSE != PAUSE_VISITOR {
+        PAUSE_US = clock_ffi::raw_mono_us();
+        set_pause(PAUSE_MANUAL);
+    }
+}
+
 /// Whether `frame` changes what the lamp shows (a manual change, [`note_frame`]).
 pub(crate) fn shows(frame: &[u8]) -> bool {
     match client_arm(frame) {
