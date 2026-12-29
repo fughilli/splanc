@@ -4575,6 +4575,9 @@ pub unsafe extern "C" fn lm_member_row(
                 }
             }
             if row.is_none() {
+                row = sched_ffi::member_rules(&mut i);
+            }
+            if row.is_none() {
                 row = uniform_pool::subscription(i).map(|s| {
                     mr::topic(&mr::Topic {
                         role: mr::ROLE_SUBSCRIBED,
