@@ -50,6 +50,7 @@ import { remoteChatEnabled, setRemoteChatEnabled } from "../../net/remoteChat";
 import { debugModeEnabled, setDebugModeEnabled } from "../../store/debugMode";
 import { AI_CREDITS_FLAG, aiCreditsEnabled } from "../../effects/ai/providers/credits";
 import { captureBundlesGroup } from "./captureBundles";
+import { adaptiveDiffuseSupported, legacyDiffuseKnobsApply } from "../../cv/adaptiveSupport";
 import { savedNetworks } from "../../store/savedNetworks";
 import { backupGroup } from "./backupSection";
 import { diagnosticsGroup } from "./diagnosticsSection";
@@ -400,10 +401,10 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     hint.className = "settings-row-hint settings-full";
     hint.textContent =
       "For fixtures behind a diffuser. Enable the mode with the toggle on the " +
-      "capture screen, and set the per-device stride on Hardware Setup. These " +
-      "knobs tune the detector — leave them at defaults unless you're mapping a " +
-      "diffused fixture. The threshold applies only in diffuse mode.";
+      "capture screen, and set the per-device stride on Hardware Setup. The " +
+      "defaults suit most fixtures.";
     const p = prefs.getDiffuseParams();
+    const legacy = legacyDiffuseKnobsApply(p.lcGain, adaptiveDiffuseSupported());
     g.append(
       hint,
       fullRow(
@@ -417,28 +418,30 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
           onChange: (v) => prefs.setDiffuseParams({ anchorDensity: Math.round(v) }),
         }).el,
       ),
-      fullRow(
-        Slider({
-          label: "Local-contrast gain",
-          min: 0,
-          max: 4,
-          step: 0.1,
-          value: p.lcGain,
-          format: (v) => v.toFixed(1),
-          onChange: (v) => prefs.setDiffuseParams({ lcGain: v }),
-        }).el,
-      ),
-      fullRow(
-        Slider({
-          label: "Detection threshold (diffuse)",
-          min: 0.02,
-          max: 1,
-          step: 0.02,
-          value: p.threshold,
-          format: (v) => v.toFixed(2),
-          onChange: (v) => prefs.setDiffuseParams({ threshold: v }),
-        }).el,
-      ),
+      ...(legacy ? [
+        fullRow(
+          Slider({
+            label: "Local-contrast gain",
+            min: 0,
+            max: 4,
+            step: 0.1,
+            value: p.lcGain,
+            format: (v) => v.toFixed(1),
+            onChange: (v) => prefs.setDiffuseParams({ lcGain: v }),
+          }).el,
+        ),
+        fullRow(
+          Slider({
+            label: "Detection threshold (diffuse)",
+            min: 0.02,
+            max: 1,
+            step: 0.02,
+            value: p.threshold,
+            format: (v) => v.toFixed(2),
+            onChange: (v) => prefs.setDiffuseParams({ threshold: v }),
+          }).el,
+        ),
+      ] : []),
       fullRow(
         Slider({
           label: "Downscale",
