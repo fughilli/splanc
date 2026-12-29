@@ -154,3 +154,14 @@ fn the_rock_turns_the_light() {
         );
     }
 }
+
+#[test]
+fn board_3_glows_calmly() {
+    let mut l = Lamp::new(include_str!("mini_effects/board3_calm.fx"));
+    let v: Vec<Vec<u8>> = (0..1000).map(|_| l.frame()).collect(); // 20 s
+    let p: Vec<u8> = v.iter().map(|f| peak(f)).collect();
+    println!("board 3: {}..{} of 255", low(&p), peak(&p));
+    assert!(low(&p) >= 5 && peak(&p) <= 30, "faint, never dark");
+    assert!(peak(&p) - low(&p) >= 8, "it breathes");
+    assert!(p.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1), "no jumps");
+}
