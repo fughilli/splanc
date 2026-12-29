@@ -60,6 +60,7 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
+import { MeshNewerLook } from "../../store/meshNewerLook";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
@@ -500,7 +501,12 @@ class AppState {
         }).catch(() => undefined);
         // A lamp of this mesh that was off and is back gets the schedule changes it missed.
         meshCatchUp.use(client);
-        this.catchUpTimer ??= setInterval(() => void meshCatchUp.tick(), CATCH_UP_EVERY_MS);
+        // And the other way round: this lamp was away for a change the others have.
+        this.newerLook.use(client);
+        this.catchUpTimer ??= setInterval(() => {
+          void meshCatchUp.tick();
+          void this.newerLook.tick();
+        }, CATCH_UP_EVERY_MS);
         // The lamp's wall clock: this phone's UTC + zone on every (re)connection, after
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {
@@ -1018,6 +1024,8 @@ class AppState {
       },
     };
   }
+
+  private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined));
 
   /** The lamp another client took last. */
   private comeBack: { key: string; back: ComeBack } | null = null;
