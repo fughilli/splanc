@@ -15,6 +15,7 @@ import {
   meshSummary,
   wrapForMesh,
   type MeshInfoMessage,
+  meshOpId,
 } from "../src/net/mesh";
 
 const msg = (m: Record<string, unknown>): ClientMessage => m as unknown as ClientMessage;
@@ -135,4 +136,23 @@ test("mesh_admin provisioner token (D-324): issued on provision, presented on le
   const ans = "ba031a" + "1a18" + "0801" + "1000" + "1800" + "2210" + "09".repeat(16);
   const m = decodeServer(unhex(ans)) as unknown as MeshInfoMessage;
   assert.deepEqual(bytes(m.admin?.provisionerToken), Array.from(tok));
+});
+
+test("a command's number: never one whose answer the lamps in the field keep, and as unique as before", () => {
+  const T = 1_798_510_000_000;
+  // Every clock value (its 16 bits wrap), with the counter at its ends, past its wrap and mid-way.
+  for (const n of [0, 1, 0x7ff, 0xffe, 0xfff, 0x1000, 0x1001]) {
+    for (let ms = 0; ms <= 0x10000; ms++) {
+      const id = meshOpId(T + ms, n);
+      const plain = ((((T + ms) & 0xffff) << 12) | (n & 0xfff)) >>> 0 || 1;
+      // Only the range moves, and to numbers no other command can have (all are below 0x10000000):
+      // two commands, or two phones, get the same number exactly when they did before.
+      const want = plain >= 0x0c000000 && plain <= 0x0cffffff ? plain + 0x10000000 : plain;
+      if (id !== want) assert.fail(`${id.toString(16)} for ${plain.toString(16)}`);
+    }
+  }
+  assert.equal(meshOpId(0xcec3, 0), 0x1cec3000);
+  assert.equal(meshOpId(0, 0), 1, "never 0");
+  // In a row within one millisecond, across the counter's wrap.
+  assert.equal(new Set(Array.from({ length: 4096 }, (_, k) => meshOpId(0xc123, 4000 + k))).size, 4096);
 });
