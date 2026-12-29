@@ -331,3 +331,14 @@ copy_to_directory(
     srcs = [":fx_compiler_wasm_pkg_opt"],
     replace_prefixes = {"fx_compiler_wasm_pkg": ""},
 )
+
+rust_test(
+    name = "mini_effects_test",
+    srcs = ["tests/mini_effects.rs"],
+    compile_data = glob(["tests/mini_effects/*.fx"]),
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
