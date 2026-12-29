@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6233,
+    "test_cases": 6235,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 5162,
+    "test_cases_unowned": 5164,
     "test_cases_quarantined": 0,
     "gaps": 125
   },
@@ -1473,6 +1473,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:damaged_files_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:data_bss_test": {
         "cases": 1,
         "owned": 0,
@@ -1745,7 +1754,7 @@
         "in_lane": true
       },
       "//firmware/player_app:join_guard_test": {
-        "cases": 13,
+        "cases": 14,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11053,6 +11062,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:damaged_files_test#[target]",
+      "target": "//firmware/player_app:damaged_files_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:data_bss_test#[target]",
       "target": "//firmware/player_app:data_bss_test",
       "path": "[target]",
@@ -11870,6 +11889,15 @@
       "case": "//firmware/player_app:join_guard_test#join_guard::answered_auth_never_resends_or_falls_back",
       "target": "//firmware/player_app:join_guard_test",
       "path": "join_guard::answered_auth_never_resends_or_falls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::answered_then_silent_resends_after_the_hold",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::answered_then_silent_resends_after_the_hold",
       "owner": null,
       "via": null,
       "status": "passed",

@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6422,
+    "test_cases": 6424,
     "test_cases_owned": 1131,
-    "test_cases_unowned": 5291,
+    "test_cases_unowned": 5293,
     "test_cases_quarantined": 0,
     "gaps": 193
   },
@@ -1316,6 +1316,14 @@
         "synthetic": false,
         "ran": true
       },
+      "//firmware/player_app:damaged_files_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/player_app:data_bss_test": {
         "cases": 1,
         "owned": 0,
@@ -1559,7 +1567,7 @@
         "ran": true
       },
       "//firmware/player_app:join_guard_test": {
-        "cases": 13,
+        "cases": 14,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11658,6 +11666,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:damaged_files_test#[target]",
+      "target": "//firmware/player_app:damaged_files_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:data_bss_test#[target]",
       "target": "//firmware/player_app:data_bss_test",
       "path": "[target]",
@@ -12475,6 +12493,15 @@
       "case": "//firmware/player_app:join_guard_test#join_guard::answered_auth_never_resends_or_falls_back",
       "target": "//firmware/player_app:join_guard_test",
       "path": "join_guard::answered_auth_never_resends_or_falls_back",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::answered_then_silent_resends_after_the_hold",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::answered_then_silent_resends_after_the_hold",
       "owner": null,
       "via": null,
       "status": "passed",
