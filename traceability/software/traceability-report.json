@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6237,
+    "test_cases": 6245,
     "test_cases_owned": 1071,
-    "test_cases_unowned": 5166,
+    "test_cases_unowned": 5174,
     "test_cases_quarantined": 0,
     "gaps": 125
   },
@@ -1069,6 +1069,15 @@
         "owners": [
           "PR-39"
         ],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/p4/c6flash:c6_wipe_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true,
         "in_lane": true
@@ -10254,6 +10263,86 @@
       "status": "passed",
       "level": "simulation",
       "declared": []
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::a_byte_that_stays_is_reported",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::a_byte_that_stays_is_reported",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::a_power_cut_at_any_sector_leaves_a_c6_that_boots",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::a_power_cut_at_any_sector_leaves_a_c6_that_boots",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::a_refused_erase_never_reaches_the_flash",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::a_refused_erase_never_reaches_the_flash",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::a_wipe_blanks_everything_else_and_leaves_the_flasher_to_boot",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::a_wipe_blanks_everything_else_and_leaves_the_flasher_to_boot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::an_erase_that_touches_a_kept_range_is_refused",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::an_erase_that_touches_a_kept_range_is_refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::an_odd_or_overlong_range_is_refused",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::an_odd_or_overlong_range_is_refused",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::nothing_but_otadata_goes_if_the_flasher_does_not_start_from_it",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::nothing_but_otadata_goes_if_the_flasher_does_not_start_from_it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
+    },
+    {
+      "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::the_two_lists_cover_the_flash_without_overlap",
+      "target": "//firmware/p4/c6flash:c6_wipe_test",
+      "path": "c6_wipe::the_two_lists_cover_the_flash_without_overlap",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/p4/c6flash/c6_wipe_test.cc"
     },
     {
       "case": "//firmware/p4/c6flash:layout_test#[target]",
