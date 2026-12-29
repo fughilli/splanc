@@ -2454,6 +2454,8 @@ mod stubs {
         0
     }
     #[no_mangle]
+    extern "C" fn lm_mesh_staged_cancel() {}
+    #[no_mangle]
     extern "C" fn lm_mesh_scene_frames(_: *mut u8, _: u32) -> i32 {
         -1
     }

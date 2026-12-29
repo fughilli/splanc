@@ -906,6 +906,60 @@ fn a_late_direction_over_wifi_is_not_trusted() {
     }
 }
 
+/// A lamp whose phone gets no answer turns its mesh off without a restart (mesh_phone_net.h).
+/// Here it is the hardest one to lose: the phone's gateway, and the member every other one took
+/// its mesh time from. It says it is leaving and is gone 400 ms later; the others' mesh time
+/// (what their lights run on) must not step, a phone at another lamp controls them, and the
+/// lamp joins the running time again when it comes back.
+#[test]
+fn the_gateway_and_time_source_goes_off_and_comes_back() {
+    use splanc_mesh::meshtime::SyncState;
+    let mut worst_step = 0;
+    let mut worst_spread = 0;
+    for seed in [41, 42, 43, 44, 45] {
+        let mut w = room(6, seed);
+        let c = creds(&w);
+        // Lamp 0 founds the mesh alone, so the time is its own; the others join it.
+        w.power_on(GW, Some((&c, ProvisionSource::App)));
+        w.run_ms(10_000);
+        for i in 1..6 {
+            w.power_on(i, Some((&c, ProvisionSource::App)));
+        }
+        w.run_ms(40_000);
+        assert_eq!(w.nodes[GW].stack.time.stats.founded, 1);
+        assert!((1..6).all(|i| w.nodes[i].stack.time.stats.founded == 0 && w.nodes[i].stack.time.state == SyncState::Synced));
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3, 4, 5], 15_000).expect("the phone at lamp 0");
+        // Mesh time less true time: it drifts slowly, and a step is a jump of the lights.
+        let off = |w: &World, i: usize| w.nodes[i].stack.time.mesh_us(w.local(i)) - w.now();
+        let watch = |w: &mut World, ms: i64, nodes: std::ops::Range<usize>| {
+            let mut last: Vec<i64> = nodes.clone().map(|i| off(w, i)).collect();
+            let (mut step, mut spread) = (0, 0);
+            for _ in 0..ms / 100 {
+                w.run_ms(100);
+                let now: Vec<i64> = nodes.clone().map(|i| off(w, i)).collect();
+                step = step.max(now.iter().zip(&last).map(|(a, b)| (a - b).abs()).max().unwrap());
+                spread = spread.max(now.iter().max().unwrap() - now.iter().min().unwrap());
+                last = now;
+            }
+            (step, spread)
+        };
+        assert!(w.nodes[GW].stack.announce_leaving());
+        w.run_ms(400);
+        w.power_off(GW);
+        let (a, b) = watch(&mut w, 180_000, 1..6);
+        w.unlock_and_sync(1, SESSION + 1, &[2, 3, 4, 5], 15_000).expect("the phone at lamp 1");
+        w.reboot(GW); // the mesh is built afresh from the stored membership, as in a restart
+        let (c2, d) = watch(&mut w, 30_000, 1..6);
+        let t = &w.nodes[GW].stack.time;
+        assert!(t.stats.joined >= 1 && t.stats.founded == 0 && t.state == SyncState::Synced, "{:?}", t.stats);
+        let (_, all) = watch(&mut w, 10_000, 0..6);
+        worst_step = worst_step.max(a).max(c2);
+        worst_spread = worst_spread.max(b).max(d).max(all);
+    }
+    eprintln!("gateway and time source gone and back: largest step {worst_step} us in 100 ms, spread {worst_spread} us");
+    assert!(worst_step < 200 && worst_spread < 200, "step {worst_step} us, spread {worst_spread} us");
+}
+
 /// #1424 M1: the error a member reports (`StatusMsg.time_err_us`, the app's `timeErrUs`)
 /// tracks how far its mesh time really is from its peers', instead of reading the 40 µs
 /// floor forever. Six members synced; one is pushed off by a skew each second for 8 s (more
