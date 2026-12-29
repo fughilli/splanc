@@ -96,6 +96,7 @@ py_test(
         "test_live_latency.py",
         "test_loaded_tls.py",
         "test_local_tunnel_port.py",
+        "test_log_time.py",
         "test_loop_core.py",
         "test_map_stream_core.py",
         "test_map_upload.py",

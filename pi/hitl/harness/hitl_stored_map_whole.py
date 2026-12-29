@@ -37,6 +37,7 @@ import time
 import flash_render_core as frc
 import hitl_ws
 from hitl_map_upload import _open_ws, _rpc, _submit_chunked
+from log_time import stamped
 from map_upload_core import window_plan
 
 N = 1024
@@ -390,7 +391,7 @@ def run(args) -> int:
     if not reached:
         return setup_failed("whole", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
-    lines = frc.stamped(text)
+    lines = stamped(text, min((a for _, a, _ in pulls.spans), default=None))
     # The loop passes that served a get_stored_map window. The status lines' loop_gap_max
     # covers 5 s and so the uploads next to a pull too (their decode is the map-upload
     # path's, not this one): reported, not judged. A window's own pass is the `[loop] slow
@@ -405,9 +406,8 @@ def run(args) -> int:
     check(worst <= frc.LOOP_GAP_BUDGET_US // 1000, f"every window's loop pass {worst} ms <= 200 ms")
     gaps, late = [], []
     for label, a, b in pulls.spans:
-        da, db = frc.day_seconds(a), frc.day_seconds(b)
-        g = [w for w in frc.loop_gaps(lines) if w["a"] < db and w["b"] > da]
-        lf = [x for x in frc.late_frames(lines) if da <= x["t"] <= db]
+        g = [w for w in frc.loop_gaps(lines) if w["a"] < b and w["b"] > a]
+        lf = [x for x in frc.late_frames(lines) if a <= x["t"] <= b]
         gw = max((w["gap_us"] for w in g), default=None)
         gaps.append({"pull": label, "windows": len(g), "status_gap_us": gw})
         late.append(

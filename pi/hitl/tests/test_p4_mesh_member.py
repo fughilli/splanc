@@ -513,6 +513,12 @@ class MeshMemberFlowTest(unittest.TestCase):
         with self.assertRaises(rg.IdentityMismatch):
             asyncio.run(g.m.playing())
 
+    def test_render_gaps_across_midnight(self):
+        ft = "[ft] r80:1/2/3 w80:1/1/1 dt13 fps=%d sl=3-3\n"
+        log = "23:59:58.500Z " + ft % 80 + "23:59:59.500Z " + ft % 60
+        log += "boot\n00:00:01.500Z " + ft % 80
+        self.assertEqual(mm.render_gaps(log), (3, 2.0, 60))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
