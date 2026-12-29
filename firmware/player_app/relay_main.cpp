@@ -538,7 +538,11 @@ void poll_staged_reports() {
 void stage_remove(int i) { g_stage[i] = g_stage[--g_n_stage]; }
 }  // namespace
 
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
+// The user's choices are known on the P4: it checks a staged share at its time.
+extern "C" bool lm_mesh_user_chose_since(uint32_t, int64_t) { return false; }
+
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t /*since_us*/,
+                                 const uint8_t **replaced) {
   *replaced = nullptr;
   poll_staged_reports();
   // Not stageable now (P4 down, every entry in use, no answer): "its time has passed", so
