@@ -1077,7 +1077,7 @@ pub unsafe extern "C" fn ns_mesh_set_ap(m: *mut Mesh, bssid: *const u8) {
 fn camp_pass(m: &mut Mesh, now_us: i64) {
     let was = m.camp_ch;
     let sweeping = m.stack.camp.sweeping();
-    let Some(step) = m.stack.camp_step(now_us) else {
+    let Some(step) = m.stack.camp_step(now_us, m.pause_since.is_none()) else {
         if was != 0 {
             m.camp_ch = 0;
             m.log(format_args!("[mesh] camp: off"));
@@ -1092,14 +1092,17 @@ fn camp_pass(m: &mut Mesh, now_us: i64) {
     } else if !sweeping && m.stack.camp.sweeping() {
         m.log(format_args!("[mesh] camp: no frame of the mesh for {} s: sweeping", splanc_mesh::camp::CAMP_LOST_US / 1_000_000));
     } else if was == 0 {
-        m.log(format_args!("[mesh] camp: on ch {} (mesh-only: no AP)", step.channel));
+        let camps = m.stack.membership.state.is_some_and(|s| s.camp);
+        let why = if camps { "mesh-only: no AP" } else { "no router: looking for the mesh" };
+        m.log(format_args!("[mesh] camp: on ch {} ({why})", step.channel));
     }
 }
 
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
 /// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting; 12..15:
 /// the incident ring's snapshot (role, neighbours, backhaul queue, BUSY refusals); 16 = the
-/// camped radio's channel (mesh-only, §18).
+/// camped radio's channel (mesh-only, §18); 20 = the same for a lamp that only has no router
+/// for now (`ns_mesh_set(32)`), 0 when it isn't looking.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
     let m = &*m;
@@ -1140,6 +1143,10 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         18 => (m.stack.node.backhaul.air.tx_pending() + m.stack.node.backhaul.inflight() as usize) as u32,
         // The app sends this gateway accepted (cumulative): one more = a change is queued.
         19 => m.gw.stats.sends,
+        20 => match m.stack.membership.state {
+            Some(s) if !s.camp && m.stack.search => m.camp_ch as u32,
+            _ => 0,
+        },
         _ => 0,
     }
 }
@@ -1896,6 +1903,9 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
             }
             _ => return 0,
         },
+        // 32: no AP to be on now (no credentials, or the router has been away): look for the
+        // mesh's channel in between (design §18.5).
+        32 => m.stack.search = v != 0,
         // 21: a touch sensor is bound (a touch confirms a held invite).
         21 => m.touch = v != 0,
         // 23: the air cut (`MESH AIR off|on`, tests: a BLE-only lamp on a shared bench).
@@ -2797,6 +2807,35 @@ mod tests {
                 ns_mesh_tick(m, t, 13, 0);
             }
             assert_eq!(ns_mesh_get(m, 16), 1, "lost on 13: sweeping from 1 after the home dwell");
+        }
+    }
+
+    /// A lamp the app added, with no router (design §18.5): it looks for the mesh's channel
+    /// without becoming a mesh-only one, and stops as soon as the transport says so.
+    #[test]
+    fn a_lamp_without_a_router_looks_for_the_mesh() {
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x73];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+        unsafe {
+            ns_mesh_set(m, 32, 1);
+            ns_mesh_tick(m, 5_000, 6, 0);
+            assert_eq!(ns_mesh_get(m, 20), 0, "in no mesh: nothing to look for");
+            ns_mesh_dev_provision(m, 0x5350_4C34, [7u8; 32].as_ptr(), 6, 0);
+            let mut t = 5_000;
+            let mut seen = std::collections::BTreeSet::new();
+            while t < 30_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 6, 0);
+                seen.insert(ns_mesh_get(m, 20));
+            }
+            assert!((1..=13).all(|c| seen.contains(&c)), "{seen:?}");
+            assert_eq!(ns_mesh_get(m, 16), 0, "not mesh-only: it still joins its router");
+            assert!(!(*m).stack.membership.state.unwrap().camp);
+            ns_mesh_set(m, 32, 0);
+            ns_mesh_tick(m, t + 5_000, 6, 0);
+            assert_eq!(ns_mesh_get(m, 20), 0, "the router is back");
+            ns_mesh_destroy(m);
         }
     }
 

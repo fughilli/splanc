@@ -1444,7 +1444,7 @@ impl World {
                 let n = &mut self.nodes[k];
                 // The radio's channel: a camped member's own choice (design §18), else the
                 // device's (its AP's).
-                let ch = n.stack.camp_step(local).map_or(n.radio_ch, |c| c.channel);
+                let ch = n.stack.camp_step(local, true).map_or(n.radio_ch, |c| c.channel);
                 {
                     let mut a = self.air.0.borrow_mut();
                     if a.st[i].chan != ch {

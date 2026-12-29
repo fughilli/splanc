@@ -5030,6 +5030,114 @@ fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
     assert_eq!(w.nodes[2].stack.camp.stats.sweeps, 0, "no sweep needed after the reboot");
 }
 
+/// A lamp the app added without Wi-Fi (design §18.5): the gateway is on its router's channel,
+/// the lamp on another, and it finds the mesh within the search's bound. It stays a lamp that
+/// may join a router.
+#[test]
+fn a_lamp_without_a_router_finds_the_mesh_on_its_channel() {
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    let promise = (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000;
+    for to in [1u8, 6, 11, 13] {
+        let mut w = room(3, 53 + to as u64);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("all sync");
+        for i in 0..2 {
+            w.nodes[i].radio_ch = to;
+            w.nodes[i].stack.set_channel(to);
+        }
+        let own = if to == 6 { 1 } else { 6 };
+        w.nodes[2].radio_ch = own;
+        w.nodes[2].stack.set_channel(own);
+        w.run_ms(20_000);
+        let sent = control(&mut w, 0x5d00, Targets::All);
+        w.run_ms(3_000);
+        assert!(!w.nodes[2].controls().iter().any(|c| c.2 == 0x5d00), "on another channel it hears nothing (sent at {sent})");
+        w.nodes[2].stack.search = true;
+        let ms = w.run_until(40_000, |w| w.air.chan(w.nodes[2].index) == to && w.nodes[2].stack.membership.state.is_some_and(|s| s.channel == to)).expect("found");
+        eprintln!("search: ch {own} -> {to} in {ms} ms");
+        assert!(ms <= promise, "{ms} ms, bound {promise} ms");
+        w.run_ms(3_000);
+        control(&mut w, 0x5d01, Targets::All);
+        w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5d01)).expect("controls reach it");
+        assert!(!w.nodes[2].stack.membership.state.unwrap().camp, "not mesh-only");
+        // Its router is there again: it leaves the search and is where its AP is.
+        w.nodes[2].stack.search = false;
+        w.nodes[2].radio_ch = own;
+        w.run_ms(100);
+        assert_eq!(w.air.chan(w.nodes[2].index), own);
+    }
+}
+
+/// How often the search needs another round: the gateway stands on its router's channel, the
+/// searching lamp loses frames at random. One dwell holds about one advert, so a lost advert
+/// costs a round. `SEARCH_SEEDS` runs more of them (default 20), `SEARCH_LOSS` one loss
+/// rate in percent.
+#[test]
+fn a_search_on_a_lossy_link_finds_the_mesh_in_few_rounds() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+    let one = std::env::var("SEARCH_LOSS").ok().and_then(|s| s.parse().ok());
+    for loss in one.map_or(vec![0u32, 10, 20, 40], |l| vec![l]) {
+        let (mut times, mut rounds) = (Vec::new(), [0usize; 4]);
+        for seed in 0..seeds {
+            let mut w = room(2, 7_000 + seed);
+            let c = creds(&w);
+            form(&mut w, &[0, 1], &c, 300, 15_000);
+            let to = [1u8, 11][seed as usize % 2];
+            w.nodes[0].radio_ch = to;
+            w.nodes[0].stack.set_channel(to);
+            w.nodes[1].radio_ch = 6;
+            w.nodes[1].stack.set_channel(6);
+            w.run_ms(20_000 + (seed * 137 % 1_000) as i64);
+            w.air.link_loss(0, 1, loss as f64 / 100.0);
+            w.nodes[1].stack.search = true;
+            let ms = w.run_until(600_000, |w| w.nodes[1].stack.membership.state.is_some_and(|s| s.channel == to)).expect("found");
+            times.push(ms);
+            let d = w.nodes[1].stack.camp.stats.dwells as usize; // (12 to a round)
+            rounds[(d.saturating_sub(1) / 12).min(3)] += 1;
+        }
+        times.sort();
+        let at = |q: usize| times[(times.len() - 1) * q / 100];
+        eprintln!("loss {loss} %: {seeds} searches, rounds 1/2/3/more {rounds:?}, ms p50 {} p90 {} p95 {} p99 {} max {}", at(50), at(90), at(95), at(99), at(100));
+        if loss == 0 {
+            assert_eq!(rounds[0], seeds as usize, "nothing lost: the first round finds it");
+        }
+    }
+}
+
+/// Every lamp's router is gone and each last was on a channel of its own: they all search and
+/// all end up together. A lamp that searches never pulls one that hears its mesh away.
+#[test]
+fn lamps_that_all_lost_their_router_find_each_other() {
+    let mut times = Vec::new();
+    for seed in 0..12u64 {
+        let mut w = room(3, 900 + seed);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        for (i, ch) in [(0, 1u8), (1, 6), (2, 11)] {
+            w.nodes[i].radio_ch = ch;
+            w.nodes[i].stack.set_channel(ch);
+        }
+        w.run_ms(20_000); // (each has forgotten what the others last announced)
+        assert_eq!((0..3).map(|i| w.air.chan(w.nodes[i].index)).collect::<Vec<_>>(), [1, 6, 11]);
+        for i in 0..3 {
+            w.nodes[i].stack.search = true;
+            w.run_ms((seed * 700 % 9_000) as i64);
+        }
+        let together = |w: &World| {
+            let ch: Vec<u8> = (0..3).map(|i| w.air.chan(w.nodes[i].index)).collect();
+            ch.iter().all(|&c| c == ch[0]) && (0..3).all(|i| !w.nodes[i].stack.camp.sweeping())
+        };
+        let ms = w.run_until(400_000, together).unwrap_or_else(|| panic!("seed {seed}: never together"));
+        assert!(ms > 0, "seed {seed}: they were apart");
+        times.push(ms);
+        w.run_ms(30_000);
+        assert!(together(&w), "seed {seed}: they stay together");
+    }
+    times.sort();
+    eprintln!("three lamps, three channels: together after {times:?} ms");
+}
+
 /// Train 1227-485 mesh_invite attempt 1: the camped member's own Bluetooth connects (two,
 /// ~7 s) kept its radio deaf; the lost clock ran through them, it swept off the mesh's channel
 /// and lost every control for the rest of the phase. Its own connect is not a lost mesh: no
@@ -5097,12 +5205,12 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     w.run_ms(500);
     assert_eq!(w.air.chan(w.nodes[2].index), 6, "not camping: the device's channel");
     let t = w.local(2);
-    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.camp_step(t, true).is_none());
     assert!(w.nodes[2].stack.membership.set_camp(true));
     w.run_ms(500);
     assert_eq!(w.air.chan(w.nodes[2].index), home, "camping: the mesh channel");
     // Leaving the mesh drops camp with the state.
     w.nodes[2].stack.leave();
     let t = w.local(2);
-    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.camp_step(t, true).is_none());
 }

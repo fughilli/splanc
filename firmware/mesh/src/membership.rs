@@ -746,8 +746,9 @@ impl Membership {
     /// The advert this member sends with each beacon (a fresh join nonce each time).
     /// `epoch` is the epoch this node sends under (during a rotation, the old one until the
     /// switch, so members without the new key don't take the advert for a newer mesh).
+    /// `on`: the channel the radio is on while it searches for the mesh (None: the mesh's).
     #[allow(clippy::too_many_arguments)]
-    pub fn advert(&mut self, rng: &mut dyn Entropy, members: u8, mtu: u16, capacity: Capacity, epoch: u8, diameter: u8, out: &mut [u8]) -> Option<usize> {
+    pub fn advert(&mut self, rng: &mut dyn Entropy, members: u8, mtu: u16, capacity: Capacity, epoch: u8, diameter: u8, on: Option<u8>, out: &mut [u8]) -> Option<usize> {
         let s = self.state.as_ref()?;
         if self.phase != Phase::Member {
             return None;
@@ -756,7 +757,7 @@ impl Membership {
         self.nonces[self.nonce_i] = nonce;
         self.nonce_i = (self.nonce_i + 1) % NONCES;
         let epoch = if epoch == 0 { s.epoch } else { epoch };
-        Advert { epoch, mode: s.mode, nonce, members, mtu, channel: s.channel, capacity, diameter }.encode(out)
+        Advert { epoch, mode: s.mode, nonce, members, mtu, channel: on.unwrap_or(s.channel), capacity, diameter }.encode(out)
     }
 
     /// Timers: the end of the search, join retries, forwarding pending joins. Call each tick
@@ -1274,7 +1275,7 @@ mod tests {
         }
         fn advert(&mut self) -> Vec<u8> {
             let mut out = [0u8; 64];
-            let n = self.m.advert(&mut self.rng, 2, 250, Capacity::default(), 0, 1, &mut out).unwrap();
+            let n = self.m.advert(&mut self.rng, 2, 250, Capacity::default(), 0, 1, None, &mut out).unwrap();
             out[..n].to_vec()
         }
         fn hear(&mut self, now: i64, from: NodeId, body: &[u8]) -> (Option<Vec<u8>>, Note) {

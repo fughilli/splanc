@@ -553,6 +553,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub gw_nearby: GatewayNearby<GATEWAY_NEARBY>,
     /// Mesh-only members (design §18): where a camped member's radio belongs.
     pub camp: crate::camp::Camp,
+    /// This lamp has no AP to be on now, though it may join one (the transport's: no Wi-Fi
+    /// credentials, or its router has been away): it looks for the mesh's channel as a
+    /// camped member does. Not stored, and it never keeps the lamp from its router.
+    pub search: bool,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -707,6 +711,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(reporter, Reporter::new());
         w!(gw_nearby, GatewayNearby::new());
         w!(camp, crate::camp::Camp::default());
+        w!(search, false);
         Ok(())
     }
 
@@ -1253,22 +1258,25 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000).max_by_key(|n| n.last_us).map(|n| n.channel)
     }
 
-    /// Mesh-only members (design §18): the channel a camped member's radio belongs on now
-    /// (home, the channel our mesh's adverts announce, or a sweep's), or None when this lamp
-    /// does not camp. A new home is set in the state (`.home`: the caller persists it).
+    /// Mesh-only members (design §18), and lamps with no AP for now ([`MeshStack::search`]):
+    /// the channel the radio belongs on now (home, the channel our mesh's adverts announce,
+    /// or a sweep's), or None when this lamp does neither. A new home is set in the state
+    /// (`.home`: the caller persists it).
+    /// `tuned`: the radio is on its channel this pass (false: the router's search has it
+    /// elsewhere, and that time does not count).
     /// Call once per pass, before the tick.
-    pub fn camp_step(&mut self, now_us: i64) -> Option<crate::camp::CampStep> {
-        let Some(s) = self.membership.state.filter(|s| s.camp) else {
+    pub fn camp_step(&mut self, now_us: i64, tuned: bool) -> Option<crate::camp::CampStep> {
+        let Some(s) = self.membership.state.filter(|s| s.camp || self.search) else {
             self.camp.reset();
             return None;
         };
         let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
         // This lamp's own full-duty Bluetooth connect holds the radio: not listening on the
         // channel. A gentle one (a quarter of the air) leaves Wi-Fi the radio, so it counts.
-        let listening = !self.node.backhaul.ble_leg().is_some_and(|b| {
+        let listening = tuned && !self.node.backhaul.ble_leg().is_some_and(|b| {
             matches!(b.connecting, Some((crate::ble_leg::Order::Connect { gentle: false, .. }, _, _)))
         });
-        let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us), listening);
+        let step = self.camp.step(now_us, self.me(), s.channel, heard, self.heard_channel(now_us), listening);
         if let Some(h) = step.home {
             self.set_channel(h);
         }
@@ -1422,7 +1430,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let capacity = Capacity { class: self.cfg.class, credit: self.node.net.mesh.relay_room() as u8 };
             let epoch = self.node.guard.epoch().unwrap_or(0);
             let diameter = self.diameter(now_us);
-            if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, &mut self.plain_tx) {
+            let on = self.membership.state.and_then(|s| self.camp.sweep_channel(s.channel));
+            if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, on, &mut self.plain_tx) {
                 self.send_plain_buf(n);
             }
         }

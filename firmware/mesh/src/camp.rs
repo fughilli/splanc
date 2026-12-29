@@ -8,6 +8,15 @@
 //! The first advert of its mesh ends the sweep: that channel becomes home (the caller
 //! persists it).
 //!
+//! Two lamps that both sweep, in the same order at the same pace, could miss each other for
+//! ever. So after a full round without finding the mesh a lamp either sweeps again or stays
+//! on home for a whole round ([`STAY_US`]), by a coin of its own ([`stays`]): as soon as one
+//! stays while the other sweeps, they meet. The first round always sweeps, so a mesh that
+//! stands still (on an AP's channel) is found as fast as ever.
+//!
+//! The same search serves a lamp that has no AP although it may join one (the transport says
+//! so, [`crate::MeshStack::search`]): no Wi-Fi credentials, or its router has been away.
+//!
 //! Only time the radio listens counts (train 1227-485 mesh_invite: a camped member's own
 //! Bluetooth connects kept it deaf for 7 s, it swept off the mesh's channel, and the sweep
 //! cost every control for the rest of the phase): while this lamp's own Bluetooth connect
@@ -19,6 +28,9 @@ pub const CAMP_LOST_US: i64 = 8_000_000;
 pub const SWEEP_DWELL_US: i64 = 1_100_000;
 /// A sweep's first dwell, on home itself (two advert periods).
 pub const HOME_DWELL_US: i64 = 2 * SWEEP_DWELL_US;
+/// How long a lamp stays on home between two sweeps, when its coin says so: a round of the
+/// other twelve channels and one dwell more, so another lamp's whole sweep falls inside it.
+pub const STAY_US: i64 = 13 * SWEEP_DWELL_US;
 /// Sweep order after home: the non-overlapping channels first (home skipped).
 pub const SWEEP_ORDER: [u8; 13] = [1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13];
 
@@ -53,11 +65,13 @@ pub struct Camp {
     /// Sweeping: the index into [`SWEEP_ORDER`] ([`HOME_SWEEP`]: on home first; [`NO_SWEEP`]:
     /// not sweeping).
     sweep_i: u8,
+    /// Full rounds swept since the mesh was lost (wraps).
+    round: u8,
 }
 
 impl Default for Camp {
     fn default() -> Camp {
-        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP }
+        Camp { started_us: NEVER, since_us: NEVER, stats: CampStats::default(), sweep_i: NO_SWEEP, round: 0 }
     }
 }
 
@@ -68,6 +82,14 @@ pub struct CampStep {
     pub channel: u8,
     /// The mesh is on this channel now: the new home (persist it).
     pub home: Option<u8>,
+}
+
+/// Lamp `who`'s coin for round `round`: stay on home for it?
+fn stays(who: u16, round: u8) -> bool {
+    let mut x = ((who as u32) << 8 | round as u32).wrapping_add(1).wrapping_mul(0x9E37_79B1);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x85EB_CA77);
+    (x >> 31) != 0
 }
 
 fn valid(ch: u8) -> bool {
@@ -86,6 +108,13 @@ impl Camp {
         self.sweep_i != NO_SWEEP
     }
 
+    /// The channel the radio is on in a sweep, None when not sweeping. Adverts sent meanwhile
+    /// announce this one: whoever hears them is on it too, and the lamp's home is where it
+    /// just did not find anyone.
+    pub fn sweep_channel(&self, home: u8) -> Option<u8> {
+        self.sweeping().then(|| if self.sweep_i == HOME_SWEEP { home } else { SWEEP_ORDER[self.sweep_i as usize] })
+    }
+
     fn set_sweep(&mut self, s: Option<(usize, i64)>) {
         match s {
             Some((i, t)) => {
@@ -99,23 +128,18 @@ impl Camp {
         }
     }
 
-    /// The next channel of the sweep after index `i` (or after home: `None`), skipping home.
-    fn next(home: u8, i: Option<usize>) -> usize {
-        let mut j = i.map_or(0, |i| (i + 1) % SWEEP_ORDER.len());
-        for _ in 0..SWEEP_ORDER.len() {
-            if SWEEP_ORDER[j] != home {
-                return j;
-            }
-            j = (j + 1) % SWEEP_ORDER.len();
-        }
-        j
+    /// The next channel of the sweep after index `i` (or after home: `None`), skipping home;
+    /// None at the end of the round.
+    fn next(home: u8, i: Option<usize>) -> Option<usize> {
+        (i.map_or(0, |i| i + 1)..SWEEP_ORDER.len()).find(|&j| SWEEP_ORDER[j] != home)
     }
 
     /// One pass. `home`: the persisted mesh channel; `heard_us`: the newest frame or advert
     /// of our mesh (any channel the radio was on); `announced`: the channel the freshest
     /// advert announces; `listening`: the radio listens on its channel this pass (false while
     /// this lamp's own Bluetooth connect holds it).
-    pub fn step(&mut self, now_us: i64, home: u8, heard_us: Option<i64>, announced: Option<u8>, listening: bool) -> CampStep {
+    /// `who`: this lamp's node id (its coin).
+    pub fn step(&mut self, now_us: i64, who: u16, home: u8, heard_us: Option<i64>, announced: Option<u8>, listening: bool) -> CampStep {
         if self.started_us == NEVER {
             self.started_us = now_us;
         }
@@ -135,11 +159,24 @@ impl Camp {
                 self.since_us = now_us;
                 return CampStep { channel: on, home: None };
             }
-            let dwell = if self.sweep_i == HOME_SWEEP { HOME_DWELL_US } else { SWEEP_DWELL_US };
+            let dwell = match (self.sweep_i, self.round) {
+                (HOME_SWEEP, 0) => HOME_DWELL_US,
+                (HOME_SWEEP, _) => STAY_US,
+                _ => SWEEP_DWELL_US,
+            };
             if now_us - since >= dwell {
-                let i = Self::next(home, (self.sweep_i != HOME_SWEEP).then_some(self.sweep_i as usize));
-                self.set_sweep(Some((i, now_us)));
                 self.stats.dwells = self.stats.dwells.saturating_add(1);
+                let i = Self::next(home, (self.sweep_i != HOME_SWEEP).then_some(self.sweep_i as usize)).or_else(|| {
+                    // The round is over and nothing was heard: stay on home for one, or sweep on.
+                    self.round = self.round.checked_add(1).unwrap_or(1);
+                    if stays(who, self.round) { None } else { Self::next(home, None) }
+                });
+                let Some(i) = i else {
+                    self.sweep_i = HOME_SWEEP;
+                    self.since_us = now_us;
+                    return CampStep { channel: home, home: None };
+                };
+                self.set_sweep(Some((i, now_us)));
                 return CampStep { channel: SWEEP_ORDER[i], home: None };
             }
             return CampStep { channel: on, home: None };
@@ -156,6 +193,7 @@ impl Camp {
         if now_us - last >= CAMP_LOST_US {
             // Lost: sweep, home first (one missed advert is not a lost mesh).
             self.sweep_i = HOME_SWEEP;
+            self.round = 0;
             self.since_us = now_us;
             self.stats.sweeps = self.stats.sweeps.saturating_add(1);
             self.stats.dwells = self.stats.dwells.saturating_add(1);
@@ -179,7 +217,7 @@ mod tests {
     fn stays_home_while_the_mesh_is_heard() {
         let mut c = Camp::default();
         for t in (0..20_000_000).step_by(500_000) {
-            assert_eq!(c.step(t, 6, Some(t), Some(6), true), CampStep { channel: 6, home: None });
+            assert_eq!(c.step(t, 7, 6, Some(t), Some(6), true), CampStep { channel: 6, home: None });
         }
         assert_eq!(c.stats, CampStats::default());
     }
@@ -187,62 +225,99 @@ mod tests {
     #[test]
     fn follows_the_channel_its_adverts_announce() {
         let mut c = Camp::default();
-        assert_eq!(c.step(0, 1, Some(0), Some(11), true), CampStep { channel: 11, home: Some(11) });
-        assert_eq!(c.step(100, 11, Some(100), Some(11), true), CampStep { channel: 11, home: None });
+        assert_eq!(c.step(0, 7, 1, Some(0), Some(11), true), CampStep { channel: 11, home: Some(11) });
+        assert_eq!(c.step(100, 7, 11, Some(100), Some(11), true), CampStep { channel: 11, home: None });
         assert_eq!(c.stats.followed, 1);
         // A stale advert never moves it.
         let mut d = Camp::default();
-        assert_eq!(d.step(CAMP_LOST_US - 1, 1, Some(-1), Some(11), true).home, None);
+        assert_eq!(d.step(CAMP_LOST_US - 1, 7, 1, Some(-1), Some(11), true).home, None);
     }
 
     #[test]
     fn sweeps_when_lost_home_first_and_adopts_the_channel_it_finds() {
         let mut c = Camp::default();
-        assert_eq!(c.step(0, 1, None, None, true).channel, 1);
+        assert_eq!(c.step(0, 7, 1, None, None, true).channel, 1);
         // Nothing heard for CAMP_LOST_US: the sweep starts with two advert periods on home.
-        assert_eq!(c.step(CAMP_LOST_US, 1, None, None, true), CampStep { channel: 1, home: None });
+        assert_eq!(c.step(CAMP_LOST_US, 7, 1, None, None, true), CampStep { channel: 1, home: None });
         assert!(c.sweeping());
-        assert_eq!(c.step(CAMP_LOST_US + HOME_DWELL_US - 1, 1, None, None, true).channel, 1);
+        assert_eq!(c.step(CAMP_LOST_US + HOME_DWELL_US - 1, 7, 1, None, None, true).channel, 1);
         let t1 = CAMP_LOST_US + HOME_DWELL_US;
-        assert_eq!(c.step(t1, 1, None, None, true).channel, 6, "then the others, home skipped");
+        assert_eq!(c.step(t1, 7, 1, None, None, true).channel, 6, "then the others, home skipped");
         let t2 = t1 + SWEEP_DWELL_US;
-        assert_eq!(c.step(t2, 1, None, None, true).channel, 11);
+        assert_eq!(c.step(t2, 7, 1, None, None, true).channel, 11);
         // An advert of our mesh heard on 11: home is 11.
-        assert_eq!(c.step(t2 + 300_000, 1, Some(t2 + 200_000), Some(11), true), CampStep { channel: 11, home: Some(11) });
+        assert_eq!(c.step(t2 + 300_000, 7, 1, Some(t2 + 200_000), Some(11), true), CampStep { channel: 11, home: Some(11) });
         assert!(!c.sweeping());
         assert_eq!((c.stats.sweeps, c.stats.found), (1, 1));
         // A frame heard before the dwell began does not count as found.
         let mut d = Camp::default();
-        d.step(0, 1, None, None, true);
-        d.step(CAMP_LOST_US, 1, Some(0), None, true);
+        d.step(0, 7, 1, None, None, true);
+        d.step(CAMP_LOST_US, 7, 1, Some(0), None, true);
         assert!(d.sweeping());
-        assert_eq!(d.step(CAMP_LOST_US + 1, 1, Some(0), None, true).home, None);
+        assert_eq!(d.step(CAMP_LOST_US + 1, 7, 1, Some(0), None, true).home, None);
     }
 
     #[test]
     fn a_wrong_guess_costs_only_the_home_dwell() {
         // Lost by mistake: the mesh is still on home and answers within the home dwell.
         let mut c = Camp::default();
-        c.step(0, 11, Some(0), Some(11), true);
-        assert_eq!(c.step(CAMP_LOST_US, 11, Some(0), Some(11), true).channel, 11);
+        c.step(0, 7, 11, Some(0), Some(11), true);
+        assert_eq!(c.step(CAMP_LOST_US, 7, 11, Some(0), Some(11), true).channel, 11);
         let t = CAMP_LOST_US + SWEEP_DWELL_US + 100_000; // one advert missed, the next heard
-        assert_eq!(c.step(t, 11, Some(t - 50_000), Some(11), true), CampStep { channel: 11, home: None });
+        assert_eq!(c.step(t, 7, 11, Some(t - 50_000), Some(11), true), CampStep { channel: 11, home: None });
         assert!(!c.sweeping());
         assert_eq!((c.stats.sweeps, c.stats.found, c.stats.dwells), (1, 1, 1), "never left home");
+    }
+
+    /// Two lamps that both lost the mesh meet, whatever their ids and however far apart
+    /// their sweeps started: on one channel at once for a whole advert period (1 s).
+    #[test]
+    fn two_lamps_that_both_sweep_meet() {
+        let (mut worst, mut slow) = (0, 0);
+        for pair in 0..400u16 {
+            let (ida, idb) = (pair.wrapping_mul(40_503) | 1, pair.wrapping_mul(25_173).wrapping_add(13_849));
+            let late = pair as i64 * 73_000 % 20_000_000;
+            let (ha, hb) = [(6, 1), (11, 6), (3, 9), (1, 11)][pair as usize % 4];
+            let (mut a, mut b) = (Camp::default(), Camp::default());
+            let (mut t, mut same) = (0i64, 0i64);
+            while same < 1_000_000 {
+                t += 20_000;
+                assert!(t < 600_000_000, "pair {pair} ({ida:#x}, {idb:#x}) never met");
+                let ca = a.step(t, ida, ha, None, None, true).channel;
+                let cb = if t < late { 0 } else { b.step(t, idb, hb, None, None, true).channel };
+                same = if ca == cb { same + 20_000 } else { 0 };
+            }
+            worst = worst.max(t);
+            slow += (t > 120_000_000) as u32;
+        }
+        eprintln!("400 pairs: worst {} s, {slow} over 120 s", worst / 1_000_000);
+        assert!(worst <= 300_000_000 && slow <= 20, "worst {worst} us, {slow} over 120 s");
+    }
+
+    #[test]
+    fn a_sweep_announces_the_channel_it_is_on() {
+        let mut c = Camp::default();
+        c.step(0, 7, 11, None, None, true);
+        assert_eq!(c.sweep_channel(11), None, "not sweeping: home");
+        c.step(CAMP_LOST_US, 7, 11, None, None, true);
+        assert_eq!(c.sweep_channel(11), Some(11));
+        let on = c.step(CAMP_LOST_US + HOME_DWELL_US, 7, 11, None, None, true).channel;
+        assert_eq!((on, c.sweep_channel(11)), (1, Some(1)));
     }
 
     #[test]
     fn the_sweep_visits_every_channel_and_wraps() {
         let mut c = Camp::default();
-        c.step(0, 1, None, None, true);
+        let who = (0..).find(|&w| !stays(w, 1)).unwrap(); // sweeps again after the first round
+        c.step(0, who, 1, None, None, true);
         let mut t = CAMP_LOST_US;
         let mut seen = std::vec::Vec::new();
-        seen.push(c.step(t, 1, None, None, true).channel);
+        seen.push(c.step(t, who, 1, None, None, true).channel);
         t += HOME_DWELL_US;
-        seen.push(c.step(t, 1, None, None, true).channel);
+        seen.push(c.step(t, who, 1, None, None, true).channel);
         for _ in 0..12 {
             t += SWEEP_DWELL_US;
-            seen.push(c.step(t, 1, None, None, true).channel);
+            seen.push(c.step(t, who, 1, None, None, true).channel);
         }
         let mut u = seen.clone();
         u.sort();
@@ -250,6 +325,19 @@ mod tests {
         assert_eq!(u, (1..=13).collect::<std::vec::Vec<u8>>());
         assert_eq!(&seen[..4], &[1, 6, 11, 2]);
         assert_eq!(seen.iter().skip(1).filter(|&&ch| ch == 1).count(), 0, "home only once per round: {seen:?}");
+        // Another lamp's coin says: stay on home for the second round.
+        let (mut d, who) = (Camp::default(), (0..).find(|&w| stays(w, 1)).unwrap());
+        d.step(0, who, 1, None, None, true);
+        let mut t = CAMP_LOST_US;
+        d.step(t, who, 1, None, None, true);
+        t += HOME_DWELL_US;
+        for _ in 0..12 {
+            assert_ne!(d.step(t, who, 1, None, None, true).channel, 1);
+            t += SWEEP_DWELL_US;
+        }
+        assert_eq!(d.step(t, who, 1, None, None, true).channel, 1);
+        assert_eq!(d.step(t + STAY_US - 1, who, 1, None, None, true).channel, 1);
+        assert_eq!(d.step(t + STAY_US, who, 1, None, None, true).channel, 6, "then it sweeps");
     }
 
     /// Train 1227-485 mesh_invite: a camped member's own Bluetooth connects (two, ~7 s) kept
@@ -259,23 +347,23 @@ mod tests {
         let mut c = Camp::default();
         let mut t = 0;
         while t <= 1_000_000 {
-            c.step(t, 11, Some(t), Some(11), true);
+            c.step(t, 7, 11, Some(t), Some(11), true);
             t += 100_000;
         }
         let heard = t - 100_000;
         // 7 s deaf in its own connects, then 7 s of listening with nothing heard yet.
         while t < heard + 7_000_000 {
-            assert_eq!(c.step(t, 11, Some(heard), Some(11), false).channel, 11);
+            assert_eq!(c.step(t, 7, 11, Some(heard), Some(11), false).channel, 11);
             t += 100_000;
         }
         while t < heard + 14_000_000 {
-            assert_eq!(c.step(t, 11, Some(heard), Some(11), true).channel, 11);
+            assert_eq!(c.step(t, 7, 11, Some(heard), Some(11), true).channel, 11);
             assert!(!c.sweeping(), "swept at {t} µs: deaf time counted");
             t += 100_000;
         }
         // 8 s of listening without a frame: lost after all.
         while !c.sweeping() {
-            c.step(t, 11, Some(heard), Some(11), true);
+            c.step(t, 7, 11, Some(heard), Some(11), true);
             t += 100_000;
         }
         assert!(t - heard >= 7_000_000 + CAMP_LOST_US && t - heard <= 7_000_000 + CAMP_LOST_US + 300_000, "{}", t - heard);
@@ -284,13 +372,13 @@ mod tests {
     #[test]
     fn a_dwell_starts_again_after_its_own_connect() {
         let mut c = Camp::default();
-        c.step(0, 1, None, None, true);
-        c.step(CAMP_LOST_US, 1, None, None, true);
+        c.step(0, 7, 1, None, None, true);
+        c.step(CAMP_LOST_US, 7, 1, None, None, true);
         let t1 = CAMP_LOST_US + HOME_DWELL_US;
-        assert_eq!(c.step(t1, 1, None, None, true).channel, 6);
+        assert_eq!(c.step(t1, 7, 1, None, None, true).channel, 6);
         // Deaf for most of the dwell on 6: it stays on 6 for a whole dwell of listening.
-        assert_eq!(c.step(t1 + 1_000_000, 1, None, None, false).channel, 6);
-        assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US - 1, 1, None, None, true).channel, 6);
-        assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US, 1, None, None, true).channel, 11);
+        assert_eq!(c.step(t1 + 1_000_000, 7, 1, None, None, false).channel, 6);
+        assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US - 1, 7, 1, None, None, true).channel, 6);
+        assert_eq!(c.step(t1 + 1_000_000 + SWEEP_DWELL_US, 7, 1, None, None, true).channel, 11);
     }
 }

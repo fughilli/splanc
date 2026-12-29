@@ -442,6 +442,21 @@ static void test_boot_scan_miss_sweeps_at_once() {
   assert(s.due(true, 5800 + lm_wifi_scan::scan_delay_ms(1), kScanFirstMs));
 }
 
+static void test_mesh_search_waits_for_the_router() {
+  using lm_wifi_scan::kMeshSearchAfterS;
+  using lm_wifi_scan::mesh_search_wanted;
+  // No network to join: at once. Not while an Improv client waits for its join.
+  assert(mesh_search_wanted(false, true, false, false, 0));
+  assert(!mesh_search_wanted(false, true, false, true, 0));
+  // The router is missing: only after kMeshSearchAfterS, and only while no sweep sees it.
+  assert(!mesh_search_wanted(true, true, false, false, kMeshSearchAfterS - 1));
+  assert(mesh_search_wanted(true, true, false, false, kMeshSearchAfterS));
+  assert(!mesh_search_wanted(true, true, true, false, 86400));
+  assert(!mesh_search_wanted(true, true, false, true, 86400));
+  // Joining or joined: never.
+  assert(!mesh_search_wanted(true, false, false, false, 86400));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(
       argc, argv, "wifi_scan",
@@ -472,6 +487,7 @@ int main(int argc, char **argv) {
            test_bss_for_ssid_ignores_trailing_zero_padding},
           {"probe_request_round_trips_through_the_parser_shape",
            test_probe_request_round_trips_through_the_parser_shape},
+          {"mesh_search_waits_for_the_router", test_mesh_search_waits_for_the_router},
           {"policy_delays", test_policy_delays},
           {"kick_scans_now_and_restarts_the_backoff", test_kick_scans_now_and_restarts_the_backoff},
       });
