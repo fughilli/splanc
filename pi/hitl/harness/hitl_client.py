@@ -1825,7 +1825,7 @@ class Reservation:
         since, _ = self._recording(dut)
         write = dut_console.write_cmd(line, dut_console.dut_tty(dut))
         # _raw: the port's name must not pause the recorder
-        p = self.ssh(f"timeout 10 sh -c {shlex.quote(write)}", capture=True, timeout=60, _raw=True)
+        p = self.ssh(dut_console.bounded_cmd(write, 10), capture=True, timeout=60, _raw=True)
         if p.returncode:
             raise dut_console.NoAnswer(
                 f"console: {line!r} was not written (rc {p.returncode}): {(p.stderr or '')[-300:]}"

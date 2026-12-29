@@ -94,7 +94,7 @@ case "$CMD" in
       die "could not put the old list back: use the host's other way in"
     fi
     others=$(on_host "cat '$SYSTEM_AUTH' 2>/dev/null || true" | awk 'NF {print $1, $2}' | grep -vxF "$(awk '{print $1, $2}' "$KEY.pub")" || true)
-    [ -z "$others" ] || echo "NOTE: $HOST's system config still lists $(wc -l <<<"$others") other key(s): deploy it with SBC_DEPLOY_PUBKEY_FILE=$KEY.pub"
+    [ -z "$others" ] || echo "NOTE: $HOST's system config still lists $(($(wc -l <<<"$others"))) other key(s): deploy it with SBC_DEPLOY_PUBKEY_FILE=$KEY.pub"
     ;;
   undo) on_host "f='$AUTH'; [ -f \"\$f.before\" ] || { echo 'nothing to undo' >&2; exit 1; }; mv \"\$f.before\" \"\$f\"; echo restored" ;;
   *) die "unknown command: $CMD" ;;

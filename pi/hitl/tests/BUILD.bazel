@@ -262,13 +262,13 @@ py_test(
 py_test(
     name = "rig_keys_test",
     size = "small",
-    srcs = [
-        "pytest_main.py",
-        "test_rig_keys.py",
-    ],
+    srcs = ["test_rig_keys.py"],
     data = ["//pi/hitl:scripts/rig-keys.sh"],
     legacy_create_init = False,
-    main = "pytest_main.py",
+    main = "test_rig_keys.py",
+    # Apple's sshd puts its login process in a sandbox of its own, which macOS refuses
+    # inside Bazel's: every login ends with "sandbox_init: Operation not permitted".
+    tags = ["no-sandbox"],
     deps = [
         "@rules_requirements//python",
         requirement("pytest"),

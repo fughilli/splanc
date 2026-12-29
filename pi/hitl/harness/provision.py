@@ -530,7 +530,9 @@ def _provision_by_wire(
 # capture under `sh -c` in its own process group, passes its stdout through
 # unchanged, and once a line matching `pattern` has been seen (after the optional
 # `arm` line), keeps passing lines for `grace` seconds and then terminates the
-# group. With no match the capture runs to its own bound, exactly as before.
+# group. With no match the capture runs to its own bound and its exit code is passed on;
+# nothing is killed then. A capture that ends by itself right after a match may be gone
+# before the kill: macOS answers that with EPERM, Linux with nothing.
 # Stdlib only: every rig (Linux toolbox, the Mac bench) has a python3, and
 # ssh_serialized already runs its lock wrapper with it.
 _STOP_ON_MATCH_PY = r"""
@@ -552,12 +554,19 @@ while hit is None or time.monotonic()-hit<g:
         armed=armed or bool(arm.search(t))
         if armed and hit is None and rx.search(t):
             hit=time.monotonic()
-if p.poll() is None:
+if hit is None:
+    sys.exit(p.wait())
+for s in (signal.SIGTERM,signal.SIGKILL):
     try:
-        os.killpg(p.pid,signal.SIGTERM);p.wait(timeout=5)
-    except Exception:
-        os.killpg(p.pid,signal.SIGKILL);p.wait()
-sys.exit(0 if hit is not None else p.wait())
+        if p.poll() is None:
+            os.killpg(p.pid,s)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=5);break
+    except subprocess.TimeoutExpired:
+        pass
+sys.exit(0)
 """
 
 
