@@ -289,7 +289,9 @@ export class Hub {
         .map(([id]) => this.registry.get(id)?.host ?? ""),
     );
     const p = this.registry.refresh({ mdns: this.opts.mdns !== false, ...opts }, live);
-    this.refreshed = p;
+    // ready() waits for `refreshed` before every tool: a full listen (3 s) runs beside
+    // the tools, not in front of them.
+    if (opts.fullListen !== true || this.refreshed === null) this.refreshed = p;
     return p;
   }
 
