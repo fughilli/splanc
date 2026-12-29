@@ -2018,7 +2018,7 @@ pub unsafe extern "C" fn ns_mesh_telemetry(m: *mut Mesh, now_us: i64, sample_loc
         agree: q.agree,
         look: flags,
         q_offset_us: q.offset_us,
-        q_err_us: if q.sources > 0 { q.err_us } else { t.err_us.clamp(0, u32::MAX as i64) as u32 },
+        q_err_us: if q.sources > 0 { q.err_us } else { t.report_err_us().clamp(0, u32::MAX as i64) as u32 },
         spread_us: q.spread_us,
         quorum_age_ds: t.quorum_age_us(now_us).map_or(u16::MAX, |a| sat16(a / 100_000)),
         steps: sat16(t.stats.steps.into()),
