@@ -105,6 +105,8 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report, 
             # SNTP off (persisted in NVS, so it holds across the soft reset): the rig AP
             # has internet, and an SNTP round ~9 s after boot would otherwise supersede
             # the carry-over before the harness reconnects. Switched back on at the end.
+            # On first: that ends a time or zone an earlier test picked (MANUAL), which holds.
+            await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
             st = await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
             _log(f"[clk] sntp off -> {_get(st, 'lastSet', 'last_set', '')}")
         await c.call(line_map(leds), "result_ready")

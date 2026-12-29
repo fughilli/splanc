@@ -55,7 +55,28 @@
     {
       "name": "wled_disc",
       "symbol": "(anonymous namespace)::discovery_task(void*)",
+      "psram_stack": true,
       "reserved_from": ["firmware/player_app/wled_discovery.cpp", "\"wled_disc\", (\\d+),", 1]
+    },
+    {
+      "name": "fsw",
+      "_doc": "The littlefs writer (main.cpp fs_writer_task): static and permanent on the P4, every save goes through it.",
+      "symbol": "fs_writer_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kFsWriterStackP4 = (\\d+);", 1]
+    },
+    {
+      "name": "ddp_rx",
+      "_doc": "The DDP receive counter (net_output.cpp), stack in PSRAM: it only reads a socket.",
+      "symbol": "(anonymous namespace)::ddp_rx_task(void*)",
+      "psram_stack": true,
+      "reserved_from": ["firmware/player_app/net_output.cpp", "kRxStackBytes = (\\d+);", 1]
+    },
+    {
+      "name": "lhrec",
+      "_doc": "The tracker recording's sender (tracker_service.cpp rec_sender), stack in PSRAM.",
+      "symbol": "(anonymous namespace)::rec_sender(void*)",
+      "psram_stack": true,
+      "reserved_from": ["firmware/p4/tracker/tracker_service.cpp", "kRecStack = (\\d+);", 1]
     },
     {
       "name": "tracker",
@@ -169,6 +190,40 @@
     "calls": "__assert_func"
   },
   "psram_indirect_accepted": {
+    "ddp_rx": [
+      "Print::vprintf(char const*, void*)",
+      "_reclaim_reent",
+      "_svfprintf_r",
+      "esp_log",
+      "esp_timer_get_time",
+      "get_arg.isra.0",
+      "heap_caps_alloc_failed",
+      "netconn_recv_data",
+      "netconn_recv_data_tcp",
+      "pbuf_free",
+      "tlsf_free",
+      "tlsf_realloc",
+      "vPortTCBPreDeleteHook"
+    ],
+    "lhrec": ["essl_send_packet"],
+    "wled_disc": [
+      "Print::vprintf(char const*, void*)",
+      "_close_r",
+      "_fcntl_r",
+      "_svfprintf_r",
+      "call_end_selects",
+      "esp_log",
+      "esp_netif_lwip_ipc_call_msg",
+      "esp_timer_get_time",
+      "esp_vfs_select",
+      "get_arg.isra.0",
+      "heap_caps_alloc_failed",
+      "netconn_recv_data",
+      "netconn_recv_data_tcp",
+      "pbuf_free",
+      "tlsf_free",
+      "tlsf_realloc"
+    ],
     "tracker": [
       "<serde_json::error::ErrorCode as core::fmt::Display>::fmt",
       "OUTLINED_FUNCTION_0",
@@ -203,5 +258,6 @@
   },
   "_doc_psram": "Roots with psram_stack run on a PSRAM stack: no path may reach flash_entries (the cache, and PSRAM with it, is off during a flash operation). psram_indirect_accepted lists, per root, the reachable functions with indirect calls the walk can't follow; each was checked to reach no flash (vtables of the kernel's own types, the console's write). A new one fails the test. flash_op_assert: IDF's flash-op entry must keep calling the assert that the caller's stack is internal.",
   "_doc_psram_indirect": "Checked 2026-12-26 on the released image, by group: stdio (_vfprintf_r, _svfprintf_r, get_arg, __sfvwrite_r, _write_r, _fstat_r) writes the console fds only (the tracker opens no file; littlefs is reachable only through an fd); esp_log is the player's sink (serial_log.h idf_log_vprintf: the RAM log ring); Print::write is RingLog (RAM ring, its keep ring in RTC no-init RAM); heap_caps_alloc_failed calls on_heap_alloc_failed (main.cpp: logs only); tlsf_free / tlsf_realloc / esp_timer_get_time / OUTLINED_FUNCTION_* are the heap's, the timer's and the outliner's own jumps; hcd_pipe_command / usbh_dev_close call the USB host's and usb_tracker.cpp's callbacks (semaphores, queues); the Rust ones (lh_device, lh_kernel, lh_p4, serde_json, miniz_oxide, core::fmt) are trait objects and closures inside no_std crates whose only way out is lh_p4.rs's extern C list (heap, USB feature reports, delay, log, clock).",
+  "_doc_psram_indirect_p4mem": "wled_disc: the task holds sockets only, so close / fcntl / select / the netconn calls reach lwIP (its fds, not littlefs's); the rest as above. lhrec: essl_send_packet is the C6 link's SDIO bus driver. ddp_rx: its own end (no socket) runs FreeRTOS's and newlib's task cleanup.",
   "_doc_tracker_cycles": "Recursion the tracker's tasks reach, bounded: Rust's slice sorts (depth ~log n, introsort's limit), serde_json's parser and Value drop on the tracker's config JSON (serde_json's recursion limit, 128), btree IntoIter drop (depth of a B-tree), Kernel::calibrate -> dispatch -> apply_calibration -> calibrate (at most once more: the one request held while a calibration was out). The tracker task's static bound (9.2 KB) leaves its 32 KB stack the rest for them."
 }

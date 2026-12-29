@@ -31,6 +31,7 @@ import shlex
 import sys
 
 import stable_identity_core as core
+from private_target import local_target
 
 
 def _log(msg: str) -> None:
@@ -178,7 +179,7 @@ def _probe(res, ip: str) -> dict:
     b64 = base64.b64encode(PROBE_SCRIPT.encode()).decode()
     py = f"import base64,sys;exec(base64.b64decode({b64!r}))"
     proc = res.ssh(
-        f"python3 -c {shlex.quote(py)} {shlex.quote(ip)} {shlex.quote(q)}",
+        f"python3 -c {shlex.quote(py)} {local_target(ip)} {shlex.quote(q)}",
         capture=True,
         timeout=120,
     )

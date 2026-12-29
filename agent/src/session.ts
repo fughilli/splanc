@@ -687,6 +687,21 @@ export class DeviceSession {
     }
   }
 
+  /** An app changed what the decks hold (bridge/frames.ts): forget what this session thought
+   * they hold. It asks the lamp when it needs to know. */
+  noteAppChange(): void {
+    this.effectGen++;
+    this.current = null;
+    this.previous = null;
+  }
+
+  /** An app moved the crossfade. */
+  noteAppCrossfade(position: number, mode: number): void {
+    this.xf = Math.min(1, Math.max(0, position));
+    this.xfMode = mode;
+    this.live = this.xf >= 0.5 ? 1 : 0;
+  }
+
   /** Refuse a mutation while someone else holds the show lock. */
   private assertUnlocked(): void {
     const l = this.liveLock;
@@ -1098,7 +1113,8 @@ export class DeviceSession {
     const t0 = Date.now();
     const st: ClockState | null = await this.run(() =>
       pushWallClock(this.client, {
-        pushedBy: at !== undefined ? "manual" : "bridge",
+        // A time or a zone asked for is the user's choice: it holds until the next one.
+        pushedBy: at !== undefined || opts.tz !== undefined ? "manual" : "bridge",
         zone,
         ...(opts.writeRtc ? { writeRtc: true } : {}),
         // An explicit time is "now is T": carried forward from when it was asked for.

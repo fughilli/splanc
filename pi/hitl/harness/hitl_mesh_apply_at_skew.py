@@ -73,7 +73,7 @@ from mesh_apply_at_skew_core import (
 )
 from mesh_gang import acquire_gang
 from mesh_smoke_core import formed, is_reset, render
-from provision import ble_advertising
+from provision import SILENT_RESET, ble_advertising
 from sync import best_sample, sync_sample
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -430,7 +430,7 @@ def run(args: argparse.Namespace) -> int:
                 with open(path, "w") as f:
                     f.write(boot[d.label])
                 _log(f"{d.label} ({d.res._unit}): app silent after flash (log {path}); resetting")
-                p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+                p = d.res.ssh(SILENT_RESET, capture=True, timeout=90)
                 boot[d.label] = (p.stdout or "") + (p.stderr or "")
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_apply_at_skew] {d.label}: app never came up")

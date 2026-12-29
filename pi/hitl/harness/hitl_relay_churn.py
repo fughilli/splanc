@@ -38,6 +38,7 @@ import hitl_ws
 from big_record_core import PING_RECORD_PINGS
 from hitl_client import Reservation, ReserveError
 from hitl_frontend_relay import _bundle, flash
+from private_target import local_target
 from provision import HarnessError, dut_target, provision_dut
 
 
@@ -239,7 +240,7 @@ def _ping(res: Reservation, host: str, seconds: float) -> dict:
     n = int(seconds * 5)
     try:
         p = res.ssh(
-            f"cd {res.tmp} && python3 -u rig_ping.py --host {host} --count {n} --interval 0.2"
+            f"cd {res.tmp} && python3 -u rig_ping.py --host {local_target(host)} --count {n} --interval 0.2"
             " --timeout 0.8",
             capture=True,
             timeout=seconds + 90,

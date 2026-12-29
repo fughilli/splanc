@@ -68,6 +68,12 @@ int32_t lm_agent_manifest(uint8_t *out, size_t cap, const uint8_t *cert_sha256,
 // littlefs usage (bytes) for get_storage: in use, the filesystem's size, and the space a
 // saved effect must leave free (ffi.rs FS_USAGE).
 void lm_set_fs_usage(uint32_t used, uint32_t total, uint32_t reserve);
+// The storage didn't mount at boot and was left untouched (fs_mount.h): saves are refused with
+// "storage_unavailable" (_reply encodes that error), and reset_storage is accepted (_take_reset
+// is true once per accepted request; the caller formats and restarts).
+void lm_set_storage_lost(bool lost);
+bool lm_take_storage_reset(void);
+int32_t lm_storage_unavailable_reply(uint8_t *out, size_t cap);
 void lm_set_tls_info(const uint8_t *state, size_t state_len, const uint8_t *sha,
                      size_t sha_len, bool persisted);
 // mDNS (_splanc._tcp, firmware/mdns): answer one UDP:5353 datagram from src_port.
@@ -806,7 +812,7 @@ int32_t lm_power_console(const uint8_t *line, size_t len, uint32_t now_ms, uint8
 // -- Wall clock (clock_ffi.rs, docs/design/wall-clock.md) ----------------------
 // Loop task only. The carry buffer is LM_CLOCK_CARRY_BYTES of RTC no-init RAM.
 #define LM_CLOCK_CARRY_BYTES 28
-#define LM_CLOCK_TZ_RECORD_MAX 130
+#define LM_CLOCK_TZ_RECORD_MAX 140
 #define LM_CLOCK_TICK_TZ_CHANGED 1u
 #define LM_CLOCK_TICK_STATUS 2u
 // Boot: the NVS zone record (null = none) and, after a SOFT reset, the carried time.

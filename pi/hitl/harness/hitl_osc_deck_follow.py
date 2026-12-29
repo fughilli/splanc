@@ -37,6 +37,7 @@ import time
 
 import hitl_ws
 import osc_deck_follow_core as core
+from private_target import local_target
 
 _FXC_RUNFILE = "_main/fx_compiler/fx_compile"
 
@@ -89,7 +90,7 @@ def osc_cmd(ip: str, msgs: list[tuple[str, list[float]]], reps: int = 5) -> str:
     prog = base64.b64encode(OSC_SENDER.encode()).decode()
     return (
         f"echo {prog} | base64 -d > /tmp/osc_deck_send.py && "
-        f"python3 /tmp/osc_deck_send.py {ip} {arg} {reps}"
+        f"python3 /tmp/osc_deck_send.py {local_target(ip)} {arg} {reps}"
     )
 
 

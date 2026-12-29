@@ -21,8 +21,14 @@ import urllib.request
 
 MARK = "root-login-worked"
 # What an SSH server says when it turns a login down: Tailscale SSH's own message, or
-# OpenSSH's client reporting that every method was refused.
-REFUSALS = ("tailnet policy does not permit", "Permission denied (")
+# OpenSSH's client reporting that every method was refused. The rigs' Tailscale 1.82
+# words it as "failed to evaluate SSH policy"; its log on the rig says "rejecting
+# connection; no matching policy".
+REFUSALS = (
+    "tailnet policy does not permit",
+    "tailscale: failed to evaluate SSH policy",
+    "Permission denied (",
+)
 SSH = [
     "ssh",
     "-o",

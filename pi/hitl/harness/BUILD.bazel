@@ -249,6 +249,7 @@ py_library(
         "phase_timer.py",
         "poe_switch.py",
         "power_core.py",
+        "private_target.py",
         "provision.py",
         "pyrite_backend.py",
         "raw_wss.py",
@@ -1576,6 +1577,40 @@ py_test(
     },
     imports = ["."],
     main = "hitl_device_cert.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# A C6 whose storage can't be mounted (#2041): stays reachable, says so, refuses saves,
+# leaves the area untouched (app and update loader), has its map back once it reads again,
+# and works after reset_storage. Manual (bazel run), not in the tag-discovered hitl lane.
+py_test(
+    name = "storage_lost",
+    timeout = "eternal",
+    srcs = [
+        "hitl_c3_boot.py",
+        "hitl_device_cert.py",
+        "hitl_p4_eth_runtime.py",
+        "hitl_storage_lost.py",
+    ],
+    data = [
+        "ble_name_watch.py",
+        "hitl_improv.py",
+        "improv.py",
+        "//firmware/player_app:esp32c6_ota_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_storage_lost.py",
     tags = ["manual"],
     deps = [
         ":harness",

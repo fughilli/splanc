@@ -58,7 +58,7 @@ use splanc_mesh::meshtime::{ShowEpoch, SyncReport, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::ble_leg::{BleLeg, LinkMem, WithBle};
 use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
-use splanc_mesh::wallclock::{LocalWall, Zone};
+use splanc_mesh::wallclock::{Decision, LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
@@ -141,6 +141,8 @@ extern "C" {
     fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, err_us: *mut i64, source: *mut u8) -> u32;
     fn lm_clock_zone_get(rule: *mut *const u8, rule_len: *mut u32, name: *mut *const u8, name_len: *mut u32) -> u32;
     fn lm_clock_mesh(wall_minus_local_us: i64, wall_minus_mesh_us: i64, epoch_mesh_us: i64, err_us: i64, gen: u32, origin: u16, own: bool) -> u32;
+    fn lm_clock_user_get(me: u16, out: *mut u32);
+    fn lm_clock_user_mesh(sets: *const u32, time: bool, wall_minus_local_us: i64, err_us: i64);
     fn lm_clock_mesh_zone(rule: *const u8, rule_len: u32, name: *const u8, name_len: u32) -> u32;
     fn lm_clock_mesh_clear();
 }
@@ -499,6 +501,8 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   step's size in `MeshTime`; two marks in `WallMesh`): +40 B. Late time beacons over Bluetooth
 ///   (the wait for their arrival, the link's interval, three counters): +40 B. Each peer's receive
 ///   times without padding and its latency in 32 bits: -112 B. The same heap class.
+/// - 39,608: what the user decided about the time and the zone, here and in the record in force
+///   (`WallMesh`): +48 B. The same heap class.
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -1186,6 +1190,27 @@ unsafe fn time_base(m: &mut Mesh, now_us: i64) {
 /// to the stack (a gateway originates the record from it), the record in force back to the
 /// player (members offer it; schedules map through it), and a log line per new record.
 unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
+    // What the user decided through another lamp comes first: until this lamp's clock has it,
+    // its own time must not go out.
+    let mut u = [0u32; 4];
+    lm_clock_user_get(m.stack.me(), u.as_mut_ptr());
+    let (ut, up) = (Decision::from_parts(u[0] as u8, u[1]), Decision::from_parts(u[2] as u8, u[3]));
+    let (mt, mp, mz) = m.stack.wall.decided();
+    let (time, place) = (mt.after(&ut).is_gt(), mp.after(&up).is_gt());
+    if time || place {
+        let map = m.stack.wall_map(now_us);
+        if time && map.is_none() {
+            return;
+        }
+        // (What isn't newer goes back as it came: it may be a count alone.)
+        let (t, p) = (if time { [mt.by as u32, mt.stamp] } else { [u[0], u[1]] }, if place { [mp.by as u32, mp.stamp] } else { [u[2], u[3]] });
+        let (wml, _, err) = map.unwrap_or_default();
+        lm_clock_user_mesh([t[0], t[1], p[0], p[1]].as_ptr(), time, wml, err);
+        if place {
+            lm_clock_mesh_zone(mz.rule().as_ptr(), mz.rule().len() as u32, mz.name().as_ptr(), mz.name().len() as u32);
+        }
+        m.log(format_args!("[mt] clock set by the user on another lamp time={} zone={}", time as u8, place as u8));
+    }
     let (mut unix, mut at, mut err, mut src) = (0i64, 0i64, 0i64, 0u8);
     let valid = lm_clock_wall_get(&mut unix, &mut at, &mut err, &mut src) != 0;
     let (mut rp, mut rl, mut np, mut nl) = (core::ptr::null(), 0u32, core::ptr::null(), 0u32);
@@ -1197,6 +1222,10 @@ unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
     };
     let local = valid.then_some(LocalWall { unix_us: unix, at_us: at, err_us: err, source: src });
     m.stack.set_local_wall(local, zone.unwrap_or(Zone::UTC));
+    if ut.after(&mt).is_gt() || up.after(&mp).is_gt() {
+        m.stack.wall.load(ut, up, zone.unwrap_or(Zone::UTC));
+    }
+    m.stack.wall_follow_pick(now_us);
     let sent = m.stack.wall.stats.sent;
     if sent != m.wall_sent_seen {
         m.wall_sent_seen = sent;
@@ -2464,6 +2493,12 @@ mod stubs {
     extern "C" fn lm_clock_mesh(_: i64, _: i64, _: i64, _: i64, _: u32, _: u16, _: bool) -> u32 {
         0
     }
+    #[no_mangle]
+    extern "C" fn lm_clock_user_get(_: u16, out: *mut u32) {
+        unsafe { core::ptr::write_bytes(out, 0, 4) }
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_user_mesh(_: *const u32, _: bool, _: i64, _: i64) {}
     #[no_mangle]
     extern "C" fn lm_clock_mesh_zone(_: *const u8, _: u32, _: *const u8, _: u32) -> u32 {
         0

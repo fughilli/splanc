@@ -1,0 +1,314 @@
+{
+  "format_version": 1,
+  "schema_version": 0,
+  "layer": "shape",
+  "created_at": "2026-09-10T00:44:15Z",
+  "high_water_mark": "2026-09-10T00:44:15Z",
+  "dirty": false,
+  "record_count_total": 12,
+  "record_count_live": 12
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Y2oW3O8BrqLX-suWnhqnzA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "Y2oW3O8BrqLX-suWnhqnzA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -508000000,
+        "y_pm": 0
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -2540000000,
+        "y_pm": 0
+      }
+    ],
+    "stroke_width_pm": 254000000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "QgwdvzDDEe7ANT3YydEPEA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "QgwdvzDDEe7ANT3YydEPEA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 2540000000,
+        "y_pm": 0
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 5080000000,
+        "y_pm": 0
+      }
+    ]
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "75RB3qt2Pyyei0VoW3gQtQ",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "75RB3qt2Pyyei0VoW3gQtQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 5080000000,
+      "y_pm": 0
+    },
+    "content": "2",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "J_GgYFWFcmdYRT7yV2L1MQ",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "J_GgYFWFcmdYRT7yV2L1MQ",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 5080000000,
+      "y_pm": 0
+    },
+    "content": "2",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "QPU8c23wi_-lgQFkyqxjUw",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "QPU8c23wi_-lgQFkyqxjUw",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 508000000,
+        "y_pm": 2032000000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 508000000,
+        "y_pm": -2032000000
+      }
+    ],
+    "stroke_width_pm": 254000000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "QS4WEnd7cXGVd7-1cWWgfQ",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "QS4WEnd7cXGVd7-1cWWgfQ",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 2540000000,
+        "y_pm": 0
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": 508000000,
+        "y_pm": 0
+      }
+    ],
+    "stroke_width_pm": 254000000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "lSW1OhvimlsUaZyRxALnJA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "lSW1OhvimlsUaZyRxALnJA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -2540000000,
+        "y_pm": 0
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -5080000000,
+        "y_pm": 0
+      }
+    ]
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "8RXnmsjKLm9K7rGDYjRxOw",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "8RXnmsjKLm9K7rGDYjRxOw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -5080000000,
+      "y_pm": 0
+    },
+    "content": "1",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "2dIh6ux8Np3w-G1m41PaSg",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "2dIh6ux8Np3w-G1m41PaSg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": -5080000000,
+      "y_pm": 0
+    },
+    "content": "1",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "4NbjilwJJqDldvpBzhcSkA",
+  "object": {
+    "__type__": "Type:shape.Line",
+    "id": "4NbjilwJJqDldvpBzhcSkA",
+    "points": [
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -508000000,
+        "y_pm": -2032000000
+      },
+      {
+        "__type__": "Type:shape.Point2D",
+        "x_pm": -508000000,
+        "y_pm": 2032000000
+      }
+    ],
+    "stroke_width_pm": 254000000
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "Emy-zWkUo0gKcxkBl4qKhg",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "Emy-zWkUo0gKcxkBl4qKhg",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 0,
+      "y_pm": 2540000000
+    },
+    "content": "C",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}{
+  "__type__": "Type:ll.Op",
+  "op": "create",
+  "timestamp": "1970-01-01T00:00:00Z",
+  "id": "LlEcF_8NlSAQ1WYLXv_dXw",
+  "object": {
+    "__type__": "Type:shape.Text",
+    "id": "LlEcF_8NlSAQ1WYLXv_dXw",
+    "center": {
+      "__type__": "Type:shape.Point2D",
+      "x_pm": 0,
+      "y_pm": -2540000000
+    },
+    "content": "CL05B104KO5NNNC",
+    "height_pm": 1270000000,
+    "width_pm": 1270000000,
+    "rotation_deg": 0,
+    "justify_h": "left",
+    "justify_v": "bottom",
+    "mirrored": false,
+    "bold": false,
+    "italic": false,
+    "font": "builtin:stroke/kicad-newstroke",
+    "font_anchor": "metrics",
+    "font_height_mode": "em",
+    "knockout_grow_neg_pm": 0,
+    "knockout_grow_pos_pm": 0,
+    "geometry": []
+  }
+}

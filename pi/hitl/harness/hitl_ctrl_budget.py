@@ -39,6 +39,7 @@ import time
 
 import ctrl_budget_core as core
 from hitl_live_latency import HEAVY_FX, Conn, _rlocation, compile_fx_src, linear_map
+from private_target import local_target
 
 _FXC_RUNFILE = "_main/fx_compiler/fx_compile"
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -142,7 +143,7 @@ def run_probe(
     args,
 ) -> str:
     cmd = (
-        f"python3 {res.tmp}/ctrl_budget_probe.py --host {host} --transport {transport} "
+        f"python3 {res.tmp}/ctrl_budget_probe.py --host {local_target(host)} --transport {transport} "
         f"--windows {args.windows} --window-s {args.window_s:g} --noise-pps {noise:g} "
         f"--min-interval-ms {min_iv_ms:.1f} --inflight {inflight} "
         f"--ack-timeout-ms {ack_ms:g}" + (" --no-nodelay" if args.no_nodelay else "")

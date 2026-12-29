@@ -14,6 +14,7 @@ HERE = Path(__file__).parent.parent
 ALLOWED = {
     "main.cpp": 1,  # lm_planned_restart itself
     "ota_app.cpp": 2,  # the hand-off (after the shared step); the crash loop, in setup()
+    "relay_main.cpp": 1,  # the C6 front end's storage reset, after netstack_prepare_restart()
     "ota_p4.cpp": 1,  # a refused rollback, after the shared step
 }
 

@@ -71,6 +71,7 @@ export type QueryOp =
   | "lock" // {on: boolean}: the Show Mode lock
   | "probe" // per player device round trip, through the same queue as controls
   | "identify"
+  | "trust" // the user reset these lamps: accept the certificate each has now
   // Multi-fixture localization (docs/design/multi-fixture-localization.md §4):
   // {action: "prepare"|"start"|"stop"|"set_pose", ...} — see web/src/net/groupCapture.ts.
   | "group_capture"
@@ -91,7 +92,45 @@ export interface PingMsg {
   id: number;
 }
 
-export type AppMsg = HelloMsg | ControlMsg | QueryMsg | PingMsg;
+/** Lamp frames (the bridge's welcome says `frames`): the app's session with one player,
+ * carried over this socket. `ch` is the app's own number for it. */
+export interface OpenMsg {
+  t: "open";
+  ch: number;
+  /** The player's id. */
+  to: string;
+}
+
+/** Ends a channel, either side. `code` is a WebSocket close code (4001: another client took
+ * the lamp over; 4404: no such fixture). */
+export interface ShutMsg {
+  t: "shut";
+  ch: number;
+  code?: number;
+  reason?: string;
+}
+
+/** One lamp-protocol message from the app: `d` its bytes (base64), `r` the reply type the
+ * app waits for, if any. */
+export interface AppFrame {
+  c: number;
+  d: string;
+  r?: string;
+}
+
+/** One from the player. */
+export interface PlayerFrame {
+  c: number;
+  d: string;
+}
+
+/** Every frame of a tick, over all channels, in one message (the relay counts messages). */
+export interface FramesMsg {
+  t: "f";
+  f: AppFrame[];
+}
+
+export type AppMsg = HelloMsg | ControlMsg | QueryMsg | PingMsg | OpenMsg | ShutMsg | FramesMsg;
 
 // -- bridge -> app --------------------------------------------------------------------
 
@@ -106,6 +145,9 @@ export interface LivePlayer {
   host: string;
   /** A /ws session to it is up (and its heartbeat says alive). */
   connected: boolean;
+  /** Nobody has used it through the bridge for a while: the bridge let its session go (and
+   * opens it again when needed), so a direct connection takes it away from nobody. */
+  idle?: true;
   /** Whether the bridge actually reached it lately ({@link LiveReach}). Absent on an
    * older bridge: the app then trusts only `connected` and shows the rest as unknown
    * (never as reachable). */
@@ -114,6 +156,10 @@ export interface LivePlayer {
   last_seen?: number;
   /** Why it is unreachable (the bridge's last failure for it), when `reach` says so. */
   reach_error?: string;
+  /** Its certificate isn't the one the bridge remembers: it was reset, or something else
+   * answers in its place. The bridge doesn't use it until the user says it was reset
+   * (query `trust`). */
+  new_identity?: true;
   fw?: string;
   /** Live-relevant firmware features (decks, crossfade, keypoints, time_base, uniform_commit). */
   features: string[];
@@ -171,7 +217,8 @@ export interface LanHealth {
 export interface WelcomeMsg {
   t: "welcome";
   v: number;
-  bridge: { id: string };
+  /** `version`: its software (absent: an older bridge). */
+  bridge: { id: string; version?: string };
   via: "relay" | "lan";
   /** The bridge's direct LAN endpoint (null: disabled, or no LAN address). */
   lan: LanInfo | null;
@@ -181,6 +228,9 @@ export interface WelcomeMsg {
   rooms: Record<string, string[]>;
   /** The coalescing tick the bridge suggests for this path. */
   tick_ms: number;
+  /** The bridge passes lamp frames on (absent: an older bridge, which needs its update
+   * before its fixtures work everywhere in the app). */
+  frames?: number;
 }
 
 export interface PlayersMsg {
@@ -240,7 +290,12 @@ export interface RelayNotice {
   error?: string;
 }
 
-export type BridgeMsg = WelcomeMsg | PlayersMsg | ReplyMsg | PongMsg | ErrMsg | FpsMsg | RelayNotice;
+export interface PlayerFramesMsg {
+  t: "f";
+  f: PlayerFrame[];
+}
+
+export type BridgeMsg = ShutMsg | PlayerFramesMsg | WelcomeMsg | PlayersMsg | ReplyMsg | PongMsg | ErrMsg | FpsMsg | RelayNotice;
 
 /** Live-relevant firmware features, as listed in LivePlayer.features. */
 export const LIVE_FEATURES = ["decks", "crossfade", "keypoints", "time_base", "uniform_commit"];

@@ -1,0 +1,761 @@
+// splanc.mini native board driver: see mini_board.h. Compiled into every C6 player, active
+// only in LM_BOARD_SPLANC_MINI builds (elsewhere the functions are no-ops).
+#include "firmware/player_app/mini_board.h"
+
+#if defined(LM_BOARD_SPLANC_MINI)
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <driver/gpio.h>
+#include <esp_attr.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include <driver/i2c_master.h>
+#include <freertos/semphr.h>
+#include "firmware/player_app/serial_log.h"
+
+using namespace lm_mini;
+
+namespace mini_board {
+namespace {
+
+constexpr uint32_t kPeriodMs = 50;
+constexpr uint32_t kPdPeriodMs = 2000;
+constexpr uint32_t kTempPeriodMs = 1000;
+// Fault lines are only trusted with the expander answering; without it the ports stay off.
+constexpr uint16_t kAlertMa = 1700;
+constexpr uint16_t kSoftStartQ8 = 26;  // ~1/10  // INA soft alert per port, below the eFuse's 1.80 A min trip
+
+portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
+Snapshot g_snap;                       // published under g_mux
+volatile uint16_t g_limit_q8 = 256;    // read by the render task
+volatile bool g_want_12v = false;
+volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
+volatile bool g_clear = false;
+bool g_qwiic_on = true;
+bool g_failsafe = false;
+TaskHandle_t g_task = nullptr;
+uint32_t g_i2c_errors = 0;
+
+// Rail-switch trace: the rail monitor every ~5 ms for 600 ms after GPIO15 changes, kept in
+// RTC memory that survives a reset, so a switch that takes the board down is still
+// readable on the next boot.
+constexpr uint32_t kTraceMagic = 0x4d52544bu;  // "MRTK"
+constexpr int kTraceN = 120;
+struct RailTrace {
+  uint32_t magic;
+  uint8_t to_12v;
+  uint8_t done;  // 1 = the window finished without a reset
+  uint16_t n;
+  uint16_t dt_ms[kTraceN];
+  uint16_t mv[kTraceN];
+  int16_t ma[kTraceN];
+};
+RTC_NOINIT_ATTR RailTrace g_trace;
+
+void trace_print(const char *why) {
+  if (g_trace.magic != kTraceMagic || g_trace.n == 0 || g_trace.n > kTraceN) return;
+  Log().printf("[mini] rail trace (%s): switch to %s, %u samples, %s\n", why,
+               g_trace.to_12v ? "12 V" : "5 V", g_trace.n,
+               g_trace.done ? "completed" : "INTERRUPTED BY A RESET");
+  char line[200];
+  size_t o = 0;
+  for (int i = 0; i < g_trace.n; i++) {
+    o += snprintf(line + o, sizeof line - o, " %u:%u/%d", g_trace.dt_ms[i], g_trace.mv[i],
+                  g_trace.ma[i]);
+    if (o > sizeof line - 24 || i == g_trace.n - 1) {
+      Log().printf("[mini]  t:mV/mA%s\n", line);
+      o = 0;
+    }
+  }
+}
+
+void nvs_put(const char *key, uint8_t v) {
+  Preferences p;
+  if (p.begin("ledmapper", false)) {
+    p.putUChar(key, v);
+    p.end();
+  }
+}
+
+// The on-board bus (PD controller, INA226 x4, expander, thermometer, and the compass / baro /
+// IMU) on the LP I2C controller: its pins are fixed at IO6 SDA / IO7 SCL, which is where the
+// board routes it, leaving the HP controller to the sensor bus on the Qwiic port. Pull-ups
+// are on the board (3V3A).
+constexpr uint32_t kBusHz = 400000;
+constexpr int kXferMs = 20;
+i2c_master_bus_handle_t g_bus = nullptr;
+SemaphoreHandle_t g_bus_mtx = nullptr;
+struct Dev {
+  uint8_t addr;
+  i2c_master_dev_handle_t h;
+};
+Dev g_devs[12] = {};
+
+bool bus_up() {
+  if (g_bus) return true;
+  i2c_master_bus_config_t bc = {};
+  bc.i2c_port = LP_I2C_NUM_0;
+  bc.sda_io_num = GPIO_NUM_6;
+  bc.scl_io_num = GPIO_NUM_7;
+  bc.lp_source_clk = LP_I2C_SCLK_DEFAULT;
+  bc.glitch_ignore_cnt = 7;
+  bc.flags.enable_internal_pullup = false;
+  const esp_err_t e = i2c_new_master_bus(&bc, &g_bus);
+  if (e != ESP_OK) {
+    g_bus = nullptr;
+    Log().printf("[mini] LP I2C bus create failed: %d\n", e);
+    return false;
+  }
+  return true;
+}
+
+i2c_master_dev_handle_t dev(uint8_t addr) {
+  for (auto &d : g_devs)
+    if (d.h && d.addr == addr) return d.h;
+  for (auto &d : g_devs) {
+    if (!d.h) {
+      i2c_device_config_t dc = {};
+      dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+      dc.device_address = addr;
+      dc.scl_speed_hz = kBusHz;
+      if (i2c_master_bus_add_device(g_bus, &dc, &d.h) != ESP_OK) {
+        d.h = nullptr;
+        return nullptr;
+      }
+      d.addr = addr;
+      return d.h;
+    }
+  }
+  return nullptr;
+}
+
+int xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
+  if (!g_bus_mtx) return -1;
+  xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
+  int r = -1;
+  if (bus_up()) {
+    i2c_master_dev_handle_t h = dev(addr);
+    if (h) {
+      const esp_err_t e = rn ? i2c_master_transmit_receive(h, wr, wn, rd, rn, kXferMs)
+                             : i2c_master_transmit(h, wr, wn, kXferMs);
+      r = e == ESP_OK ? 0 : -1;
+    }
+  }
+  xSemaphoreGive(g_bus_mtx);
+  if (r != 0) g_i2c_errors++;
+  return r;
+}
+bool wr8(uint8_t addr, uint8_t reg, uint8_t v) {
+  const uint8_t b[2] = {reg, v};
+  return xfer(addr, b, 2, nullptr, 0) == 0;
+}
+bool rd8(uint8_t addr, uint8_t reg, uint8_t *v) { return xfer(addr, &reg, 1, v, 1) == 0; }
+bool wr16be(uint8_t addr, uint8_t reg, uint16_t v) {
+  const uint8_t b[3] = {reg, (uint8_t)(v >> 8), (uint8_t)v};
+  return xfer(addr, b, 3, nullptr, 0) == 0;
+}
+bool rd16be(uint8_t addr, uint8_t reg, uint16_t *v) {
+  uint8_t b[2];
+  if (xfer(addr, &reg, 1, b, 2) != 0) return false;
+  *v = (uint16_t)((b[0] << 8) | b[1]);
+  return true;
+}
+// TPS25730 register read: [reg] Sr [count][data...] (TI SLVUCJ7 1.3.1). Returns the count the
+// part reported (may exceed n: the rest is not read), or -1.
+int pd_read(uint8_t reg, uint8_t *data, size_t n) {
+  uint8_t buf[66];
+  if (n > sizeof buf - 1) n = sizeof buf - 1;
+  if (xfer(kAddrPd, &reg, 1, buf, n + 1) != 0) return -1;
+  memcpy(data, buf + 1, n);
+  return buf[0];
+}
+
+bool g_ina_up[4] = {};
+bool ina_setup(int i) {
+  uint16_t mfr = 0, die = 0;
+  const uint8_t a = kInas[i].addr;
+  if (!rd16be(a, kInaRegMfr, &mfr) || !rd16be(a, kInaRegDie, &die) || mfr != kInaMfrId ||
+      die != kInaDieId) {
+    Log().printf("[mini] INA226 0x%02x: id %04x/%04x (want %04x/%04x)\n", a, mfr, die, kInaMfrId,
+                 kInaDieId);
+    return false;
+  }
+  bool ok = wr16be(a, kInaRegConfig, kInaConfig) && wr16be(a, kInaRegCal, ina_cal(kInas[i].shunt_uohm));
+  if (ok && i < 2) {
+    // Port monitors: a soft over-current alert onto the port's fault line (active low, the
+    // wire-OR with the eFuse PG), below the eFuse's trip.
+    ok = wr16be(a, kInaRegLimit, ina_sol_limit(kAlertMa, kInas[i].shunt_uohm)) &&
+         wr16be(a, kInaRegMask, kInaMaskSol);
+  }
+  return ok;
+}
+
+bool g_exp_up = false;
+bool exp_setup() {
+  uint8_t id = 0;
+  if (!rd8(kAddrExpander, kExpRegId, &id) || id != kExpId) {
+    Log().printf("[mini] AW9523B: id %02x (want %02x)\n", id, kExpId);
+    return false;
+  }
+  for (const RegWrite &w : kExpInit) {
+    if (!wr8(kAddrExpander, w.reg, w.val)) return false;
+  }
+  uint8_t in0;
+  return rd8(kAddrExpander, kExpRegIn0, &in0);  // clears INTN
+}
+
+// Level first, then output with both internal pulls off. Not gpio_reset_pin(): it turns the
+// internal pull-up on (~45k), which beats IO15's 100k pull-down and briefly selects the 12 V
+// rail, and the converter's inrush then browns the board out on every boot.
+void pin_out(int gpio, int level) {
+  gpio_set_level((gpio_num_t)gpio, level);
+  gpio_config_t c = {};
+  c.pin_bit_mask = 1ULL << gpio;
+  c.mode = GPIO_MODE_OUTPUT;
+  c.pull_up_en = GPIO_PULLUP_DISABLE;
+  c.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  c.intr_type = GPIO_INTR_DISABLE;
+  gpio_config(&c);
+  gpio_set_level((gpio_num_t)gpio, level);
+}
+
+// The 5 -> 12 V step, ramped. GPIO15 switches Q1, which parallels 17.4k onto the converter's
+// feedback divider; stepping it moves the setpoint at once, and the TPS552882 (no soft start
+// on a setpoint change) slews at its ~10 A inductor limit into 80 uF of output caps, which
+// pulls a 5 V USB input down and resets the board. PWM on GPIO15 well above the converter's
+// loop bandwidth averages the divider's bottom-leg conductance (linear in the duty, so the
+// output is too): sweeping 0 -> 100 % over kRampMs charges the caps at ~C x 7 V / kRampMs
+// (~2 mA) instead. Then GPIO15 is held high, no PWM. Ports are off throughout (the sequencer
+// drains them first). Samples the rail into the trace as it goes.
+constexpr uint32_t kRampHz = 40000, kRampMs = 300, kRampSteps = 60;
+void trace_sample(uint32_t t0) {
+  uint16_t sh = 0, bus = 0;
+  if (g_trace.n < kTraceN && rd16be(kInas[2].addr, kInaRegShunt, &sh) &&
+      rd16be(kInas[2].addr, kInaRegBus, &bus)) {
+    g_trace.dt_ms[g_trace.n] = (uint16_t)(millis() - t0);
+    g_trace.mv[g_trace.n] = (uint16_t)ina_bus_mv(bus);
+    g_trace.ma[g_trace.n] = (int16_t)ina_current_ma((int16_t)sh, kInas[2].shunt_uohm);
+    g_trace.n++;
+  }
+}
+void rail_soft_ramp(uint32_t t0) {
+  // 8-bit: the C6's LEDC runs from the 40 MHz XTAL here, so 40 kHz leaves 1000 counts (10-bit
+  // attach fails); 256 steps is plenty for a 60-step ramp.
+  if (!ledcAttach(kGpioRail12V, kRampHz, 8)) {
+    Log().printf("[mini] rail ramp: PWM attach failed, stepping\n");
+    gpio_set_level((gpio_num_t)kGpioRail12V, 1);
+    return;
+  }
+  for (uint32_t i = 1; i <= kRampSteps; i++) {
+    ledcWrite(kGpioRail12V, (255u * i) / kRampSteps);
+    vTaskDelay(pdMS_TO_TICKS(kRampMs / kRampSteps));
+    trace_sample(t0);
+  }
+  ledcDetach(kGpioRail12V);
+  pin_out(kGpioRail12V, 1);
+}
+
+void task(void *) {
+  Rail rail;
+  Port ports[2];
+  PortPolicy pol;
+  Snapshot s;
+  bool en_out[2] = {false, false};
+  bool exp_written = false;
+  uint32_t t_pd = 0, t_temp = 0, t_retry = 0;
+  uint32_t blink = 0;
+  uint16_t limit = 256;
+  bool first = true;
+  bool sel_out = false, tracing = false;
+  uint32_t trace_t0 = 0, r12_since = 0;
+  for (;;) {
+    const uint32_t now = millis();
+    // (Re)bring-up of anything that is not answering, at most every 2 s.
+    if (first || (int32_t)(now - t_retry) >= 2000) {
+      t_retry = now;
+      for (int i = 0; i < 4; i++) {
+        if (!g_ina_up[i]) g_ina_up[i] = ina_setup(i);
+      }
+      if (!g_exp_up) {
+        g_exp_up = exp_setup();
+        exp_written = false;
+      }
+      if (first) {
+        uint16_t id = 0;
+        const bool tmp = rd16be(kAddrTemp, kTmpRegId, &id) && tmp117_id_ok(id);
+        Log().printf("[mini] up: ina %d%d%d%d expander %d tmp117 %d (id %04x)\n", g_ina_up[0],
+                     g_ina_up[1], g_ina_up[2], g_ina_up[3], g_exp_up, tmp, id);
+      }
+    }
+    // Monitors.
+    for (int i = 0; i < 4; i++) {
+      uint16_t sh = 0, bus = 0;
+      s.ina_ok[i] = g_ina_up[i] && rd16be(kInas[i].addr, kInaRegShunt, &sh) &&
+                    rd16be(kInas[i].addr, kInaRegBus, &bus);
+      if (s.ina_ok[i]) {
+        s.ma[i] = ina_current_ma((int16_t)sh, kInas[i].shunt_uohm);
+        s.mv[i] = ina_bus_mv(bus);
+      } else if (g_ina_up[i]) {
+        g_ina_up[i] = false;  // re-set up next round (a brown-out resets its CAL)
+      }
+    }
+    if (first || (int32_t)(now - t_temp) >= (int32_t)kTempPeriodMs) {
+      t_temp = now;
+      uint16_t raw = 0;
+      s.temp_ok = rd16be(kAddrTemp, kTmpRegTemp, &raw);
+      if (s.temp_ok) s.temp_mdeg = tmp117_mdeg((int16_t)raw);
+    }
+    if (first || (int32_t)(now - t_pd) >= (int32_t)kPdPeriodMs) {
+      t_pd = now;
+      uint8_t pdo[6] = {}, rdo[4] = {};
+      const int np = pd_read(kPdRegActivePdo, pdo, sizeof pdo);
+      const int nr = pd_read(kPdRegActiveRdo, rdo, sizeof rdo);
+      s.pd_ok = np >= 0 && nr >= 0;
+      static uint8_t last_raw[10] = {0xFF};
+      uint8_t raw[10];
+      memcpy(raw, pdo, 6);
+      memcpy(raw + 6, rdo, 4);
+      if (s.pd_ok && memcmp(raw, last_raw, sizeof raw) != 0) {
+        memcpy(last_raw, raw, sizeof raw);
+        Log().printf("[mini] pd raw: 0x34[%d]=%02x%02x%02x%02x%02x%02x 0x35[%d]=%02x%02x%02x%02x\n", np,
+                     pdo[0], pdo[1], pdo[2], pdo[3], pdo[4], pdo[5], nr, rdo[0], rdo[1], rdo[2], rdo[3]);
+      }
+      const Contract c = s.pd_ok ? contract_from(pdo, rdo) : Contract{};
+      if (s.pd_ok && (first || c.pd != s.contract.pd || c.mv != s.contract.mv ||
+                      c.ma != s.contract.ma)) {
+        Log().printf("[mini] pd contract: %s %lu mV %lu mA%s\n", c.pd ? "PD" : "none (USB default)",
+                     (unsigned long)c.mv, (unsigned long)c.ma, c.mismatch ? " MISMATCH" : "");
+      }
+      s.contract = c;
+    }
+    // Faults (expander inputs).
+    s.exp_ok = g_exp_up && rd8(kAddrExpander, kExpRegIn0, &s.exp_in0);
+    if (g_exp_up && !s.exp_ok) g_exp_up = false;
+    // Rail.
+    if (g_clear) {
+      g_clear = false;
+      rail.clear_fault();
+      for (auto &p : ports) p.step(now, false, false, pol);  // off clears a lockout
+    }
+    // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
+    // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
+    rail.request(g_want_12v);
+    const bool ports_off = !en_out[0] && !en_out[1];
+    const Rail::Out ro = rail.step(now, ports_off, s.ina_ok[2] ? s.mv[2] : 0);
+    if (ro.sel_12v != sel_out) {
+      if (ro.sel_12v) {
+        nvs_put("mini_r12try", 1);  // cleared once 12 V has held; a reset first = fail-safe
+        r12_since = now;
+      }
+      g_trace.magic = kTraceMagic;
+      g_trace.to_12v = ro.sel_12v;
+      g_trace.done = 0;
+      g_trace.n = 0;
+      trace_t0 = now;
+      tracing = true;
+      if (ro.sel_12v) {
+        rail_soft_ramp(trace_t0);
+      } else {
+        gpio_set_level((gpio_num_t)kGpioRail12V, 0);
+      }
+      sel_out = ro.sel_12v;
+      Log().printf("[mini] rail switch -> %s (GPIO15=%d)\n", sel_out ? "12 V" : "5 V", sel_out);
+    }
+    if (r12_since && sel_out && rail.state() == Rail::kReady && now - r12_since > 5000) {
+      nvs_put("mini_r12try", 0);
+      r12_since = 0;
+      Log().printf("[mini] 12 V rail held 5 s: confirmed\n");
+    }
+    if (!sel_out) r12_since = 0;
+    while (tracing) {
+      uint16_t sh = 0, bus = 0;
+      const uint32_t t = millis();
+      if (rd16be(kInas[2].addr, kInaRegShunt, &sh) && rd16be(kInas[2].addr, kInaRegBus, &bus) &&
+          g_trace.n < kTraceN) {
+        g_trace.dt_ms[g_trace.n] = (uint16_t)(t - trace_t0);
+        g_trace.mv[g_trace.n] = (uint16_t)ina_bus_mv(bus);
+        g_trace.ma[g_trace.n] = (int16_t)ina_current_ma((int16_t)sh, kInas[2].shunt_uohm);
+        g_trace.n++;
+      }
+      if (t - trace_t0 >= 600 || g_trace.n >= kTraceN) {
+        g_trace.done = 1;
+        tracing = false;
+        trace_print("live");
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    // Ports.
+    pol.ramp_ms = ro.sel_12v ? 100 : 60;
+    const uint8_t fault_bits[2] = {kExpFault0, kExpFault1};
+    for (int i = 0; i < 2; i++) {
+      const bool want = ((g_port_want >> i) & 1) && ro.ports_allowed && s.exp_ok;
+      const bool fault_low = !(s.exp_in0 & fault_bits[i]);
+      en_out[i] = ports[i].step(now, want, fault_low, pol);
+      s.port_want[i] = (g_port_want >> i) & 1;
+      s.port[i] = ports[i].state();
+      s.port_tries[i] = ports[i].tries();
+      s.port_trips[i] = ports[i].trips();
+    }
+    if (g_exp_up) {
+      static uint8_t last = 0xFF;
+      const uint8_t o = exp_out1(en_out[0], en_out[1]);
+      if (!exp_written || o != last) {
+        if (wr8(kAddrExpander, kExpRegOut1, o)) {
+          last = o;
+          exp_written = true;
+        }
+      }
+    }
+    // Soft start: a port that just came on starts at 1/10 scale and the limiter releases from
+    // there, so a full-white frame on a newly powered strip can't brown out the input before
+    // the first current sample.
+    for (int i = 0; i < 2; i++) {
+      if (en_out[i] && !s.port_en[i] && limit > kSoftStartQ8) limit = kSoftStartQ8;
+    }
+    // Budget and current limiter: fast attack, slow release.
+    s.budget = budget(s.contract, rail.sel_12v() ? kRail12Mv : kRail5Mv);
+    {
+      uint32_t worst_q8 = 256;
+      auto clamp = [&](int32_t ma, uint32_t lim) {
+        if (ma > 0 && lim && (uint32_t)ma > lim) {
+          const uint32_t q = lim * 256u / (uint32_t)ma;
+          if (q < worst_q8) worst_q8 = q;
+        }
+        if (lim == 0 && ma > 50) worst_q8 = 0;
+      };
+      if (s.ina_ok[0]) clamp(s.ma[0], s.budget.port_ma[0]);
+      if (s.ina_ok[1]) clamp(s.ma[1], s.budget.port_ma[1]);
+      if (s.ina_ok[2]) clamp(s.ma[2], s.budget.total_ma);
+      if (worst_q8 < 256) {
+        limit = (uint16_t)((uint32_t)limit * worst_q8 / 256);
+        if (limit < 8) limit = 8;
+      } else if (limit < 256) {
+        limit = limit + 2 > 256 ? 256 : limit + 2;  // ~6 s from floor to full
+      }
+      g_limit_q8 = limit;
+    }
+    s.limit_q8 = limit;
+    for (int i = 0; i < 2; i++) s.port_en[i] = en_out[i];
+    s.rail = rail.state();
+    s.rail_fault = rail.last_fault();
+    s.rail_want_12v = rail.want_12v();
+    s.rail_sel_12v = rail.sel_12v();
+    s.i2c_errors = g_i2c_errors;
+    s.t_ms = now;
+    // Indicators: green = powered; orange = 12 V rail (steady), blinking on any fault.
+    const bool faulted = rail.state() == Rail::kFault || ports[0].state() >= Port::kBackoff ||
+                         ports[1].state() >= Port::kBackoff;
+    blink++;
+    gpio_set_level((gpio_num_t)kGpioPowerLed, 0);
+    gpio_set_level((gpio_num_t)kGpioStatusLed,
+                   faulted ? ((blink / 5) & 1) : (rail.sel_12v() ? 0 : 1));
+    taskENTER_CRITICAL(&g_mux);
+    g_snap = s;
+    taskEXIT_CRITICAL(&g_mux);
+    first = false;
+    vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
+  }
+}
+
+const char *contract_str(const Contract &c, char *b, size_t n) {
+  snprintf(b, n, "%s%lu.%02luV/%lu.%02luA", c.pd ? "PD " : "usb ", (unsigned long)(c.mv / 1000),
+           (unsigned long)(c.mv % 1000 / 10), (unsigned long)(c.ma / 1000),
+           (unsigned long)(c.ma % 1000 / 10));
+  return b;
+}
+
+}  // namespace
+
+void begin() {
+  // Safe states first: 5 V rail, expander out of reset (its outputs come up with both ENs
+  // low), Qwiic port off (IO8 high; it is also a strap, so only after boot).
+  pin_out(kGpioRail12V, 0);
+  pin_out(kGpioExpReset, 1);
+  pin_out(kGpioQwiicEnN, 1);  // off until the persisted setting below
+  pin_out(kGpioStatusLed, 1);
+  pin_out(kGpioPowerLed, 0);
+  delayMicroseconds(10);
+  Preferences p;
+  if (p.begin("ledmapper", true)) {
+    g_want_12v = p.getUChar("mini_rail", 0) != 0;
+    g_port_want = p.getUChar("mini_pen", 0x3) & 0x3;
+    g_qwiic_on = p.getUChar("mini_qwiic", 1) != 0;
+    const bool r12_failed = p.getUChar("mini_r12try", 0) != 0;
+    p.end();
+    if (r12_failed) {
+      // The last 12 V switch was followed by a reset before the rail held 5 s: stay at 5 V
+      // until asked again (MINI RAIL 12), instead of looping.
+      g_want_12v = false;
+      nvs_put("mini_rail", 0);
+      nvs_put("mini_r12try", 0);
+      g_failsafe = true;
+      Log().printf("[mini] FAIL-SAFE: the last switch to 12 V reset the board; rail held at 5 V\n");
+    }
+  }
+  if (g_trace.magic == kTraceMagic && !g_trace.done) trace_print("previous boot");
+  else if (g_trace.magic != kTraceMagic) g_trace.n = 0;
+  Log().printf("[mini] board driver: rail %s requested, ports %s%s\n", g_want_12v ? "12 V" : "5 V",
+               (g_port_want & 1) ? "0" : "-", (g_port_want & 2) ? "1" : "-");
+  // Qwiic port power (TPS2552 switch, IO8 active low): on by default, so a module on the port
+  // is on the sensor bus when sensor_begin probes it (begin runs right after; the driver VM
+  // and scan_i2c bring the bus up on demand either way).
+  gpio_set_level((gpio_num_t)kGpioQwiicEnN, g_qwiic_on ? 0 : 1);
+  if (g_qwiic_on) delay(5);  // the switch's soft start + a module's power-on
+  g_bus_mtx = xSemaphoreCreateMutex();
+  if (xTaskCreate(task, "mini", 4096, nullptr, 4, &g_task) != pdPASS) {
+    g_task = nullptr;
+    Log().printf("[mini] task create FAILED\n");
+  }
+}
+
+uint16_t limit_q8() { return g_limit_q8; }
+
+void snapshot(Snapshot *out) {
+  taskENTER_CRITICAL(&g_mux);
+  *out = g_snap;
+  taskEXIT_CRITICAL(&g_mux);
+}
+
+void set_rail_12v(bool v12) {
+  g_want_12v = v12;
+  Preferences p;
+  if (p.begin("ledmapper", false)) {
+    p.putUChar("mini_rail", v12 ? 1 : 0);
+    p.end();
+  }
+}
+
+void set_port(int port, bool on) {
+  if (port < 0 || port > 1) return;
+  uint8_t w = g_port_want;
+  w = on ? (w | (1u << port)) : (w & ~(1u << port));
+  g_port_want = w;
+  Preferences p;
+  if (p.begin("ledmapper", false)) {
+    p.putUChar("mini_pen", w);
+    p.end();
+  }
+}
+
+void clear_faults() { g_clear = true; }
+
+void set_qwiic(bool on) {
+  g_qwiic_on = on;
+  gpio_set_level((gpio_num_t)kGpioQwiicEnN, on ? 0 : 1);
+  nvs_put("mini_qwiic", on ? 1 : 0);
+}
+
+void log_status() {
+  Snapshot s;
+  snapshot(&s);
+  char c[40];
+  Log().printf(
+      "[mini] rail %s %s%s %lumV %ldmA | p0 %s %ldmA p1 %s %ldmA | qwiic %lumV %ldmA | in %s | "
+      "%ld.%01ldC | budget %lumA/%lumA lim %u/256 | faults %02x i2c_err %lu\n",
+      s.rail_sel_12v ? "12V" : "5V", Rail::name(s.rail),
+      s.rail == Rail::kFault ? (s.rail_fault == Rail::kFaultOver    ? "(over)"
+                                : s.rail_fault == Rail::kFaultUnder ? "(under)"
+                                                                    : "(no settle)")
+                             : "",
+      (unsigned long)s.mv[2], (long)s.ma[2], Port::name(s.port[0]), (long)s.ma[0],
+      Port::name(s.port[1]), (long)s.ma[1], (unsigned long)s.mv[3], (long)s.ma[3],
+      contract_str(s.contract, c, sizeof c), (long)(s.temp_mdeg / 1000),
+      (long)(labs(s.temp_mdeg) % 1000 / 100), (unsigned long)s.budget.port_ma[0],
+      (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors);
+}
+
+bool console(const char *line, size_t len) {
+  if (len < 4 || strncasecmp(line, "MINI", 4) != 0) return false;
+  char buf[96];
+  const size_t n = len - 4 < sizeof buf - 1 ? len - 4 : sizeof buf - 1;
+  memcpy(buf, line + 4, n);
+  buf[n] = 0;
+  char *save = nullptr;
+  const char *cmd = strtok_r(buf, " \t\r\n", &save);
+  if (!cmd || !strcasecmp(cmd, "STATUS")) {
+    log_status();
+    return true;
+  }
+  if (!strcasecmp(cmd, "RAIL")) {
+    const char *v = strtok_r(nullptr, " \t\r\n", &save);
+    if (v && (!strcmp(v, "12") || !strcmp(v, "5"))) {
+      lm_board_power_set(!strcmp(v, "12") ? 12000 : 5000, -1, -1, 0);
+      Log().printf("[mini] rail -> %s V saved (ports drain, ramp, settle, verify)\n", v);
+    } else {
+      Log().printf("[mini] usage: MINI RAIL 5|12\n");
+    }
+    return true;
+  }
+  if (!strcasecmp(cmd, "PORT")) {
+    const char *pn = strtok_r(nullptr, " \t\r\n", &save);
+    const char *v = strtok_r(nullptr, " \t\r\n", &save);
+    if (pn && v && (pn[0] == '0' || pn[0] == '1')) {
+      const bool on = !strcasecmp(v, "ON") || !strcmp(v, "1");
+      set_port(pn[0] - '0', on);
+      Log().printf("[mini] port %c -> %s\n", pn[0], on ? "on" : "off");
+    } else {
+      Log().printf("[mini] usage: MINI PORT 0|1 ON|OFF\n");
+    }
+    return true;
+  }
+  if (!strcasecmp(cmd, "QWIIC")) {
+    const char *v = strtok_r(nullptr, " \t\r\n", &save);
+    if (v) {
+      set_qwiic(!strcasecmp(v, "ON") || !strcmp(v, "1"));
+    }
+    Log().printf("[mini] qwiic power %s\n", g_qwiic_on ? "on" : "off");
+    return true;
+  }
+  if (!strcasecmp(cmd, "TRACE")) {
+    trace_print("last");
+    return true;
+  }
+  if (!strcasecmp(cmd, "CLEAR")) {
+    clear_faults();
+    Log().printf("[mini] faults cleared (rail re-sequences, locked-out ports retry)\n");
+    return true;
+  }
+  if (!strcasecmp(cmd, "PD")) {
+    // Read-only survey of the PD controller's host interface: every register's byte count,
+    // and the contract and source caps decoded. Reads only.
+    uint8_t d[64];
+    char line_out[200];
+    size_t o = 0;
+    for (int r = 0; r < 0x80; r++) {
+      const int cnt = pd_read((uint8_t)r, d, 0);
+      if (cnt > 0 && o + 12 < sizeof line_out) o += snprintf(line_out + o, sizeof line_out - o, " %02x:%d", r, cnt);
+      if (o + 12 >= sizeof line_out || r == 0x7F) {
+        if (o) Log().printf("[mini] pd regs (addr:count)%s\n", line_out);
+        o = 0;
+      }
+    }
+    const uint8_t dump[] = {0x01, 0x03, 0x0F, 0x1A, 0x30, 0x31, 0x33, 0x34, 0x35, 0x37, 0x3F, 0x40};
+    for (uint8_t r : dump) {
+      const int cnt = pd_read(r, d, sizeof d);
+      if (cnt <= 0) continue;
+      o = 0;
+      for (int i = 0; i < cnt && i < (int)sizeof d && o + 4 < sizeof line_out; i++) {
+        o += snprintf(line_out + o, sizeof line_out - o, "%02x", d[i]);
+      }
+      Log().printf("[mini] pd 0x%02x [%d] %s\n", r, cnt, line_out);
+    }
+    const int nc = pd_read(0x30, d, 29);
+    if (nc > 0) {
+      const int k = d[0] & 7;
+      for (int i = 0; i < k; i++) {
+        const Pdo p = decode_pdo(le32(d + 1 + 4 * i));
+        Log().printf("[mini] source pdo %d: kind %d %lu-%lu mV %lu mA %lu mW\n", i + 1, (int)p.kind,
+                     (unsigned long)p.mv_min, (unsigned long)p.mv_max, (unsigned long)p.ma,
+                     (unsigned long)pdo_max_mw(p));
+      }
+    }
+    return true;
+  }
+  if (!strcasecmp(cmd, "I2C")) {
+    // MINI I2C <addr> <reg> <n>: raw register read (hex addr/reg).
+    const char *a = strtok_r(nullptr, " \t\r\n", &save);
+    const char *r = strtok_r(nullptr, " \t\r\n", &save);
+    const char *c = strtok_r(nullptr, " \t\r\n", &save);
+    if (a && r) {
+      uint8_t reg = (uint8_t)strtoul(r, nullptr, 16);
+      int cnt = c ? atoi(c) : 1;
+      if (cnt < 1) cnt = 1;
+      if (cnt > 32) cnt = 32;
+      uint8_t d[32];
+      const int e = xfer((uint8_t)strtoul(a, nullptr, 16), &reg, 1, d, cnt);
+      char out[100];
+      size_t o = 0;
+      for (int i = 0; i < cnt && e == 0; i++) o += snprintf(out + o, sizeof out - o, " %02x", d[i]);
+      out[o] = 0;
+      Log().printf("[mini] i2c %s reg %02x: %s%s\n", a, reg, e ? "error" : "", out);
+    }
+    return true;
+  }
+  Log().printf("[mini] commands: STATUS | RAIL 5|12 | PORT 0|1 ON|OFF | QWIIC ON|OFF | CLEAR | TRACE | PD | I2C addr reg n\n");
+  return true;
+}
+
+}  // namespace mini_board
+
+extern "C" void lm_board_power_get(LmBoardPower *o) {
+  using namespace mini_board;
+  if (!o) return;
+  Snapshot s;
+  snapshot(&s);
+  *o = LmBoardPower{};
+  o->supported = 1;
+  o->rail_want_12v = g_want_12v;
+  o->rail_sel_12v = s.rail_sel_12v;
+  o->rail_state = (uint8_t)s.rail;
+  o->rail_fault = (uint8_t)s.rail_fault;
+  o->pd = s.contract.pd;
+  o->port_want = g_port_want;
+  o->qwiic_on = g_qwiic_on;
+  o->failsafe = g_failsafe;
+  for (int i = 0; i < 2; i++) {
+    o->port_state[i] = (uint8_t)s.port[i];
+    o->port_en[i] = s.port_en[i];
+    o->port_mv[i] = s.mv[i];
+    o->port_ma[i] = s.ma[i];
+    o->port_trips[i] = s.port_trips[i];
+  }
+  for (int i = 0; i < 4; i++) o->ina_ok |= s.ina_ok[i] ? (1u << i) : 0;
+  o->limit_q8 = s.limit_q8;
+  o->contract_mv = s.contract.mv;
+  o->contract_ma = s.contract.ma;
+  o->rail_mv = s.mv[2];
+  o->rail_ma = s.ma[2];
+  o->budget_total_ma = s.budget.total_ma;
+  o->budget_port_ma = s.budget.port_ma[0];
+  o->qwiic_mv = s.mv[3];
+  o->qwiic_ma = s.ma[3];
+  o->temp_mdeg = s.temp_mdeg;
+  o->i2c_errors = s.i2c_errors;
+  o->t_ms = s.t_ms;
+}
+
+extern "C" int32_t lm_board_power_set(int32_t rail_mv, int32_t port_mask, int32_t qwiic,
+                                      int32_t clear) {
+  using namespace mini_board;
+  if (rail_mv != -1 && rail_mv != 5000 && rail_mv != 12000) return LM_BP_BAD_VALUE;
+  if (port_mask != -1 && (port_mask & ~3)) return LM_BP_BAD_VALUE;
+  if (clear > 0) clear_faults();
+  if (port_mask != -1) {
+    set_port(0, port_mask & 1);
+    set_port(1, (port_mask >> 1) & 1);
+  }
+  if (qwiic != -1) set_qwiic(qwiic != 0);
+  if (rail_mv != -1) set_rail_12v(rail_mv == 12000);
+  Log().printf("[mini] board power set (network): rail %ld ports %ld qwiic %ld clear %ld\n",
+               (long)rail_mv, (long)port_mask, (long)qwiic, (long)clear);
+  return LM_BP_OK;
+}
+
+#else  // !LM_BOARD_SPLANC_MINI
+
+namespace mini_board {
+void begin() {}
+uint16_t limit_q8() { return 256; }
+void snapshot(Snapshot *out) { *out = Snapshot(); }
+void set_rail_12v(bool) {}
+void set_port(int, bool) {}
+void clear_faults() {}
+void set_qwiic(bool) {}
+void log_status() {}
+bool console(const char *, size_t) { return false; }
+}  // namespace mini_board
+extern "C" void lm_board_power_get(LmBoardPower *out) {
+  if (out) *out = LmBoardPower{};
+}
+extern "C" int32_t lm_board_power_set(int32_t, int32_t, int32_t, int32_t) {
+  return LM_BP_UNSUPPORTED;
+}
+
+#endif

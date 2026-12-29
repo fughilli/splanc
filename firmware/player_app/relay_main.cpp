@@ -44,10 +44,12 @@
 #include <unistd.h>
 
 #include "device_cert.h"
+#include "firmware/player_app/fs_mount_idf.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #include "firmware/player_app/build_info.h"    // generated: LM_GIT_COMMIT / LM_VERSION
 #include "firmware/player_app/improv_codec.h"
+#include "firmware/player_app/panic_nest.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
@@ -75,6 +77,7 @@ struct LmRelayChunk {
 };
 int32_t lm_relay_upload_chunk(const uint8_t *frame, size_t len, LmRelayChunk *out);
 uint32_t lm_relay_frame_len(const uint8_t *head, size_t len);
+int32_t lm_relay_storage_lost_info(uint8_t *out, size_t cap);
 int32_t lm_relay_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out, size_t cap);
 }
 
@@ -112,6 +115,8 @@ constexpr int32_t kArmSetDeviceName = 27;
 constexpr int32_t kArmUploadChunk = 29;
 constexpr int32_t kArmSubmitEffect = 21;
 constexpr int32_t kArmGetTlsInfo = 45;
+constexpr int32_t kArmGetStorage = 174;
+constexpr int32_t kArmResetStorage = 177;
 constexpr int32_t kArmOtaBegin = 70;
 constexpr int32_t kArmGetOtaStatus = 74;
 constexpr int32_t kArmOtaReboot = 75;
@@ -123,6 +128,8 @@ constexpr int32_t kArmMeshAdmin = 101;
 constexpr int32_t kArmGetDeviceLogMesh = 161;
 // Whether handle()'s reply may be dropped on a full send window (lm_ws_reply_droppable).
 bool g_reply_droppable = false;
+// millis() of an accepted reset_storage for this chip's lost storage (0: none).
+uint32_t g_storage_reset_at = 0;
 constexpr int32_t kArmMeshSend = 99;
 // ServerMessage arm of an error reply (a local part the P4 refused).
 constexpr int32_t kArmErrorReply = 9;
@@ -709,6 +716,8 @@ extern "C" uint32_t lm_clock_zone_get(const uint8_t **rule, uint32_t *rule_len,
 extern "C" uint32_t lm_clock_mesh(int64_t, int64_t, int64_t, int64_t, uint32_t, uint16_t, bool) {
   return 0;
 }
+extern "C" void lm_clock_user_get(uint16_t, uint32_t *out) { out[0] = out[1] = out[2] = out[3] = 0; }
+extern "C" void lm_clock_user_mesh(const uint32_t *, bool, int64_t, int64_t) {}
 extern "C" uint32_t lm_clock_mesh_zone(const uint8_t *, uint32_t, const uint8_t *, uint32_t) {
   return 0;
 }
@@ -745,6 +754,20 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
       g_stats.local++;
       return n > 0 ? (int)n : -1;
     }
+  }
+  // This chip's own storage (certificate, mesh key) didn't mount (fs_mount.h): report and
+  // reset that one first. Once it works, both arms are the P4's.
+  if (!g_fs_ok && (arm == kArmGetStorage || arm == kArmResetStorage)) {
+    g_stats.local++;
+    if (arm == kArmResetStorage) {
+      if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
+        g_stats.kiosk_refused++;
+        return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+      }
+      g_storage_reset_at = millis() | 1;
+    }
+    const int32_t n = lm_relay_storage_lost_info(tx, sizeof tx);
+    return n > 0 ? (int)n : -1;
   }
   // The mesh's membership and listing are this chip's: the mesh layer runs here. A kiosk
   // (the P4's player state) refuses them on a session its owner has not unlocked, as a C6
@@ -922,11 +945,9 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 namespace {
 
 bool fs_mount() {
-  esp_vfs_littlefs_conf_t conf = {};
-  conf.base_path = kFsBase;
-  conf.partition_label = kFsPartition;
-  conf.format_if_mount_failed = true;
-  return esp_vfs_littlefs_register(&conf) == ESP_OK;
+  // Never formats a storage that holds something (fs_mount.h, #2041).
+  lm_fs::IdfOps ops = {kFsBase, kFsPartition};
+  return lm_fs::mount_keep_data(ops) != lm_fs::State::kFailed;
 }
 
 // -- the Wi-Fi rejoin policy (wifi_ffi.rs <-> netstack_transport), as the player -----
@@ -1296,12 +1317,23 @@ void setup() {
   };
   Log().printf("[boot] reset_reason=%d relay %s (%s%s)\n", (int)esp_reset_reason(), LM_VERSION,
                LM_GIT_COMMIT_SHORT, LM_GIT_DIRTY ? "-dirty" : "");
+  // The last panic's first exception (panic_nest.c, #2109).
+  if (lm_panic_note.magic == LM_PANIC_NOTE_NESTED || lm_panic_note.magic == LM_PANIC_NOTE_FIRST)
+    Log().printf("[panic] last panic: mcause=%lx mepc=%08lx mtval=%08lx%s nested_mepc=%08lx\n",
+                 (unsigned long)lm_panic_note.mcause, (unsigned long)lm_panic_note.mepc,
+                 (unsigned long)lm_panic_note.mtval,
+                 lm_panic_note.magic == LM_PANIC_NOTE_NESTED ? " (its handler faulted: reset)" : "",
+                 (unsigned long)lm_panic_note.nested_mepc);
+  lm_panic_note.magic = 0;
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
   ota_app_boot();
   Log().printf("[flash] auto-suspend %s jedec=%06lx\n", fsus == LM_FLASH_SUSPEND_ON ? "on" : "off",
                (unsigned long)jedec);
   g_fs_ok = fs_mount();
-  if (!g_fs_ok) Log().printf("[relay] littlefs mount failed: the TLS identity is RAM-only\n");
+  if (!g_fs_ok) {
+    Log().printf("[relay] littlefs mount failed: left untouched, the TLS identity is RAM-only\n");
+    if (lm_incident_capture) lm_incident_capture(lm_incident::kStorageLost, "storage-c6", 0, 0);
+  }
   g_prefs.begin("ledmapper");
   identity_begin();
   Log().printf("[relay] identity %s / \"%s\"\n", g_mac, g_name);
@@ -1335,6 +1367,13 @@ void loop() {
   poll_staged_reports();
   poll_fx_copy();
   poll_wifi_policy();
+  if (g_storage_reset_at != 0 && millis() - g_storage_reset_at > 1500) {  // the reply is out
+    g_storage_reset_at = 0;
+    const esp_err_t err = esp_littlefs_format(kFsPartition);
+    Log().printf("[fs] storage reset by the user: format %s; restarting\n", err == ESP_OK ? "ok" : "FAILED");
+    netstack_prepare_restart();  // planned_restart.h's step for this chip: no LED or DDP DMA here
+    esp_restart();
+  }
   {
     // OTA health: nothing renders here, so "alive" is the loop itself. Offline / manual
     // (outside a join window): the board isn't supposed to reach a network, so a fresh

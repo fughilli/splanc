@@ -28,7 +28,7 @@ import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
 import { PARTIAL_MAP_TEXT, PartialMapError } from "../../geom/mapComplete";
 import type { Router } from "../app/router";
-import { loadCreds } from "./bridgeLive";
+import { loadCreds } from "../../net/bridgeHub";
 import { formatMapCardDate, renderMapCardMeta, type MapCardMeta } from "./libraryCard";
 
 /** mapStore as the service's library. */

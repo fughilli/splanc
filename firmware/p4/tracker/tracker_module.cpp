@@ -53,6 +53,8 @@
 
 #include "firmware/p4/tracker/tracker_service.h"
 #include "firmware/p4/tracker/tracker_start.h"
+#include "firmware/p4/tracker/usb_tracker.h"
+#include "firmware/player_app/incident.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/player_module.h"
 
@@ -347,6 +349,14 @@ void begin() {
 volatile int g_synth_req = 0;
 #endif
 
+// Into the lamp's event list, once per boot (the app's words: deviceLogRecords.ts). The ring
+// takes one record of a kind every 10 s, so asked until it took this one.
+void tell_not_running() {
+  static bool told = false;
+  if (told || !lm_incident_capture) return;
+  told = lm_incident_capture(lm_incident::kAllocFail, "tracker", 0, 0);
+}
+
 void start_when_wanted() {
 #ifdef LM_TRACKER_BENCH
   if (g_synth_req && !g_started && !g_start_failed) {
@@ -364,8 +374,11 @@ void start_when_wanted() {
     return;
   }
 #endif
+  if (g_started && tracker_usb_host_failed()) tell_not_running();
   const bool configured = g_mount_valid || g_lh_heard || g_seen;
   if (!trk::want_start(g_started, g_start_failed, lm_module_boot_confirmed(), configured)) return;
+  static trk::Retry retry;
+  if (!retry.due(esp_timer_get_time())) return;
   lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
   // Until the tracker is configured: below render (10) and the loop (9). Configured (tracking
   // or not): above render and the transmit task (11), so light goes into the kernel at once
@@ -385,7 +398,12 @@ void start_when_wanted() {
       nvs_close(h);
     }
   } else {
-    g_start_failed = true;  // logged by the service; off until the next boot
+    // For want of memory (internal RAM, or PSRAM for its queues): nothing of it runs. Asked
+    // again for as long as the lamp is on.
+    const bool told = retry.tell();
+    retry.again(esp_timer_get_time());
+    if (retry.tell() && !told) lm_module_log("[tracker] still no room: trying again every %d s\n", (int)(trk::kSlowUs / 1000000));
+    if (retry.tell()) tell_not_running();
   }
 }
 

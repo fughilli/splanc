@@ -121,6 +121,8 @@ export const INCIDENT_KINDS: readonly string[] = [
   "gateway_busy",
   "wifi_lost",
   "loop_stall",
+  "boot_died",
+  "storage_lost",
 ];
 
 export const MESH_ROLES = ["off", "listening", "member", "gateway"] as const;
@@ -291,6 +293,8 @@ export function incidentTitle(r: IncidentRecord): string {
     case 4:
       return `restarting${r.tag && r.tag !== "restart" ? ` (${r.tag})` : ""}`;
     case 5:
+      // An ESP32-P4 lamp's tracker was refused memory; it asks again (tracker_module.cpp).
+      if (r.tag === "tracker") return "the Vive tracker could not start yet. The lamp keeps trying";
       return `out of memory (${r.arg} B allocation failed)`;
     case 6:
       return "the P4 stopped answering";
@@ -300,6 +304,10 @@ export function incidentTitle(r: IncidentRecord): string {
       return `lost Wi-Fi (reason ${r.code})`;
     case 9:
       return `main loop stalled ${msLabel(r.arg)}`;
+    case 10:
+      return "stopped while starting, then started again";
+    case 11:
+      return r.tag === "storage-c6" ? "the Wi-Fi chip's storage could not be read" : "the storage could not be read";
     default:
       return r.kindName.replace(/_/g, " ");
   }

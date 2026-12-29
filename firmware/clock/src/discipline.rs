@@ -24,8 +24,10 @@
 //! runs on its first sample (no later offer taken, at most
 //! `first_step_window_us` old), an offer from the same source that is at least
 //! twice as certain steps it too, so a coarse first SNTP sample (a slow round
-//! trip at boot) is not slewed out for minutes. Every later correction under
-//! the threshold, and any from another source, is slewed.
+//! trip at boot) is not slewed out for minutes. A time carried over a restart is
+//! as coarse (nobody knows how long the restart took): the first offer from any
+//! source that is twice as certain steps it, however late it comes. Every other
+//! correction under the threshold is slewed.
 //!
 //! The mesh is one source with one word at a time: an offer from it that
 //! contradicts the time held from it (further off than both errors allow)
@@ -424,9 +426,12 @@ impl WallClock {
                 }
                 // The clock still runs on its first sample, and this one from the
                 // same source is clearly better: correct it now, not over minutes.
+                // What a restart carried over counts as such for any source.
+                let coarse = cur.source == Source::Carry
+                    || offer.source == cur.source
+                        && now_mono_us.saturating_sub(cur.at_mono_us) <= self.cfg.first_step_window_us;
                 let first_fix = self.gen == 1
-                    && offer.source == cur.source
-                    && now_mono_us.saturating_sub(cur.at_mono_us) <= self.cfg.first_step_window_us
+                    && coarse
                     && new_unc.saturating_mul(2) <= cur_unc;
                 if delta.saturating_abs() > self.cfg.step_threshold_us || (first_fix && delta != 0) {
                     self.slew_r0_us = 0;
