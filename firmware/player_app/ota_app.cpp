@@ -49,6 +49,7 @@ bool g_network_required = false; // the loader was online when it booted us
 const esp_partition_t *g_loader = nullptr;
 const esp_partition_t *g_slot = nullptr;
 uint32_t g_handoff_at = 0;       // restart into the loader then (0 = none)
+bool g_older_offer = false;      // ... with an older package, over an image that isn't proven
 uint32_t g_app_version = 0;      // manifest version of this image (0 unknown)
 bool g_version_checked = false;
 char g_last[24] = "";
@@ -349,6 +350,16 @@ void ota_app_to_loader() {
   esp_restart();  // in setup(): nothing runs yet that would have to stop
 }
 
+void ota_app_restore_version() {
+  if (!ota_layout()) return;
+  Preferences p;
+  if (!p.begin(kOtaNs, false)) return;
+  if (lm_trial::restore_version(p))
+    Log().printf("[ota] stored version was cleared: v%lu again\n",
+                 (unsigned long)p.getUInt("app_ver", 0));
+  p.end();
+}
+
 bool ota_app_pending() { return g_pending != kNotPending; }
 
 bool ota_app_proven() {
@@ -362,6 +373,15 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
     Log().printf("[ota] restarting into the loader\n");
     delay(50);
     planned_restart_prep();
+    // As late as possible, and not if the image has just proved itself. If it isn't cleared, the
+    // loader refuses the package.
+    if (g_older_offer && !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
+      Preferences p;
+      if (p.begin(kOtaNs, false)) {
+        lm_trial::note_older_offer(p);
+        p.end();
+      }
+    }
     if (g_loader) esp_ota_set_boot_partition(g_loader);
     esp_restart();
   }
@@ -406,17 +426,12 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       // (it holds the trusted key), so a bad signature costs one round trip through it.
       const char *err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size,
                                         app_version(), m.allow_downgrade);
+      g_older_offer = false;
       if (err != nullptr && strcmp(err, "downgrade") == 0 &&
           !lm_trial::version_is_floor(g_pending >= kTrial, g_last)) {
-        const char *e = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size, 0,
-                                        m.allow_downgrade);
-        Preferences w;
-        if (e != nullptr) {
-          err = e;
-        } else if (w.begin(kOtaNs, false)) {
-          if (lm_trial::note_older_offer(w)) err = nullptr;
-          w.end();
-        }
+        err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size, 0,
+                              m.allow_downgrade);
+        g_older_offer = err == nullptr;
         Log().printf("[ota] an older package over an image that isn't proven: %s\n", err ? err : "ok");
       }
       if (err != nullptr) return status_reply(OTA_STATE_FAILED, err, out, cap);

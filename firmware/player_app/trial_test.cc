@@ -47,10 +47,20 @@ constexpr int kMaxStarts = 200;
 // The loader's and the app's settings a hand-over could touch, written through
 // note_hand_over itself.
 struct Store {
-  std::map<std::string, uint32_t> u{{"app_ver", 1020000}, {"sfloor", 3}, {"kepoch", 2},
+  std::map<std::string, uint64_t> u{{"app_ver", 1020000}, {"sfloor", 3}, {"kepoch", 2},
                                     {"krevoked", 1}, {"pending", 0}, {"net", 0}};
   std::string last;
+  uint8_t sha = 0xA1;  // app_sha, all bytes the same
   size_t putUInt(const char *k, uint32_t v) { return u[k] = v, 4; }
+  uint32_t getUInt(const char *k, uint32_t d) const { return u.count(k) ? (uint32_t)u.at(k) : d; }
+  size_t putULong64(const char *k, uint64_t v) { return u[k] = v, 8; }
+  uint64_t getULong64(const char *k, uint64_t d) const { return u.count(k) ? u.at(k) : d; }
+  size_t getBytes(const char *k, void *b, size_t n) {
+    assert(!strcmp(k, "app_sha"));
+    return memset(b, sha, n), n;
+  }
+  bool remove(const char *k) { return u.erase(k) != 0; }
+  void installed(uint8_t by, uint32_t v) { sha = by, u["app_ver"] = v; }  // the loader's part
   void putUChar(const char *k, uint8_t v) { u[k] = v; }
   void putString(const char *k, const char *v) { assert(!strcmp(k, "last")), last = v; }
 };
@@ -80,6 +90,7 @@ struct Lamp {
   bool in_app = false, in_loader = false, proven_now = false;
   std::string loader_reason;
   Store store;
+  bool old_open = true;      // the loader takes an older package in every visit so far
   uint64_t self = 0x1234567890ABCDE0ull;  // this image's note_of(.., false)
   int starts = 0;
 
@@ -186,6 +197,7 @@ struct Lamp {
       }
       in_safe = st == ss::Start::kSafe;
       if (in_safe) safe_starts++;
+      restore_version(store);
       if (bad_setup || (bad_with_settings && !in_safe)) return again(Rst::kCrash);
     }
     if (ev == Ev::kCrashSetup) return again(Rst::kCrash);
@@ -249,6 +261,7 @@ struct Lamp {
     note_hand_over(store, on_trial);
     last = store.last;
     pending_nvs = store.u["pending"];
+    old_open &= store.u["app_ver"] == 0;
     return bootloader(Rst::kSoft, evs);
   }
   ss::SafeStart s_;
@@ -429,7 +442,7 @@ bool takes(const Lamp &l, uint32_t v) {
 // Everything but the version, the result and the install note is as it was.
 bool rest_untouched(const Lamp &l) {
   auto a = Store().u, b = l.store.u;
-  for (const char *k : {"app_ver", "pending"}) a.erase(k), b.erase(k);
+  for (const char *k : {"app_ver", "app_was", "pending"}) a.erase(k), b.erase(k);
   return a == b;
 }
 
@@ -469,9 +482,9 @@ void bad_updates() {
   }
   {  // ... and it can be replaced by the release before it; the security floor stays
     Lamp l = bad([](Lamp &x) { x.bad_setup = true; }, Wifi::kReach);
-    assert(l.store.u["app_ver"] == 0 && takes(l, 1019005) && rest_untouched(l));
+    assert(l.loader_visits > 0 && l.old_open && rest_untouched(l));
     l = bad([](Lamp &x) { x.radio_dead = true; }, Wifi::kReach);
-    assert(l.store.u["app_ver"] == 0 && takes(l, 1019005) && rest_untouched(l));
+    assert(l.loader_visits > 0 && l.old_open && rest_untouched(l));
   }
   {  // an image that passed its trial start and crashes later: the loader, version kept
     Lamp l = run(true, Wifi::kReach, {});
@@ -531,6 +544,8 @@ void every_order() {
           if (early) continue;  // the retry can't be given back: R1
           const Lamp l = run(true, w, evs, full);
           assert(!locked(l) && l.starts <= 2 * len + 2);
+          // No image ends up proven without a version.
+          assert(!l.in_app || l.last != "ok" || !takes(l, 1019005));
         }
       }
   printf("every_order: %d cases\n", cases);
@@ -549,14 +564,48 @@ void older_offers() {
       Store s;
       s.last = last;
       assert(note_older_offer(s) && s.u["app_ver"] == 0 && s.last == last);
-      s.u["app_ver"] = 1020000;
-      assert(s.u == Store().u);
+      assert(restore_version(s) && s.u == Store().u && !restore_version(s));
     }
   }
   struct Full : Store {
     size_t putUInt(const char *, uint32_t) { return 0; }
   } full;  // the settings store refuses: no hand-over that the loader would refuse again
   assert(!note_older_offer(full));
+
+  // The offer never finishes: the loader returns to the app, or the power goes. The version is
+  // back at the next start, before the image is healthy; once it is, older packages are refused.
+  for (Ev next : {Ev::kDeadlineBle, Ev::kHealthy, Ev::kCut, Ev::kRestart}) {
+    Lamp l = run(true, Wifi::kReach, {Ev::kDeadlineBle});
+    assert(l.in_app && l.last == "unconfirmed" && !takes(l, 1019005));
+    assert(!version_is_floor(false, l.last.c_str()) && note_older_offer(l.store));
+    assert(takes(l, 1019005));
+    l.from_loader({next}, /*install=*/false);
+    assert(l.in_app && l.store.u["app_ver"] == 1020000 && l.store.u == Store().u);
+    if (poll_later({kHealthyAfterMs, true, true, false, true}) == Later::kPassed) l.last = "ok";
+    assert(version_is_floor(false, l.last.c_str()) && !takes(l, 1019005) && takes(l, 1020000));
+  }
+  {  // a trial that failed, and passes after the loader's return
+    Lamp l = run(true, Wifi::kReach, {});
+    note_hand_over(l.store, true);
+    assert(takes(l, 1019005));
+    l.from_loader({});
+    assert(l.last == "ok" && !takes(l, 1019005) && l.store.u == Store().u);
+  }
+  // Cleared twice in a row: still there. Another package installed since: its own version stays,
+  // and the note never comes back over it, a package without a version included.
+  for (uint32_t next : {0u, 1019005u, 1021000u}) {
+    Store s;
+    note_hand_over(s, true);
+    note_hand_over(s, true);
+    Store same = s;
+    assert(restore_version(same) && same.u["app_ver"] == 1020000);
+    s.installed(0xB2, next);
+    Store early = s;  // the new one dies before its first restore, on trial
+    assert(!restore_version(s) && s.u["app_ver"] == next && !s.u.count("app_was"));
+    note_hand_over(early, true);
+    assert(early.u["app_ver"] == 0 && restore_version(early) == (next != 0));
+    assert(early.u["app_ver"] == next);
+  }
 }
 
 int main() {

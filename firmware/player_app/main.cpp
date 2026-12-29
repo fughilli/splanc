@@ -7780,6 +7780,9 @@ void setup() {
   // boot_mark_report(), which records a boot that died into it (its own call is then a no-op).
   if (lm_incident_boot) lm_incident_boot();
   boot_mark_report();
+#if !defined(LM_LINK)
+  ota_app_restore_version();
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
   esp_register_freertos_tick_hook(cw::tick_hook);

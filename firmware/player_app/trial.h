@@ -114,13 +114,30 @@ inline Verdict poll(const Health &h) {
   return Verdict::kToLoader;
 }
 
+// Which image the loader installed last: the start of its digest.
+template <class Prefs>
+uint32_t installed_id(Prefs &p) {
+  uint8_t sha[32] = {0};
+  p.getBytes("app_sha", sha, sizeof sha);
+  return (uint32_t)sha[0] | (uint32_t)sha[1] << 8 | (uint32_t)sha[2] << 16 | (uint32_t)sha[3] << 24;
+}
+// Clears the installed image's version, with a note of it for restore_version. A store that
+// can't take the note doesn't stop it: the way back to an older release matters more.
+template <class Prefs>
+bool clear_version(Prefs &p) {
+  const uint32_t v = p.getUInt("app_ver", 0);
+  if (v == 0) return true;
+  p.putULong64("app_was", (uint64_t)installed_id(p) << 32 | v);
+  return p.putUInt("app_ver", 0) == sizeof(uint32_t);
+}
+
 // A hand-over to the loader because this image keeps crashing or can't be reached: what goes
 // into the settings store. `on_trial`: this image has not passed its trial start.
 //  - Then the clients read "rolled_back", as after the bootloader's own rollback, and the
 //    image's version is no floor: the loader refuses a package older than a valid app's
 //    `app_ver`, this image stays valid, and the web app never asks for a downgrade, so the
 //    way back to the previous release would be shut exactly when the new one crashes.
-//    (0 = unknown, as after a USB flash; the next install writes it again.)
+//    (0 = unknown, as after a USB flash; restore_version writes it again at the next start.)
 //  - An image that passed keeps everything, its version too.
 //  - The security floor ("sfloor") is separate and never written here.
 // Prefs: Preferences, or the test's.
@@ -129,7 +146,7 @@ void note_hand_over(Prefs &p, bool on_trial) {
   if (!on_trial) return;
   p.putString("last", "rolled_back");
   p.putUInt("pending", 0);
-  p.putUInt("app_ver", 0);
+  clear_version(p);
 }
 
 // Somebody offers a package older than this image: may the image's version refuse it? Only
@@ -138,11 +155,27 @@ void note_hand_over(Prefs &p, bool on_trial) {
 inline bool version_is_floor(bool on_trial, const char *last) {
   return !on_trial && strcmp(last, "unconfirmed") != 0;
 }
-// ... and then, before the hand-over, for the loader, which has the same rule: true if it
-// took. Only for an older package: any other leaves the version as it is.
+// ... and then for the loader, which has the same rule: true if it took. Called right before
+// the lamp restarts into the loader, not when the package is offered, and only for an older
+// package: any other leaves the version as it is.
 template <class Prefs>
 bool note_older_offer(Prefs &p) {
-  return p.putUInt("app_ver", 0) == sizeof(uint32_t);
+  return clear_version(p);
+}
+
+// Every start of the app past safe start's decision: a version cleared by one of the two above
+// comes back, so an update that was offered and never finished heals here, and no image proves
+// itself without a version (the loader would then take any older package over it). Only for the
+// image it was cleared for; after an install the note is just removed. If this start fails its
+// trial too, note_hand_over clears the version again.
+template <class Prefs>
+bool restore_version(Prefs &p) {
+  const uint64_t was = p.getULong64("app_was", 0);
+  if (was == 0) return false;
+  const bool mine = p.getUInt("app_ver", 0) == 0 && (uint32_t)(was >> 32) == installed_id(p);
+  if (mine && p.putUInt("app_ver", (uint32_t)was) != sizeof(uint32_t)) return false;  // next start
+  p.remove("app_was");
+  return mine;
 }
 
 // An "unconfirmed" image can still pass, at a later start: healthy within the same time as a

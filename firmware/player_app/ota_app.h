@@ -12,6 +12,10 @@
 // fresh install still pending verify, the RTC-watchdog health deadline.
 void ota_app_boot();
 
+// In setup(), once safe start has let this start go on: writes this image's version again if a
+// hand-over to the loader cleared it (trial.h restore_version).
+void ota_app_restore_version();
+
 // From loop(): evaluate health while pending verify (mark valid / roll back), clear
 // the crash counter once the boot is stable, and run a scheduled handoff restart.
 // `render_alive`: the render task advanced in the last couple of seconds.

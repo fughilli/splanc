@@ -137,8 +137,14 @@ in the first steps of `setup()` still ends in a safe start or in the loader.
 A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
 older than a valid app's version, so the previous release could not be installed over it.
 The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
-trial): offered an older package, the app clears `app_ver` and hands over. A proven image
-keeps its version, and `sfloor` is never touched.
+trial): offered an older package, the app accepts it and clears `app_ver` as its last step
+before it restarts into the loader. A proven image keeps its version, and `sfloor` is never
+touched.
+
+Clearing leaves a note (`app_was`: the version and the start of `app_sha`). At every start past
+safe start's decision the app puts the version back if no other image was installed since. So an
+update that was offered and never finished leaves nothing behind, and no image proves itself
+without a version.
 
 What it can't cover: two early deaths in a row, both before the image is marked valid. That
 needs a loader that retries more than once. Builds without a loader slot (legacy layout, the
@@ -159,7 +165,8 @@ then drops the association before the same MAC comes back.
 |---|---|---|
 | `job` | loader | resume record: the 108-byte manifest + the persisted offset (112 B) |
 | `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot |
-| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest |
+| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest; the app clears and restores `app_ver` ("The app's own trial") |
+| `app_was` | app | the cleared `app_ver` and which image it was for, until the next start |
 | `pending` | loader / app | version installed but not yet proven healthy |
 | `retry` | loader / app | the one power-loss retry was used; the app clears it at its first step |
 | `trial` | app | this image's ELF hash (8 bytes), low bit 1 = it proved itself |
