@@ -137,6 +137,18 @@ fn submit_active(id: &str, src: &str) {
     assert!(unsafe { lm_fx_active() }, "the submitted effect drives the render loop");
 }
 
+/// The same onto deck B, beside the effect on deck A.
+fn submit_deck_b(id: &str, src: &str) {
+    let fxb = ledmapper_fx_compiler::compile(src).expect("effect compiles").fxb;
+    let mut body = Vec::new();
+    len_field(1, id.as_bytes(), &mut body);
+    len_field(2, &fxb, &mut body);
+    body.extend([3 << 3, 1, 4 << 3, 1]); // activate, deck 1
+    let mut frame = Vec::new();
+    len_field(21, &body, &mut frame);
+    assert!(matches!(handle(&frame), Some(SMsg::ResultReady(_))), "{id} loads on deck B");
+}
+
 fn set_perf(mode: pb::SetPerf_::Mode) -> pb::PerfReport {
     let sp = pb::SetPerf { r#mode: mode, r#interval_ms: 0 };
     match handle(&encode(CMsg::SetPerf(sp))) {
@@ -203,6 +215,51 @@ fn each_runaway_shade_call_is_cut_off_within_the_per_invocation_instruction_budg
                 "frame {frame} LED {i}: one shade() call ran {spent} opcodes (budget {DEFAULT_BUDGET})"
             );
         }
+    }
+}
+
+/// During a crossfade the other effect still colours an LED whose shade() was cancelled, so
+/// nothing tells the render loop about it. On the C6 and C3 it needs no telling: it looks at
+/// the time before every LED (long_frame.h Hold). What counts there is that one LED is
+/// bounded: one budget per effect.
+#[test]
+fn a_runaway_shade_in_either_effect_of_a_crossfade_stays_bounded_per_led() {
+    rr::verifies!("PR-28");
+    for (a, b, runaways) in [
+        (RUNAWAY_SHADE, SOLID_GREEN, 1),
+        (SOLID_GREEN, RUNAWAY_SHADE, 1),
+        (RUNAWAY_SHADE, RUNAWAY_SHADE, 2),
+    ] {
+        fresh_device();
+        set_perf(pb::SetPerf_::Mode::Full);
+        submit_active("a", a);
+        submit_deck_b("b", b);
+        for (frame, pos) in [0.1, 0.5, 0.9].into_iter().enumerate() {
+            handle(&encode(CMsg::SetCrossfade(pb::SetCrossfade { r#position: pos, ..Default::default() })));
+            let frame = frame as u32;
+            assert!(unsafe { lm_fx_update(frame as f32 * DT, DT, frame, LEDS) });
+            for i in 0..LEDS {
+                let before = unsafe { lm_perf_instr_shade() };
+                let c = shade(i);
+                let spent = unsafe { lm_perf_instr_shade() } - before;
+                assert_eq!(c.is_none(), runaways == 2, "position {pos} LED {i}: the other effect's colour");
+                assert!(
+                    spent > (runaways - 1) * DEFAULT_BUDGET && spent <= runaways * DEFAULT_BUDGET + 1000,
+                    "position {pos} LED {i}: {spent} opcodes with {runaways} runaway effects"
+                );
+            }
+        }
+        // fresh_device() empties deck A only, and keeps the crossfade position.
+        handle(&encode(CMsg::SetCrossfade(pb::SetCrossfade::default())));
+        let mut body = Vec::new();
+        len_field(1, b"off", &mut body);
+        body.extend([2 << 3, 1]); // deck 1
+        let mut off = Vec::new();
+        len_field(22, &body, &mut off);
+        handle(&off); // stops the effect on deck B
+        handle(&off); // and unloads it
+        unsafe { lm_fx_clear() };
+        assert!(!unsafe { lm_fx_update(0.0, DT, 0, LEDS) }, "both decks are empty");
     }
 }
 
