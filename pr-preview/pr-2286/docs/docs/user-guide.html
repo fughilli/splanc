@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Set up a Splanc bridge on a Raspberry Pi" href="pi-bridge.html"><link rel="prev" title="Recipes for interactive pieces" href="../modules/recipes.html">
-        <link rel="prefetch" href="../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Splanc user guide - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -454,7 +454,7 @@ licensing and credits.</p></li>
 <section id="welcome-to-splanc">
 <h3>Welcome to Splanc<a class="headerlink" href="#welcome-to-splanc" title="Link to this heading">¶</a></h3>
 <p><em>Map, control, and animate addressable LED fixtures from your phone.</em></p>
-<p><img alt="Welcome to Splanc — Splanc app screen" src="../../../shared/files/1874ec5dd781cda23295.png" /></p>
+<p><img alt="Welcome to Splanc — Splanc app screen" src="../images/welcome.png" /></p>
 <p>Splanc turns a phone into the control surface for addressable LED art. You point the camera at a
 running fixture, the app watches the LEDs blink out their addresses, and it reconstructs where every
 LED sits in 3D space. That map then drives real-time effects on the fixture — authored on the phone
@@ -478,7 +478,7 @@ home screen and launch it like a native app.</p>
 <section id="the-maps-library">
 <h3>The maps library<a class="headerlink" href="#the-maps-library" title="Link to this heading">¶</a></h3>
 <p><em>Browse, search, organize, import, and export your captured fixtures.</em></p>
-<p><img alt="The maps library — Splanc app screen" src="../../../shared/files/6f26cc46a15470c9fe69.png" /></p>
+<p><img alt="The maps library — Splanc app screen" src="../images/maps-library.png" /></p>
 <p>The Maps tab is your library of captured fixtures. Each row is one map — a solved 3D reconstruction
 of a fixture’s LEDs. Search by name, filter by tag, and group maps into folders for larger
 installations.</p>
@@ -518,7 +518,7 @@ directly to copy it.</p></li>
 <section id="calibrating-a-fixture-s-motion-sensor">
 <h3>Calibrating a fixture’s motion sensor<a class="headerlink" href="#calibrating-a-fixture-s-motion-sensor" title="Link to this heading">¶</a></h3>
 <p><em>Tell a fixture with an IMU which way its LED map is up, so tilt effects follow it.</em></p>
-<p><img alt="Calibrating a fixture's motion sensor — Splanc app screen" src="../../../shared/files/afa0ae2d9ed5823a0803.png" /></p>
+<p><img alt="Calibrating a fixture's motion sensor — Splanc app screen" src="../images/calibrate-imu.png" /></p>
 <p>A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
 map it. To also fix its heading, open the map and tap <strong>Calibrate</strong>. The LEDs play the mapping code
 and the camera locks onto the known map. There are no buttons to press. Each time the map registers
@@ -535,7 +535,7 @@ what it is using instead; what works is saved with the calibration for next time
 <section id="mapping-a-fixture-with-the-camera">
 <h3>Mapping a fixture with the camera<a class="headerlink" href="#mapping-a-fixture-with-the-camera" title="Link to this heading">¶</a></h3>
 <p><em>Point the camera at a running fixture to reconstruct its LEDs in 3D.</em></p>
-<p><img alt="Mapping a fixture with the camera — Splanc app screen" src="../../../shared/files/9d20085524cd7f11020b.png" /></p>
+<p><img alt="Mapping a fixture with the camera — Splanc app screen" src="../images/capture.png" /></p>
 <p>Capture is where a physical fixture becomes a map. The connected device runs a special addressing
 pattern — each LED blinks out its own index in a gray-coded sequence — and the phone camera decodes
 those blinks frame by frame, building up a per-LED position estimate as you move the phone around
@@ -564,7 +564,7 @@ reproduction bundle (see <strong>Debug mode &amp; capture bundles</strong>).</p>
 <section id="the-mapping-workspace">
 <h3>The mapping workspace<a class="headerlink" href="#the-mapping-workspace" title="Link to this heading">¶</a></h3>
 <p><em>Inspect the 3D solve, clean up topology, and push maps to a device.</em></p>
-<p><img alt="The mapping workspace — Splanc app screen" src="../../../shared/files/c56b20f3788b7aaa8f5d.png" /></p>
+<p><img alt="The mapping workspace — Splanc app screen" src="../images/map-workspace.png" /></p>
 <p>Opening a map lands you in its workspace — an orbitable 3D view of the solved LEDs plus the tools to
 refine and use the map.</p>
 <section id="what-you-can-do-here">
@@ -672,7 +672,7 @@ and the app warns which fixtures lack it.</p>
 <section id="the-effects-library">
 <h3>The effects library<a class="headerlink" href="#the-effects-library" title="Link to this heading">¶</a></h3>
 <p><em>Browse, create, tag, and test the shader effects that drive your LEDs.</em></p>
-<p><img alt="The effects library — Splanc app screen" src="../../../shared/files/1a689e0dbea18e93c231.png" /></p>
+<p><img alt="The effects library — Splanc app screen" src="../images/effects-library.png" /></p>
 <p>The Effects tab is the app’s home: a card on top says which fixture is connected and what it’s
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
 fixture and adjust its sliders and colours. In the effect details, tap <strong>Open</strong> for a built-in
@@ -697,11 +697,11 @@ they’re heavy on mobile).</p></li>
 <section id="the-effect-editor">
 <h3>The effect editor<a class="headerlink" href="#the-effect-editor" title="Link to this heading">¶</a></h3>
 <p><em>Write, preview, and push shader effects with the exact on-device VM.</em></p>
-<p><img alt="The effect editor — Splanc app screen" src="../../../shared/files/3bdc8cd9196911c32fb5.png" /></p>
-<p><img alt="The effect editor: disassembly" src="../../../shared/files/b761a9a3ad7040aaafa3.png" /></p>
+<p><img alt="The effect editor — Splanc app screen" src="../images/effect-editor.png" /></p>
+<p><img alt="The effect editor: disassembly" src="../images/effect-editor-disassembly.png" /></p>
 <p>Disassembly — the compiled <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> bytecode as a readable op listing, straight from the Rust
 disassembler the device uses.</p>
-<p><img alt="The effect editor: device" src="../../../shared/files/335e20122b655187d32b.png" /></p>
+<p><img alt="The effect editor: device" src="../images/effect-editor-device.png" /></p>
 <p>Device — with a controller connected, push the compiled effect and drive its live uniforms straight
 onto the fixture.</p>
 <p>The editor is a full-screen workspace for one effect. You write the effect’s source, and the app
@@ -728,7 +728,7 @@ fixture, not just estimate it.</p></li>
 <section id="show-mode-the-mixing-deck">
 <h3>Show Mode &amp; the mixing deck<a class="headerlink" href="#show-mode-the-mixing-deck" title="Link to this heading">¶</a></h3>
 <p><em>Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</em></p>
-<p><img alt="Show Mode &amp; the mixing deck — Splanc app screen" src="../../../shared/files/10e7afc12f6ee5a940d1.png" /></p>
+<p><img alt="Show Mode &amp; the mixing deck — Splanc app screen" src="../images/show-mode.png" /></p>
 <p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
 Deck B and crossfade between them on the device, which runs both at once and blends their output per
 LED. Each deck carries its effect’s keypoint pads and morph fader.</p>
@@ -811,7 +811,7 @@ Twister afterwards.</p>
 <section id="connecting-a-device">
 <h3>Connecting a device<a class="headerlink" href="#connecting-a-device" title="Link to this heading">¶</a></h3>
 <p><em>Link a controller over Bluetooth or by address — or start offline.</em></p>
-<p><img alt="Connecting a device — Splanc app screen" src="../../../shared/files/1874ec5dd781cda23295.png" /></p>
+<p><img alt="Connecting a device — Splanc app screen" src="../images/connect-device.png" /></p>
 <p>A Splanc device is an ESP32 controller running the player firmware. The app talks to it over a
 secure WebSocket on your local network; to get there it first has to learn the device’s Wi-Fi and
 address.</p>
@@ -852,7 +852,7 @@ address) and allow local network access. Bluetooth works without it.</p>
 <section id="managing-devices">
 <h3>Managing devices<a class="headerlink" href="#managing-devices" title="Link to this heading">¶</a></h3>
 <p><em>Connect, rename, re-discover, and forget the controllers you know.</em></p>
-<p><img alt="Managing devices — Splanc app screen" src="../../../shared/files/325a1127143893d6570a.png" /></p>
+<p><img alt="Managing devices — Splanc app screen" src="../images/device-management.png" /></p>
 <p>Open Devices to see which controllers are reachable. Tap a saved device for connection controls.</p>
 <section id="per-device-actions">
 <h4>Per-device actions<a class="headerlink" href="#per-device-actions" title="Link to this heading">¶</a></h4>
@@ -914,7 +914,7 @@ cleared, reset each fixture’s mesh from its USB console (<code class="docutils
 <section id="flashing-firmware">
 <h3>Flashing firmware<a class="headerlink" href="#flashing-firmware" title="Link to this heading">¶</a></h3>
 <p><em>Commission a blank board over USB, right from the browser.</em></p>
-<p><img alt="Flashing firmware — Splanc app screen" src="../../../shared/files/85ad5764b2cef53277ac.png" /></p>
+<p><img alt="Flashing firmware — Splanc app screen" src="../images/flashing.png" /></p>
 <p>Splanc can flash the player firmware onto a USB-connected board directly from the browser — no
 toolchain, no command line. The flash sheet (from the Device tab) writes the firmware image this
 build bundles over Web Serial, with live progress, a log, and a diagnostics panel.</p>
@@ -933,7 +933,7 @@ itself.</p></li>
 <section id="color-correction">
 <h3>Color correction<a class="headerlink" href="#color-correction" title="Link to this heading">¶</a></h3>
 <p><em>Tune per-device gamma and white balance so colors read true.</em></p>
-<p><img alt="Color correction — Splanc app screen" src="../../../shared/files/4ca12900a8923e5ab317.png" /></p>
+<p><img alt="Color correction — Splanc app screen" src="../images/color-correction.png" /></p>
 <p>Different LED strips render color differently. Color correction is a per-device surface for the
 strip’s gamma and white-balance curves: pick a built-in profile, tune per-channel gamma and white
 balance by value or by dragging the transfer curve, and preview the effect on real colors before
@@ -944,7 +944,7 @@ actually shows.</p>
 <section id="performance-calibration">
 <h3>Performance &amp; calibration<a class="headerlink" href="#performance-calibration" title="Link to this heading">¶</a></h3>
 <p><em>Watch the live frame budget and calibrate a device’s cost model.</em></p>
-<p><img alt="Performance &amp; calibration — Splanc app screen" src="../../../shared/files/c826eb00f9bb6006efad.png" /></p>
+<p><img alt="Performance &amp; calibration — Splanc app screen" src="../images/performance.png" /></p>
 <p>Effects have to fit inside the device’s per-frame time budget. The Performance panel (from the app
 menu) shows the running effect’s frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.</p>
@@ -986,7 +986,7 @@ not fit; packed types (<code class="docutils literal notranslate"><span class="p
 <section id="midi-controllers">
 <h3>MIDI controllers<a class="headerlink" href="#midi-controllers" title="Link to this heading">¶</a></h3>
 <p><em>Name physical knobs and bind them to effect parameters.</em></p>
-<p><img alt="MIDI controllers — Splanc app screen" src="../../../shared/files/72cdfbef28ab0361522b.png" /></p>
+<p><img alt="MIDI controllers — Splanc app screen" src="../images/midi.png" /></p>
 <p>Splanc can drive effect parameters from a hardware MIDI controller. Under Settings ▸ MIDI you enable
 MIDI, see connected devices, and give physical controls semantic names: wiggle a knob, type “speed”,
 assign.</p>
@@ -1087,7 +1087,7 @@ the uniforms go back to their saved values.</p></li>
 <section id="appearance-behavior">
 <h3>Appearance &amp; behavior<a class="headerlink" href="#appearance-behavior" title="Link to this heading">¶</a></h3>
 <p><em>Theme the app, pick fonts, and tune the 3D view and capture defaults.</em></p>
-<p><img alt="Appearance &amp; behavior — Splanc app screen" src="../../../shared/files/6724fba3f4fcec84af00.png" /></p>
+<p><img alt="Appearance &amp; behavior — Splanc app screen" src="../images/appearance.png" /></p>
 <p>Settings is split into Appearance and Behavior. Every control writes through immediately and
 persists across reloads, with a live 3D preview so the render knobs show their effect as you drag.</p>
 <section id="appearance">
@@ -1146,7 +1146,7 @@ and your fixture’s name, nothing from the camera unless you turn on camera fra
 <section id="help-tutorial-about">
 <h3>Help, tutorial &amp; about<a class="headerlink" href="#help-tutorial-about" title="Link to this heading">¶</a></h3>
 <p><em>Restart this tutorial any time, and find licensing and credits.</em></p>
-<p><img alt="Help, tutorial &amp; about — Splanc app screen" src="../../../shared/files/b349f5acf979edacdbe3.png" /></p>
+<p><img alt="Help, tutorial &amp; about — Splanc app screen" src="../images/help.png" /></p>
 <p>The interactive tutorial you can launch in the app is dismissible — once you skip or finish it, it
 won’t nag you again. You can restart it any time from <strong>Settings ▸ Help &amp; tutorial</strong>, which also
 links back to this documentation.</p>
