@@ -22,8 +22,9 @@ here; the client falls back to the relay by design).
            under Advanced; the app saves its credentials
   idle     unused for longer than a lamp keeps an idle session, then the devices list: the
            app still has its own connection to a (the bridge didn't take it)
-  bridge_search  a search by the bridge takes a, unused, --search-rounds times (the second its own, which comes
-           every 5 minutes): the app is back on it without a tap
+  bridge_search  a search by the bridge takes a, unused: the app is back on it without
+           a tap. --search-rounds 5 when the bridge's search itself changes (the second is its
+           own, every 5 minutes)
   create   "Create a mesh" with both C6s: all set up, mesh ready
   offer    a's Mesh section offers "Add bridge to mesh"
   add      the flow: check, "Add bridge", the five stages, "Your bridge is in ..."
@@ -910,7 +911,7 @@ def main() -> int:
     ap.add_argument("--connect-timeout", type=float, default=90.0)
     ap.add_argument("--setup-timeout", type=float, default=120.0)
     ap.add_argument("--join-timeout", type=float, default=90.0)
-    ap.add_argument("--search-rounds", type=int, default=5, help="bridge_search losses")
+    ap.add_argument("--search-rounds", type=int, default=1, help="bridge_search losses")
     ap.add_argument("--check-timeout", type=float, default=30.0)
     ap.add_argument("--add-timeout", type=float, default=150.0)
     ap.add_argument("--topology-timeout", type=float, default=40.0)
