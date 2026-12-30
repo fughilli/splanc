@@ -245,17 +245,15 @@ def run(args) -> int:
         helpers = ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
         extra = [args.restore_bundle] if args.restore_bundle else []
         r.scp_to([bundle, *extra, *(os.path.join(HERE, f) for f in helpers)])
-        flash = (
-            f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{os.path.basename(bundle)} "
-            "--erase-fs --monitor --monitor-seconds 25"
-        )
+        image = f"{r.tmp}/{os.path.basename(bundle)}"
+        flash = core.flash_cmd(image, 25)
         restored = ""
         try:
             for phase in args.phases:
                 fp = r.ssh_serialized(flash, capture=True, timeout=300)  # erases the whole chip
                 boot = fp.stdout or ""
                 if fp.returncode != 0:
-                    _log(boot[-3000:])
+                    _log(core.flash_output(fp.stdout, fp.stderr))
                     raise SystemExit(f"[crash-guard] FAIL: flash rc={fp.returncode}")
                 wifi = r.wifi()
                 if phase != "a":
@@ -296,11 +294,12 @@ def run(args) -> int:
                     f"[restore] {rb}: rc={fp.returncode}, version {(ver.group(1) or ver.group(2)) if ver else '?'}"
                 )
                 if fp.returncode != 0:
+                    _log(core.flash_output(fp.stdout, fp.stderr))
                     restored = f"the restore flash failed (rc={fp.returncode})"
                 elif args.restore_version and args.restore_version not in out:
                     restored = f"{args.restore_version} not read back after the restore"
             else:
-                restored = restore(r, flash.replace("25", "5"))
+                restored = restore(r, core.flash_cmd(image, 5))
     fails = g.fails if g else ["no phase ran"]
     _log(f"RESULT {'FAIL ' + '; '.join(fails) if fails else 'PASS'}")
     if restored:

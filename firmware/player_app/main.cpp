@@ -708,10 +708,13 @@ static bool upload_active = false;    // a window sequence is in progress
 // connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
 // held only while its windows arrive (freed at the last one, on a reset, or when idle).
 static uint8_t *upload_ram = nullptr;
+static size_t upload_ram_cap = 0;  // its size: the frame's length, kRxCap, or what has arrived
+static bool upload_ram_exact = false;  // sized to the length the app sent (grown only if it was wrong)
 static int64_t upload_ram_ms = 0;
 static void upload_ram_free() {
   if (upload_ram) rx_stage_put(upload_ram);
   upload_ram = nullptr;
+  upload_ram_cap = 0;
 }
 #endif
 #if !defined(LM_NETSTACK)
@@ -1176,20 +1179,27 @@ __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t l
 static void gm_absent_clear(uint32_t hash);
 
 static uint32_t g_stage_apply_at = 0;  // the staged share's apply_at (the telemetry's load)
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   // A share the gateway's admin session sent (a visitor's never stages): never scratch.
   lm_kiosk_internal();
-  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
+  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), since_us, replaced);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_stage_apply_at = apply_at_ms;
   return r;
 }
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
+
+// mesh_blob.rs: did the user choose something for `deck` here after since_us (a share accepted
+// then must not load over it; ffi.rs lm_fx_user_chose_since)?
+extern "C" bool lm_mesh_user_chose_since(uint32_t deck, int64_t since_us) {
+  return lm_fx_user_chose_since(deck, since_us);
+}
 
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
@@ -2954,10 +2964,41 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_ram_free();
     upload_active = false;
-    upload_ram = rx_stage_get(kRxCap);
+    if (ch->total > kRxCap) {
+      // Bigger than this player holds: say so now, before any window is kept.
+      Log().printf("[upload] kind %d: %u B over %u B: refused (effect_too_large)\n", (int)ch->kind,
+                   (unsigned)ch->total, (unsigned)kRxCap);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_effect_too_large(tx, sizeof tx);
+    }
+    if (ch->total > 0) {
+      // The app sent the frame's length: one block of exactly that (a 2 KB effect needs
+      // 2 KB, not the 4.5 KB largest-frame buffer: at 540+540 with the mesh on over
+      // Bluetooth the largest free block is ~2.7 KB). Never grown, so no second block.
+      upload_ram = rx_stage_get(ch->total);
+      upload_ram_cap = upload_ram != nullptr ? ch->total : 0;
+      upload_ram_exact = true;
+    } else {
+      // An older app (no length): the largest-frame buffer, else this window grown window
+      // by window (realloc: may need the old and new block at once).
+      upload_ram = rx_stage_get(kRxCap);
+      upload_ram_cap = upload_ram != nullptr ? kRxCap : 0;
+      upload_ram_exact = false;
+      if (upload_ram == nullptr) {
+        upload_ram = rx_stage_get(ch->payload_len);
+        upload_ram_cap = upload_ram != nullptr ? ch->payload_len : 0;
+        if (upload_ram != nullptr) {
+          Log().printf("[upload] no %u B block: reassembling window by window\n", (unsigned)kRxCap);
+        }
+      }
+    }
     if (upload_ram == nullptr) {
-      Log().printf("[upload] no heap for a %u B effect upload\n", (unsigned)kRxCap);
-      return -1;
+      // Answer now (upload_busy): dropping it left a client over Bluetooth, where nothing
+      // closes, waiting ~45 s for a reply that never came. Its later windows go unanswered.
+      Log().printf("[upload] no heap for a %u B effect (window %u B): refused (upload_busy)\n", (unsigned)ch->total,
+                   (unsigned)ch->payload_len);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
     }
     upload_total = 0;
     upload_next_seq = 0;
@@ -2980,6 +3021,25 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     upload_refused_id1 = ch->upload_id + 1;
     return lm_encode_effect_too_large(tx, sizeof tx);
   }
+  if (upload_total + ch->payload_len > upload_ram_cap && upload_ram_exact) {
+    // The app announced too little: grow like an older app's upload (no window dropped).
+    Log().printf("[upload] windows run past the %u B the app announced: growing\n", (unsigned)upload_ram_cap);
+    upload_ram_exact = false;
+  }
+  if (upload_total + ch->payload_len > upload_ram_cap) {
+    // Short of heap at the first window: grow to what has arrived (realloc keeps the bytes).
+    uint8_t *grown = static_cast<uint8_t *>(realloc(upload_ram, upload_total + ch->payload_len));
+    if (grown == nullptr) {
+      Log().printf("[upload] no heap to grow to %u B: refused (upload_busy)\n",
+                   (unsigned)(upload_total + ch->payload_len));
+      upload_active = false;
+      upload_ram_free();
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
+    }
+    upload_ram = grown;
+    upload_ram_cap = upload_total + ch->payload_len;
+  }
   memcpy(upload_ram + upload_total, payload, ch->payload_len);
   upload_total += ch->payload_len;
   upload_next_seq = ch->seq + 1;
@@ -2988,6 +3048,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
   upload_active = false;
   uint8_t *buf = upload_ram;
   upload_ram = nullptr;
+  upload_ram_cap = 0;
   int32_t r = dispatch_effect_frame(buf, upload_total);
   rx_stage_put(buf);
   return r;
@@ -3791,7 +3852,11 @@ static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   g_load_ctx = g_mesh_ctx;
   g_load_apply_at = g_mesh_apply_at;
+  // A share's or a catch-up's frames are the mesh's, not the user's choice (#1939); a relayed
+  // control (the app's, through the gateway) is.
+  lm_fx_loads_not_user(g_mesh_ctx != lm_tm::kLoadMeshControl);
   const int32_t r = lm_mesh_member_dispatch_(in, len, code);
+  lm_fx_loads_not_user(false);
   g_load_ctx = lm_tm::kLoadApp;
   g_load_apply_at = 0;
   g_mesh_ctx = lm_tm::kLoadMeshControl;

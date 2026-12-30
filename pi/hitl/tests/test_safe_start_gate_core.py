@@ -45,3 +45,20 @@ def test_console_lines():
     assert core.starts(log) == 2 and core.last_lease(log) == "10.0.0.9"
     assert core.last_lease([]) == ""
     assert core.ble_address("[ble] advertising 'X' as F4:12:fa:00:11:22\n") == "f4:12:fa:00:11:22"
+
+
+def test_the_flash_command_never_changes_the_bundle_path():
+    # The restore was the first flash's text with "25" replaced by "5", which also hit a
+    # reservation id with a 25 in it: the bundle was not found, and the rig got the blame.
+    image = "/tmp/hitl-res-5aeddba2b9753025/fw.tar"
+    for seconds in (25, 5):
+        cmd = core.flash_cmd(image, seconds).split()
+        assert image in cmd
+        assert cmd[-2:] == ["--monitor-seconds", str(seconds)]
+
+
+def test_a_failed_flash_shows_its_error_output():
+    assert "no such file" in core.flash_output("", "Traceback\nno such file\n")
+    assert core.flash_output(b"written\n", None) == "written"
+    assert core.flash_output("written", "port busy") == "written\n[stderr] port busy"
+    assert core.flash_output(None, None) == "(it printed nothing)"
