@@ -51,6 +51,15 @@ pub const MAX_HZ: u8 = 50;
 /// An unchanged topic still goes out this often (receivers see it is alive).
 pub const KEEPALIVE_US: i64 = 500_000;
 
+/// A publisher that restarts counts from 0 again. A packet with an older sequence number is from
+/// after a restart, not a late one, when its stamp says it was made this much after the last one.
+pub const RESTART_MADE_US: i64 = 100_000;
+/// Without a stamp (no mesh time yet): when nothing newer has come for two keepalives.
+pub const RESTART_US: i64 = 2 * KEEPALIVE_US;
+/// With a stamp that says "late", all the same after this silence: a stepped clock must not mute
+/// a publisher. A recorded packet this lamp never took can pass once, until the next real one.
+pub const RESTART_LATE_US: i64 = 10_000_000;
+
 /// How far a packet travels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Scope {
@@ -269,6 +278,47 @@ impl Pacer {
     }
 }
 
+/// Whose turn it is when a publisher's topics don't all fit one packet: the topic sent longest
+/// ago goes first, so each of them goes out within as many packets as the values need. `N` is
+/// at most 16. Times are the low 32 bits of the uptime in ms.
+#[derive(Clone, Copy, Debug)]
+pub struct Turns<const N: usize> {
+    at_ms: [u32; N],
+    sent: u16,
+}
+
+impl<const N: usize> Default for Turns<N> {
+    fn default() -> Self {
+        Turns { at_ms: [0; N], sent: 0 }
+    }
+}
+
+impl<const N: usize> Turns<N> {
+    /// Time since topic `k` last went out; None when it never has.
+    pub fn age_ms(&self, k: usize, now_ms: u32) -> Option<u32> {
+        (self.sent & 1 << k != 0).then(|| now_ms.wrapping_sub(self.at_ms[k]))
+    }
+
+    /// Topic `k` is to go out even unchanged ([`KEEPALIVE_US`]).
+    pub fn overdue(&self, k: usize, now_ms: u32) -> bool {
+        self.age_ms(k, now_ms).is_none_or(|a| a >= (KEEPALIVE_US / 1000) as u32)
+    }
+
+    /// The next one of the topics in `left` (a bit each); None when it is empty.
+    pub fn next(&self, left: u16, now_ms: u32) -> Option<usize> {
+        // The lowest index of the oldest (never sent: the oldest of all).
+        (0..N).filter(|k| left & 1 << k != 0).min_by_key(|&k| u32::MAX - self.age_ms(k, now_ms).unwrap_or(u32::MAX))
+    }
+
+    /// The topics in `done` went out.
+    pub fn mark(&mut self, done: u16, now_ms: u32) {
+        self.sent |= done;
+        for k in (0..N).filter(|k| done & 1 << k != 0) {
+            self.at_ms[k] = now_ms;
+        }
+    }
+}
+
 /// The IMU as a publisher (design §2.2): the native sensor's values as topics.
 pub mod imu {
     /// Floats in the IMU's snapshot, in the order of [`TOPICS`].
@@ -325,6 +375,8 @@ pub struct RxStats {
     pub last_seq: u16,
     pub first_us: i64,
     pub last_us: i64,
+    /// When the last one was made, in local time (its arrival when it had no stamp).
+    pub made_us: i64,
     pub lat_n: u32,
     pub lat_sum_us: i64,
     pub lat_min_us: i32,
@@ -342,6 +394,7 @@ impl Default for RxStats {
             last_seq: 0,
             first_us: 0,
             last_us: 0,
+            made_us: 0,
             lat_n: 0,
             lat_sum_us: 0,
             lat_min_us: i32::MAX,
@@ -355,13 +408,24 @@ impl RxStats {
     /// Take packet `seq` from `origin` received at local `now_us`: false if it is not newer
     /// than the last one from that origin (the caller drops it).
     pub fn accept(&mut self, origin: u16, seq: u16, now_us: i64, latency_us: Option<i32>) -> bool {
+        // Not cut at 0: with the publisher's clock ahead this lies in the future, and only the
+        // difference between two packets counts.
+        let made_us = now_us - i64::from(latency_us.unwrap_or(0));
         if self.rx > 0 && origin == self.origin {
             let d = seq.wrapping_sub(self.last_seq);
             if d == 0 || d >= 0x8000 {
-                self.stale += 1;
-                return false;
+                let quiet = now_us - self.last_us;
+                let restarted = match latency_us {
+                    Some(_) => made_us - self.made_us >= RESTART_MADE_US || quiet >= RESTART_LATE_US,
+                    None => quiet >= RESTART_US,
+                };
+                if !restarted {
+                    self.stale += 1;
+                    return false;
+                }
+            } else {
+                self.lost += d as u32 - 1;
             }
-            self.lost += d as u32 - 1;
         }
         if self.rx == 0 {
             self.first_us = now_us;
@@ -370,6 +434,7 @@ impl RxStats {
         self.origin = origin;
         self.last_seq = seq;
         self.last_us = now_us;
+        self.made_us = made_us;
         if let Some(l) = latency_us {
             self.lat_n += 1;
             self.lat_sum_us += l as i64;
@@ -538,6 +603,174 @@ mod tests {
         assert_eq!(p.hz, MAX_HZ);
         p.set_hz(0);
         assert!(!p.due(10_000_000, true), "off");
+    }
+
+    /// A publisher as the receiver hears it: (sequence number, made at, arrives at), µs.
+    type Sent = (u16, i64, i64);
+
+    /// `n` packets from `from_us` on, one every `every_us`, counting from 0 as after a start.
+    fn sends(from_us: i64, every_us: i64, n: i64) -> Vec<Sent> {
+        (0..n).map(|i| (i as u16, from_us + i * every_us, from_us + i * every_us + 12_000)).collect()
+    }
+
+    /// Feeds packets in order of arrival; returns the "made at" of those taken.
+    fn feed(r: &mut RxStats, mut p: Vec<Sent>, stamped: bool) -> Vec<i64> {
+        p.sort_by_key(|&(_, _, at)| at);
+        p.iter().filter(|&&(q, made, at)| r.accept(7, q, at, stamped.then_some((at - made) as i32))).map(|&(_, made, _)| made).collect()
+    }
+
+    fn forward(taken: &[i64]) -> bool {
+        taken.windows(2).all(|w| w[0] < w[1])
+    }
+
+    /// Restarted after minutes, at 20 Hz and at the keepalive's 2 Hz, with and without mesh
+    /// time: its first packet is taken, and no value ever goes back.
+    #[test]
+    fn a_restarted_publisher_is_heard_at_once() {
+        for every in [50_000, KEEPALIVE_US] {
+            for stamped in [true, false] {
+                let mut r = RxStats::default();
+                let first = sends(0, every, 7147);
+                let back = first.last().unwrap().1 + 3_000_000;
+                let all = [first, sends(back, every, 200)].concat();
+                let n = all.len();
+                let taken = feed(&mut r, all, stamped);
+                assert_eq!((taken.len(), r.stale, r.lost), (n, 0, 0), "every {every} stamped {stamped}");
+                assert!(forward(&taken));
+            }
+        }
+    }
+
+    /// With mesh time even a restart shorter than a second is seen, and a packet that hangs
+    /// for seconds in a quiet spell moves nothing back.
+    #[test]
+    fn the_stamp_tells_a_restart_from_a_late_packet() {
+        let mut r = RxStats::default();
+        assert_eq!(feed(&mut r, [sends(0, 50_000, 100), sends(5_200_000, 50_000, 5)].concat(), true).len(), 105);
+        let t = r.last_us;
+        assert!(!r.accept(7, 2, t + 3_000_000, Some(3_100_000)), "late by 3 s, nothing newer since");
+        assert!(!r.accept(7, 4, t + 3_000_100, Some(3_012_050)), "the last one again");
+        assert!(r.accept(7, 5, t + 3_100_000, Some(12_000)));
+    }
+
+    /// The publisher's mesh time is 300 ms ahead of ours, so every packet seems to come from the
+    /// future: one held up while the two after its successor are lost still moves nothing back.
+    #[test]
+    fn a_clock_ahead_of_ours_lets_no_late_packet_in() {
+        let mut r = RxStats::default();
+        let sent = |i: i64, late: i64| (i as u16, 50_000 * i + 12_000 + late, Some((12_000 + late - 300_000) as i32));
+        for (q, at, lat) in [sent(0, 0), sent(1, 0), sent(2, 0), sent(3, 0), sent(5, 0)] {
+            assert!(r.accept(7, q, at, lat));
+        }
+        let (q, at, lat) = sent(4, 163_000);
+        assert!(!r.accept(7, q, at, lat), "held up by 163 ms");
+        let (q, at, lat) = sent(8, 0);
+        assert!(r.accept(7, q, at, lat));
+        // And its restart is still heard at once.
+        assert!(r.accept(7, 0, at + 2_000_000, lat));
+    }
+
+    /// A stepped clock makes every stamp look late: after ten seconds it is heard all the same.
+    #[test]
+    fn a_stepped_clock_mutes_no_publisher() {
+        let mut r = RxStats::default();
+        feed(&mut r, sends(0, 50_000, 1000), true);
+        let t = r.last_us + 2_000_000;
+        let heard = (0..400).find(|&i| r.accept(7, i as u16, t + 50_000 * i, Some(60_000_000)));
+        assert_eq!(heard, Some(160), "10 s after the last one");
+    }
+
+    /// The receiver restarts, and then both: it starts from whatever comes first.
+    #[test]
+    fn a_restarted_receiver_starts_anywhere() {
+        for stamped in [true, false] {
+            let mut r = RxStats::default();
+            assert_eq!(feed(&mut r, sends(0, 50_000, 5000).split_off(4000), stamped).len(), 1000);
+            let mut r = RxStats::default();
+            assert_eq!(feed(&mut r, sends(900_000_000, 50_000, 100), stamped).len(), 100);
+        }
+    }
+
+    /// 30 % lost, every fifth copied, every seventh held up for 170 ms, a restart in between:
+    /// each is taken at most once, values only go forward, and the restart is heard within 1 s.
+    #[test]
+    fn loss_copies_and_late_packets_over_a_restart() {
+        for stamped in [true, false] {
+            let mut rng = 0x2369_u32;
+            let mut roll = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                rng % 100
+            };
+            let back = 6000 * 50_000 + 3_000_000;
+            let mut air = Vec::new();
+            for (i, p) in [sends(0, 50_000, 6000), sends(back, 50_000, 6000)].concat().into_iter().enumerate() {
+                if roll() < 30 {
+                    continue;
+                }
+                let late = if i % 7 == 0 { 170_000 } else { 0 };
+                air.push((p.0, p.1, p.2 + late));
+                if i % 5 == 0 {
+                    air.push((p.0, p.1, p.2 + late + 40_000));
+                }
+            }
+            let mut r = RxStats::default();
+            let taken = feed(&mut r, air, stamped);
+            assert!(forward(&taken), "stamped {stamped}");
+            assert!(taken.len() > 6500, "{}", taken.len());
+            let first = taken.iter().find(|&&t| t >= back).unwrap();
+            assert!(first - back < 1_000_000, "{}", first - back);
+        }
+    }
+
+    /// Two publishers of one topic: one restarts, the other's count is untouched.
+    #[test]
+    fn a_restart_leaves_the_other_publisher_alone() {
+        let mut o = Origins::default();
+        for i in 0..4000i64 {
+            let t = 50_000 * i;
+            // 7 is off from 100 s to 103 s and starts at 0 again.
+            let q = if t < 100_000_000 { Some(i) } else { (t >= 103_000_000).then(|| i - 2060) };
+            if let Some(q) = q {
+                assert!(o.slot(7).accept(7, q as u16, t, Some(9_000)), "{i}");
+            }
+            assert!(o.slot(9).accept(9, i as u16, t + 20_000, Some(9_000)));
+        }
+        assert_eq!((o.slot(7).rx, o.slot(7).stale), (3940, 0));
+        assert_eq!((o.slot(9).rx, o.slot(9).stale, o.slot(9).lost), (4000, 0, 0));
+    }
+
+    /// The IMU and a tap driver under `rock/` need two packets (#2369): every topic goes out
+    /// within two slots, whatever the clock's wrap.
+    #[test]
+    fn turns_reach_every_topic() {
+        let mut names: Vec<(&str, usize)> = imu::TOPICS.iter().map(|t| (t.0, t.2)).collect();
+        names.extend([("pad/taps", 1), ("pad/level", 1)]);
+        let all = (1u16 << names.len()) - 1;
+        let mut t = Turns::<11>::default();
+        let mut last = [0usize; 9];
+        for slot in 1..200usize {
+            let now = (u32::MAX - 5_000).wrapping_add(50 * slot as u32);
+            let mut b = [0u8; 192];
+            let mut w = Writer::new(&mut b, Header::new(slot as u16, None, Scope::Local, false)).unwrap();
+            let (mut left, mut done) = (all, 0u16);
+            while let Some(k) = t.next(left, now) {
+                left &= !(1 << k);
+                if w.push(format!("rock/{}", names[k].0).as_bytes(), &[1.0; 4][..names[k].1]) {
+                    done |= 1 << k;
+                }
+            }
+            t.mark(done, now);
+            for (k, l) in last.iter_mut().enumerate() {
+                if done & 1 << k != 0 {
+                    *l = slot;
+                }
+                assert!(slot - *l < 2, "topic {} waits more than two slots at {slot}", names[k].0);
+            }
+        }
+        assert!(!t.overdue(0, t.at_ms[0].wrapping_add(499)) && t.overdue(0, t.at_ms[0].wrapping_add(500)));
+        assert!(t.overdue(9, 0) && t.age_ms(9, 0).is_none(), "never sent");
     }
 
     #[test]
