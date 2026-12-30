@@ -336,14 +336,11 @@ def run(args) -> int:
         stack.callback(r.release)
         helpers = ("mesh_serial_bridge.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
         r.scp_to([bundle, *(os.path.join(HERE, f) for f in helpers)])
-        flash = (
-            f"HITL_FLASH_MONITOR=full hitl-flash {r.tmp}/{os.path.basename(bundle)} "
-            "--erase-fs --monitor --monitor-seconds 25"
-        )
-        fp = r.ssh_serialized(flash, capture=True, timeout=300)
+        image = f"{r.tmp}/{os.path.basename(bundle)}"
+        fp = r.ssh_serialized(core.flash_cmd(image, 25), capture=True, timeout=300)
         boot = fp.stdout or ""
         if fp.returncode != 0:
-            _log(boot[-3000:])
+            _log(core.flash_output(fp.stdout, fp.stderr))
             raise SystemExit(f"[safe-gate] FAIL: flash rc={fp.returncode}")
         wire_provision_dut(r, *r.wifi(), 60)
         con = Console(r, args.out)
@@ -377,7 +374,7 @@ def run(args) -> int:
         finally:
             con.close()
             # The next user of this board gets a lamp without the fault.
-            restored = restore(r, flash.replace("25", "5"))
+            restored = restore(r, core.flash_cmd(image, 5))
         _log(f"RESULT {'FAIL ' + '; '.join(g.fails) if g.fails else 'PASS'}")
         if restored:
             # After RESULT, so a passed gate still reads as one, but never a green run: the
@@ -393,11 +390,12 @@ def restore(r, cmd: str) -> str:
     try:
         fp = r.ssh_serialized(cmd, capture=True, timeout=300)
     except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        _log(f"[restore] flash still running after 300 s; its output so far:\n{out[-3000:]}")
+        out = core.flash_output(e.stdout, e.stderr)
+        _log(f"[restore] flash still running after 300 s; its output so far:\n{out}")
         return "the restore flash ran out of time (300 s)"
     if fp.returncode != 0:
-        _log(f"[restore] flash rc={fp.returncode}:\n{(fp.stdout or '')[-3000:]}")
+        out = core.flash_output(fp.stdout, fp.stderr)
+        _log(f"[restore] flash rc={fp.returncode}, the command: {cmd}\n{out}")
         return f"the restore flash failed (rc={fp.returncode})"
     return ""
 
