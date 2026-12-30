@@ -178,3 +178,17 @@ py_test(
     ],
     imports = ["."],
 )
+
+# The firmware release is a draft until a person publishes it (docs/firmware-release.md):
+# never published or overwritten by a job. Against a stand-in for GitHub's API.
+py_test(
+    name = "firmware_release_test",
+    size = "small",
+    srcs = [
+        "firmware_release.py",
+        "firmware_release_test.py",
+    ],
+    data = ["//:github_workflows"],
+    env = {"WORKFLOWS": ".github/workflows"},
+    imports = ["."],
+)

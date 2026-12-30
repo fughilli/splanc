@@ -82,6 +82,7 @@
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
 #include "firmware/player_app/safe_start.h"
+#include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -701,10 +702,13 @@ static bool upload_active = false;    // a window sequence is in progress
 // connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
 // held only while its windows arrive (freed at the last one, on a reset, or when idle).
 static uint8_t *upload_ram = nullptr;
+static size_t upload_ram_cap = 0;  // its size: the frame's length, kRxCap, or what has arrived
+static bool upload_ram_exact = false;  // sized to the length the app sent (grown only if it was wrong)
 static int64_t upload_ram_ms = 0;
 static void upload_ram_free() {
   if (upload_ram) rx_stage_put(upload_ram);
   upload_ram = nullptr;
+  upload_ram_cap = 0;
 }
 #endif
 #if !defined(LM_NETSTACK)
@@ -1169,20 +1173,27 @@ __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t l
 static void gm_absent_clear(uint32_t hash);
 
 static uint32_t g_stage_apply_at = 0;  // the staged share's apply_at (the telemetry's load)
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   // A share the gateway's admin session sent (a visitor's never stages): never scratch.
   lm_kiosk_internal();
-  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
+  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), since_us, replaced);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_stage_apply_at = apply_at_ms;
   return r;
 }
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
+
+// mesh_blob.rs: did the user choose something for `deck` here after since_us (a share accepted
+// then must not load over it; ffi.rs lm_fx_user_chose_since)?
+extern "C" bool lm_mesh_user_chose_since(uint32_t deck, int64_t since_us) {
+  return lm_fx_user_chose_since(deck, since_us);
+}
 
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
@@ -2947,10 +2958,41 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_ram_free();
     upload_active = false;
-    upload_ram = rx_stage_get(kRxCap);
+    if (ch->total > kRxCap) {
+      // Bigger than this player holds: say so now, before any window is kept.
+      Log().printf("[upload] kind %d: %u B over %u B: refused (effect_too_large)\n", (int)ch->kind,
+                   (unsigned)ch->total, (unsigned)kRxCap);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_effect_too_large(tx, sizeof tx);
+    }
+    if (ch->total > 0) {
+      // The app sent the frame's length: one block of exactly that (a 2 KB effect needs
+      // 2 KB, not the 4.5 KB largest-frame buffer: at 540+540 with the mesh on over
+      // Bluetooth the largest free block is ~2.7 KB). Never grown, so no second block.
+      upload_ram = rx_stage_get(ch->total);
+      upload_ram_cap = upload_ram != nullptr ? ch->total : 0;
+      upload_ram_exact = true;
+    } else {
+      // An older app (no length): the largest-frame buffer, else this window grown window
+      // by window (realloc: may need the old and new block at once).
+      upload_ram = rx_stage_get(kRxCap);
+      upload_ram_cap = upload_ram != nullptr ? kRxCap : 0;
+      upload_ram_exact = false;
+      if (upload_ram == nullptr) {
+        upload_ram = rx_stage_get(ch->payload_len);
+        upload_ram_cap = upload_ram != nullptr ? ch->payload_len : 0;
+        if (upload_ram != nullptr) {
+          Log().printf("[upload] no %u B block: reassembling window by window\n", (unsigned)kRxCap);
+        }
+      }
+    }
     if (upload_ram == nullptr) {
-      Log().printf("[upload] no heap for a %u B effect upload\n", (unsigned)kRxCap);
-      return -1;
+      // Answer now (upload_busy): dropping it left a client over Bluetooth, where nothing
+      // closes, waiting ~45 s for a reply that never came. Its later windows go unanswered.
+      Log().printf("[upload] no heap for a %u B effect (window %u B): refused (upload_busy)\n", (unsigned)ch->total,
+                   (unsigned)ch->payload_len);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
     }
     upload_total = 0;
     upload_next_seq = 0;
@@ -2973,6 +3015,25 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     upload_refused_id1 = ch->upload_id + 1;
     return lm_encode_effect_too_large(tx, sizeof tx);
   }
+  if (upload_total + ch->payload_len > upload_ram_cap && upload_ram_exact) {
+    // The app announced too little: grow like an older app's upload (no window dropped).
+    Log().printf("[upload] windows run past the %u B the app announced: growing\n", (unsigned)upload_ram_cap);
+    upload_ram_exact = false;
+  }
+  if (upload_total + ch->payload_len > upload_ram_cap) {
+    // Short of heap at the first window: grow to what has arrived (realloc keeps the bytes).
+    uint8_t *grown = static_cast<uint8_t *>(realloc(upload_ram, upload_total + ch->payload_len));
+    if (grown == nullptr) {
+      Log().printf("[upload] no heap to grow to %u B: refused (upload_busy)\n",
+                   (unsigned)(upload_total + ch->payload_len));
+      upload_active = false;
+      upload_ram_free();
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
+    }
+    upload_ram = grown;
+    upload_ram_cap = upload_total + ch->payload_len;
+  }
   memcpy(upload_ram + upload_total, payload, ch->payload_len);
   upload_total += ch->payload_len;
   upload_next_seq = ch->seq + 1;
@@ -2981,6 +3042,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
   upload_active = false;
   uint8_t *buf = upload_ram;
   upload_ram = nullptr;
+  upload_ram_cap = 0;
   int32_t r = dispatch_effect_frame(buf, upload_total);
   rx_stage_put(buf);
   return r;
@@ -3784,7 +3846,11 @@ static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   g_load_ctx = g_mesh_ctx;
   g_load_apply_at = g_mesh_apply_at;
+  // A share's or a catch-up's frames are the mesh's, not the user's choice (#1939); a relayed
+  // control (the app's, through the gateway) is.
+  lm_fx_loads_not_user(g_mesh_ctx != lm_tm::kLoadMeshControl);
   const int32_t r = lm_mesh_member_dispatch_(in, len, code);
+  lm_fx_loads_not_user(false);
   g_load_ctx = lm_tm::kLoadApp;
   g_load_apply_at = 0;
   g_mesh_ctx = lm_tm::kLoadMeshControl;
@@ -4053,9 +4119,7 @@ int lm_agent_manifest_body(const char *cert_sha256, const uint8_t **body) {
 // build boots onto the network the other was provisioned to. A normal update (images
 // written at their offsets, no erase) keeps them; a full chip erase clears them.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
-  size_t sn = prefs.putString("ssid", ssid);
-  size_t pn = prefs.putString("pass", pass);
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return lm_wifi::store_pair(prefs, ssid, pass);
 }
 
 // TLS identity readiness for the manifest / TlsInfo / mDNS TXT (netstack_transport.cpp
@@ -4572,6 +4636,8 @@ struct LateWhy {
   int32_t wake_us = 0;
 };
 static LateWhy s_late_why;              // the worst of the current [ft] window
+static int64_t s_next_start_us = 0;      // when the next frame should start (0: the sleep is not a frame's pace)
+static uint32_t s_sleep_floor_ms = 0;    // ...and the least sleep before it
 static int64_t s_ro_end_us = 0;         // when the previous render_once returned
 static uint32_t s_ro_sleep_ms = 0;      // the sleep asked after it
 static uint32_t s_ro_lock_us = 0;       // cache lock ops in the render_once running now
@@ -5456,6 +5522,9 @@ static uint32_t render_once() {
 #endif
         next_delay_ms = (want_us + 500) / 1000;
         if (next_delay_ms < share_ms) next_delay_ms = share_ms;
+        // Taken again when the sleep begins (long_frame.h sleep_left).
+        s_next_start_us = s_fx_frame_start_us + fx_elapsed_us + want_us;
+        s_sleep_floor_ms = share_ms;
       }
     }
 #if defined(LM_PDM)
@@ -5783,7 +5852,14 @@ static void fx_cache_lock_end(uint32_t c) {
     vTaskPrioritySet(nullptr, s_fxl_prio);
   }
   if (v.decided) {
-    // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // keep = enough relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // A kept lock's later recheck: u= is what it ran at, l= the new lock (cache_lock.h).
+    if (v.recheck) {
+      Log().printf("[cachelock] gen=%u recheck-%s u=%u l=%u r=%u rechecks=%u repaired=%u\n", (unsigned)s_fxl.gen(),
+                   v.repaired ? "repaired" : v.keep ? "ok" : "again", (unsigned)s_fxl.ref(), (unsigned)s_fxl.l(),
+                   (unsigned)s_fxl.r(), (unsigned)s_fxl.rechecks(), (unsigned)s_fxl.repaired());
+      return;
+    }
     Log().printf(
         "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u unquiet=%u\n",
         (unsigned)s_fxl.gen(),
@@ -5816,7 +5892,11 @@ static void render_task(void *) {
         vTaskDelay(pdMS_TO_TICKS(100));
       }
     }
+    s_next_start_us = 0;
     uint32_t delay_ms = render_once();
+    if (s_next_start_us != 0) {
+      delay_ms = lm_longframe::sleep_left(delay_ms, s_sleep_floor_ms, s_next_start_us - esp_timer_get_time());
+    }
     s_ro_end_us = esp_timer_get_time();
     s_ro_sleep_ms = delay_ms;
     g_render_ticks = g_render_ticks + 1;
@@ -7917,6 +7997,21 @@ void setup() {
   boot_step(lm_bootmark::kConsole);
   // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
   lm_devlog::boot();
+#if !defined(LM_LINK)
+  // OTA (docs/design/ota.md), then safe start (docs/design/safe-start.md): nothing that can
+  // crash goes before these two. A start from the loader is marked valid here (trial.h), and
+  // from then on only safe start's count ends a crash loop: a crash between the two would
+  // restart the lamp without end, with neither Bluetooth nor the loader to reach it by.
+  boot_step(lm_bootmark::kOtaBoot);
+  ota_app_boot();
+  {
+    // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+    // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
+    const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
+    if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
+  }
+  boot_step(lm_bootmark::kConsole);
+#endif
   Serial.begin(115200);
   // Logging is async (serial_log.h): Log() only appends to an in-RAM ring, and
   // the low-priority drain task started below does the actual Serial writes — so
@@ -7932,6 +8027,9 @@ void setup() {
   // boot_mark_report(), which records a boot that died into it (its own call is then a no-op).
   if (lm_incident_boot) lm_incident_boot();
   boot_mark_report();
+#if !defined(LM_LINK)
+  ota_app_restore_version();
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
   esp_register_freertos_tick_hook(cw::tick_hook);
@@ -7989,23 +8087,18 @@ void setup() {
   }
   lm_panic_note.magic = 0;
 #endif
-  // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
+#if defined(LM_LINK)
+  // OTA (docs/design/ota.md): the health deadline of a fresh install.
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
   // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
-  // saved settings that can cause them; then the loader.
-#if defined(LM_LINK)
+  // saved settings that can cause them.
   // A P4's way out is its C6, once that has run our front end. No loader to hand over to.
   safe_start_boot(link_had_front_end(), /*has_loader=*/false);
   if (safe_start_active() && g_n_modules > 0) {
     g_n_modules = 0;
     safe_start_left_off("tracker");
   }
-#else
-  // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
-  // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
-  const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
-  if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
   safe_fault_at(kSafeFaultCrashEarly);
@@ -8143,6 +8236,7 @@ void setup() {
   // Improv) additionally join the user's network so the HOSTED app can
   // reach the player (the AP-only onboarding was a dead end: a phone on
   // the AP routes everything there and the hosted app can never load).
+  lm_wifi::finish_pair(prefs);
   String ssid = prefs.getString("ssid", "");
 #if !defined(LM_NETSTACK)
   WiFi.mode(WIFI_AP_STA);
@@ -8595,7 +8689,29 @@ static void modules_publish() {
 }
 
 
+// loop() keeps only the netstack call in its own frame: everything else is in the out-of-line
+// loop_pre / loop_mid_frame / loop_post, whose locals (the status line's buffers, the inlined
+// pollers') then sit on the stack only while they run. Inlined, they made loop() a 1,136 B
+// frame under netstack_loop, loopTask's deepest path (stack_bound_test).
+__attribute__((noinline)) static void loop_pre();
+#if defined(LM_NETSTACK)
+__attribute__((noinline)) static void loop_mid_frame();
+#endif
+__attribute__((noinline)) static void loop_post();
 void loop() {
+  loop_pre();
+#if defined(LM_NETSTACK)
+  if (g_render_in_frame) {
+    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+    loop_mid_frame();
+    return;
+  }
+  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+#endif
+  loop_post();
+}
+
+static void loop_pre() {
   boot_mark_poll();
 #if defined(LM_NETSTACK)
   big_reply_free();
@@ -8666,8 +8782,12 @@ void loop() {
   // mailbox, ack — or data in the TCP send window, whose pump and RTO resend a lost ack);
   // everything else waits for the frame to end, as before the try-locks, when the loop sat
   // on the mutex for the rest of the frame.
-  if (g_render_in_frame) {
-    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+#endif
+}
+
+#if defined(LM_NETSTACK)
+static void loop_mid_frame() {
+  {
     // Modules' poll() needs no mutex and keeps its own schedule (the tracker's poses
     // out, 30 Hz): a frame fills nearly all of a 60 fps period, so waiting for the gap
     // between frames starved it for seconds at a time.
@@ -8681,9 +8801,12 @@ void loop() {
     // waits at most that long in the RX ring.
     if (xSemaphoreTake(player_mutex, pdMS_TO_TICKS(kMidFramePollMs)) == pdTRUE)
       xSemaphoreGive(player_mutex);
-    return;
   }
-  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+}
+#endif
+
+static void loop_post() {
+#if defined(LM_NETSTACK)
   LOOP_TIMED("modules_publish", modules_publish());
   for (int i = 0; i < g_n_modules; i++) {
     if (g_modules[i]->poll) g_modules[i]->poll();
@@ -8741,10 +8864,16 @@ void loop() {
     // network, so a fresh update's health is judged on rendering alone — it must never
     // roll back merely because the AP is gone (wifi-rejoin-policy.md "OTA").
     bool wants_net = netstack_wifi_wants_network();
+#if defined(LM_LINK)  // the P4: its own rules (ota_p4.cpp), and no Improv in this program
     LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
                                    netstack_leased() || !wants_net));
 #else
-    ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED);
+    LOOP_TIMED("ota", ota_app_poll(render_alive, device_cert_ready() || !wants_net,
+                                   netstack_leased() || !wants_net,
+                                   improv_ble_up() || (netstack_leased() && device_cert_ready())));
+#endif
+#else
+    ota_app_poll(render_alive, true, WiFi.status() == WL_CONNECTED, improv_ble_up() || softap_up);
 #endif
   }
   if (fs_ok) {

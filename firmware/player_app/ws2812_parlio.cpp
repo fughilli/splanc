@@ -33,6 +33,7 @@
 #include <cstring>
 
 #include "firmware/player_app/ws2812.h"
+#include "firmware/player_app/ws2812_latch.h"
 
 #ifndef LM_MAX_LEDS
 #error "LM_MAX_LEDS must be defined by the build — see //firmware/player_app:led_caps.bzl"
@@ -62,7 +63,7 @@ constexpr size_t kTailPad = 4;
 // the two frames and skipped one. The DMA clocks the tail out while the sending
 // task sleeps in parlio_tx_unit_wait_all_done: no spin, and the next frame can't
 // start inside it. 750 samples = 300 us at kSampleHz.
-constexpr size_t kLatchSamples = kSampleHz / 1000000 * 300;
+constexpr size_t kLatchSamples = ws2812_latch_ticks(kSampleHz);
 constexpr size_t latch_bytes(int lanes) { return (kLatchSamples * lanes + 7) / 8; }
 // `bytes` of frame on `lanes` lanes, padded: the latch tail, then to a 4-byte boundary
 // plus one more word.
@@ -71,9 +72,11 @@ constexpr size_t padded(size_t bytes, int lanes) {
 }
 // Room for `max_leds` on one lane, plus the sequential layout's two padded
 // blocks (each with its own latch tail). The parallel layout (half the LEDs on
-// two lanes, a two-lane tail) fits in less.
+// two lanes, a two-lane tail) fits in less. Two blocks round up to a word one more time
+// than this sum does, so there is one more: without it a full buffer ended up to 4 bytes
+// past its end, in the next heap block's header.
 constexpr size_t buf_bytes(uint32_t max_leds) {
-  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane, 1) + padded(0, 1);
+  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane, 1) + padded(0, 1) + 4;
 }
 
 // One wire byte -> its 24 samples, first-transmitted sample in bit 0 (the unit

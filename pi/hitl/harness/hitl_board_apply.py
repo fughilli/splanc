@@ -1,8 +1,8 @@
-"""board_apply_gate: a console BOARD change must not cost a fresh install its verify window.
+"""board_apply_gate: a console BOARD change must not cost a fresh install.
 
 Reserves a C6 and runs two phases: the real flash path (hitl-flash --erase-fs --monitor of
 the loader-layout bundle with the board step forced on: board_apply_core.flash_path_verdict),
-then board_apply_dut.py in the reservation (full-erase flash, `BOARD xiao-c6` on probation,
+then board_apply_dut.py in the reservation (full-erase flash, `BOARD xiao-c6`,
 one USB port reset, watch: board_apply_core.verdict). Both must pass. Any C6 serves: the
 BOARD command exists on every C6 player with its own radio, and the DUT script puts the
 unit's own setting back afterwards.
