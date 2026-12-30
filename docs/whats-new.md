@@ -5,6 +5,64 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
 
 ## December 2026
 
+### App 1.24.0
+
+Updates get through on shaky Wi-Fi, and the app helps you more when a lamp was off or got
+stuck.
+
+#### Safer updates
+
+- **The app checks the Wi-Fi before an update.** For 30 seconds it watches whether the
+  lamp's connection holds. If it doesn't, the app says what it saw and what helps. You can
+  check again, skip the check or update anyway. (#2279)
+- **An update waits for your lamp.** If the lamp is disconnected when you start, the app
+  waits up to 3 minutes for it instead of failing at once. If the transfer stops, it goes on
+  by itself once the lamp is back, for as long as the page is open. (#2279 #2343)
+- **Start without updating.** A lamp that sits in its updater but still has working firmware
+  can simply be started again. (#2279)
+- **The screens that bring a lamp back work without internet,** for example when your phone
+  is the lamp's hotspot. Open the app once while you're online so it can store them. (#2296)
+
+#### When a lamp was off
+
+- **The app names the lamps that missed a change.** Save a schedule, loop or scene for the
+  whole mesh while a lamp is off, and the app says which one didn't get it. The lamp's
+  Events show it too. (#2194)
+- **Schedules catch up.** Once the lamp is back, its Events offer to send it the rule it
+  missed. (#2238)
+- **Pausing a schedule rule now pauses it on every lamp** when "Control the whole mesh" is
+  on. Before, only the connected lamp stopped. (#2194)
+
+#### Clock
+
+- **See where a lamp gets its time.** The clock card shows its time servers and its clock
+  chip. "Use automatic time" puts both back to automatic. For lamps on firmware 1.18.0 or
+  newer. (#2385)
+
+#### Splanc AI
+
+- **The app asks before your first request with Splanc AI credits goes to Anthropic,** and
+  says what is sent. If you already use credits, you're asked once too. (#2357)
+- **Delete problem reports you sent:** Settings, AI, Sent reports. (#2365)
+- Sign-in with Apple or Google is only offered while it's available. (#2356)
+- The recovery email page now says that a hint of your address is kept too. (#2349)
+
+#### iPhone and iPad
+
+- The app asks when a lamp's certificate changes. (#2416)
+- If a public address has no valid certificate, the app says what to do. (#2417)
+
+#### Fixed
+
+- In the tile view, effects and maps sit side by side again. (#2297)
+- On an open foldable or an upright tablet, the column on the right has more room for its
+  sliders. (#2314)
+- Two diffuse capture settings that no longer did anything are hidden. (#2316)
+- If you add a lamp to a Wi-Fi network without a password, the app says that most lamps
+  can't join one yet. (#2273)
+- A sensor that doesn't start for lack of memory gets advice that helps: restart the lamp.
+  (#2277)
+
 ### Agent: deploys start in step
 
 - **`deploy_effect` on several fixtures starts them on the same frame** (D-650). It loads
