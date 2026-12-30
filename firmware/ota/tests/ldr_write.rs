@@ -902,3 +902,124 @@ fn an_offer_refused_at_block_0_never_turns_a_failed_loader_usable() {
         assert!(published_counts(FLAG_PUBLISHED, now));
     }
 }
+
+#[test]
+fn new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi() {
+    // The forget-Wi-Fi wait is not wired at this version (no lamp command forgets Wi-Fi; Wi-Fi
+    // details change by setting up again over Bluetooth). The way back without a cable: a
+    // half-written loader may be finished over Bluetooth, even on 4 MB, or over the new Wi-Fi,
+    // and the record survives a power cut on the way.
+    let img = image(BLOCK * 5, 3);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 6]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    for (b, nx) in s.iter().take(2) {
+        sess.block(b, nx, &mut nvs, &mut f).unwrap();
+    }
+    let st = loader_state(nvs.get().as_ref(), false, false);
+    assert_eq!(st, Loader::Broken);
+    assert!(forget_wifi_waits(st), "the rule the app would follow, once wired");
+    // No Wi-Fi now (forgotten, or set up for a network out of reach), and no good starts
+    // counted yet after the change: Bluetooth may finish it, on any flash size.
+    for big in [false, true] {
+        assert!(matches!(may_write_loader(st, 0, false, Link::Bluetooth, big), Ok(())));
+    }
+    // Power cut: the next start resumes the same package from the record, over either link.
+    let kept = nvs.get().unwrap();
+    assert_eq!(kept.chain.next_block, 2);
+    assert!(matches!(may_write_loader(st, 0, false, Link::Wifi, false), Ok(())));
+    let mut again = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(again.rec.chain.next_block, 2);
+    assert_eq!(feed(&mut again, &s, &mut nvs, &mut f), Ok(true));
+    let st = loader_state(nvs.get().as_ref(), true, false);
+    assert_eq!(st, Loader::Unproven);
+    assert!(!forget_wifi_waits(st));
+}
+
+// -- the whole check right before an app update hands over; none at a plain start ---------
+
+/// The app's check before a hand-over: reconcile until settled, then the state.
+fn before_handover(nvs: &mut Nvs, f: &Flash, own: &mut Option<([u8; 32], u32)>, verifies: bool) -> Result<(), &'static str> {
+    let mut first = Fix::Keep;
+    let mut torn = false;
+    for _ in 0..3 {
+        let x = fix(nvs, f, *own, verifies);
+        if first == Fix::Keep {
+            first = x;
+        }
+        match x {
+            Fix::Keep => break,
+            Fix::Forget => nvs.rec = None,
+            Fix::Written => {}
+            Fix::NoteOwn => {
+                *own = None;
+                break;
+            }
+            Fix::Torn => {
+                torn = true;
+                break;
+            }
+        }
+    }
+    handover_check(first)?;
+    match app_update_way(loader_state(nvs.get().as_ref(), !torn, false)) {
+        UpdateWay::Go => Ok(()),
+        UpdateWay::ProveFirst => Err("proving_loader"),
+        UpdateWay::WriteLoader => Err("loader_unproven"),
+    }
+}
+
+#[test]
+fn a_cable_installed_loader_is_noticed_before_the_hand_over() {
+    let own_img = image(BLOCK * 3 + 9, 1);
+    let own_head = head_of(own_img.len() as u32, |i| block(&own_img, i));
+    let mk = || {
+        let mut f = Flash(own_img.clone());
+        f.0.resize(BLOCK * 5, 0xFF);
+        f
+    };
+    // No record, the own loader in place: hand over.
+    let mut own = Some((own_head, own_img.len() as u32));
+    assert_eq!(before_handover(&mut Nvs::new(None), &mk(), &mut own, true), Ok(()));
+    // No record, a foreign loader by cable (verifies): noticed, no hand-over this time; it is
+    // the lamp's own from now on, so the next offer goes.
+    let mut f = mk();
+    f.0[..BLOCK * 4].copy_from_slice(&image(BLOCK * 4, 77));
+    let mut own = Some((own_head, own_img.len() as u32));
+    let mut nvs = Nvs::new(None);
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Err("loader_changed"));
+    // No record, a damaged loader (doesn't verify): no hand-over, a loader has to be written.
+    let mut f = mk();
+    f.0[100] ^= 0x10;
+    let mut own = Some((own_head, own_img.len() as u32));
+    assert_eq!(before_handover(&mut Nvs::new(None), &f, &mut own, false), Err("loader_unproven"));
+    // A proven record over a loader changed by cable: noticed, no hand-over.
+    let new = image(BLOCK * 4, 21);
+    let mut nvs = Nvs::new(None);
+    let mut f = mk();
+    let mut sess = Session::begin(&manifest(&new, 1020000), &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &stream(&new), &mut nvs, &mut f), Ok(true));
+    sess.proven(&mut nvs).unwrap();
+    let mut own = Some((head_of(new.len() as u32, |i| block(&new, i)), new.len() as u32));
+    assert_eq!(before_handover(&mut nvs, &f, &mut own.clone(), true), Ok(()), "unchanged: hand over");
+    f.0[..BLOCK * 3].copy_from_slice(&image(BLOCK * 3, 55));
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Err("loader_changed"));
+}
+
+#[test]
+fn a_plain_start_reads_no_head() {
+    let img = image(BLOCK * 2, 3);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 3]);
+    assert!(!start_reads_head(None), "no record");
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    assert!(start_reads_head(nvs.get().as_ref()), "Writing");
+    assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
+    assert!(start_reads_head(nvs.get().as_ref()), "Written: the start after a write");
+    sess.proven(&mut nvs).unwrap();
+    assert!(!start_reads_head(nvs.get().as_ref()), "Proven: a normal restart reads nothing");
+}

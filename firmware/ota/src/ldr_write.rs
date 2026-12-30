@@ -476,6 +476,26 @@ pub fn first_block(own: bool, reports_back: bool, published: bool) -> Result<(),
     }
 }
 
+/// Whether a start reads the partition's chain head (≈1 s for a whole loader): not with no
+/// record or a proven one (nothing over the air changed it since; a cable install is caught
+/// before the next hand-over, [`handover_check`]), but after a write: Writing or Written.
+pub fn start_reads_head(rec: Option<&Record>) -> bool {
+    matches!(rec, Some(r) if r.stage != Stage::Proven)
+}
+
+/// Right before an app update hands over to the loader (for the update, or for a proving
+/// visit within it): the record was just checked against the whole partition, `fix` the
+/// first change that check made. A loader changed since the record or the own note (a cable
+/// install) or one that doesn't verify: no hand-over; the app keeps running. Unchanged: the
+/// way goes by the loader's state as always ([`app_update_way`]).
+pub fn handover_check(fix: Fix) -> Result<(), &'static str> {
+    match fix {
+        Fix::Keep => Ok(()),
+        Fix::Torn => Err("loader_unproven"),
+        Fix::Forget | Fix::NoteOwn | Fix::Written => Err("loader_changed"),
+    }
+}
+
 /// What the app takes the loader in place to be after a block it sent. `None`: judge it from
 /// the partition again ([`reconcile`]), since the block may have erased or written its sector
 /// before it stopped (a failed store after block 0 leaves the record at block 0).
@@ -942,6 +962,34 @@ pub extern "C" fn ota_ldrw_offer(state: u8, same_as_failed: bool) -> u8 {
 pub extern "C" fn ota_ldrw_first_block(own: bool, reports_back: bool) -> u8 {
     let published = unsafe { (*core::ptr::addr_of!(SESSION)).as_ref().is_some_and(|s| s.rec.published) };
     first_block(own, reports_back, published).is_err() as u8
+}
+
+/// [`start_reads_head`] of the stored record.
+///
+/// # Safety
+/// `io` valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_start_reads_head(io: *const OtaLdrIo) -> bool {
+    let rec = io.as_ref().and_then(|io| IoStore(io).get());
+    start_reads_head(rec.as_ref())
+}
+
+/// [`handover_check`]: null to hand over, else the reason (static, NUL-terminated).
+/// `fix`: OTA_LDRW_FIX_*.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_handover(fix: u8) -> *const core::ffi::c_char {
+    let f = match fix {
+        0 => Fix::Keep,
+        1 => Fix::Forget,
+        2 => Fix::Written,
+        3 => Fix::NoteOwn,
+        _ => Fix::Torn,
+    };
+    match handover_check(f) {
+        Ok(()) => core::ptr::null(),
+        Err("loader_changed") => c"loader_changed".as_ptr(),
+        Err(_) => c"loader_unproven".as_ptr(),
+    }
 }
 
 /// [`ota_ldrw_after_block`]: judge the loader from the partition again.

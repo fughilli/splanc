@@ -519,9 +519,15 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         Log().printf("[ota] an older package over an image that isn't proven: %s\n", err ? err : "ok");
       }
       if (err != nullptr) return status_reply(OTA_STATE_FAILED, err, out, cap);
+      // The whole check of the loader in place, right before any hand-over (a cable install
+      // since the last start is noticed here): changed or torn, no hand-over, the app keeps
+      // running. After the offer check, so a package refused anyway costs nothing.
+      if (const char *why = lm_ldrw::handover_check()) {
+        g_older_offer = false;
+        return status_reply(OTA_STATE_FAILED, why, out, cap);
+      }
       // The update runs in the loader in place: a written one not yet started here is proven
       // first, by a short visit within this update; with none in place, one is written first.
-      // After the offer check, so a package refused anyway never costs the dark visit.
       switch (lm_ldrw::update_way()) {
         case OTA_LDRW_WAY_PROVE_FIRST:
           g_older_offer = false;  // the visit installs nothing: the offer comes again after it
