@@ -1,7 +1,7 @@
-// A planned restart with the DMA users stopped first (the P4 OTA hand-off).
+// A planned restart with the DMA users stopped first.
 //
 // esp_restart() runs on the loop task while the other core may be inside a cache sync for a
-// DMA buffer (LED push, DDP send, Ethernet). The outgoing 1.19.3 image once panicked right
+// DMA buffer (LED push, DDP send, Ethernet). The P4's outgoing 1.19.3 image once panicked right
 // there: a core-1 store fault on the cache-sync address register (CACHE+0xA0) 400 ms after
 // "installed ...: restarting into it", with core 0 in the same ROM routine. So, before the
 // restart, each DMA user is asked to stop in turn: the render task parks between frames, the
@@ -9,6 +9,11 @@
 // its own bounded wait. A step that runs out of time is logged and skipped, never waited on
 // longer: the restart always happens. The core-level stall (esp_ipc_isr) is never used: it
 // can freeze a task that holds a lock the shutdown handlers need.
+//
+// On the C6 the reason is the LED wire (#2459): the restart resets the CPU but not the LED
+// output. Cut off inside a frame, it repeats its last samples for the 0.8 s until the next
+// start sets it up again, and the strip then shows them. After a whole frame the wire is low
+// and stays low.
 //
 // Header-only, no IDF: the clock and sleep are passed in (restart_quiesce_test.cc).
 #ifndef FIRMWARE_PLAYER_APP_RESTART_QUIESCE_H_
