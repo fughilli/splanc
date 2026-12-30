@@ -159,7 +159,8 @@ pub struct P2pConfig {
     /// Attempts per unicast (1 = no retry).
     pub tries: u8,
     pub policy: GroupPolicy,
-    /// Learn neighbours only from frames of this mesh (None: any).
+    /// Learn neighbours only from frames of this mesh (None: any). Kept by the stack
+    /// ([`Backhaul::set_mesh`]).
     pub mesh_id: Option<u32>,
     /// TX power: adaptive per link, inside these bounds (D-906).
     pub power: crate::txpower::PowerCfg,
@@ -1175,6 +1176,15 @@ impl Backhaul for WifiP2p {
             }
         }
         self.readable = r;
+    }
+
+    fn set_mesh(&mut self, mesh_id: Option<u32>) {
+        if self.cfg.mesh_id != mesh_id {
+            // Whoever is listed was heard under another mesh or none: a full list of strangers
+            // would keep our own out, and data for everyone would go to them.
+            self.cfg.mesh_id = mesh_id;
+            self.neighbours = [None; NEIGHBOURS];
+        }
     }
 
     fn opened(&mut self, _now_us: i64, meta: &RxMeta, src: NodeId) {

@@ -471,6 +471,14 @@ impl Backhaul for WithIp {
         self.air.set_readable(r);
     }
 
+    fn set_mesh(&mut self, mesh_id: Option<u32>) {
+        if self.air.cfg.mesh_id != mesh_id {
+            self.ip.peers = [None; PEERS]; // another mesh's hosts
+            self.ip.hello = None;
+        }
+        self.air.set_mesh(mesh_id);
+    }
+
     fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
         let mut n = self.air.links(now_us, out);
         for q in self.ip.live_peers(now_us).filter(|q| q.proven) {
