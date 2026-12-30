@@ -4572,6 +4572,8 @@ struct LateWhy {
   int32_t wake_us = 0;
 };
 static LateWhy s_late_why;              // the worst of the current [ft] window
+static int64_t s_next_start_us = 0;      // when the next frame should start (0: the sleep is not a frame's pace)
+static uint32_t s_sleep_floor_ms = 0;    // ...and the least sleep before it
 static int64_t s_ro_end_us = 0;         // when the previous render_once returned
 static uint32_t s_ro_sleep_ms = 0;      // the sleep asked after it
 static uint32_t s_ro_lock_us = 0;       // cache lock ops in the render_once running now
@@ -5456,6 +5458,9 @@ static uint32_t render_once() {
 #endif
         next_delay_ms = (want_us + 500) / 1000;
         if (next_delay_ms < share_ms) next_delay_ms = share_ms;
+        // Taken again when the sleep begins (long_frame.h sleep_left).
+        s_next_start_us = s_fx_frame_start_us + fx_elapsed_us + want_us;
+        s_sleep_floor_ms = share_ms;
       }
     }
 #if defined(LM_PDM)
@@ -5816,7 +5821,11 @@ static void render_task(void *) {
       }
     }
 #endif
+    s_next_start_us = 0;
     uint32_t delay_ms = render_once();
+    if (s_next_start_us != 0) {
+      delay_ms = lm_longframe::sleep_left(delay_ms, s_sleep_floor_ms, s_next_start_us - esp_timer_get_time());
+    }
     s_ro_end_us = esp_timer_get_time();
     s_ro_sleep_ms = delay_ms;
     g_render_ticks = g_render_ticks + 1;
