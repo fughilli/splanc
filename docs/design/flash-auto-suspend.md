@@ -424,12 +424,25 @@ the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on trai
 
 One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
 after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
-at most `kBoostMaxCycles`) relocks at least `kConfirm` = 4 times and keeps a lock that is within
-1/40 of the best and that one more relock agrees with. A best from lighter frames is outvoted when
-`kOutvote` = 4 relocks agree with the slower one. There are at most `kLightTries` = 8 relock
-frames, about 12 ms of boosted time in single frames at least 8 frames apart; usually 4. Drawn from
-the logged costs, that keeps a bad lock in 0.01 % of the generations on train 1229-629's image
-(two agreeing relocks: 1.9 %). A heavy effect keeps the two-relock rule.
+at most `kBoostMaxCycles`) relocks at least `kConfirm` = 5 times and keeps a lock that is within
+1/40 of the best once `kMatches` = 3 earlier relocks agree with it. A best from lighter frames is
+outvoted when `kOutvote` = 6 relocks agree with the slower one. There are at most `kLightTries` = 16
+relock frames, about 20 ms of boosted time in single frames at least 8 frames apart; usually 5 to 8.
+If none of the first `kRejectTries` = 8 is faster than unlocked, it stops there. A heavy effect keeps
+the two-relock rule.
+
+The first version of this rule (four relocks, one other agreeing) was sized for 8 % bad relocks. On
+30 December 26-29 % were bad (trains 1230-654 and 655, four boards), and 2 of the 4 runs kept a bad
+lock, 5 % slow. Each relock was still independent of the one before. Drawn from those runs' costs,
+the old rule keeps a bad lock in 0.48 % of the generations, the new one in 0.05 %, for 5.9 relocks on
+average instead of 4.4.
+
+On a board (c6-70c6bc, one hold, the image shifted by 1, 2, 4 and 6 KB): 20 to 35 % of the relocks
+were bad, 26 % over all four, and none of 347 kept locks. The old rule, applied to the same relocks,
+keeps 2 bad ones. The relock frame is as long as before (median 203 k cycles, worst 237.5 k; before
+237.2 k). A lock is kept a median of 1.2 s after the first relock's result instead of 0.8 to 1.0 s,
+at worst after 2.6 s instead of 1.6 s; in between the effect runs locked, except for the relock
+frames.
 
 **A kept lock is rechecked.** `kRecheckFrames` = 240 frames after a light effect's lock was kept,
 in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old

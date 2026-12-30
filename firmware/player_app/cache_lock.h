@@ -142,9 +142,12 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // 13 bad locks of 300, with 8 % of its relocks bad. How often it happens depends on the image.
 // But one relock says nothing about the next (after a bad one 5 of 104 were bad, after a good
 // one 63 of 1718), so the best of several is a good lock: a light effect relocks at least
-// kConfirm times and keeps a lock within 1/kAgree of the best that one more relock agrees with.
-// A best from lighter frames, which no real lock matches, is outvoted by kOutvote relocks that
-// agree with the one kept. At most kLightTries relock frames, each a cold frame of ~1.3 ms.
+// kConfirm times and keeps a lock within 1/kAgree of the best once kMatches earlier relocks
+// agree with it. The numbers are for an image where 27 % of the relocks are bad (trains 1230-654
+// and 655: four relocks, two agreeing, kept a bad lock in 2 of 4 runs of 100 loads). A best from
+// lighter frames, which no real lock matches, is outvoted by kOutvote relocks that agree with the
+// one kept. At most kLightTries relock frames, each a cold frame of ~1.3 ms; if none of the first
+// kRejectTries is faster than unlocked, no more.
 //
 // A light effect's kept lock is rechecked: kRecheckFrames after it was kept, in a quiet stretch
 // with no flash write in progress, one more relock frame runs and its lock replaces the old one.
@@ -157,9 +160,11 @@ class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
   static constexpr uint32_t kTries = 4;   // relock frames per probe of a heavy effect, at most
-  static constexpr uint32_t kLightTries = 8;  // the same for a light one (u <= kBoostMaxCycles)
-  static constexpr uint32_t kConfirm = 4;     // relock frames a light effect's kept lock needs
-  static constexpr uint32_t kOutvote = 4;     // relocks that must agree with a lock slower than the best
+  static constexpr uint32_t kLightTries = 16;  // the same for a light one (u <= kBoostMaxCycles)
+  static constexpr uint32_t kRejectTries = 8;  // the same while no lock was faster than unlocked
+  static constexpr uint32_t kConfirm = 5;      // relock frames a light effect's kept lock needs
+  static constexpr uint32_t kMatches = 3;      // earlier relocks that must agree with it
+  static constexpr uint32_t kOutvote = 6;      // the same for a lock slower than the best
   static constexpr uint32_t kAgree = 40;  // two locks agree within 1/kAgree of the best
   // Raise the relock frame above every task only if the unlocked frame is this light (3 ms
   // at 160 MHz: any 30+ fps effect). A heavy effect's relock frame (fx_bench, wifi_cadence:
@@ -257,9 +262,10 @@ class Prober {
           near += l_ + tol >= seen_[i] && l_ <= seen_[i] + tol;
         }
         const bool light = u_ <= kBoostMaxCycles;
-        const uint32_t most = light ? kLightTries : kTries;
+        const bool any_fast = fast || best_ <= u_;
+        const uint32_t most = !light ? kTries : any_fast ? kLightTries : kRejectTries;
         const bool at_best = best_ == UINT32_MAX || l_ <= best_ + tol;
-        v->agreed = fast && (light ? tries_ >= kConfirm && near >= (at_best ? 1u : kOutvote) : near >= 1);
+        v->agreed = fast && (light ? tries_ >= kConfirm && near >= (at_best ? kMatches : kOutvote) : near >= 1);
         if (l_ < best_) best_ = l_;
         seen_[tries_ - 1] = l_;
         v->keep = v->agreed || (fast && tries_ >= most);
