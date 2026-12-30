@@ -3159,6 +3159,37 @@ mod tests {
         let admin = AdminSigner::from_secret(b"m7-admin-secret!", MESH);
         let mut block = vec![0u8; ns_mesh_size() as usize];
         let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        // Still waiting to be admitted (no site secret, no key yet): the admin unlocks this
+        // connection all the same and takes the lamp out again.
+        {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            let pk = admin.public();
+            let bare = frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(3, &pk);
+            });
+            assert_eq!(error(&app(m, 1, &bare)), 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 1, 1) };
+            }
+            let (me, dk) = unsafe {
+                assert_eq!((*m).stack.membership.phase(), splanc_mesh::membership::Phase::Joining);
+                ((*m).stack.me(), (*m).stack.dev.public_key())
+            };
+            let leave = frame(mesh_gw::op::LEAVE, |_| {});
+            assert_eq!(error(&app(m, 1, &leave)) as u32, mesh_gw::aerr::LOCKED);
+            let mut gb = [0u8; 200];
+            let gn = splanc_mesh::admin::SessionMsg::Grant(admin.grant(MESH, 7, me, dk, 3_600)).encode(&mut gb).unwrap();
+            assert_eq!(error(&app(m, 1, &frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn])))), 0);
+            assert_eq!(error(&app(m, 1, &leave)), 0);
+            unsafe {
+                assert!((*m).stack.membership.state.is_none());
+                ns_mesh_destroy(m);
+            }
+        }
         let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
         assert!(!m.is_null());
         let pk = admin.public();
