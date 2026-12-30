@@ -5,8 +5,8 @@
 # "rig" is Simantic's pyrite `sim` running one ESP32-C6 on this runner. The report job
 # puts each test's simulator verdict next to the real rig's verdict for the same commit
 # (the HITL workflow's `hitl-verdict` artifact), so the two can be compared before
-# anything is decided about gating. It gates nothing: the sim job is continue-on-error
-# and no branch protection requires it.
+# enabling the optional smoke checks. With HITL_SIM_REQUIRE_SMOKE unset, the lane
+# remains informational. The smoke checks reuse three first attempts on full runs.
 #
 # It must never hold up what does gate: on every PR and merge train it once held about half
 # of the repo's Actions slots (2026-12-25). So it runs on main and on request, and on a PR
@@ -72,7 +72,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.enabled == 'true'
     runs-on: ubuntu-24.04
-    # Informational: a failing or broken sim run never fails the workflow.
+    # The report job checks any required tests after collecting all the shards.
     continue-on-error: true
     timeout-minutes: 120
     strategy:
@@ -226,6 +226,7 @@ jobs:
           path: |
             ${{ runner.temp }}/sim-verdict-${{ matrix.shard }}.json
             ${{ github.workspace }}/hitl-sim-logs
+            ${{ github.workspace }}/bazel-testlogs/pi/hitl/harness/flash_render_netstack/test.outputs/outputs.zip
           retention-days: 14
           if-no-files-found: ignore
 
@@ -258,7 +259,7 @@ jobs:
       - name: Fetch the real rig's verdict
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SHA: ${{ github.sha }}
         run: |
           get() {  # $1 = run id
             rm -rf "$RUNNER_TEMP/rig"
@@ -266,20 +267,25 @@ jobs:
               [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ]
           }
           found=""
-          id=$(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -c "$SHA" -s completed \
-                 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-          if [ -n "$id" ] && get "$id"; then
-            found="$id"; label="real rig (this commit)"
-          else
-            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 30 \
-                           --json databaseId,headSha -q '.[] | "\(.databaseId):\(.headSha)"' 2>/dev/null); do
+          # Compare the revision actually checked out. A PR head need not match
+          # its merge commit. A skipped HITL run has no verdict to download.
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -c "$SHA" -s completed \
+                       --json databaseId,event -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | .databaseId' 2>/dev/null); do
+            if get "$id"; then
+              found="$id"; rig_sha="$SHA"; label="real rig (this commit)"; break
+            fi
+          done
+          if [ -z "$found" ]; then
+            for row in $(gh run list -R "$GITHUB_REPOSITORY" -w hitl.yaml -b main -s completed -L 100 \
+                           --json databaseId,headSha,event -q '.[] | select(.event == "push" or .event == "workflow_dispatch") | "\(.databaseId):\(.headSha)"' 2>/dev/null); do
               if get "${row%%:*}"; then
-                found="${row%%:*}"; label="real rig (main @ $(echo "${row#*:}" | cut -c1-7))"; break
+                found="${row%%:*}"; rig_sha="${row#*:}"; label="real rig (main @ $(echo "${row#*:}" | cut -c1-7))"; break
               fi
             done
           fi
           if [ -n "$found" ]; then
             echo "RIG_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$found" >> "$GITHUB_ENV"
+            echo "RIG_SHA=$rig_sha" >> "$GITHUB_ENV"
             echo "RIG_LABEL=$label" >> "$GITHUB_ENV"
             echo "rig verdict: $label, run $found"
           else
@@ -287,6 +293,9 @@ jobs:
           fi
 
       - name: Simulator vs real rig
+        env:
+          TESTS: ${{ inputs.tests }}
+          REQUIRE_SMOKE: ${{ vars.HITL_SIM_REQUIRE_SMOKE }}
         run: |
           sims=()
           # Each shard's artifact keeps its paths relative to their common root (the verdict
@@ -294,11 +303,17 @@ jobs:
           while IFS= read -r f; do sims+=(--sim "$f"); done < <(find "$RUNNER_TEMP/sim" -name 'sim-verdict-*.json' | sort)
           echo "${#sims[@]} shard verdict args"
           rig=()
-          [ -s "$RUNNER_TEMP/rig/hitl-verdict.json" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}" --rig-label "${RIG_LABEL:-real rig}")
+          [ -n "${RIG_SHA:-}" ] && rig=(--rig "$RUNNER_TEMP/rig/hitl-verdict.json" --rig-url "${RIG_URL:-}" --rig-label "${RIG_LABEL:-real rig}")
+          checks=()
+          if [ "$REQUIRE_SMOKE" = true ] && [ -z "$TESTS" ]; then
+            checks+=(--require-smoke)
+          fi
           python3 pi/hitl/ci/sim_compare.py --tests pi/hitl/sim/ci_tests.txt "${sims[@]}" "${rig[@]}" \
+            --sim-sha "$GITHUB_SHA" --rig-sha "${RIG_SHA:-}" --only "$TESTS" "${checks[@]}" \
             --summary "$GITHUB_STEP_SUMMARY" --json-out "$RUNNER_TEMP/hitl-sim-compare.json"
 
       - name: Upload the comparison
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: hitl-sim-compare
