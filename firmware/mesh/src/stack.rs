@@ -608,6 +608,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// can keep a look it loaded itself after that change ([`MeshStack::scene_changed`]).
     pub scene_s: u32,
     catchup: [Option<NodeId>; CATCHUPS],
+    /// None goes out before this: the last one could not be sent whole ([`MeshStack::catch_up_later`]).
+    pub catchup_after: OptUs,
+    /// Tries in a row that could not go out whole (up to 255).
+    pub catchup_fails: u8,
     /// The last catch-up started: (member, scene generation, when; none: no catch-up yet).
     catchup_last: (NodeId, u32, OptUs),
     pub scenes_in: u32,
@@ -778,6 +782,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scene_gen, 0);
         w!(scene_s, 0);
         w!(catchup, [None; CATCHUPS]);
+        w!(catchup_after, OptUs::NONE);
+        w!(catchup_fails, 0);
         w!(catchup_last, (0, 0, OptUs::NONE));
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
@@ -860,6 +866,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.scene = None;
         self.dist = None;
         self.catchup = [None; CATCHUPS];
+        self.catchup_after = OptUs::NONE;
+        self.catchup_fails = 0;
+        self.fanout.members.iter_mut().flatten().for_each(|m| m.set_owed(false));
         self.catchup_last = (0, 0, OptUs::NONE);
     }
 
@@ -1778,8 +1787,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 on(Event::Fetched { op_id: d.op_id, have, of: r.n });
             }
         }
-        if !self.distributing() {
-            if let Some(node) = self.catchup.iter_mut().find_map(|c| c.take()) {
+        if !self.distributing() && self.catchup_after.get().is_none_or(|t| now_us >= t) {
+            // (The list has no gaps: they are taken from the front and put at the back.)
+            if let Some(node) = self.catchup[0].take() {
+                self.catchup.rotate_left(1);
+                if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.owed()) {
+                    m.set_owed(false);
+                    let next = m.node;
+                    self.queue_catch_up(next);
+                }
                 self.catchups += 1;
                 self.catchup_last = (node, self.scene_gen, OptUs::some(now_us));
                 on(Event::CatchUp { node });
@@ -2046,6 +2062,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// Gateway: `node`'s catch-up could not go out whole now (no memory for the effect's copy, no
+    /// room in the outbox): it is owed still, and comes up again at `at_us`, made anew from what the
+    /// group shows then. The other members owed one come first.
+    pub fn catch_up_later(&mut self, node: NodeId, at_us: i64) {
+        self.catchup_after = OptUs::some(at_us);
+        self.catchup_fails = self.catchup_fails.saturating_add(1);
+        self.queue_catch_up(node);
+    }
+
     /// Gateway: send `node` a catch-up (a member that missed a change: it failed or was away).
     pub fn queue_catch_up(&mut self, node: NodeId) {
         if node == self.me() || self.catchup.contains(&Some(node)) {
@@ -2053,6 +2078,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         if let Some(slot) = self.catchup.iter_mut().find(|c| c.is_none()) {
             *slot = Some(node);
+        } else if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.node == node) {
+            m.set_owed(true);
         }
     }
 
