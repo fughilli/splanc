@@ -65,8 +65,11 @@ constexpr size_t kTailPad = 4;
 // apart at 512 LEDs, and less on short strips, so a strip that needs 280 us merged
 // the two frames and skipped one. The DMA clocks the tail out while the sending
 // task sleeps in parlio_tx_unit_wait_all_done: no spin, and the next frame can't
-// start inside it. 750 samples = 300 us at kSampleHz.
-constexpr size_t kLatchSamples = kSampleHz / 1000000 * 300;
+// start inside it. Multiplied before it is divided: kSampleHz is 2.5 samples per us, and
+// 2 x 300 samples were only 240 us.
+constexpr uint32_t kLatchUs = 300;
+constexpr size_t kLatchSamples = (static_cast<uint64_t>(kSampleHz) * kLatchUs + 999999) / 1000000;
+static_assert(kLatchSamples * uint64_t{1000000} >= uint64_t{kSampleHz} * kLatchUs);
 constexpr size_t latch_bytes(int lanes) { return (kLatchSamples * lanes + 7) / 8; }
 // `bytes` of frame on `lanes` lanes, padded: the latch tail, then to a 4-byte boundary
 // plus one more word.

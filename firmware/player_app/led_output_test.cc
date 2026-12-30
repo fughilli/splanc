@@ -3,6 +3,9 @@
 // back from what that peripheral was given to send: every effect, level, pattern, blink and
 // boot frame passes there (tests/test_led_output.py: nothing else in the player sends light
 // data). DEMO ONLY, like the ceiling.
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -22,7 +25,6 @@ uint32_t out_ceiling() { return g_ceiling; }
 }  // namespace mini_board
 
 static constexpr int kGpio0 = 0, kGpio1 = 1;
-static constexpr uint32_t kMax = 200;
 
 // The bytes on each GPIO, from the samples: three per bit, high, the bit, low.
 static std::vector<uint8_t> on_gpio(int gpio) {
@@ -44,7 +46,10 @@ static std::vector<uint8_t> on_gpio(int gpio) {
       }
       out.push_back(v);
     }
+    const size_t end = s;
     for (; s < samples; s++) assert(!at(s));  // nothing after the last LED
+    // The pause that makes the strips show the frame: 280 us for a WS2815, and we promise 300.
+    assert((uint64_t)(samples - end) * 1000000 >= (uint64_t)w.hz * 300);
   }
   return out;
 }
@@ -64,11 +69,12 @@ static void check(const std::vector<uint8_t> &in, uint32_t from, uint32_t n, int
   }
 }
 
-int main() {
-  assert(ws2812_init(kGpio0, kGpio1, kMax));
+// The driver with a buffer for `max` LEDs.
+static void run(uint32_t max) {
+  assert(ws2812_init(kGpio0, kGpio1, max));
   const uint8_t grb[3] = {1, 0, 2}, rgb[3] = {0, 1, 2};
   srand(1);
-  std::vector<uint8_t> in(kMax * 3);
+  std::vector<uint8_t> in(max * 3);
   for (uint32_t ceiling : {63u, 0u, 178u, 255u}) {
     g_ceiling = ceiling;
     for (int fill = 0; fill < 3; fill++) {
@@ -95,6 +101,25 @@ int main() {
         }
       }
     }
+  }
+  // Every way to fill the buffer with two channels: nothing past its end.
+  for (uint32_t n = 1; n < max; n++) {
+    ws2812_stage(in.data(), n, max - n);
+    for (size_t i = 0; i < kGuard; i++) assert(g_guard[i] == 0xA5);
+  }
+}
+
+int main() {
+  // The driver takes its buffer once, so each size gets a process of its own. Four in a row:
+  // where the rounding overflows depends on the size and on the pause.
+  for (uint32_t max = 200; max < 204; max++) {
+    const pid_t child = fork();
+    if (child == 0) {
+      run(max);
+      _exit(0);
+    }
+    int status = 1;
+    assert(child > 0 && waitpid(child, &status, 0) == child && status == 0);
   }
   std::puts("led_output_test: ok");
   return 0;

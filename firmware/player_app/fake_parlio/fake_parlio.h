@@ -52,16 +52,18 @@ struct parlio_transmit_config_t {
 };
 struct FakeUnit {
   size_t width;
+  uint32_t hz;
 };
 typedef FakeUnit *parlio_tx_unit_handle_t;
 struct Wire {
   size_t width;
+  uint32_t hz;
   int gpio;  // lane 0
   std::vector<uint8_t> bytes;
 };
 extern std::vector<Wire> g_wire;
 inline esp_err_t parlio_new_tx_unit(const parlio_tx_unit_config_t *c, parlio_tx_unit_handle_t *u) {
-  *u = new FakeUnit{c->data_width};
+  *u = new FakeUnit{c->data_width, c->output_clk_freq_hz};
   g_data0_gpio = c->data_gpio_nums[0];
   return ESP_OK;
 }
@@ -74,7 +76,7 @@ inline esp_err_t parlio_del_tx_unit(parlio_tx_unit_handle_t u) {
 inline esp_err_t parlio_tx_unit_transmit(parlio_tx_unit_handle_t u, const void *p, size_t bits,
                                          const parlio_transmit_config_t *) {
   const uint8_t *b = static_cast<const uint8_t *>(p);
-  g_wire.push_back({u->width, g_data0_gpio, std::vector<uint8_t>(b, b + bits / 8)});
+  g_wire.push_back({u->width, u->hz, g_data0_gpio, std::vector<uint8_t>(b, b + bits / 8)});
   return ESP_OK;
 }
 inline esp_err_t parlio_tx_unit_wait_all_done(parlio_tx_unit_handle_t, int) { return ESP_OK; }
