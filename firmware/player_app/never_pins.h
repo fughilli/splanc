@@ -28,7 +28,11 @@ constexpr int32_t kNeverC6[] = {
 // splanc.mini: high on GPIO 15 switches the strips' supply from 5 V to 12 V, which destroys a 5 V
 // strip, and nothing on the board stops it. Only its own driver (mini_board.cpp) moves it.
 constexpr int kMiniSupplyGpio = 15;
+// Its port switches' reset: every "ports off" of that driver ends on this wire.
+constexpr int kMiniPortResetGpio = 5;
+constexpr bool mini_power(int pin) { return pin == kMiniSupplyGpio || pin == kMiniPortResetGpio; }
 constexpr int32_t kNeverMini[] = {
+    5,                           // the port switches' reset
     15,                          // the strips' supply: 5 V or 12 V
     12, 13,                      // USB-Serial-JTAG
     24, 25, 26, 27, 28, 29, 30,  // the in-package flash
@@ -56,7 +60,7 @@ constexpr int usable(int pin, int fallback) {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   return in(kNeverP4, pin) ? fallback : pin;
 #elif defined(LM_BOARD_SPLANC_MINI)
-  return pin == kMiniSupplyGpio ? fallback : pin;
+  return mini_power(pin) ? fallback : pin;
 #else
   (void)fallback;
   return pin;

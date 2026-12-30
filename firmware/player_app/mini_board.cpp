@@ -48,6 +48,7 @@ volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the 
 // Since the last status line: the longest gap between rounds, and the longest round itself.
 volatile uint32_t g_gap_max_ms = 0, g_round_max_us = 0;
 volatile bool g_want_12v = false;
+bool g_boot_12v = false;  // the stored setting, after the fail-safe
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
 bool g_qwiic_on = true;
@@ -165,14 +166,13 @@ bool lines_free() {
 // only in the IMU task, below the renderer and the network loop. While g_bus_held is set nobody
 // else takes the mutex, so the wait can't be inherited by a higher task either.
 void bus_recover() {
-  static uint32_t next = 0;
-  const uint32_t now = millis();
-  if (!g_bus_held || (int32_t)(now - next) < 0) return;
+  static Every tried;
+  if (!g_bus_held || !tried.due(millis(), 250)) return;
   xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
   const bool ok = i2c_master_bus_reset(g_bus) == ESP_OK && lines_free();
   xSemaphoreGive(g_bus_mtx);
   if (ok) g_bus_held = false;
-  next = millis() + 250;
+  tried.mark(millis());
 }
 
 int xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
@@ -378,7 +378,6 @@ void task(void *) {
   Answers expander, exp_writes;
   Kept temp, pd;
   ComeBack exp_back;
-  uint32_t exp_try = 0;
   uint8_t out1 = 0xFF;  // what the expander was last told
   bool exp_was_up = false;
   // The expander can't be told to switch the ports off: by wire, and a pause before the next try.
@@ -387,11 +386,14 @@ void task(void *) {
     g_exp_gone = true;
     exp_reset_apply();
     exp_back.fault(now);
-    exp_try = now + exp_back.ms();
     Log().printf("[mini] AW9523B: %s: ports off (expander held in reset), next try in %lu ms\n", why,
                  (unsigned long)exp_back.ms());
   };
   Rail rail;
+  rail.start(g_boot_12v);
+  Every draining;  // marked: waiting for the ports before 12 V
+  bool drain_wait = false, drain_said = false, stayed = false;
+  bool r12_try = false;  // mini_r12try is set
   Port ports[2];
   PortPolicy pol;
   Snapshot s;
@@ -402,7 +404,7 @@ void task(void *) {
   Limiter limiter;
   bool first = true;
   bool sel_out = false, tracing = false;
-  uint32_t trace_t0 = 0, r12_since = 0;
+  uint32_t trace_t0 = 0;
   for (;;) {
     const uint32_t now = millis();
     const int64_t round_t0 = esp_timer_get_time();
@@ -413,7 +415,7 @@ void task(void *) {
       for (int i = 0; i < 4; i++) {
         if (!g_ina_up[i] && ina[i].may_try(now)) g_ina_up[i] = ina[i].round(now, ina_setup(i));
       }
-      if (!g_exp_up && (first || (int32_t)(now - exp_try) >= 0)) {
+      if (!g_exp_up && exp_back.due(now)) {
         g_exp_gone = false;
         exp_reset_apply();
         vTaskDelay(1);
@@ -520,9 +522,14 @@ void task(void *) {
       uint8_t in0 = 0, o = 0, c = 0;
       exp_fresh = rd8(kAddrExpander, kExpRegIn0, &in0) || rd8(kAddrExpander, kExpRegIn0, &in0);
       if (exp_fresh) s.exp_in0 = in0;
+      // A port that is on and reads as tripped: the expander may have reset between two reads
+      // and switched it off. No trip is counted before its setup was read.
+      const bool tripped = exp_fresh && ((en_out[0] && !(in0 & kExpFault0)) || (en_out[1] && !(in0 & kExpFault1)));
+      if (!exp_fresh || tripped) g_exp_check = true;
       if (!exp_fresh) {
-        g_exp_check = true;
-      } else if (g_exp_check && rd8(kAddrExpander, kExpRegOut1, &o) && rd8(kAddrExpander, kExpRegCfg1, &c)) {
+      } else if (g_exp_check && (!rd8(kAddrExpander, kExpRegOut1, &o) || !rd8(kAddrExpander, kExpRegCfg1, &c))) {
+        if (tripped) exp_fresh = false;
+      } else if (g_exp_check) {
         g_exp_check = false;
         // Twice the same, so that one garbled read isn't taken for a reset.
         uint8_t o2 = 0, c2 = 0;
@@ -552,23 +559,39 @@ void task(void *) {
       ports_off = twice([&] { return rd8(kAddrExpander, kExpRegOut1, &o); }) &&
                   twice([&] { return rd8(kAddrExpander, kExpRegCfg1, &c); }) &&
                   o == exp_out1(false, false) && c == 0;
-      if (ports_off && g_want_12v) {
+      if (ports_off && rail.want_12v()) {
         ports_off = twice([&] { return rd8(kAddrExpander, kExpRegIn0, &in0); }) &&
                     !(in0 & (kExpFault0 | kExpFault1));
       }
     }
+    const bool waits = rail.state() == Rail::kDraining && rail.want_12v() && !ports_off;
+    if (waits && !drain_wait) {
+      draining.mark(now);
+      drain_said = false;
+    }
+    drain_wait = waits;
+    if (waits && !drain_said && draining.due(now, 5000)) {
+      drain_said = true;
+      Log().printf("[mini] rail: 12 V waits: both ports must read as off (is a strip powered from elsewhere?)\n");
+    }
     const Rail::State was = rail.state();
     const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2]) : rail.blind();
     if (was != Rail::kFault && rail.state() == Rail::kFault) {
-      const bool stays = rail.last_fault() == Rail::kFaultOver || rail.want_12v();
+      const bool stays = stayed = rail.stays_off();
       Log().printf("[mini] rail fault at %lu mV: ports off, %s\n", (unsigned long)s.mv[2],
                    stays ? "until MINI CLEAR or a restart" : "back by themselves");
       if (!stays) Log().printf("[mini] rail: back after %lu ms in band\n", (unsigned long)rail.back_ms());
     }
+    if (rail.stays_off() && !stayed) {
+      Log().printf("[mini] rail at %lu mV: stays off until MINI CLEAR or a restart\n", (unsigned long)s.mv[2]);
+    }
+    stayed = rail.stays_off();
     if (ro.sel_12v != sel_out) {
-      if (ro.sel_12v) {
-        nvs_put("mini_r12try", 1);  // cleared once 12 V has held; a reset first = fail-safe
-        r12_since = now;
+      // Cleared once 12 V has held; a reset first = fail-safe. Not for a return after a dip,
+      // which must not wear the flash.
+      if (ro.sel_12v && !rail.held_12v() && !r12_try) {
+        nvs_put("mini_r12try", 1);
+        r12_try = true;
       }
       g_trace.magic = kTraceMagic;
       g_trace.to_12v = ro.sel_12v;
@@ -584,12 +607,11 @@ void task(void *) {
       sel_out = ro.sel_12v;
       Log().printf("[mini] rail switch -> %s (GPIO15=%d)\n", sel_out ? "12 V" : "5 V", sel_out);
     }
-    if (r12_since && sel_out && rail.state() == Rail::kReady && now - r12_since > 5000) {
+    if (r12_try && rail.held_12v()) {
       nvs_put("mini_r12try", 0);
-      r12_since = 0;
+      r12_try = false;
       Log().printf("[mini] 12 V rail held 5 s: confirmed\n");
     }
-    if (!sel_out) r12_since = 0;
     while (tracing) {
       uint16_t sh = 0, bus = 0;
       const uint32_t t = millis();
@@ -732,7 +754,8 @@ bool imu_setup() {
 }
 
 void imu_task(void *) {
-  uint32_t retry_at = 0, imu_run = 0;
+  Every tried;
+  uint32_t imu_run = 0;
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
     bus_recover();
@@ -744,8 +767,8 @@ void imu_task(void *) {
     }
     if (!g_imu_up) {
       const uint32_t now = millis();
-      if ((int32_t)(now - retry_at) < 0) continue;
-      retry_at = now + 2000;
+      if (!tried.due(now, 2000)) continue;
+      tried.mark(now);
       g_imu_up = imu_setup();
       continue;
     }
@@ -880,6 +903,7 @@ void begin() {
       Log().printf("[mini] FAIL-SAFE: the last switch to 12 V reset the board; rail held at 5 V\n");
     }
   }
+  g_boot_12v = g_want_12v;
   if (g_trace.magic == kTraceMagic && !g_trace.done) trace_print("previous boot");
   else if (g_trace.magic != kTraceMagic) g_trace.n = 0;
   Log().printf("[mini] board driver: rail %s requested, ports %s%s\n", g_want_12v ? "12 V" : "5 V",

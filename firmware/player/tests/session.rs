@@ -869,7 +869,7 @@ fn the_pin_that_switches_the_strips_supply_is_refused() {
     let mut player = Player::new("esp32-0001", 64);
     player.set_hw_defaults(0, 0, ledmapper_player::DEFAULT_COLOR_ORDER);
     player.set_hw_defaults(1, 1, ledmapper_player::DEFAULT_COLOR_ORDER);
-    player.set_never_gpios(&[15, 12, 13]);
+    player.set_never_gpios(&[5, 15, 12, 13]);
     player.set_supply_gpio(15);
     let gen = player.hw_config_gen();
     for ch in [0, 1] {
@@ -879,10 +879,15 @@ fn the_pin_that_switches_the_strips_supply_is_refused() {
         cfg.set_led_count(7);
         cfg.set_commit(true);
         match send(&mut player, CMsg::SetHardwareConfig(cfg), 1.0) {
-            Some(SMsg::Error(e)) => assert!(e.r#message().is_some_and(|m| m.contains("12 V")), "{e:?}"),
+            Some(SMsg::Error(e)) => assert!(e.r#message.as_str().contains("12 V"), "{e:?}"),
             other => panic!("{other:?}"),
         }
     }
+    let mut cfg = pb::SetHardwareConfig::default();
+    cfg.set_channel(0);
+    cfg.set_gpio(5);
+    cfg.set_commit(true);
+    expect_error(send(&mut player, CMsg::SetHardwareConfig(cfg), 2.0), "bad_message");
     assert_eq!(player.hw_config_gen(), gen, "nothing to save");
     let st = get_hw(&mut player);
     assert_eq!((st.r#channels[0].r#gpio, st.r#channels[1].r#gpio), (0, 1));

@@ -2098,7 +2098,7 @@ pub unsafe extern "C" fn lm_set_never_gpios(pins: *const i32, n: usize) {
 /// an LED data pin with that reason.
 #[no_mangle]
 pub extern "C" fn lm_set_supply_gpio(gpio: i32) {
-    player().set_supply_gpio(gpio);
+    unsafe { player() }.set_supply_gpio(gpio);
 }
 
 /// Install this board's static capability descriptor: `data` is a serialized

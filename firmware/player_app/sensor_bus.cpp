@@ -562,7 +562,7 @@ constexpr int kGpioMax = 31;
 bool board_pin_ok(int pin) {
   if (lm_board_gpio_reserved && lm_board_gpio_reserved(pin)) return false;
 #if defined(LM_BOARD_SPLANC_MINI)
-  const bool mini_ok = pin != lm_pins::kMiniSupplyGpio;  // 12 V on the strips
+  const bool mini_ok = !lm_pins::mini_power(pin);  // the strips' supply and switches
 #else
   constexpr bool mini_ok = true;
 #endif

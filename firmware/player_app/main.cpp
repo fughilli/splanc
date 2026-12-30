@@ -1812,8 +1812,8 @@ static void hardware_config_begin() {
 #if defined(LM_BOARD_SPLANC_MINI)
       // The other channel may sit on this one's default.
       if (s0 == s1) (s0 != g0 ? s0 : s1) = s0 == LED_DATA_PIN ? LED_DATA_PIN_2 : LED_DATA_PIN;
-      Log().printf("[hw] stored gpio %d/%d: GPIO %d switches the strips' supply to 12 V, never an LED pin: using %d/%d\n",
-                   g0, g1, lm_pins::kMiniSupplyGpio, s0, s1);
+      Log().printf("[hw] stored gpio %d/%d: GPIO %d and %d switch the strips' power, never LED pins: using %d/%d\n",
+                   g0, g1, lm_pins::kMiniPortResetGpio, lm_pins::kMiniSupplyGpio, s0, s1);
 #else
       Log().printf("[hw] stored gpio %d/%d carries the radio link: using %d/%d\n", g0, g1, s0, s1);
 #endif

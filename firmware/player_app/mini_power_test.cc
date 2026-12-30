@@ -199,6 +199,161 @@ static void test_rail_comes_back() {
   assert(r.last_fault() == Rail::kFaultOver && rail_run(r, now, 300000, good) == 0);
 }
 
+// 12 V: the wish, its ports, a rail with a voltage of its own (`v`), a dip on demand.
+struct Rig12 {
+  Rail r;
+  uint32_t now;
+  double v = 5000;
+  bool en = false;
+  int ons = 0, to_12 = 0, writes = 0;
+  bool flag = false;
+  explicit Rig12(uint32_t t, double mv = 5000) : now(t), v(mv) {}
+  void run(uint32_t ms, bool want, bool dip = false, double tau_ms = 10500) {
+    for (uint32_t e = 0; e < ms; e += 50) {
+      r.request(want);
+      const bool off = !en, was = r.sel_12v();
+      const Rail::Out o = r.step(now += 50, off, (uint32_t)v);
+      if (o.sel_12v && !was) {
+        to_12++;
+        assert(off);  // the ports read as off in the round that selects 12 V
+        if (!r.held_12v() && !flag) writes++, flag = true;
+      }
+      if (flag && r.held_12v()) writes++, flag = false;
+      ons += o.ports_allowed && !en;
+      en = o.ports_allowed;
+      if (dip) v = 4000;
+      else if (o.sel_12v) v = 11900;
+      else if (v > 5000) v = v * (1 - 50 / tau_ms) > 5000 ? v * (1 - 50 / tau_ms) : 5000;
+      else v = 5000;
+    }
+  }
+};
+
+static void test_rail_12v_comes_back(uint32_t t0) {
+  // Chosen now: until 12 V has held 5 s, a fault waits for the user.
+  Rig12 a(t0);
+  a.run(1000, false);
+  a.run(2000, true);
+  assert(a.r.state() == Rail::kReady && a.r.sel_12v() && !a.r.held_12v());
+  a.run(500, true, true);
+  a.run(300000, true);
+  assert(a.r.stays_off() && !a.r.sel_12v() && a.to_12 == 1 && a.writes == 1);
+  a.r.clear_fault();
+  a.run(7000, true);
+  assert(a.r.state() == Rail::kReady && a.r.held_12v() && a.to_12 == 2 && a.writes == 2);
+  // It has held: a dip comes back to 12 V after 2 s in band, without a write.
+  a.run(500, true, true);
+  assert(a.r.state() == Rail::kFault && !a.r.stays_off() && a.r.back_ms() == 2000 && !a.r.sel_12v());
+  a.run(1800, true);
+  assert(!a.r.sel_12v());
+  a.run(1200, true);
+  assert(a.r.state() == Rail::kReady && a.r.sel_12v() && a.to_12 == 3 && a.writes == 2);
+  // Again and again: longer each time, up to 32 s, still no write; 2 s after a quiet minute.
+  const int before = a.to_12;
+  for (int i = 0; i < 20; i++) {
+    a.run(500, true, true);
+    while (a.r.state() != Rail::kReady) a.run(50, true);
+  }
+  assert(a.r.back_ms() == ComeBack::kMaxMs && a.to_12 - before == 20 && a.writes == 2);
+  a.run(120000, true);
+  assert(a.r.state() == Rail::kReady && a.r.sel_12v());
+  a.run(500, true, true);
+  assert(a.r.back_ms() == 2000);
+  // Set to 5 V meanwhile: never 12 V again.
+  const int n = a.to_12;
+  a.run(300000, false);
+  assert(a.r.state() == Rail::kReady && a.to_12 == n && !a.r.held_12v());
+  // Too much stays off, with 12 V that has held as well.
+  Rig12 b(t0);
+  b.r.start(true);
+  b.run(10000, true);
+  assert(b.r.held_12v() && b.writes == 2);
+  b.v = 14400;
+  b.run(300000, true);
+  assert(b.r.stays_off() && b.r.last_fault() == Rail::kFaultOver && b.to_12 == 1);
+  // A stored 12 V worked before: a dip right after the start comes back, with one flag write.
+  Rig12 c(t0);
+  c.r.start(true);
+  c.run(1000, true);
+  c.run(500, true, true);
+  c.run(3000, true);
+  assert(c.r.sel_12v() && c.r.state() == Rail::kReady && c.writes == 1);
+  c.run(6000, true);
+  assert(c.writes == 2 && c.r.held_12v());
+}
+
+static void test_rail_falls_slowly(uint32_t t0) {
+  // 12 -> 5 V, by a user and across a restart: the ports wait for the band, it is no fault.
+  for (double tau : {50.0, 1000.0, 10500.0, 12600.0}) {
+    Rig12 a(t0);
+    a.r.start(true);
+    a.run(10000, true);
+    const int ons = a.ons;
+    a.run(50, false, false, tau);
+    for (int i = 0; i < 300 && a.r.state() != Rail::kReady; i++) {
+      assert(a.r.state() != Rail::kFault && !a.en);
+      a.run(50, false, false, tau);
+    }
+    assert(a.r.state() == Rail::kReady && a.v <= 5400 && a.ons == ons + 1);
+    Rig12 b(t0, 11900);
+    b.run(15000, false, false, tau);
+    assert(b.r.state() == Rail::kReady && b.ons == 1);
+  }
+  // A dip while 12 V feeds a rail that then falls slowly: still a dip.
+  Rig12 d(t0);
+  d.r.start(true);
+  d.run(10000, true);
+  d.v = 10000;
+  for (int i = 0; i < 8; i++) d.v = 10000, d.run(50, true, false, 10500), d.v = 10000;
+  assert(d.r.state() == Rail::kFault && d.r.last_fault() == Rail::kFaultUnder);
+  d.run(15000, true);
+  assert(d.r.state() == Rail::kReady && d.r.sel_12v());
+  // One that doesn't fall is over-voltage after kFallMs, ports off all along.
+  Rig12 s(t0);
+  s.r.start(true);
+  s.run(10000, true);
+  s.run(Rail::kFallMs - 200, false, false, 1e9);
+  assert(!s.en && s.r.state() == Rail::kSettling);
+  s.run(1000, false, false, 1e9);
+  assert(!s.en && s.r.stays_off() && s.r.last_fault() == Rail::kFaultOver);
+}
+
+// millis() passes every value: waits that were never set, or long over, must not block.
+static void test_uptime() {
+  for (uint32_t t0 : {0u, 0x7FFFF000u, 0x80000000u, 0x90000000u, 0xC0000000u, 0xFFFFF000u}) {
+    Every e;
+    assert(e.due(t0, 250));
+    e.mark(t0);
+    assert(!e.due(t0 + 249, 250) && e.due(t0 + 250, 250) && e.due(t0 + 0x90000000u, 250));
+    ComeBack c;
+    assert(c.due(t0));  // the bus or the watchdog took the expander down, not a fault of its own
+    c.fault(t0);
+    assert(!c.due(t0 + 1999) && c.due(t0 + 2000) && c.due(t0 + 0x90000000u));
+    c.over(t0 + 2500);
+    assert(c.due(t0 + 2500) && c.due(t0 + 0x90000000u));
+    // A monitor missing for a month is still tried.
+    Monitor m;
+    uint32_t t = t0;
+    m.round(t, true);
+    for (int i = 0; i < 30; i++) m.round(t += 50, false);
+    assert(!m.here());
+    for (uint32_t d : {5000u, 0x7FFFFFFFu, 0x80000000u, 0xA0000000u}) assert(m.may_try(t + d));
+    BusFault b;
+    for (int i = 0; i < 30; i++) b.step(t += 50, true);
+    assert(b.step(t, true));
+    for (int i = 0; i < 60; i++) b.step(t += 50, false);
+    assert(!b.step(t, false));
+    Rail r;
+    uint32_t now = t0;
+    auto good = [](bool) { return 5000u; };
+    assert(rail_run(r, now, 1000, good) == 1);
+    rail_run(r, now, 350, [](bool) { return 4000u; });
+    assert(r.state() == Rail::kFault && rail_run(r, now, 3000, good) == 1);
+    test_rail_12v_comes_back(t0);
+    test_rail_falls_slowly(t0);
+  }
+}
+
 static void test_budget() {
   Contract c;  // 5 V 900 mA, no PD: (4.32 W - 1.5 W) x 90 % = 2.538 W for the strips
   Budget b = budget(c, 5000);
@@ -442,6 +597,7 @@ int main() {
   test_port();
   test_rail();
   test_rail_comes_back();
+  test_uptime();
   test_budget();
   std::puts("mini_power_test: ok");
   return 0;

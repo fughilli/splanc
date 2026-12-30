@@ -1266,7 +1266,7 @@ impl Player {
             }
             // Listed or not: driving one of these can cut the lamp off for good.
             if self.never_gpios.contains(&gpio) {
-                return error("bad_message", "gpio carries the lamp's radio, USB or flash");
+                return error("bad_message", "gpio carries the lamp's radio, USB, flash or power");
             }
             if self.reserved_gpios.contains(&gpio) {
                 return error("bad_message", "gpio in use by Ethernet");
