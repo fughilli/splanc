@@ -512,6 +512,14 @@ after the load probed u = 50 k and every lock at 112 k, and the next generation 
 look probed u = 167 k and kept that 112 k lock. Its relock frame is boosted and about 1 ms
 long, so the retry costs no visible frame. A heavy effect isn't retried.
 
+In the logs of 27 to 30 December, 557 of the 607 light cuts with a logged retry had such a
+stale u (more than 1.2x lower than the fresh one), and the lamp ran up to twice as slow until
+the retry (#2485). A lock less far above a stale u was rejected try after try instead, and
+after the eighth the generation stayed unlocked. So the `kProbe` frames after a light effect's
+first lock slower than u measure u again. If it is more than a quarter above the old one, the
+relocks start over at once on the new u. This happens once per generation and not during a
+flash write. Otherwise the relocks go on, or a cut waits for the retry above.
+
 fx_bench now prints the run's counts from the serial log (`[cachelock] N generations: kept,
 rejected, cut; bad relock tries`), so a rising rate stays visible while the gate is green. A
 cut effect is measured unlocked: its window minimum is an unlocked frame, a few % above a

@@ -115,6 +115,16 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 // lock (helper_base 571k locked vs 621k unlocked, base 404k vs 433k), not the ~0.3 % assumed
 // before for heavy effects.
 //
+// Most cuts of a light effect are of the first kind (#2485: 557 of 607 whose retry was logged,
+// 12-27 to 12-30, had a fresh u more than 1.2x the first), and the lamp ran unlocked for the
+// ~2 s to the retry, up to twice as slow. A lock less far above a stale u was rejected try after
+// try instead, and after the last the generation stayed unlocked. So the kProbe frames right
+// after a light effect's first lock slower than u measure u again: when it is more than
+// 1/kStaleU above the old one, the old one was measured on lighter frames, the verdict says
+// nothing about the lock, and the relocks start over at once on the new u. Otherwise the
+// generation goes on as it would have: the next relock, or after a cut the retry below. Once
+// per generation.
+//
 // The retry must not cost a visible frame, and must not relock into the same disturbance:
 //  - it waits for a quiet stretch first: kQuietFrames frames in a row that agree within
 //    1/kSteady (no preemption, no flash stall in them) with no flash write in progress
@@ -160,6 +170,8 @@ class Prober {
   static constexpr uint32_t kCutFrames = 2;
   // Frames after a cut before its one more probe (~2 s at 30 fps).
   static constexpr uint32_t kRetryFrames = 60;
+  // A light effect's u was measured on lighter frames when a fresh one is more than 1/kStaleU above.
+  static constexpr uint32_t kStaleU = 4;
   // The retry's quiet stretch: kQuietFrames frames in a row within 1/kSteady of u with no flash
   // write in progress, waited for at most kQuietMaxFrames frames (~10 s at 30 fps).
   static constexpr uint32_t kQuietFrames = 8;
@@ -201,6 +213,7 @@ class Prober {
       a = locked_ ? kUnlock : kNone;
       locked_ = false;
       retried_ = false, in_retry_ = false, retry_wait_ = 0, quiet_ = 0, quiet_waited_ = 0;
+      fresh_ = 0, refreshed_ = false, resume_ = false;
       rechecks_left_ = kRechecks;
       start_probe();
     }
@@ -267,6 +280,11 @@ class Prober {
         }
         locked_ = false;
         state_ = v->retry ? kRelock : kOff;
+        if (light && !fast && !refreshed_) {
+          fresh_ = kProbe, fresh_u_ = UINT32_MAX;  // is u still right? Then on with the relocks
+          resume_ = v->retry;
+          state_ = kOff;
+        }
         return kUnlock;
       }
       case kKeep:
@@ -288,6 +306,24 @@ class Prober {
         start_probe();
         return kUnlock;
       case kOff:
+        if (fresh_ > 0) {
+          if (cycles < fresh_u_) fresh_u_ = cycles;
+          if (--fresh_ == 0) {
+            refreshed_ = true;
+            if (!busy_ && fresh_u_ > u_ + u_ / kStaleU && fresh_u_ <= kBoostMaxCycles) {
+              retry_wait_ = 0;
+              retries_++;
+              start_probe();
+              u_ = fresh_u_;
+              state_ = kRelock;  // u is measured: relock on the next frame
+              return kNone;
+            }
+            if (resume_) {
+              state_ = kRelock;
+              return kNone;
+            }
+          }
+        }
         if (retry_wait_ > 1) {
           retry_wait_--;
         } else if (retry_wait_ == 1) {
@@ -406,6 +442,9 @@ class Prober {
   bool in_retry_ = false;    // probing u for that retry
   uint32_t retry_wait_ = 0;  // frames until it (1: waiting for the quiet stretch)
   uint32_t quiet_ = 0, quiet_waited_ = 0, unquiet_ = 0, qmin_ = 0, qmax_ = 0;
+  uint32_t fresh_ = 0, fresh_u_ = 0;  // frames left of the fresh u after a light cut, its min
+  bool refreshed_ = false;   // this generation already measured u again
+  bool resume_ = false;      // relocks are left when that u holds
   bool busy_ = false;
   uint32_t budget_ = 0;
   bool checking_ = false;  // the relock under way is a recheck of a kept lock
