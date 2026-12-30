@@ -2827,6 +2827,121 @@ fn a_lamp_removed_a_moment_ago_can_be_invited_again() {
     w.run_until(10_000, |w| is_member(w, 2)).expect("joined again");
 }
 
+/// Nine lamps of another mesh, one frame each, heard by lamp 2 (its list holds eight).
+fn crowd(w: &mut World, seq: &mut u16) {
+    use splanc_mesh::envelope::{seal, Header, MicLen};
+    use ledmapper_netstack::p2p;
+    const OTHER: u32 = 0x0b0b_0b0b;
+    for i in 0..9u16 {
+        let (src, mut env, mut f) = (0x7000 + i, [0u8; 64], [0u8; 300]);
+        let h = Header { mesh_id: OTHER, epoch: 1, src, counter: 7, long: true };
+        let n = seal(&[9; 16], MicLen::M8, &h, b"other", &mut env).unwrap();
+        let len = p2p::encode(&p2p::BROADCAST, &[2, 0x77, 0, 0, 0, i as u8], *seq, p2p::KIND_MESH_V1, &env[..n], &mut f).unwrap();
+        let t = w.local(2);
+        w.nodes[2].stack.node.backhaul.inner.wifi.as_mut().unwrap().on_frame(t, &f[..len], None);
+    }
+    *seq = (*seq + 1) & 0xfff;
+}
+
+/// Lamp 2's list: (lamps of the other mesh, its own).
+fn listed(w: &World) -> (usize, usize) {
+    let b = w.nodes[2].stack.node.backhaul.inner.wifi.as_ref().unwrap();
+    let others = b.neighbours.iter().flatten().filter(|n| n.id >= 0x7000 && n.id < 0x7009).count();
+    (others, b.neighbours.iter().flatten().count() - others)
+}
+
+fn run_crowded(w: &mut World, seq: &mut u16, ms: usize, done: impl Fn(&World) -> bool) -> bool {
+    for _ in 0..ms / 20 {
+        crowd(w, seq);
+        w.run_ms(20);
+        if done(w) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Nine lamps of another mesh are heard all along by a fresh lamp (its neighbour list holds
+/// eight). Invited over the air, it lists its own mesh only, and nothing it sends goes to the
+/// others; ejected, it is found and invited again, and the same holds (#2518: the filter came
+/// only with the next restart).
+#[test]
+fn an_invited_lamp_lists_its_own_mesh_on_a_crowded_channel() {
+    let mut w = World::new(RadioModel::default(), 9_300);
+    w.real_radio();
+    let mut w = room_in(w, 3);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 30_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 30_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let mut seq = 1;
+    let mut old = None;
+    for round in 0..2 {
+        assert!(run_crowded(&mut w, &mut seq, 500, |w| listed(w).0 == 8) || listed(&w).0 >= 6, "round {round}: in no mesh it hears everyone: {:?}", listed(&w));
+        let t = w.local(GW);
+        w.nodes[GW].stack.watch_nearby(t, true);
+        assert!(run_crowded(&mut w, &mut seq, 60_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key && Some(l.e.nonce) != old)), "round {round}: listed");
+        let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+        old = Some(l.e.nonce);
+        let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+        let t = w.local(GW);
+        w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+        assert!(run_crowded(&mut w, &mut seq, 30_000, |w| is_member(w, 2)), "round {round}: joined");
+        assert!(run_crowded(&mut w, &mut seq, 10_000, |w| listed(w) == (0, 2)), "round {round}: both of its own, nobody else: {:?}", listed(&w));
+        assert!(run_crowded(&mut w, &mut seq, 20_000, |w| w.nodes[2].synced(SESSION)), "round {round}: in step");
+        for _ in 0..50 {
+            crowd(&mut w, &mut seq);
+            w.run_ms(20);
+            assert_eq!(listed(&w).0, 0, "round {round}: they stay out");
+        }
+        if round == 0 {
+            let kh = w.nodes[2].stack.key_hash();
+            let t = w.local(GW);
+            w.nodes[GW].stack.eject(t, CONN, id(2), kh).expect("eject");
+            assert!(run_crowded(&mut w, &mut seq, 5_000, |w| w.nodes[2].stack.membership.state.is_none()), "ejected");
+            w.nodes[2].stack.disco.hello = true;
+        }
+    }
+}
+
+/// The same for a lamp that joins an open mesh by its advert, and for one the mesh refuses:
+/// it hears everyone again once it has given up (#2518).
+#[test]
+fn a_discovering_lamp_lists_the_open_mesh_and_hears_everyone_after_giving_up() {
+    for refused in [false, true] {
+        let mut w = World::new(RadioModel::default(), 9_310);
+        w.real_radio();
+        let mut w = room_in(w, 3);
+        let c = creds(&w);
+        form(&mut w, &[0, 1], &c, 0, 30_000);
+        w.unlock_and_sync(GW, SESSION, &[1], 30_000).expect("session");
+        if refused {
+            let kh = w.nodes[2].stack.key_hash();
+            let (mk, ss) = ([0xB1u8; 16], [0x1Bu8; 32]);
+            let order = RekeyOrder::sign(&w.admin, w.mesh_id, 2, &mk, &ss, 1, &[kh]);
+            let t = w.local(GW);
+            w.nodes[GW].stack.rotate(t, CONN, order, &mk, &ss, &[], &mut |_| {}).unwrap();
+            w.run_until(30_000, |w| (0..2).all(|i| w.nodes[i].stack.membership.revoked().contains(&kh))).expect("revoked everywhere");
+        }
+        power_on_discovering(&mut w, 2);
+        let mut seq = 1;
+        assert!(run_crowded(&mut w, &mut seq, 500, |w| listed(w).0 >= 6), "in no mesh it hears everyone: {:?}", listed(&w));
+        let t = w.local(GW);
+        w.nodes[GW].stack.set_mode(t, CONN, Mode::Open).unwrap();
+        assert!(run_crowded(&mut w, &mut seq, 20_000, |w| w.nodes[2].stack.membership.state.is_some()), "it heard the advert");
+        assert!(run_crowded(&mut w, &mut seq, 5_000, |w| listed(w).0 == 0 && listed(w).1 > 0), "asking: the open mesh only: {:?}", listed(&w));
+        if refused {
+            assert!(run_crowded(&mut w, &mut seq, 40_000, |w| w.nodes[2].stack.membership.stats.discover_gave_up >= 1), "gave up");
+            assert!(run_crowded(&mut w, &mut seq, 1_000, |w| listed(w).0 >= 6), "it hears everyone again: {:?}", listed(&w));
+            assert!(!is_member(&w, 2));
+        } else {
+            assert!(run_crowded(&mut w, &mut seq, 20_000, |w| is_member(w, 2)), "joined");
+            assert!(run_crowded(&mut w, &mut seq, 10_000, |w| listed(w) == (0, 2)), "both of its own, nobody else: {:?}", listed(&w));
+        }
+    }
+}
+
 /// A lamp that requires a confirmation holds an invite outside its pairing window; a lamp in
 /// a mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
 #[test]
