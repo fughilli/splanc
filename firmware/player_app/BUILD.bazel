@@ -695,6 +695,7 @@ rust_test(
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
         ":player_ffi_host",
+        "//firmware/keypoint",
         "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
@@ -1346,6 +1347,49 @@ cc_test(
     ],
 )
 
+# A write refused for a full storage must not stop the lamp at the next one (littlefs leaves its
+# program cache dirty then): every littlefs call of the vendor library, guarded.
+cc_library(
+    name = "lfs_cache_guard",
+    srcs = [
+        "lfs_cache_guard.cpp",
+        "lfs_cache_guard.h",
+    ],
+    linkopts = [
+        "-Wl,--wrap=lfs_file_opencfg",
+        "-Wl,--wrap=lfs_file_close",
+        "-Wl,--wrap=lfs_file_sync",
+        "-Wl,--wrap=lfs_file_write",
+        "-Wl,--wrap=lfs_file_seek",
+        "-Wl,--wrap=lfs_file_truncate",
+        "-Wl,--wrap=lfs_remove",
+        "-Wl,--wrap=lfs_rename",
+        "-Wl,--wrap=lfs_mkdir",
+        "-Wl,--wrap=lfs_setattr",
+    ],
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
+# Saved looks leave room for the lamp's own files, a full storage refuses a write cleanly, and
+# looks are listed and removed on one that is full, at every power-cut point: host littlefs
+# over a RAM block device.
+cc_test(
+    name = "look_storage_test",
+    timeout = "long",  # real littlefs, unoptimised; 135 s on a loaded machine
+    srcs = [
+        "fs_room.h",
+        "lfs_cache_guard.h",
+        "look_cleanup.h",
+        "look_storage_test.cc",
+    ],
+    copts = [
+        "-UNDEBUG",
+        "-Wno-missing-field-initializers",
+    ],
+    deps = ["@littlefs_host//:littlefs"],
+)
+
 # Diagnostic: littlefs's flash erases and programs timed for the fs writer ("[fs] wrote ... er= pr=").
 cc_library(
     name = "fs_flash_time",
@@ -1959,6 +2003,7 @@ _TRANSPORT_TWINS = ("_ctrltrace", "_meshspike", "_meshdev")
 # the linker takes mesh_ffi in.
 _MESH_FFI_SYMS = [
     "ns_mesh_size",
+    "lm_mesh_counter_retry",
     "ns_mesh_knows_mac",
     "ns_mesh_create",
     "ns_mesh_destroy",
@@ -2246,6 +2291,8 @@ cc_library(
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
+        "fs_room.h",
+        "look_cleanup.h",
         "fs_write_queue.h",
         "fs_write_core.h",
         "fx_sel_tag.h",
@@ -2308,6 +2355,7 @@ cc_library(
     }),
     deps = [
         ":fs_mount",
+        ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":board_caps_res",
         ":board_caps_xiao_res",
         ":color_correction",
@@ -2462,6 +2510,7 @@ cc_binary(
     }),
     deps = [
         ":fs_mount",
+        ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":device_cert",
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
@@ -2962,6 +3011,7 @@ P4_PLAYER_MODULES = select({
         "devlog_wire.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
@@ -2970,6 +3020,7 @@ P4_PLAYER_MODULES = select({
         "link_stubs.cpp",
         "link_transport.cpp",
         "long_frame.h",
+        "look_cleanup.h",
         "main.cpp",
         "mini_board.cpp",
         "mini_board.h",
@@ -3039,6 +3090,7 @@ P4_PLAYER_MODULES = select({
         ":identify_blink",
         ":improv_codec",
         ":incident",  # the incident ring (docs/design/device-log.md)
+        ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":net_arena",
         ":player_ffi",
@@ -3224,6 +3276,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
@@ -3231,6 +3284,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "long_frame.h",
+        "look_cleanup.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3263,6 +3317,7 @@ cc_binary(
         ":identify_blink",
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
+        ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":osc_bench_fxb_res",
         ":ota_app",
@@ -3331,6 +3386,7 @@ cc_binary(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
@@ -3338,6 +3394,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "long_frame.h",
+        "look_cleanup.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3371,6 +3428,7 @@ cc_binary(
         ":improv_codec",
         ":incident_ring",  # main.cpp's incident hooks (weak: these images link no ring)
         ":jit_bench_fxb_res",
+        ":lfs_cache_guard",  # a full storage refuses a write cleanly
         ":mesh_grid",
         ":ota_app",
         ":player_ffi",
@@ -4425,10 +4483,12 @@ py_test(
         "devlog_keep.h",
         "devlog_wire.h",
         "eth_p4.cpp",
+        "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
         "link_transport.cpp",
+        "look_cleanup.h",
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
@@ -4472,9 +4532,11 @@ py_test(
         "devlog.h",
         "devlog_keep.h",
         "devlog_wire.h",
+        "fs_room.h",
         "fs_write_core.h",
         "fs_write_queue.h",
         "fx_sel_tag.h",
+        "look_cleanup.h",
         "main.cpp",
         "mesh_glue.h",  # the mesh tick stack (#2126)
         "mini_board.cpp",

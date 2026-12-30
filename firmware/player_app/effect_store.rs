@@ -283,6 +283,15 @@ pub(crate) unsafe fn slot_id_hash(n: usize) -> Option<u32> {
     header(n).map(|h| super::kiosk_ffi::id_hash(h.id))
 }
 
+/// Every stored effect's id.
+pub(crate) unsafe fn for_each_id(mut f: impl FnMut(&[u8])) {
+    for n in 0..MAX_STORED {
+        if let Some(h) = header(n) {
+            f(h.id);
+        }
+    }
+}
+
 /// The record holding `id`.
 pub(crate) unsafe fn find(id: &[u8]) -> Option<usize> {
     (0..MAX_STORED).find(|&n| header(n).is_some_and(|h| h.id == id))

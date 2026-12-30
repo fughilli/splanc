@@ -717,6 +717,45 @@ message StorageInfo {
   bool link_only = 5;
 }
 
+// Which effects have saved looks (keypoints) on this device, whether or not it holds the
+// effects themselves. Reply: saved_looks, a page at a time.
+message GetSavedLooks {
+  // Sets with a larger key than this. 0: from the start.
+  fixed32 after = 1;
+}
+
+// Remove every saved look of these effects (keys from saved_looks; at most 16, more is error
+// `bad_keypoint`). Effects the device holds (SavedLookSet.in_use) and unknown keys are left
+// alone. Works on a full storage. Each request removes at least one look while there is one,
+// and only so many that the device keeps running: send it again until `remaining` is 0.
+message RemoveSavedLooks {
+  repeated fixed32 keys = 1;
+}
+
+message SavedLookSet {
+  // FNV-1a 32 of the effect_id: the device doesn't know the id of an effect it doesn't hold.
+  fixed32 key = 1;
+  // How many looks it has.
+  uint32 count = 2;
+  // The names of the first few (3).
+  repeated string looks = 3;
+  // The device holds the effect: on a deck, stored, a power transition or one it keeps itself.
+  bool in_use = 4;
+}
+
+message SavedLooks {
+  // Ascending by key. Empty in the reply to remove_saved_looks.
+  repeated SavedLookSet sets = 1;
+  // 0: the last page. Else ask again with `after` = this.
+  fixed32 next = 2;
+  // On the whole device.
+  uint32 total_sets = 3;
+  uint32 total_looks = 4;
+  // remove_saved_looks: looks this request removed, and looks of the named effects still there.
+  uint32 removed = 5;
+  uint32 remaining = 6;
+}
+
 // Clear the device's storage and restart (feature "storage_reset"): its map, effects,
 // settings and certificate are lost; Wi-Fi and the name are kept. Only accepted while
 // StorageInfo.unavailable is set, else error "storage_ok". Ask the user first.
@@ -1562,6 +1601,10 @@ message ClientMessage {
     GetStorage get_storage = 174;
     // Clear a storage that could not be read (feature "storage_reset"). Reply: storage_info.
     ResetStorage reset_storage = 177;
+    // The saved looks (keypoints) of every effect, and removing those of some (feature
+    // "look_cleanup"). Reply: saved_looks. (175 and 176 are taken on an open branch.)
+    GetSavedLooks get_saved_looks = 178;
+    RemoveSavedLooks remove_saved_looks = 179;
   }
 }
 
@@ -4124,6 +4167,8 @@ message ServerMessage {
     SceneState scene_state = 85;
     // Reply to get_storage.
     StorageInfo storage_info = 86;
+    // Reply to get_saved_looks and remove_saved_looks. (87 to 90: an open branch.)
+    SavedLooks saved_looks = 91;
   }
 }
 
