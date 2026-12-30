@@ -3719,6 +3719,7 @@ cc_test(
     deps = [
         ":power_rhythm_core",
         ":safe_start_core",
+        ":trial",
     ],
 )
 

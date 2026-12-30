@@ -1,5 +1,6 @@
 // Host test of power_rhythm_core.h: which starts complete the rhythm, which one confirms it, and
-// what is written for it; together with safe start, which must not take it for failed starts.
+// what is written for it; together with safe start and an
+// update's trial start, which must not take it for failed starts.
 #include "firmware/player_app/power_rhythm_core.h"
 
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <thread>
 
 #include "firmware/player_app/safe_start_core.h"
+#include "firmware/player_app/trial.h"
 
 using namespace lm_rhythm;
 
@@ -444,6 +446,55 @@ int main() {
         for (int c = 0; c < 2; c++) CHECK(start(kPanic, lm_safestart::Reset::kCrash, 3000) == lm_safestart::Start::kNormal);
         CHECK(start(kPanic, lm_safestart::Reset::kCrash, 3000) == lm_safestart::Start::kSafe);
       }
+
+  // The rhythm right after an update, while the new image is on trial (trial.h): the six short
+  // starts, by power-on or brownout, fail nothing. No start goes to the loader, the image proves
+  // itself in the first one that is long enough, and the lock goes as always. `crashes`: starts
+  // of the new image that crashed before it; `reachable`: Bluetooth comes up.
+  for (int why : {kRstPowerOn, kRstBrownout})
+    for (int wifi = 0; wifi < 2; wifi++)
+      for (int reachable = 0; reachable < 2; reachable++)
+        for (int crashes = 0; crashes <= 2; crashes++) {
+          constexpr uint64_t kSelf = 0x1234567890ABCDE0ull;
+          constexpr auto crash = lm_safestart::Reset::kCrash, planned = lm_safestart::Reset::kPlanned;
+          bool pending = true, note_set = true;  // as the loader starts it; the old image's note
+          uint64_t note = 0xFEDCBA0987654321ull;
+          uint8_t retry = 1;
+          lm_safestart::Kept k{};
+          Lamp l;
+          auto start = [&](int reason, lm_safestart::Reset reset, uint32_t on_ms) {
+            const lm_trial::Plan p = lm_trial::at_boot({pending, wifi != 0, note_set, note, retry, true, kSelf});
+            if (pending) CHECK(p.mark_valid);
+            if (p.clear_retry) retry = 0;
+            if (p.write_note) note = p.note;
+            pending = false;
+            bool trial = p.on_trial;
+            CHECK(trial == (note == kSelf));
+            if (reset == cut) k = lm_safestart::Kept{0x5A5A5A5A, 77, 1, 1, 3, 0};
+            lm_safestart::SafeStart s;
+            CHECK(s.begin(k, reset, false, true, wifi != 0) == lm_safestart::Start::kNormal);
+            for (uint32_t t = 0; t < on_ms; t += 500) {
+              const bool up = reachable && t > 1000;
+              CHECK(s.poll(k, t, up, true, up) == lm_safestart::Act::kNone);
+              const auto v = trial ? lm_trial::poll({t, true, up, s.safe(), wifi != 0}) : lm_trial::Verdict::kWait;
+              CHECK(v == lm_trial::Verdict::kWait || v == lm_trial::Verdict::kProven);
+              if (v == lm_trial::Verdict::kProven) note = kSelf | 1, trial = false;
+            }
+            l.run(reason, on_ms);
+          };
+          start(kSoft, planned, 3000);  // the first start, from the loader: a restart, never counted
+          for (int c = 0; c < crashes; c++) start(kPanic, crash, 3000);
+          CHECK(retry == 0 && l.nvs == 0 && l.writes == 0);
+          for (int i = 0; i < 5; i++) {
+            start(why, cut, 3000);
+            CHECK(note == (wifi ? kSelf : kSelf | 1) && l.locked);  // without Wi-Fi: no trial at all
+          }
+          start(why, cut, 30000);
+          CHECK(l.opened == 1 && l.locked);
+          CHECK(note == (wifi && !reachable ? kSelf : kSelf | 1));
+          start(why, cut, 3000);
+          CHECK(!l.locked && l.confirmed == 1);
+        }
 
   // The same with a crash streak that has reached the update loader (its last step, noted in NVS
   // as safe_start.cpp does): the six short starts never go to the loader, with or without
