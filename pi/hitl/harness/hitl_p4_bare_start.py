@@ -107,13 +107,20 @@ class BareGate(Gate):
         self._c = None
         try:
             await self._ask(
-                {"type": "set_led_count", "led_count": KIOSK_LEDS}, "led_count_state", 15
+                {"type": "set_led_count", "led_count": KIOSK_LEDS, "channel": 0},
+                "led_count_state",
+                15,
             )
         finally:
             await self._drop()
         await asyncio.sleep(15.0)  # a new LED count restarts the player to size its buffers
         leds = [{"id": i, "xyz": [i / (KIOSK_LEDS - 1), 0.0, 0.0]} for i in range(KIOSK_LEDS)]
         try:
+            # _ask opens the session (and rides out the restart); _submit_map uses it as is.
+            hw = await self._ask(
+                {"type": "get_hardware_config"}, "hardware_config_state", 15, tries=8
+            )
+            log(f"[setup] hardware_config {json.dumps(hw)[:200]}")
             r = await self._submit_map(
                 {
                     "type": "submit_map",
