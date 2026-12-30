@@ -199,6 +199,117 @@ bool ota_epoch_parse(const uint8_t *p, size_t len, OtaEpochC *out);
 const char *ota_epoch_apply(const OtaKeyStateC *st, const uint8_t *p, size_t len, bool signature_ok,
                             uint32_t ring_mask, OtaKeyStateC *out);
 
+// -- The proven app writes a new loader (ldr_write.rs, #1989) ---------------------------
+#define OTA_FLAG_LOADER (1u << 0)
+#define OTA_FLAG_CHAIN (1u << 1)
+#define OTA_FLAG_PUBLISHED (1u << 2)  // a published loader (the return package): ldr_write.rs FLAG_PUBLISHED
+#define OTA_LDRW_BLOCK 4096
+#define OTA_LDRW_RECORD_LEN 77  // the stored write record
+#define OTA_LDRW_NOT_A_LOADER (-1)
+#define OTA_LDRW_BAD_BLOCK (-2)
+#define OTA_LDRW_BAD_LENGTH (-3)
+#define OTA_LDRW_BAD_END (-4)
+#define OTA_LDRW_DONE (-5)
+#define OTA_LDRW_NO_RECORD (-6)
+#define OTA_LDRW_NOT_VERIFIED (-7)
+#define OTA_LDRW_FLASH (-8)
+#define OTA_LDRW_NO_SESSION (-9)
+
+typedef struct {
+  bool (*put)(const uint8_t *rec, size_t len);
+  bool (*get)(uint8_t *rec, size_t len);
+  bool (*write)(uint32_t sector, const uint8_t *p, size_t len);  // erase + write
+  bool (*read)(uint32_t off, uint8_t *p, size_t len);
+} OtaLdrIo;
+
+typedef struct {
+  uint8_t stage;  // 0 none, 1 writing, 2 written, 3 proven
+  uint32_t version;
+  uint32_t size;
+  uint32_t next_block;
+  uint8_t head[32];  // the record's chain head (zero with no record)
+} OtaLdrwState;
+
+// state: the loader in place (OTA_LDRW_*), for whether FLAG_PUBLISHED counts.
+int32_t ota_ldrw_begin(const OtaLdrIo *io, const uint8_t *manifest, size_t len, uint32_t floor, uint8_t state);
+int32_t ota_ldrw_block(const OtaLdrIo *io, const uint8_t *block, size_t len, const uint8_t *next);
+int32_t ota_ldrw_proven(const OtaLdrIo *io);
+bool ota_ldrw_state(const OtaLdrIo *io, OtaLdrwState *out);
+void ota_ldrw_end(void);
+bool ota_ldrw_head_of_factory(const OtaLdrIo *io, uint32_t size, uint8_t out[32]);
+#define OTA_LDRW_USABLE 0    // hand over as always
+#define OTA_LDRW_UNPROVEN 1  // written, not yet started here
+#define OTA_LDRW_FAILED 2    // started and gave up: write a loader again
+#define OTA_LDRW_BROKEN 3    // half written or not verifying: finish, or write another
+uint8_t ota_ldrw_loader_state(const OtaLdrIo *io, bool factory_verifies, bool failed);
+// The record against the loader in the partition (a cable install keeps NVS): 0 keep, 1 forget
+// (remove the record), 2 written (stored), 3 note the loader in place as own, 4 torn.
+#define OTA_LDRW_FIX_KEEP 0
+#define OTA_LDRW_FIX_FORGET 1
+#define OTA_LDRW_FIX_WRITTEN 2
+#define OTA_LDRW_FIX_NOTE_OWN 3
+#define OTA_LDRW_FIX_TORN 4
+uint8_t ota_ldrw_reconcile(const OtaLdrIo *io, const uint8_t *own36, bool (*verify)(void));
+// After a block (ota_ldrw_block's result): the loader in place, or OTA_LDRW_JUDGE.
+#define OTA_LDRW_JUDGE 0xFF
+uint8_t ota_ldrw_after_block(int32_t rc, uint8_t was);
+// A start reads the partition's chain head: after a write (Writing, Written), not with no
+// record or a proven one.
+bool ota_ldrw_start_reads_head(const OtaLdrIo *io);
+// Chain heads of the partition already read this start (valid until it is written).
+typedef struct {
+  uint32_t n;
+  uint32_t size[2];
+  uint8_t head[2][32];
+} OtaLdrwHeads;
+// A head walk in progress: a few blocks per loop pass instead of a whole loader at once.
+typedef struct {
+  uint32_t size;
+  uint32_t left;
+  uint8_t next[32];
+} OtaLdrwWalk;
+void ota_ldrw_walk_begin(OtaLdrwWalk *w, uint32_t size);
+// Up to n more blocks: 1 done (head in out), 0 not yet, -1 a read failed.
+int32_t ota_ldrw_head_step(const OtaLdrIo *io, OtaLdrwWalk *w, uint32_t n, uint8_t out[32]);
+// ota_ldrw_reconcile, taking a head from `heads` (may be NULL) before reading it.
+uint8_t ota_ldrw_reconcile_cached(const OtaLdrIo *io, const uint8_t *own36, bool (*verify)(void),
+                                  const OtaLdrwHeads *heads);
+// Right before an app update hands over: NULL to go on (by the loader's state), else the
+// reason (loader_unproven: none that verifies). fix: the first OTA_LDRW_FIX_* of the check.
+const char *ota_ldrw_handover(uint8_t fix);
+// A loader offer: 0 take it, 1 loader_failed_here (the one that gave up here).
+uint8_t ota_ldrw_offer(uint8_t state, bool same_as_failed);
+// Its first block: 0 take it, 1 no_marker (not the lamp's own, no marker that reports back, and
+// not a published loader over one that isn't proven).
+uint8_t ota_ldrw_first_block(bool own, bool reports_back);
+#define OTA_LDRW_WAY_GO 0
+#define OTA_LDRW_WAY_PROVE_FIRST 1
+#define OTA_LDRW_WAY_WRITE_LOADER 2
+uint8_t ota_ldrw_update_way(uint8_t state);
+// A user's "restart into the updater": 0 stay, 1 prove and stay (a written loader not started
+// here yet), 2 refuse (loader_unproven).
+#define OTA_LDRW_RECOVERY_STAY 0
+#define OTA_LDRW_RECOVERY_PROVE_AND_STAY 1
+#define OTA_LDRW_RECOVERY_REFUSE 2
+uint8_t ota_ldrw_recovery_way(uint8_t state);
+// Back after a prove-and-stay visit: NULL if the loader proved itself, else why not.
+const char *ota_ldrw_after_stay_visit(uint8_t state);
+// 0 may, 1 not proven, 2 Wi-Fi only. link: 0 Wi-Fi, 1 Bluetooth, 2 staged.
+uint8_t ota_ldrw_may_write(uint8_t state, uint8_t good_starts, bool stable, uint8_t link, bool big_flash);
+bool ota_ldrw_forget_waits(uint8_t state);
+
+typedef struct {
+  bool update_started;
+  bool dark;    // power target off
+  bool in_use;  // app connected, something timed due soon, a mesh member's look/cue/beat
+  uint8_t auto_visits;
+  uint64_t since_chance_ms;
+  bool mesh_member;
+  bool mesh_turn;
+} OtaLdrwMoment;
+// 0 not now, 1 the user's update, 2 dark, 3 overdue (off until the dark time is measured).
+uint8_t ota_ldrw_probe_now(uint8_t state, const OtaLdrwMoment *m);
+
 #ifdef __cplusplus
 }
 #endif

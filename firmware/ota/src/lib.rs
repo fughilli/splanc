@@ -10,6 +10,7 @@ pub mod boot;
 pub mod capi;
 pub mod image;
 pub mod keyring;
+pub mod ldr_write;
 pub mod manifest;
 pub mod session;
 pub mod sha256;

@@ -41,6 +41,15 @@ rr_rust_test(
     deps = [":ota"],
 )
 
+# The proven app writing a new loader (src/ldr_write.rs, #1989).
+rr_rust_test(
+    name = "ldr_write_test",
+    srcs = ["tests/ldr_write.rs"],
+    edition = "2021",
+    rule = rust_test,
+    deps = [":ota"],
+)
+
 # Every hand-coded field number in src/wire.rs against the generated host
 # bindings of ledmapper.proto (both directions).
 rr_rust_test(

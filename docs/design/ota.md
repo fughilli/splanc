@@ -187,6 +187,89 @@ prevention helps: the app checks a new loader's image header against the board b
 erases the old one, and the release tests start every signed loader, `probe` included, on
 every board class.
 
+#### While the app writes a new loader (#1989)
+
+The app writes the factory partition itself (the loader can't replace itself); the loader in
+place is then one of four states (`ldr_write.rs` `loader_state`, host-tested, with a search
+that every state below reaches a working update by wireless moves alone). "Write a loader"
+means any signed loader for the board, over Wi-Fi or Bluetooth: the release's, a later one,
+or the lamp's own (the one it ran before the first write; its chain head is noted in NVS
+`splanc_ldrw/own` before anything is erased, and again whenever a written loader is proven).
+Writing its own back needs no marker and no visit: it has started on this lamp before. The
+release bundle carries both packages (`loader_package` and `loader_return_package`, the
+previous field release's loader), so this works without internet.
+
+**What "proven" means, and when the return package helps** (host tests in
+`firmware/ota/tests/ldr_write.rs`):
+
+- A loader is proven only by the full proving visit: it started here and reported back
+  (`ldr_up`). No write sets it. Writing back the lamp's own loader, or the return package,
+  doesn't set it either: the write record is dropped, so the lamp is as it came, and only
+  after the whole partition reads back as that loader (a cut before that leaves the record,
+  judged half written, and the same package is taken again).
+- The return package is the previous release's loader (1.19.5's), signed with
+  `FLAG_PUBLISHED` (`ota_sign sign --loader --published`; the release check allows it on
+  `loader_return_package` only, byte for byte the published loader). A lamp keeps the loader
+  of its last cable install, and every published loader differs, so on most lamps the
+  1.19.5 loader is not the lamp's own and has no marker: the flag is what lets it in. It
+  counts only when it is covered by the signature (it is part of the signed bytes) and only
+  while the loader in place is unproven, half written or failed. A missing or unknown flag
+  means not set; no other check (signature, chip, size, layout) is skipped for it.
+- So an unproven, half-written or failed new loader always takes the return package, and the
+  lamp's own loader too. The loader that failed here is refused again (`loader_failed_here`:
+  it was written and read back whole, then didn't start several times, so the same bytes
+  would only cost another dark visit); after the return package, the user may offer it
+  again, and it is written and visited as any new loader. A failed loader is never visited
+  by itself.
+- Once a new loader is proven, it is the lamp's own, and the return package is refused
+  (`no_marker`: the flag doesn't count over a proven loader): the lamp doesn't go back to an
+  older loader once a newer one has proven itself.
+- A proven loader still takes a newer signed loader, so a fault found later is fixed over the
+  air.
+- An offer refused at its first block (for example `no_marker`) has already replaced the
+  record, which then no longer says what is in place: unless the partition holds the lamp's
+  own loader, the loader in place counts as half written (never handed over to, never
+  visited) until a loader is written. The same holds for a write begun but not started
+  (record at block 0) followed by another complete loader by cable: app updates wait for a
+  loader written over the air (rare, and that write is always allowed, over any link).
+
+**The record against the partition.** A cable install (web flasher) keeps NVS, so the write
+record can outlive the loader it describes. The record is checked against the whole
+partition by chain head (`reconcile`, about 1 s for a whole loader on a C6) before each
+loader write, at a start after a write (a Writing or Written record), and right before every
+app update hands over to the loader (the lamp is about to go dark anyway). A start with no
+record or a proven one reads nothing (`start_reads_head`): nothing over the air changed the
+partition since, and a cable install is caught before the next hand-over. There a loader
+that doesn't verify answers `loader_unproven` (no hand-over, the app keeps running). One that
+verifies but isn't the record's or the own note's (the lamp was reinstalled by cable after a
+loader write over the air) drops the record and is noted as the lamp's own, as for a lamp
+that never had one written, and the update goes on in the same request. An unproven, torn or
+failed record keeps its rules: this never makes one of them trusted (a written loader still
+proves itself first). A power cut between dropping the record and the hand-over leaves no
+record and the old own note: the next offer does the same again. So that no check stops the app's loop for a second (control and
+status answers wait on it), the heads for the sizes the record and the own note name are read
+a block per loop pass after each start and after each write (`HeadWalk`); a check finds them
+there, and reads the partition itself only when they aren't ready yet. Any write to the
+partition drops them; a cable install restarts the lamp, so it can't leave a stale one. The
+check itself: a verifying loader that
+isn't the record's drops the record (it came by cable); every block in but the last store
+failed marks it written; no record with the lamp's own loader noted needs the partition to
+be that loader (else, if it verifies, it came by cable and is noted as the lamp's own; if
+not, it counts as half written). With no record and no own loader noted (a lamp as shipped,
+before any write over the air), "no record" rests on this: every write stores its record
+before its first erase and drops it only after a whole read-back, so nothing over the air has
+touched the partition since the loader the lamp came with.
+
+| State | What happens | The way back |
+|---|---|---|
+| Write begun, partition not touched yet | the old loader is in place: updates, crash loops and "restart into the loader" as always | none needed; the write resumes later |
+| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); the app keeps running. A "forget Wi-Fi" wait is not wired at this version (`ota_app_forget_wifi_wait_ms` has no caller): the lamp has no command that forgets its Wi-Fi; Wi-Fi details change only by setting the lamp up again over Bluetooth, which stays reachable, and a half-written loader may be finished over Bluetooth (any flash size, no good starts needed) or over the new Wi-Fi; a power cut on the way keeps the record, and the same package resumes (host test `new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi`) | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
+| Written, not yet started here | no hand-over yet. A visit (`probe`, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group's look), at most 3 automatic visits; (b) within an update the user starts (`proving_loader`), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured | by itself at the next dark moment, or the next update |
+| ... the visit gets no answer (power cut during it) | as above; automatic visits stop after 3 | the next update visits again; or write a loader |
+| **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`) | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit; once it reads back whole its record is dropped and it is in place), or another release, over Wi-Fi or Bluetooth; then the update |
+| Written and proven (`ldr_up` = its marker version) | the loader in place, as always | none needed |
+| ... and the settings store is full | a write whose record can't be stored doesn't begin (nothing erased); a record that lags keeps at most one block to rewrite | the write resumes once a later start has room |
+
 ### A loader that can't start
 
 The bootloader starts the loader again and again, whatever happens to it, so the loader
