@@ -468,6 +468,10 @@ def phase_handover(h: Hold, a, r) -> None:
     during = ft_window(h, t1 - 0.5, t2 + 1.5)
     _log(f"OFFER reply {t2 - t1:.2f} s ({st.state}/{st.error or '-'}); [ft] before {before}; during {during}")
     h.check(stat is not None, "the control link answers right after the offer")
+    # loopTask serves control and status: its longest gap in the windows around the offer
+    # ([ft] lp=, ms) bounds how long a control message or a status answer waited.
+    gap = max((x[2] for x in during), default=None)
+    h.check(gap is not None and gap <= 500, f"control waits at most 500 ms during the offer (longest loop gap {gap} ms)")
     if before and during:
         ref = sorted(x[0] for x in before)[len(before) // 2]
         low = min(x[0] for x in during)

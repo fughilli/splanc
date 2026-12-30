@@ -242,7 +242,12 @@ record or a proven one reads nothing (`start_reads_head`): nothing over the air 
 partition since, and a cable install is caught before the next hand-over, where a loader that
 changed since the record or the own note answers `loader_changed` (no hand-over, the app keeps
 running; it is noted as the lamp's own, so the next offer goes) and one that doesn't verify
-answers `loader_unproven`. The check itself: a verifying loader that
+answers `loader_unproven`. So that no check stops the app's loop for a second (control and
+status answers wait on it), the heads for the sizes the record and the own note name are read
+a block per loop pass after each start and after each write (`HeadWalk`); a check finds them
+there, and reads the partition itself only when they aren't ready yet. Any write to the
+partition drops them; a cable install restarts the lamp, so it can't leave a stale one. The
+check itself: a verifying loader that
 isn't the record's drops the record (it came by cable); every block in but the last store
 failed marks it written; no record with the lamp's own loader noted needs the partition to
 be that loader (else, if it verifies, it came by cable and is noted as the lamp's own; if

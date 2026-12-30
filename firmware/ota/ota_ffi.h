@@ -256,6 +256,24 @@ uint8_t ota_ldrw_after_block(int32_t rc, uint8_t was);
 // A start reads the partition's chain head: after a write (Writing, Written), not with no
 // record or a proven one.
 bool ota_ldrw_start_reads_head(const OtaLdrIo *io);
+// Chain heads of the partition already read this start (valid until it is written).
+typedef struct {
+  uint32_t n;
+  uint32_t size[2];
+  uint8_t head[2][32];
+} OtaLdrwHeads;
+// A head walk in progress: a few blocks per loop pass instead of a whole loader at once.
+typedef struct {
+  uint32_t size;
+  uint32_t left;
+  uint8_t next[32];
+} OtaLdrwWalk;
+void ota_ldrw_walk_begin(OtaLdrwWalk *w, uint32_t size);
+// Up to n more blocks: 1 done (head in out), 0 not yet, -1 a read failed.
+int32_t ota_ldrw_head_step(const OtaLdrIo *io, OtaLdrwWalk *w, uint32_t n, uint8_t out[32]);
+// ota_ldrw_reconcile, taking a head from `heads` (may be NULL) before reading it.
+uint8_t ota_ldrw_reconcile_cached(const OtaLdrIo *io, const uint8_t *own36, bool (*verify)(void),
+                                  const OtaLdrwHeads *heads);
 // Right before an app update hands over: NULL to hand over, else the reason (loader_changed,
 // loader_unproven). fix: the first OTA_LDRW_FIX_* of the check just made.
 const char *ota_ldrw_handover(uint8_t fix);

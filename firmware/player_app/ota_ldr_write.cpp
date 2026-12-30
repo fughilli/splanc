@@ -52,7 +52,21 @@ bool io_get(uint8_t *rec, size_t len) {
   return ok;
 }
 
+// The partition's chain heads read this start, for the sizes the record and the own note
+// name: read a block per loop pass (warm_step), so an offer or a hand-over checks the whole
+// loader without stopping loopTask for a second. Any write to the partition drops them.
+OtaLdrwHeads g_heads = {};
+OtaLdrwWalk g_walk = {};
+bool g_walking = false;
+bool g_judge_after_walk = false;  // a write ended: judge once its head is read
+
+void heads_drop() {
+  g_heads.n = 0;
+  g_walking = false;
+}
+
 bool io_write(uint32_t sector, const uint8_t *data, size_t len) {
+  heads_drop();
   const uint32_t off = sector * OTA_LDRW_BLOCK;
   if (g_factory == nullptr || off + OTA_LDRW_BLOCK > g_factory->size) return false;
   return esp_partition_erase_range(g_factory, off, OTA_LDRW_BLOCK) == ESP_OK &&
@@ -153,7 +167,7 @@ uint8_t judge(bool at_start = false) {
   // A dropped record can leave one more step (the loader in place noted as own): at most
   // three rounds, each a change, then settled.
   for (int round = 0; read && round < 3; round++) {
-    const uint8_t fix = ota_ldrw_reconcile(&kIo, g_own_known ? g_own : nullptr, verify_cb);
+    const uint8_t fix = ota_ldrw_reconcile_cached(&kIo, g_own_known ? g_own : nullptr, verify_cb, &g_heads);
     if (first == OTA_LDRW_FIX_KEEP) first = fix;
     if (fix == OTA_LDRW_FIX_KEEP) break;
     if (fix == OTA_LDRW_FIX_FORGET) {
@@ -457,18 +471,11 @@ Answer chunk(uint32_t offset, const uint8_t *data, size_t len) {
   if (r == 0) return answer(OTA_STATE_RECEIVING, nullptr);
   end_session();
   g_chance_at = millis();
-  const uint32_t ver = g_state.version;
-  // Judged from the partition: the lamp's own loader, or a published one (the return
-  // package) over one that wasn't proven, read back whole, drops its record and is in place
-  // (never proven by a write); any other waits for its proving visit.
-  judge();
-  if (g_loader == OTA_LDRW_USABLE) {
-    Log().printf("[ldrw] loader v%lu written back and read back whole: in place, no visit needed\n",
-                 (unsigned long)ver);
-    return answer(OTA_STATE_INSTALLED, nullptr);
-  }
-  Log().printf("[ldrw] loader v%lu written and verified; proving visit when the lamp is unused\n",
-               (unsigned long)g_state.version);
+  // Judged from the partition once its head is read back whole (warm_step, a block per loop
+  // pass): the lamp's own loader, or a published one (the return package) over one that
+  // wasn't proven, drops its record and is in place (never proven by a write); any other
+  // waits for its proving visit. Until then it counts as written, not proven.
+  g_judge_after_walk = true;
   return answer(OTA_STATE_INSTALLED, nullptr);
 }
 
@@ -485,7 +492,64 @@ Answer status() {
 
 bool active() { return g_session; }
 
+void judged_after_write() {
+  const uint32_t ver = g_state.version;
+  judge();
+  if (g_loader == OTA_LDRW_USABLE) {
+    Log().printf("[ldrw] loader v%lu written back and read back whole: in place, no visit needed\n",
+                 (unsigned long)ver);
+  } else {
+    Log().printf("[ldrw] loader v%lu written and verified; proving visit when the lamp is unused\n",
+                 (unsigned long)g_state.version);
+  }
+}
+
+// The next size whose head isn't read yet (the record's, then the own note's), or 0.
+uint32_t warm_next() {
+  uint32_t own_size = 0;
+  if (g_own_known) memcpy(&own_size, g_own + 32, 4);
+  const uint32_t want[2] = {g_state.stage != 0 ? g_state.size : 0, own_size};
+  for (uint32_t w : want) {
+    if (w == 0 || g_factory == nullptr || w > g_factory->size) continue;
+    bool have = false;
+    for (uint32_t k = 0; k < g_heads.n; k++) have |= g_heads.size[k] == w;
+    if (have) continue;
+    if (g_heads.n >= 2) g_heads.n = 0;  // sizes that no longer matter (a note changed)
+    return w;
+  }
+  return 0;
+}
+
+// One block of the head walk per loop pass (a few ms), never during a write.
+void warm_step() {
+  if (g_session) return;
+  if (!g_walking) {
+    const uint32_t w = warm_next();
+    if (w == 0) {
+      if (g_judge_after_walk) {
+        g_judge_after_walk = false;
+        judged_after_write();
+      }
+      return;
+    }
+    ota_ldrw_walk_begin(&g_walk, w);
+    g_walking = true;
+  }
+  uint8_t h[32];
+  const int32_t r = ota_ldrw_head_step(&kIo, &g_walk, 1, h);
+  if (r == 0) return;
+  g_walking = false;
+  if (r == 1 && g_heads.n < 2) {
+    g_heads.size[g_heads.n] = g_walk.size;
+    memcpy(g_heads.head[g_heads.n], h, 32);
+    g_heads.n++;
+  } else if (r < 0) {
+    g_judge_after_walk = false;  // unreadable: the next check reads it whole itself
+  }
+}
+
 bool poll(uint32_t now, bool stable, const Situation &sit) {
+  warm_step();
   if (stable && !g_counted) {
     g_counted = true;
     Preferences p;

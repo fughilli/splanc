@@ -63,6 +63,37 @@ pub fn head_of_by(size: u32, mut feed: impl FnMut(u32, &mut Sha256)) -> [u8; 32]
     next
 }
 
+/// [`head_of_by`] a few blocks at a time (the chain runs from the last block back), so the app
+/// can read a whole loader between other work: `step` feeds up to `n` more blocks; done when
+/// it returns the head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadWalk {
+    pub size: u32,
+    /// Blocks still to feed (the next one fed is `left - 1`).
+    pub left: u32,
+    pub next: [u8; 32],
+}
+
+impl HeadWalk {
+    pub fn new(size: u32) -> Self {
+        HeadWalk { size, left: blocks(size), next: END }
+    }
+    /// Up to `n` more blocks; `Some(head)` once every block is in.
+    pub fn step(&mut self, n: u32, mut feed: impl FnMut(u32, &mut Sha256)) -> Option<[u8; 32]> {
+        for _ in 0..n {
+            if self.left == 0 {
+                break;
+            }
+            self.left -= 1;
+            let mut h = Sha256::new();
+            feed(self.left, &mut h);
+            h.update(&self.next);
+            self.next = h.finish();
+        }
+        (self.left == 0).then_some(self.next)
+    }
+}
+
 /// Length of block `i` in an image of `size` bytes.
 pub fn block_len(size: u32, i: u32) -> usize {
     (size as usize - i as usize * BLOCK).min(BLOCK)
@@ -901,7 +932,80 @@ pub unsafe extern "C" fn ota_ldrw_head_of_factory(io: *const OtaLdrIo, size: u32
 /// `io` valid; `own` null or 36 readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn ota_ldrw_reconcile(io: *const OtaLdrIo, own: *const u8, verify: extern "C" fn() -> bool) -> u8 {
+    ota_ldrw_reconcile_cached(io, own, verify, core::ptr::null())
+}
+
+/// Chain heads of the partition read already this start (by [`ota_ldrw_head_step`], a block
+/// per loop pass), valid until the partition is written: `n` entries of (size, head).
+#[repr(C)]
+pub struct OtaLdrwHeads {
+    pub n: u32,
+    pub size: [u32; 2],
+    pub head: [[u8; 32]; 2],
+}
+
+/// A partition head walk in progress ([`HeadWalk`]).
+#[repr(C)]
+pub struct OtaLdrwWalk {
+    pub size: u32,
+    pub left: u32,
+    pub next: [u8; 32],
+}
+
+/// Starts a walk of the partition's first `size` bytes.
+///
+/// # Safety
+/// `w` valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_walk_begin(w: *mut OtaLdrwWalk, size: u32) {
+    if let Some(w) = w.as_mut() {
+        let h = HeadWalk::new(size);
+        w.size = h.size;
+        w.left = h.left;
+        w.next = h.next;
+    }
+}
+
+/// Up to `n` more blocks of the walk: 1 done (the head in `out`), 0 not yet, -1 a read failed.
+///
+/// # Safety
+/// `io`, `w` valid; `out` 32 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_head_step(io: *const OtaLdrIo, w: *mut OtaLdrwWalk, n: u32, out: *mut u8) -> i32 {
+    let (Some(io), Some(w)) = (io.as_ref(), w.as_mut()) else { return -1 };
+    let mut hw = HeadWalk { size: w.size, left: w.left, next: w.next };
+    let mut f = IoSectors(io);
+    let mut bad = false;
+    let size = hw.size;
+    let r = hw.step(n, |i, h| bad |= f.hash(i, block_len(size, i), h).is_err());
+    w.left = hw.left;
+    w.next = hw.next;
+    if bad {
+        return -1;
+    }
+    match r {
+        Some(h) if !out.is_null() => {
+            core::ptr::copy_nonoverlapping(h.as_ptr(), out, 32);
+            1
+        }
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+/// [`ota_ldrw_reconcile`] using the heads in `heads` (may be null) before reading any itself.
+///
+/// # Safety
+/// `io` valid; `own` null or 36 bytes; `heads` null or valid.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_reconcile_cached(
+    io: *const OtaLdrIo,
+    own: *const u8,
+    verify: extern "C" fn() -> bool,
+    heads: *const OtaLdrwHeads,
+) -> u8 {
     let Some(io) = io.as_ref() else { return 0 };
+    let heads = heads.as_ref();
     let own = (!own.is_null()).then(|| {
         let b = core::slice::from_raw_parts(own, 36);
         let mut h = [0u8; 32];
@@ -912,6 +1016,13 @@ pub unsafe extern "C" fn ota_ldrw_reconcile(io: *const OtaLdrIo, own: *const u8,
     let rec = st.get();
     let mut f = IoSectors(io);
     let fix = reconcile(rec.as_ref(), own, &mut || verify(), &mut |size| {
+        if let Some(c) = heads {
+            for k in 0..(c.n as usize).min(2) {
+                if c.size[k] == size {
+                    return Some(c.head[k]);
+                }
+            }
+        }
         let mut bad = false;
         let h = head_of_by(size, |i, h| bad |= f.hash(i, block_len(size, i), h).is_err());
         (!bad).then_some(h)
