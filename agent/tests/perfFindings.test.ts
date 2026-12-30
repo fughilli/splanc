@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { before, test } from "node:test";
 
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_COMPACT } from "../../web/src/effects/ai/system-prompt";
-import { costFor, DISPATCH_FEATURE, estimateFrameTime } from "../../web/src/effects/costModel";
+import { costFor, decodeOp, DISPATCH_FEATURE, estimateFrameTime, parseFxb } from "../../web/src/effects/costModel";
 import { findingsToLines, perfFindings } from "../../web/src/effects/perfFindings";
 import { defaultCostTable } from "../../web/src/store/costTableStore";
 import { compile, loadFxHost } from "../src/fxhost";
@@ -248,3 +248,74 @@ for (const [name, src] of cases) {
     assert.ok(frameMs(c.fxb) < cap, `${frameMs(c.fxb).toFixed(1)} ms`);
   });
 }
+
+/** Decode a program from start to end; every jump, call and entry must land on an
+ * instruction, and the last instruction must end where the code ends. */
+function decodeAll(fxb: Uint8Array): string[] {
+  const h = parseFxb(fxb);
+  const names: string[] = [];
+  const starts = new Set<number>();
+  const targets = [h.updateEntry, h.shadeEntry, h.prepEntry].filter((e) => e !== 0xffff);
+  let pc = 0;
+  while (pc < h.code.length) {
+    const o = decodeOp(h.code, pc);
+    assert.ok(o, `no instruction at ${pc} (byte ${h.code[pc]})`);
+    starts.add(pc);
+    names.push(o.name);
+    if (o.target !== null) targets.push(o.target);
+    if (o.name === "PushConsts") {
+      for (let i = 0; i < o.operand(0); i++) {
+        const c = o.operand(1 + 2 * i) | (o.operand(2 + 2 * i) << 8);
+        assert.ok(c < h.consts.length, `constant ${c} of ${h.consts.length} at ${pc}`);
+      }
+    }
+    pc = o.next;
+  }
+  assert.equal(pc, h.code.length);
+  for (const t of targets) assert.ok(t === h.code.length || starts.has(t), `target ${t} is inside an instruction`);
+  return names;
+}
+
+test("every program decodes instruction by instruction, also after several constants in one (#514)", async () => {
+  let withConsts = 0;
+  for (const [name, src] of cases) {
+    const c = await compile(src);
+    try {
+      if (decodeAll(c.fxb).includes("PushConsts")) withConsts++;
+    } catch (e) {
+      assert.fail(`${name}: ${(e as Error).message}`);
+    }
+  }
+  assert.ok(withConsts > 0, "no example uses PushConsts: this test checks nothing");
+});
+
+test("no findings for work the effect doesn't do: fixed maths after a PushConsts (#514)", async () => {
+  const src = [
+    "state float a;",
+    "void update() { a = fract(a + dt * 0.25); }",
+    "vec3 shade(Led led) {",
+    "  fixed x = clamp(fixed(led.s) * fixed(3.0), fixed(0.25), fixed(0.75));",
+    "  fixed y = sin(x * fixed(2.0));",
+    "  return vec3(float(x), float(y), a);",
+    "}",
+  ].join("\n");
+  const { c, f } = await findings(src);
+  assert.ok(decodeAll(c.fxb).includes("PushConsts"));
+  assert.ok(!f.some((x) => x.rule === "float_trig_in_shade" || /^(float )?cos\(\)/.test(x.message)), JSON.stringify(f));
+});
+
+test("a sin() of per-frame state isn't called LED-only after a PushConsts (#514)", async () => {
+  const src = [
+    "state vec3 fwd;",
+    "void update() { fwd = vec3(cos(time), sin(time), 0.0); }",
+    "vec3 shade(Led led) {",
+    "  fixed x = clamp(fixed(led.s) * fixed(3.0), fixed(0.25), fixed(0.75));",
+    "  fixed g = sin(fixed(dot(led.pos, fwd)) + x);",
+    "  return vec3(float(g), float(x), 0.0);",
+    "}",
+  ].join("\n");
+  const { c, f } = await findings(src);
+  assert.ok(decodeAll(c.fxb).includes("PushConsts"));
+  // update()'s float cos()/sin() run once per frame; shade() has only a fixed sin().
+  assert.ok(!f.some((x) => x.rule === "led_invariant_heavy" || x.rule === "float_trig_in_shade"), JSON.stringify(f));
+});
