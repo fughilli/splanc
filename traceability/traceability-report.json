@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6654,
+    "test_cases": 6671,
     "test_cases_owned": 1162,
-    "test_cases_unowned": 5492,
+    "test_cases_unowned": 5509,
     "test_cases_quarantined": 0,
     "gaps": 231
   },
@@ -1208,6 +1208,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//firmware/player_app:aux_region_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//firmware/player_app:ble_address_test": {
         "cases": 2,
         "owned": 0,
@@ -1512,6 +1520,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:fs_write_core_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true
       },
       "//firmware/player_app:fs_write_queue_test": {
@@ -2258,6 +2274,14 @@
         "quarantined": 0,
         "owners": [],
         "synthetic": true,
+        "ran": true
+      },
+      "//firmware/player_app:upload_ram_test": {
+        "cases": 6,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
         "ran": true
       },
       "//firmware/player_app:video_present_test": {
@@ -5334,6 +5358,14 @@
       },
       "//web:benchmarkExport_test": {
         "cases": 3,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:bleBusyReply_test": {
+        "cases": 2,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -12017,6 +12049,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:aux_region_test#[target]",
+      "target": "//firmware/player_app:aux_region_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:ble_address_test#ble_address::address_order_and_type",
       "target": "//firmware/player_app:ble_address_test",
       "path": "ble_address::address_order_and_type",
@@ -12994,6 +13036,78 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::failed_then_saved",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::failed_then_saved",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::no_owner_slot",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::no_owner_slot",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::only_the_writer_is_timed",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::only_the_writer_is_timed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::open_failed_turns_timing_off",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::open_failed_turns_timing_off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::path_too_long_turns_timing_off",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::path_too_long_turns_timing_off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::rename_failed_turns_timing_off",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::rename_failed_turns_timing_off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::saved",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::saved",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:fs_write_core_test#fs_write_core::write_failed_turns_timing_off",
+      "target": "//firmware/player_app:fs_write_core_test",
+      "path": "fs_write_core::write_failed_turns_timing_off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:fs_write_queue_test#[target]",
@@ -15379,6 +15493,60 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::growing_fallback_costs_old_plus_new",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::growing_fallback_costs_old_plus_new",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::largest_effect_peak_is_its_size",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::largest_effect_peak_is_its_size",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::no_memory_is_answered",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::no_memory_is_answered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::sized_to_the_upload",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::sized_to_the_upload",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::stage_first",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::stage_first",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:upload_ram_test#upload_ram::too_large_and_out_of_order",
+      "target": "//firmware/player_app:upload_ram_test",
+      "path": "upload_ram::too_large_and_out_of_order",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:video_present_test#[target]",
@@ -51655,6 +51823,26 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/benchmarkExport.test.js"
+    },
+    {
+      "case": "//web:bleBusyReply_test#bleBusyReply::the fixed busy reply decodes to error{busy} and reads 'busy, try again'",
+      "target": "//web:bleBusyReply_test",
+      "path": "bleBusyReply::the fixed busy reply decodes to error{busy} and reads 'busy, try again'",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bleBusyReply.test.js"
+    },
+    {
+      "case": "//web:bleBusyReply_test#bleBusyReply::the fixed too_large reply decodes",
+      "target": "//web:bleBusyReply_test",
+      "path": "bleBusyReply::the fixed too_large reply decodes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/bleBusyReply.test.js"
     },
     {
       "case": "//web:bleDirectConnect_test#bleDirectConnect::Connect over Bluetooth runs the player protocol over GATT with no Wi-Fi or certificate",
