@@ -120,6 +120,13 @@ py_library(
     imports = ["."],
 )
 
+# The scheduled full run's reservation class while a rig is out (hitl.yaml).
+py_library(
+    name = "full_run_class",
+    srcs = ["full_run_class.py"],
+    imports = ["."],
+)
+
 # Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
 # (did a train already test this main commit's tree?).
 py_library(

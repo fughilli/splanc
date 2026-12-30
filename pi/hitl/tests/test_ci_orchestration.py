@@ -248,6 +248,12 @@ def test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout():
     hold = re.search(r"(?m)^\s*HITL_HOLD_MAX:\s*'?(\d+)'?\s*$", text)
     assert hold and 0 < int(hold.group(1)) <= 3600, "raising the Bazel timeout needs HITL_HOLD_MAX"
     assert "--test_env=HITL_HOLD_MAX" in cmd
+    # A test that gets its unit at the last moment can still use its whole hold: before the job is
+    # killed (setup and uploads took up to 8 min), and before Bazel's timeout, which counts the wait.
+    last_end = int(budget.group(1)) + int(hold.group(1)) / 60
+    assert last_end + 10 <= int(tm.group(1)), "the job would be killed under the last hold"
+    for lane in re.findall(r"--test_timeout=-1,-1,-1,(\d+)", text):
+        assert int(lane) >= last_end * 60, "Bazel would kill the last hold"
 
 
 def test_poe_switch_login_reaches_the_tests_by_name_only():

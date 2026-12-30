@@ -103,6 +103,14 @@ end, the last base must be a tree main has had. A train known not to have passed
 the suite runs. So does any error. Commits are compared by tree, not sha: a train is built on the
 runner's own copies of the commits ahead, which reach main as different (squash) commits.
 
+A later train can also land a red one ahead of it. When that one failed on rig trouble only, and the
+later train is green on a run that holds every test both selected, the runner lands their members
+together, on exactly the later train's tree. If the later selection lacked tests, an extra train PR on
+that same tree runs them first. A missing test, a real failure or another tree refuses it. The red run
+is no evidence and stays red. The runner names what was covered in the later train's body (`Covers: #N`,
+`Extra-run: #M`), and the gate then asks for no passing run of N, but for one of the later train and
+one of M on its tree.
+
 **After a `nohitl` train** main runs the suite itself, since no train tried that tree on hardware. That
 run reserves boards in the `pr-ci` class, so it uses spare capacity instead of slowing the trains; a
 failure is still main's and pauses merges. The next push to main cancels it if it is still going
