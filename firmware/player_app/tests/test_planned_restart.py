@@ -45,13 +45,15 @@ def test_all_of_main_is_read() -> None:
     assert [h for h in heads if h not in seen] == []
 
 
-def test_the_shared_step_stops_the_p4_first() -> None:
+def test_the_shared_step_stops_the_leds_first() -> None:
     body = code(HERE / "main.cpp").split("void lm_planned_restart_prepare(void) {")[1]
     body = body.split("\n}")[0]
+    # On every chip: the C6 left garbage on the LED wire when only the P4 stopped (#2459).
+    assert "#if" not in body
     assert body.index("quiesce_for_restart()") < body.index("netstack_prepare_restart()")
 
 
 if __name__ == "__main__":
     test_every_restart_is_the_shared_one()
     test_all_of_main_is_read()
-    test_the_shared_step_stops_the_p4_first()
+    test_the_shared_step_stops_the_leds_first()
