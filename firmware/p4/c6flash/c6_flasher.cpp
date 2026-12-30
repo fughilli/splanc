@@ -8,9 +8,16 @@
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <esp_rom_md5.h>
 #include <freertos/task.h>
+#include <miniz.h>
 #include <sdmmc_cmd.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "firmware/p4/c6flash/c6_bundle_format.h"
+#include "firmware/p4/c6flash/rv_addr.h"
 
 extern "C" {
 extern const unsigned char c6_stub_text[];
@@ -371,8 +378,6 @@ int write_image(Ctx& c, const Image& im) {
   return 0;
 }
 
-uint32_t le32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-
 // IO9 strap + EN pulse into the ROM downloader, SDIO up, the stub uploaded and started.
 // 0, or a C6_FLASH_NO_* result. rom_close() in either case.
 //
@@ -435,46 +440,109 @@ void rom_close(Ctx& c, const C6Pins& pins) {
 
 }  // namespace
 
-const uint8_t* c6_bundle_app_sha(const C6Bundle& b) {
-  if (b.len < 40 || memcmp(b.data, "C6B1", 4) != 0) return nullptr;
-  return b.data + 8;
-}
+const uint8_t* c6_bundle_app_sha(const C6Bundle& b) { return c6b::valid(b.data, b.len) ? b.data + 8 : nullptr; }
 
-bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** z, uint32_t* zsize) {
-  if (!c6_bundle_app_sha(b)) return false;
-  const uint32_t count = le32(b.data + 4);
-  if (40 + (uint64_t)count * 28 > b.len) return false;
-  const uint8_t* entry = b.data + 40;
-  const uint8_t* at = entry + count * 28;
-  for (uint32_t i = 0; i < count; i++, entry += 28) {
-    const uint32_t zs = le32(entry + 8);
-    if (at + zs > b.data + b.len) return false;
-    if (le32(entry) == offset) {
-      *size = le32(entry + 4);
-      *z = at;
-      *zsize = zs;
-      return true;
-    }
-    at += zs;
-  }
-  return false;
-}
-
-uint32_t c6_bundle_count(const C6Bundle& b) { return c6_bundle_app_sha(b) ? le32(b.data + 4) : 0; }
+uint32_t c6_bundle_count(const C6Bundle& b) { return c6_bundle_app_sha(b) ? c6b::le32(b.data + 4) : 0; }
 
 uint32_t c6_bundle_offset(const C6Bundle& b, uint32_t i) {
-  return i < c6_bundle_count(b) && 40 + (uint64_t)(i + 1) * 28 <= b.len ? le32(b.data + 40 + i * 28) : 0xffffffffu;
+  c6b::Entry e;
+  return c6b::entry(b.data, b.len, i, &e) ? e.offset : 0xffffffffu;
+}
+
+namespace {
+bool find_image(const C6Bundle& b, uint32_t offset, c6b::Entry* e) {
+  for (uint32_t i = 0; c6b::entry(b.data, b.len, i, e); i++)
+    if (e->offset == offset) return true;
+  return false;
+}
+}  // namespace
+
+bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size) {
+  c6b::Entry e;
+  if (!c6_bundle_app_sha(b) || !find_image(b, offset, &e)) return false;
+  *size = e.size;
+  return true;
 }
 
 bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5) {
-  const uint32_t count = c6_bundle_count(b);
-  for (uint32_t i = 0; i < count && 40 + (uint64_t)(i + 1) * 28 <= b.len; i++) {
-    if (le32(b.data + 40 + i * 28) == offset) {
-      *md5 = b.data + 40 + i * 28 + 12;
-      return true;
-    }
+  c6b::Entry e;
+  if (!c6_bundle_app_sha(b) || !find_image(b, offset, &e)) return false;
+  *md5 = e.md5;
+  return true;
+}
+
+// The lent block holds miniz's inflater state (~11 KB) first, then the image.
+static uint8_t* g_lent = nullptr;
+static size_t g_lent_cap = 0;
+constexpr size_t kInflater = (sizeof(tinfl_decompressor) + 15) & ~(size_t)15;
+
+void c6_unpack_lend(uint8_t* block, size_t cap) {
+  g_lent = block;
+  g_lent_cap = block ? cap : 0;
+}
+
+void c6_unpack_free(uint8_t* p) {
+  if (p && !(g_lent && p == g_lent + kInflater)) free(p);
+}
+
+size_t c6_unpack_need(const C6Bundle& b) {
+  uint32_t size = 0;
+  return c6_bundle_image(b, c6_bundle_front_end_offset(b), &size) ? kInflater + c6b::stored_len(size) : 0;
+}
+
+uint8_t* c6_bundle_inflate(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** md5, size_t gap) {
+  c6b::Entry e;
+  if (!c6_bundle_app_sha(b) || !find_image(b, offset, &e)) return nullptr;
+  *size = e.size;
+  *md5 = e.md5;
+  const bool lent = g_lent && kInflater + gap + e.size <= g_lent_cap;
+  uint8_t* buf = lent ? g_lent + kInflater
+                      : static_cast<uint8_t*>(heap_caps_malloc(gap + e.size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buf) buf = static_cast<uint8_t*>(malloc(gap + e.size));
+  if (!buf) return nullptr;
+  uint8_t* img = buf + gap;
+  // miniz's inflater with its ~11 KB state on the heap (tinfl_decompress_mem_to_mem keeps it
+  // on the stack: more than a loop task has).
+  // In PSRAM: not a ~11 KB internal alloc/free per image in the middle of boot.
+  tinfl_decompressor* inf =
+      lent ? reinterpret_cast<tinfl_decompressor*>(g_lent)
+           : static_cast<tinfl_decompressor*>(
+                 heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!inf) inf = static_cast<tinfl_decompressor*>(malloc(sizeof(tinfl_decompressor)));
+  const int64_t t0 = esp_timer_get_time();
+  size_t in_n = e.zsize, out_n = 0;
+  if (inf) {
+    tinfl_init(inf);
+    out_n = e.size;
+    const tinfl_status st = tinfl_decompress(inf, e.z, &in_n, img, img, &out_n,
+                                             TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    if (st != TINFL_STATUS_DONE) out_n = 0;
+    if (!lent) free(inf);
   }
-  return false;
+  bool ok = out_n == e.size;
+  const int64_t t1 = esp_timer_get_time();
+  if (ok && e.packing == c6b::kZlibRvAddr) {
+    const size_t rest = e.zsize - in_n;
+    ok = rest % 4 == 0 && rv_addr::decode(img, e.size, e.z + in_n, rest / 4);
+  }
+  const int64_t t2 = esp_timer_get_time();
+  // The image's own MD5, before anyone erases anything on the C6 for it.
+  if (ok) {
+    uint8_t got[16];
+    md5_context_t c;
+    esp_rom_md5_init(&c);
+    esp_rom_md5_update(&c, img, e.size);
+    esp_rom_md5_final(got, &c);
+    ok = memcmp(got, e.md5, 16) == 0;
+  }
+  printf("[c6] unpacked 0x%x: %u -> %u B, inflate %lu us, addresses %lu us, md5 %lu us: %s\n", (unsigned)e.offset,
+         (unsigned)e.zsize, (unsigned)e.size, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1),
+         (unsigned long)(esp_timer_get_time() - t2), ok ? "ok" : "BAD, not used");
+  if (!ok) {
+    c6_unpack_free(buf);
+    return nullptr;
+  }
+  return buf;
 }
 
 uint32_t c6_bundle_front_end_offset(const C6Bundle& b) {
@@ -518,16 +586,18 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
     LOG(c, "c6flash: this board has no IO9 wire: the ROM downloader is out of reach\n");
     return C6_FLASH_NO_CARD;
   }
-  const uint32_t count = le32(bundle.data + 4);
+  c6b::Entry e;
+  for (uint32_t i = 0; c6b::entry(bundle.data, bundle.len, i, &e); i++) {
+    if (e.packing == c6b::kZlib) continue;
+    LOG(c, "c6flash: 0x%06x isn't plain zlib: the stub can't unpack it\n", (unsigned)e.offset);
+    return -1;
+  }
   const int64_t t0 = esp_timer_get_time();
   int rc = rom_open(c, pins, dma, dma_cap);
   if (rc == 0) {
     {
-      const uint8_t* entry = bundle.data + 40;
-      const uint8_t* z = entry + count * 28;
-      for (uint32_t i = 0; i < count && rc == 0; i++, entry += 28) {
-        Image im = {le32(entry), le32(entry + 4), le32(entry + 8), entry + 12, z};
-        z += im.zsize;
+      for (uint32_t i = 0; rc == 0 && c6b::entry(bundle.data, bundle.len, i, &e); i++) {
+        const Image im = {e.offset, e.size, e.zsize, e.md5, e.z};
         const int64_t t = esp_timer_get_time();
         rc = write_image(c, im);
         LOG(c, "c6flash: 0x%06x %u B (%u compressed): %s, %u ms\n", (unsigned)im.offset, (unsigned)im.size,
@@ -563,19 +633,9 @@ int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(con
   }
   // The front end, written at huge_app's app0.
   Image im = {};
+  c6b::Entry e;
   const uint32_t from = c6_bundle_front_end_offset(bundle);
-  {
-    const uint32_t count = le32(bundle.data + 4);
-    const uint8_t* entry = bundle.data + 40;
-    const uint8_t* z = entry + count * 28;
-    for (uint32_t i = 0; i < count; i++, entry += 28) {
-      if (from != 0 && le32(entry) == from) {
-        im = {C6_HUGE_APP_APP0, le32(entry + 4), le32(entry + 8), entry + 12, z};
-        break;
-      }
-      z += le32(entry + 8);
-    }
-  }
+  if (from != 0 && find_image(bundle, from, &e)) im = {C6_HUGE_APP_APP0, e.size, e.zsize, e.md5, e.z};
   if (!im.z) {
     LOG(c, "c6flash: the bundle has no front end\n");
     return -1;
@@ -591,8 +651,27 @@ int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(con
       rc = C6_FLASH_WRONG_LAYOUT;
     } else if (rc == 0) {
       const int64_t t = esp_timer_get_time();
-      rc = write_image(c, im);
-      LOG(c, "c6flash: huge_app app0 0x%06x %u B (%u compressed): %s, %u ms\n", (unsigned)im.offset,
+      if (e.packing == c6b::kZlib) {
+        rc = write_image(c, im);
+      } else if (flash_md5(c, im.offset, im.size, md5) == 0 && memcmp(md5, im.md5, 16) == 0) {
+        rc = 1;
+      } else {
+        // The stub unpacks zlib only: unpacked here and sent as a zlib stream that isn't
+        // compressed. Nothing is erased yet: without the memory, or damaged, the C6 keeps
+        // its front end. The packed bytes themselves never go to the stub.
+        uint32_t size;
+        const uint8_t* want;
+        const size_t len = c6b::stored_len(im.size);
+        uint8_t* own = c6_bundle_inflate(bundle, e.offset, &size, &want, len - im.size);
+        if (own) {
+          c6b::store(own, im.size);
+          im.z = own;
+          im.zsize = (uint32_t)len;
+        }
+        rc = own ? write_image(c, im) : -2;
+        c6_unpack_free(own);
+      }
+      LOG(c, "c6flash: huge_app app0 0x%06x %u B (%u sent): %s, %u ms\n", (unsigned)im.offset,
           (unsigned)im.size, (unsigned)im.zsize,
           rc == 1 ? "already there (MD5), not written" : rc == 0 ? "written, MD5 ok" : "FAILED",
           (unsigned)((esp_timer_get_time() - t) / 1000));

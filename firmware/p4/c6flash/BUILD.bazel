@@ -30,8 +30,45 @@ _P4_ONLY = select({
 
 py_binary(
     name = "c6_bundle",
-    srcs = ["c6_bundle.py"],
+    srcs = [
+        "c6_bundle.py",
+        "rv_addr.py",
+    ],
+    imports = ["."],
     deps = [requirement("zopfli")],
+)
+
+# How a bundle is read and unpacked: the lamp's code, shared with the host tests.
+cc_library(
+    name = "c6_bundle_format",
+    hdrs = [
+        "c6_bundle_format.h",
+        "rv_addr.h",
+    ],
+)
+
+# The lamp's unpacking steps after zlib, as a program for c6_bundle_test.py.
+cc_binary(
+    name = "c6_unpack_tool",
+    testonly = True,
+    srcs = ["c6_unpack_tool.cc"],
+    deps = [":c6_bundle_format"],
+)
+
+py_test(
+    name = "c6_bundle_test",
+    srcs = ["c6_bundle_test.py"],
+    data = [
+        ":c6_bundle_frontend",
+        ":c6_unpack_tool",
+    ],
+    env = {
+        "BUNDLE": "$(rootpath :c6_bundle_frontend)",
+        "TOOL": "$(rootpath :c6_unpack_tool)",
+    },
+    # Builds the C6 front end (like :layout_test).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [":c6_bundle_lib"],
 )
 
 py_binary(
@@ -55,7 +92,10 @@ cc_library(
     ],
     hdrs = ["c6_flasher.h"],
     target_compatible_with = _P4_ONLY,
-    deps = ["@embedded//libs/board:arduino_core"],
+    deps = [
+        ":c6_bundle_format",
+        "@embedded//libs/board:arduino_core",
+    ],
 )
 
 # A bounded wait for the C6's SDIO function 1 before essl_init (whose own wait has no limit).
@@ -154,7 +194,10 @@ py_test(
 
 py_library(
     name = "c6_bundle_lib",
-    srcs = ["c6_bundle.py"],
+    srcs = [
+        "c6_bundle.py",
+        "rv_addr.py",
+    ],
     imports = ["."],
     deps = [requirement("zopfli")],
 )
@@ -167,7 +210,7 @@ genrule(
     name = "c6_bundle_frontend",
     srcs = ["//firmware/player_app:esp32c6_frontend"],
     outs = ["c6_bundle_frontend/c6_bundle.bin"],
-    cmd = ("$(execpath :c6_bundle) --app 0x70000 $@ " +
+    cmd = ("$(execpath :c6_bundle) --app 0x70000 --rv-addr $@ " +
            "0x70000=$$(ls $(locations //firmware/player_app:esp32c6_frontend) | grep '\\.bin$$')"),
     tools = [":c6_bundle"],
 )

@@ -59,9 +59,6 @@ int c6dfu_write_image(uint32_t off, const uint8_t* data, uint32_t size, const ui
 // session is closed.
 int c6dfu_boot(uint8_t mode, C6Log log);
 
-// One bundle image inflated into a fresh PSRAM buffer (free() it), with its MD5.
-uint8_t* c6_bundle_inflate(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** md5);
-
 // The whole regular update (the player's DFU, §2): with the flasher running on our layout
 // (open it first: c6dfu_open), write the bundle's images that live above the flasher's
 // boot sectors and outside its own slot (the front end), then boot ota_0.

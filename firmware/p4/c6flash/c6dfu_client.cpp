@@ -8,7 +8,6 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <miniz.h>
 #include <sdmmc_cmd.h>
 #include <stdlib.h>
 #include <string.h>
@@ -426,35 +425,6 @@ int c6dfu_boot(uint8_t mode, C6Log log) {
   return rc;
 }
 
-uint8_t* c6_bundle_inflate(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** md5) {
-  uint32_t zsize = 0;
-  const uint8_t* z = nullptr;
-  if (!c6_bundle_image(b, offset, size, &z, &zsize) || !c6_bundle_md5(b, offset, md5)) return nullptr;
-  uint8_t* img = static_cast<uint8_t*>(heap_caps_malloc(*size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!img) img = static_cast<uint8_t*>(malloc(*size));
-  if (!img) return nullptr;
-  // miniz's inflater with its ~11 KB state on the heap (tinfl_decompress_mem_to_mem keeps it
-  // on the stack: more than a loop task has).
-  // In PSRAM: not a ~11 KB internal alloc/free per image in the middle of boot.
-  tinfl_decompressor* inf =
-      static_cast<tinfl_decompressor*>(heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!inf) inf = static_cast<tinfl_decompressor*>(malloc(sizeof(tinfl_decompressor)));
-  size_t got = 0;
-  if (inf) {
-    tinfl_init(inf);
-    size_t in_n = zsize, out_n = *size;
-    const tinfl_status st = tinfl_decompress(inf, z, &in_n, img, img, &out_n,
-                                             TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    got = st == TINFL_STATUS_DONE ? out_n : 0;
-    free(inf);
-  }
-  if (got != *size) {
-    free(img);
-    return nullptr;
-  }
-  return img;
-}
-
 int c6dfu_install(const C6Bundle& bundle, C6Log log) {
   C6DfuInfo info = {};
   // Our caller opened the session; ask again what it runs on (cheap, and keeps this
@@ -487,11 +457,11 @@ int c6dfu_install(const C6Bundle& bundle, C6Log log) {
       uint8_t have[16];
       if (md5_at(off, size, have, log) == C6DFU_R_OK && memcmp(have, md5, 16) != 0)
         CLOG("c6dfu: the flasher in 0x%x is not the one this bundle carries (kept)\n", (unsigned)off);
-      free(img);
+      c6_unpack_free(img);
       continue;
     }
     rc = c6dfu_write_image(off, img, size, md5, nullptr, log);
-    free(img);
+    c6_unpack_free(img);
     if (rc != C6DFU_R_OK) return rc;
   }
   CLOG("c6dfu: images in place after %u ms: booting the front end\n",
