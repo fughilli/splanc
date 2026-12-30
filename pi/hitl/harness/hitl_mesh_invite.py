@@ -24,6 +24,8 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
              container, which stamps each ping and pong record on the rig's clock, so the
              runner's ssh tunnel (+100..+210 ms tails on a hosted runner, quiet and busy
              alike) is not in the comparison; the runner's own timings are kept as `tunnel`.
+             The result also shows what the stall check would say with the bench's periodic
+             interference left out (mesh_invite_core.t3_gap, #2164): information only.
              --t3-inject-stall-ms N holds a's loopTask N ms every second in busy windows only
              (fault injection: the gate must fail)
   invite    (T1b) an invite that names an old nonce is refused as one (#1814); then the owner
@@ -90,6 +92,7 @@ from mesh_invite_core import (
     camp_home,
     drops_delta,
     forge_parts,
+    gap_report,
     inv_stats,
     invitable,
     joined_ap,
@@ -99,6 +102,7 @@ from mesh_invite_core import (
     rtt_summary,
     split_windows,
     stat_delta,
+    t3_gap,
     t3_v2,
     uplink_writes,
     verdict,
@@ -504,6 +508,7 @@ def run(args: argparse.Namespace) -> int:
             gw: Gw = st["gw"]
             rl = relay["a"]
             k0, a0, r0 = rl.mark(), len(a.stamped), gw_rto()
+            o0 = [(d, len(d.stamped)) for d in duts if d is not a]
             t_start = time.monotonic()
             sent: list[tuple[str, int]] = []
             tunnel: dict[str, list[float]] = {"quiet": [], "busy": []}
@@ -550,6 +555,16 @@ def run(args: argparse.Namespace) -> int:
                 }
             )
             p["v2"] = v2
+            # Report only (#2164): the verdict above stands, whatever this says.
+            try:
+                at = list(zip(near["samples_ms"], near["at_us"]))
+                tq, tb, _ = split_windows(at, near["at_us"], near["idx"], sent, writes)
+                others = [[(x.host_us, x.text) for x in d.stamped[n:]] for d, n in o0]
+                p["gap"] = t3_gap(v2, tq, tb, [(x.host_us, x.text) for x in a.stamped[a0:]], others)
+                print("\n".join(gap_report(v2, p["gap"])), flush=True)
+            except Exception as e:  # noqa: BLE001 (information only: never fails the test)
+                p["gap"] = {"error": repr(e)}
+                print(f"T3 interference report failed: {e!r}", flush=True)
             for cond, ws in (("quiet", q), ("busy", b)):
                 xs = [x for w in ws for x in w]
                 p[cond] = rtt_summary(xs, drops[cond], busy_replies[cond])

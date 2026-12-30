@@ -1,8 +1,11 @@
 """Unit tests for mesh_invite_core (docs/design/mesh-discovery-invite.md §13)."""
 
 import base64
+import random
+import re
 
 from mesh_invite_core import (
+    GAP_CAP,
     VIA_BLE,
     ble_drops,
     ble_links,
@@ -10,16 +13,21 @@ from mesh_invite_core import (
     camp_home,
     drops_delta,
     forge_parts,
+    gap_report,
+    gap_second,
     inv_stats,
     invitable,
     joined_ap,
     mesh_info,
     near_rtts,
     nearby_entry,
+    off_air,
     rtt_summary,
     signflip_p,
+    slow_sends,
     split_windows,
     stat_delta,
+    t3_gap,
     t3_v2,
     uplink_writes,
     verdict,
@@ -147,6 +155,121 @@ def test_t3_v2_late_shift_stall():
     assert t3_v2(q2, st)["fail"] is None
     ok, why = verdict(_phases(t3=_t3(q, shift)), {}, {})
     assert not ok and any(w.startswith("T3 shift") for w in why)
+
+
+# The two mesh_invite failures of #2164 (runs 52394500432 and 52661829794), in seconds since T3
+# began: pings of 80 ms or more over the median (time, window kind, ms over it), the boards'
+# slow sends, and the gateway's `[net]` lines that count a send attempt never on the air.
+FAIL_A = {
+    "ev": "11.4b208 34.6q183 91.4b180 93.9b271 114.8q133 154.2q85 213.8b259 273.8q147 274.1q159"
+    " 315.8q169 333.6b120 335.9b145 365.8q175 367.0q89 385.6b162 418.8b115 453.7b252 455.3b138"
+    " 484.3q109 490.6b101 505.2b174 527.0q134 573.8b111 576.5b184",
+    "a": [94.47, 94.55, 214.27, 284.06, 296.05, 301.32, 316.3, 394.25, 454.17],
+    "others": [[335.21, 509.38], [94.97, 214.28, 454.28]],
+    "net": "99.2 119.2 159.2 164.2 214.3 219.3 239.3 274.3 284.3 299.3 304.3 319.4 334.3 369.4"
+    " 394.4 419.4 454.4",
+}
+FAIL_B = {
+    "ev": "1.1q127 56.3b87 59.8b332 71.8q107 119.9q88 179.8b201 240.0b411 260.4q176 318.9b99"
+    " 360.0b259 362.9b175 369.4b103 370.7b249 386.9q138 400.8b178 409.8b119 420.1q134 428.5q196"
+    " 479.8b118 505.7q192 519.4b131 520.2b144 558.4b134",
+    "a": [60.55, 180.52, 240.73, 253.1, 324.26, 346.75, 360.51, 370.47, 420.31, 420.71]
+    + [420.88, 510.87, 540.89],
+    "others": [[], [110.22]],
+    "net": "14.0 59.1 64.1 124.1 149.1 184.1 244.2 254.2 289.2 304.2 319.2 324.3 329.3 364.3"
+    " 374.3 384.3 409.3 424.3 454.3 509.3 514.3 524.3 544.4 574.4",
+}
+QUIET = {"ev": "", "a": [], "others": [[], []], "net": ""}
+
+
+def _replay(run: dict, extra: list[tuple[float, str, float]] = (), net: list[float] = ()):
+    """(t3_v2 result, t3_gap result) of a run rebuilt from its events: 60 windows, ABBA, median
+    11 ms, each event in the window of its kind nearest to it. `extra` adds stalls."""
+    ws = [(i * 10.0, "qbbq"[i % 4]) for i in range(60)]
+    wins = [[(11.0, int((t + 0.2 * k) * 1e6)) for k in range(48)] for t, _ in ws]
+    evs = [re.fullmatch(r"([\d.]+)([qb])(\d+)", e).groups() for e in run["ev"].split()]
+    for t, c, ms in [(float(t), c, float(ms)) for t, c, ms in evs] + list(extra):
+        i = min((i for i, w in enumerate(ws) if w[1] == c), key=lambda i: abs(ws[i][0] + 4.8 - t))
+        wins[i].append((11.0 + ms, int(t * 1e6)))
+    slow = "[loop] slow ns 60 ms: ble 0 ble_player 0 rx 5 mesh 0 join 0 tcp 0 "
+
+    def lines(ts: list[float]) -> list[tuple[int, str]]:
+        return [(int(t * 1e6), slow) for t in ts]
+
+    nets = sorted([float(x) for x in run["net"].split()] + list(net))
+    a = lines(run["a"]) + [(-1, "[net] t=1 segs=0 txr=9/9/0/0/0 txr_max=1us")]
+    a += [(int(t * 1e6), f"[net] t=1 segs=0 txr=9/9/0/0/{n + 1} ") for n, t in enumerate(nets)]
+    q = [w for w, (_, c) in zip(wins, ws) if c == "q"]
+    b = [w for w, (_, c) in zip(wins, ws) if c == "b"]
+    v2 = t3_v2([[x for x, _ in w] for w in q], [[x for x, _ in w] for w in b])
+    return v2, t3_gap(v2, q, b, sorted(a), [lines(o) for o in run["others"]])
+
+
+def test_gap_both_failures():
+    """Both: today's rule fails, the report says all three stalls were the interference."""
+    for run in (FAIL_A, FAIL_B):
+        v2, g = _replay(run)
+        assert v2["fail"] == "stall" and v2["stall_windows"] == [0, 3], v2
+        assert g["second_known"] and g["minutes"] >= 4 and g["counts"] is False, g
+        assert g["fail"] is None and len(g["would_leave_out"]) == 3, g
+        assert v2["fail"] == "stall"  # the report leaves the counting verdict alone
+        text = gap_report(v2, g)
+        assert "today's rule (counts): FAIL (stall)" in text[0]
+        assert "information only" in text[1] and "ok" in text[1]
+        assert sum("would be left out" in x for x in text) == 3
+
+
+def test_gap_slow_search_still_fails():
+    """Stalls from a slow search (busy windows, any second, each also "never on the air") on top
+    of either failure's interference, or on a run with none: both rules fail."""
+    rnd = random.Random(4)
+    for run in (FAIL_A, FAIL_B, QUIET):
+        for _ in range(20):
+            ws = rnd.sample([i for i in range(60) if i % 4 in (1, 2)], 8)
+            ex = [(w * 10.0 + rnd.uniform(1, 8.5), "b", 400.0) for w in ws]
+            v2, g = _replay(run, ex, [t + 2.0 for t, _, _ in ex])
+            assert v2["fail"] is not None and g["fail"] is not None, (v2["fail"], g)
+            assert g["stall_today"] and g["stall_new"] is not None, g
+
+
+def test_gap_a_search_cannot_excuse_itself():
+    # Stalls once a minute at the same second, in busy windows only, never on the air: no quiet
+    # window has evidence, so the second is not known and today's rule applies unchanged.
+    ex = [(t, "b", 400.0) for t in (13.0, 73.2, 253.2, 313.4, 373.4)]
+    slow = {**QUIET, "a": [t + 0.1 for t, _, _ in ex]}  # its slow sends are busy windows' too
+    v2, g = _replay(slow, ex, [t + 2.0 for t, _, _ in ex])
+    assert v2["fail"] == "stall" and not g["second_known"] and g["fail"] == "stall"
+    assert g["would_leave_out"] == []
+    assert "NOT known" in gap_report(v2, g)[1]
+
+
+def test_gap_cap_and_conditions():
+    # A fourth busy window on the second: over the cap, fails.
+    assert GAP_CAP == 3
+    v2, g = _replay(FAIL_A, [(334.2, "b", 300.0)])
+    assert len(g["would_leave_out"]) == 4 and g["fail"] == "too many left out", g
+    # On the second, but the lamp's log counts no attempt that never got on the air: stays.
+    v2, g = _replay({**FAIL_A, "net": ""})
+    assert g["second_known"] and g["would_leave_out"] == [] and g["fail"] == "stall"
+    # Late and shift are not touched by the report.
+    late = {**v2, "fail": "late"}
+    w = [[(11.0, 0), (12.0, 1000)]]
+    g = t3_gap(late, w, w, [], [])
+    assert g["fail"] == "late" and g["stall_today"] and g["stall_new"] is None
+    assert t3_gap({"fail": "no pairs"}, [], [], [], [])["fail"] == "no pairs"
+
+
+def test_gap_lines():
+    ns = "[loop] slow ns {} ms: ble 0 ble_player 0 rx 5 mesh {} join {} tcp 0 "
+    lines = [(1, ns.format(60, 0, 0)), (2, ns.format(60, 40, 0)), (3, ns.format(60, 0, 40))]
+    lines += [(4, ns.format(39, 0, 0)), (5, ns.format(179, 0, 0))]
+    assert slow_sends(lines) == [1]
+    net = "[net] t=5 segs=0 txr=212/207/5/0/{} txr_max=511us"
+    # The first line only sets the count; a restart (it falls) is no rise.
+    assert off_air([(i, net.format(n)) for i, n in enumerate((3, 3, 4, 0, 1))]) == [2, 4]
+    assert gap_second([5.0, 65.1, 125.2]) == (3, None)
+    n, key = gap_second([5.0, 65.1, 125.2, 185.3, 200.0])
+    assert n == 4 and key is not None
 
 
 def test_signflip_p():
