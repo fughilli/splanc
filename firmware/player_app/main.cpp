@@ -1756,6 +1756,35 @@ static void poll_capture_profile() {
 }
 #endif
 
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix):
+// kept across restarts, so lamps that follow `rock/imu/...` still find it. One atomic NVS
+// entry, written only when it differs from the stored one.
+static uint32_t g_topic_pub_gen = 0;
+static constexpr size_t kTopicPubMax = 14;  // uniform_pool.rs PUB_RECORD_MAX
+static void poll_topic_pub() {
+  // A failed write is tried again with the first message a minute later, until it is stored.
+  static uint32_t failed_at = 0;
+  static bool failed = false;
+  const uint32_t gen = lm_topic_pub_gen();
+  if (gen == g_topic_pub_gen && !(failed && millis() - failed_at >= 60000)) return;
+  g_topic_pub_gen = gen;
+  failed = false;
+  uint8_t now[kTopicPubMax], old[kTopicPubMax];
+  const size_t n = lm_topic_pub_record(now, sizeof now);
+  const size_t was = prefs.isKey("topic_pub") ? prefs.getBytes("topic_pub", old, sizeof old) : 0;
+  if (n == 0 || (n == was && memcmp(now, old, n) == 0)) return;
+  failed = prefs.putBytes("topic_pub", now, n) != n;
+  failed_at = millis();
+  Log().printf("[mesh] topic settings %s\n", failed ? "NOT saved" : "saved");
+}
+// setup(), before the mesh starts.
+static void topic_pub_begin() {
+  uint8_t rec[kTopicPubMax];
+  const size_t n = prefs.isKey("topic_pub") ? prefs.getBytes("topic_pub", rec, sizeof rec) : 0;
+  if (n > 0 && !lm_topic_pub_restore(rec, n)) Log().printf("[mesh] stored topic settings unreadable\n");
+  g_topic_pub_gen = lm_topic_pub_gen();
+}
+
 // Boot-time hardware config: seed the player + RMT driver from NVS (falling back
 // to the led_config.h defaults). Must run after lm_player_init + prefs.begin and
 // BEFORE render_task starts (so a GPIO reconfigure is a synchronous no-race).
@@ -2670,6 +2699,7 @@ static void poll_after_message() {
   LOOP_TIMED("color_correction", poll_color_correction());
   LOOP_TIMED("brightness", poll_brightness());
   LOOP_TIMED("hardware_config", poll_hardware_config());
+  LOOP_TIMED("topic_pub", poll_topic_pub());
 #if defined(LM_SENSORS)
   LOOP_TIMED("capture_profile", poll_capture_profile());
 #endif
@@ -8129,6 +8159,7 @@ void setup() {
   netout_app_begin(g_led_cap, player_mutex);
 #endif
   boot_step(lm_bootmark::kSensors);
+  topic_pub_begin();
 #if defined(LM_SENSORS)
   // Sensor core (docs/design/sensor-core.md): probe the I2C IMU pins (compile-time
   // defaults, NVS-overridable) and start the sensor task only if one answers.

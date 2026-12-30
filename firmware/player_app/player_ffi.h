@@ -722,6 +722,11 @@ void lm_map_replaced(void);
 void lm_capture_profile_seed(const uint8_t *p, size_t len);
 uint32_t lm_capture_profile_gen(void);
 size_t lm_capture_profile_get(uint8_t *out, size_t cap);
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix;
+// uniform_pool.rs): the record to store when the generation moves, and back at boot.
+uint32_t lm_topic_pub_gen(void);
+size_t lm_topic_pub_record(uint8_t *out, size_t cap);
+bool lm_topic_pub_restore(const uint8_t *p, size_t n);
 // Install bus callbacks without probing (the driver VM's lazy bus).
 void lm_sensor_set_ops(const LmI2cOps *ops);
 
