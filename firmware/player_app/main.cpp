@@ -32,6 +32,7 @@
 #include <esp_littlefs.h>
 #include <esp_partition.h>
 #include <esp_rom_crc.h>
+#include <esp_rom_sys.h>
 #include <esp_heap_caps.h>
 #include <esp_expression_with_stack.h>  // a held direct load runs on its own stack (D-680)
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
@@ -81,6 +82,7 @@
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
+#include "firmware/player_app/power_rhythm_core.h"
 #include "firmware/player_app/safe_start.h"
 #include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
 #if defined(LM_NETSTACK)
@@ -513,6 +515,10 @@ static const uint32_t kXmitTaskStack = kXmitTaskStackP4;
 static const uint32_t kRenderTaskStack = kRenderTaskStackC6;
 static const uint32_t kXmitTaskStack = kXmitTaskStackC6;
 #endif
+// The power rhythm's count while setup() runs (rhythm_task): borrows the front of the render
+// task's stack, which nothing uses until setup() is nearly done.
+static const uint32_t kRhythmTaskStack = 4096;
+alignas(16) static StackType_t g_render_stack[kRenderTaskStack / sizeof(StackType_t)];
 
 // Largest inbound protocol message: a full submit_map for kMaxLeds (~96 B/LED,
 // so 256 LEDs ≈ 25 KB; 32 KB leaves headroom). Sized to the LED cap rather than
@@ -4391,6 +4397,10 @@ void player_identify_start() {
   Log().printf("[identify] blink requested\n");
 }
 
+// The power rhythm is open (poll_power_rhythm): the first light pulses softly over the effect.
+// Written on the app loop, read by render_once.
+static volatile bool g_rhythm_open = false;
+
 // One Identify-blink frame (D-259, identify_blink.h): fills `leds` with this
 // moment's blink colour over min(each port's buffer share, the 60 fps wire
 // length) and says what render_once should transmit. Kept out of line so its
@@ -5342,6 +5352,16 @@ static uint32_t render_once() {
   // branch ran above still ran (an effect's update()/shade() keep its animation
   // going), so the show resumes where it would have been. One black frame over the
   // same span ends it, so LEDs past the show's own length don't stay lit.
+  if (g_rhythm_open && fx_frame_rendered && !s_strip_owned) {
+    const uint8_t w = lm_rhythm::glow_at((uint32_t)millis());
+    leds[0] = Rgb(w, w, w);
+  }
+#if defined(LM_MESH_DEVKEY)
+  if (static bool s_first = true; s_first && show) {
+    s_first = false;
+    Log().printf("[boot] first light at %u ms\n", (unsigned)millis());
+  }
+#endif
   s_identify.wake_ms = 0;  // read again at the frame pacing below
   if (g_identify_start_ms != 0) {
     identify_blink_frame();
@@ -6648,6 +6668,138 @@ static void kiosk_return(uint32_t now) {
   Log().printf("[kiosk] back to the show: %s at=%lld relay=%d\n", how, (long long)due, relay ? 1 : 0);
 }
 
+// The way back in when the owner secret is lost: the lamp switched off and on in a set rhythm
+// (power_rhythm_core.h) turns kiosk mode off, if its owner left that allowed. Everything else
+// on the lamp stays.
+static const char kRhythmKey[] = "pwr_rhythm";
+static lm_rhythm::Rhythm g_rhythm;
+static bool g_rhythm_blink = false;  // owed to the first call from loop()
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+static lm_rhythm::Handover g_rhythm_handover;
+static TaskHandle_t g_rhythm_task = nullptr;
+static bool g_rhythm_stack_lost = false;  // it would not end: its memory is never used again
+static bool rhythm_task_gone(uint32_t limit_ms);
+#endif
+static void rhythm_save(lm_rhythm::Act a, uint32_t now, bool starting) {
+  const unsigned n = g_rhythm.count();
+  const bool saved = prefs.putUChar(kRhythmKey, (uint8_t)n) == 1;
+  Log().printf("[rhythm] power-on %u of %u at %u ms%s\n", n, (unsigned)lm_rhythm::kArmed, (unsigned)now,
+               saved ? "" : ": could not be saved");
+  if (a != lm_rhythm::Act::kOpen) return;
+  if (starting) {
+    g_rhythm_blink = true;
+  } else {
+    player_identify_start();
+  }
+}
+// `starting`: setup() still waits for something and nothing is drawn yet, so a blink is kept for
+// the first call from loop().
+static void poll_power_rhythm(bool starting = false) {
+  static bool s_begun = false;
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  if (!rhythm_task_gone(0)) return;  // still writing the count: the detector is the task's
+#endif
+  const uint32_t now = millis();
+  if (g_rhythm_blink && !starting) {
+    g_rhythm_blink = false;
+    player_identify_start();
+  }
+  if (!s_begun) {
+    s_begun = true;
+    static_assert(ESP_RST_POWERON == lm_rhythm::kRstPowerOn && ESP_RST_BROWNOUT == lm_rhythm::kRstBrownout);
+    int rr = (int)esp_reset_reason();
+#if defined(LM_MESH_DEVKEY)
+    // Dev images only (console SAFE START <reason> [<n> <ms>]): this start counts as that reset,
+    // and ends without warning after <ms>, n - 1 times.
+    if (const uint32_t v = prefs.getUInt("pwr_sims", 0)) {
+      const uint8_t sim = v & 0xff, left = (v >> 8) & 0xff;
+      if (left > 1) {
+        prefs.putUInt("pwr_sims", v - 0x100);
+        static esp_timer_handle_t s_cut;
+        const esp_timer_create_args_t args = {.callback = [](void *) { esp_rom_software_reset_system(); }, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pwr_cut", .skip_unhandled_events = false};
+        const uint32_t cut = v >> 16;
+        if (esp_timer_create(&args, &s_cut) == ESP_OK) esp_timer_start_once(s_cut, cut > now ? (cut - now) * 1000ull : 1);
+      } else {
+        prefs.remove("pwr_sims");
+      }
+      Log().printf("[rhythm] simulated reset %u (really %d)\n", (unsigned)sim, rr);
+      rr = sim;
+    }
+#endif
+    g_rhythm.begin(rr, prefs.getUChar(kRhythmKey, 0));
+  }
+  using lm_rhythm::Act;
+  const Act a = g_rhythm.poll(now, lm_kiosk_power_unlock_on());
+  g_rhythm_open = g_rhythm.open();
+  if (a == Act::kNone) return;
+  if (a == Act::kSave || a == Act::kOpen) {
+    rhythm_save(a, now, starting);
+    return;
+  }
+  // The count goes first: one that can't be removed would turn a later kiosk off by itself.
+  if (!prefs.remove(kRhythmKey) && prefs.isKey(kRhythmKey)) {
+    Log().printf("[rhythm] the count could not be removed\n");
+    return;
+  }
+  g_rhythm.cleared();
+  if (a != Act::kConfirm || !lm_kiosk_power_unlock()) return;
+  poll_kiosk_config();  // now: nobody may ever connect, and the next power cut would lock it again
+  Log().printf("[rhythm] kiosk mode turned off\n");
+  if (lm_incident_capture) lm_incident_capture(lm_incident::kKioskOff, "kiosk_off", 0, 0);
+  if (starting) {
+    g_rhythm_blink = true;
+  } else {
+    player_identify_start();
+  }
+}
+
+#if defined(LM_LINK)
+// netstack_setup() waits here for the front end (about 4 s, up to 15 s): a power-on counts after
+// a second all the same.
+extern "C" void lm_link_waiting(void) { poll_power_rhythm(/*starting=*/true); }
+#elif defined(LM_NETSTACK)
+// Elsewhere setup() is busy in one piece for up to 2.4 s (the first network scan), and the count
+// must not wait for that. If this start may count, a task of its own does it after a second: only
+// on a lamp with a lock the rhythm may take off, and only after the power was gone. Anything else
+// starts exactly as without it. The switch-off that confirms the rhythm is loop()'s.
+static void rhythm_task(void *) {
+  while (millis() < lm_rhythm::kSaveMs) vTaskDelay(1);
+  if (g_rhythm_handover.take()) {
+    const uint32_t now = millis();
+    const lm_rhythm::Act a = g_rhythm.poll(now, true);
+    if (a != lm_rhythm::Act::kNone) rhythm_save(a, now, /*starting=*/true);
+    g_rhythm_handover.done();
+  }
+  for (;;) vTaskDelay(portMAX_DELAY);  // rhythm_task_gone() ends it
+}
+// Early in setup(), once the settings are readable. If the task can't be created, loop() counts.
+static void rhythm_task_start() {
+  poll_power_rhythm(/*starting=*/true);
+  if (!g_rhythm.due() || !lm_kiosk_power_unlock_on()) return;
+  constexpr size_t kTcb = (sizeof(StaticTask_t) + 15) & ~(size_t)15;
+  static_assert(kTcb + kRhythmTaskStack <= sizeof g_render_stack);
+  g_rhythm_handover.ready();
+  g_rhythm_task = xTaskCreateStatic(rhythm_task, "rhythm", kRhythmTaskStack, nullptr, 2,
+                                    g_render_stack + kTcb / sizeof(StackType_t),
+                                    reinterpret_cast<StaticTask_t *>(g_render_stack));
+}
+// True: there is no such task (any more), and nothing runs on the front of g_render_stack.
+static bool rhythm_task_gone(uint32_t limit_ms) {
+  if (!g_rhythm_task) return true;
+  return lm_rhythm::take_back(g_rhythm_handover, limit_ms, [] { vTaskDelay(pdMS_TO_TICKS(1)); }, [] {
+    const TaskHandle_t t = g_rhythm_task;
+    g_rhythm_task = nullptr;
+    const unsigned unused = (unsigned)uxTaskGetStackHighWaterMark(t);
+    vTaskDelete(t);
+    const bool gone = eTaskGetState(t) == eDeleted;  // in none of the scheduler's lists
+    g_rhythm_stack_lost = !gone;
+    Log().printf("[rhythm] early task %s, %u of %u B stack used at most\n", gone ? "ended" : "NOT ENDED",
+                 (unsigned)kRhythmTaskStack - unused, (unsigned)kRhythmTaskStack);
+    return gone;
+  });
+}
+#endif
+
 static void poll_kiosk() {
   uint32_t now = millis();
 #if defined(LM_LINK)
@@ -7223,7 +7375,8 @@ void safe_start_request_restart(void) {
 
 #if defined(LM_MESH_DEVKEY)
 // Dev images only (HITL safe_start_gate): one fault, kept over restarts and tied to the stored
-// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE.
+// LED count, as a real setting's would be. Console: SAFE FAULT <n> | SAFE CUT | SAFE START <reset reason> [<starts> <ms on>] |
+// SAFE SSID <stored network> | SAFE.
 enum SafeFault : uint8_t {
   kSafeFaultNone = 0,
   kSafeFaultCrashEarly = 1,  // before anything is up
@@ -7262,6 +7415,13 @@ static void safe_console(const char *a, size_t n) {
     prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
   } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
     safe_start_forget_count();  // what a power cut does to it
+  } else if (n > 6 && strncasecmp(a, "START ", 6) == 0) {
+    // Restart, and have the power rhythm take that start for esp_reset_reason <n> (1 power-on,
+    // 9 brownout): no rig can cut a lamp's power.
+    unsigned why = 0, starts = 1, on_ms = 0;
+    sscanf(a + 6, "%u %u %u", &why, &starts, &on_ms);
+    prefs.putUInt("pwr_sims", (why & 0xff) | (starts & 0xff) << 8 | (on_ms & 0xffff) << 16);
+    lm_planned_restart();
   } else if (n > 5 && strncasecmp(a, "WIFI ", 5) == 0) {
     // "WIFI <ssid> <pass>": stored as the app stores a network it joined, without joining it,
     // so a test can leave a lamp with a stored network that is out of reach (#1974).
@@ -7275,6 +7435,7 @@ static void safe_console(const char *a, size_t n) {
     prefs.putString("pass", pass);
     Serial.printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
   }
+  if (strncasecmp(a, "SSID ", 5) == 0) prefs.putString("ssid", a + 5);
   Serial.printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
                 (unsigned)prefs.getUChar("sf_kind", 0), (int)prefs.getInt("hw_len0", 0));
 }
@@ -7683,7 +7844,7 @@ void netstack_console_hook(const char *line, size_t len) {
   if (mini_board::console(line, len)) return;  // "MINI ..." (splanc.mini builds)
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
-    char kr[160];
+    char kr[192];
     int32_t k = lm_kiosk_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
                                  reinterpret_cast<uint8_t *>(kr), sizeof kr);
     if (k < 0) {
@@ -7904,8 +8065,14 @@ static constexpr uint32_t kBootStepCaps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL; 
 static constexpr uint32_t kBootStepCaps = MALLOC_CAP_DEFAULT;  // = esp_get_free_heap_size
 #endif
 static uint32_t g_boot_step_heap[lm_bootmark::kLoop + 1];
+#if defined(LM_MESH_DEVKEY)
+static uint16_t g_boot_step_ms[lm_bootmark::kLoop + 1];  // dev images: when it was reached
+#endif
 static inline void boot_step(uint16_t s) {
   if (s <= lm_bootmark::kLoop) g_boot_step_heap[s] = heap_caps_get_free_size(kBootStepCaps);
+#if defined(LM_MESH_DEVKEY)
+  if (s <= lm_bootmark::kLoop) g_boot_step_ms[s] = (uint16_t)millis();
+#endif
   lm_bootmark::step(&g_boot_mark, s);
 }
 // One line: the free heap at each step that was reached, "step:bytes".
@@ -7917,6 +8084,13 @@ static void boot_step_heap_log() {
     n += snprintf(line + n, sizeof line - n, " %u:%u", (unsigned)s, (unsigned)g_boot_step_heap[s]);
   }
   Log().printf("%s\n", line);
+#if defined(LM_MESH_DEVKEY)
+  n = snprintf(line, sizeof line, "[boot] steps ms");
+  for (uint16_t s = 0; s <= lm_bootmark::kLoop && n > 0 && n < (int)sizeof line; s++) {
+    n += snprintf(line + n, sizeof line - n, " %u:%u", (unsigned)s, (unsigned)g_boot_step_ms[s]);
+  }
+  Log().printf("%s\n", line);
+#endif
 }
 
 // esp_restart (an OTA handoff, a rename, a reboot request): a planned end, nothing to report.
@@ -7993,6 +8167,26 @@ static void drv_boot_poll() {
   xSemaphoreGive(player_mutex);
   Log().printf("[drv] saved driver loaded %lu ms after boot's setup (%s)\n", (unsigned long)waited,
                netstack_leased() ? "joined" : netstack_creds_ready() ? "join not finished" : "no network stored");
+}
+#endif
+
+#if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
+// Start the render task on g_render_stack, once the rhythm's early task has let go of it. If that
+// takes longer than `wait_ms`, light first: on a stack from the heap, for this start. Without
+// that memory either, loop() tries again: never two tasks on one stack, and never a hang.
+static bool g_render_launched = false;
+static void render_task_launch(uint32_t wait_ms) {
+  static StaticTask_t s_tcb;
+  StackType_t *stack = g_render_stack;
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  if (!rhythm_task_gone(wait_ms) || g_rhythm_stack_lost) {
+    stack = (StackType_t *)heap_caps_malloc(kRenderTaskStack, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (wait_ms || stack) Log().printf("[rhythm] render stack from the heap: %s\n", stack ? "ok" : "FAILED");
+    if (!stack) return;
+  }
+#endif
+  g_render_launched = true;
+  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio, stack, &s_tcb);
 }
 #endif
 
@@ -8205,6 +8399,9 @@ void setup() {
   color_correction_begin();
 
   prefs.begin("ledmapper");
+#if defined(LM_NETSTACK) && !defined(LM_LINK)
+  rhythm_task_start();
+#endif
   clock_begin();  // the wall clock: the zone from NVS, the time across a soft reset
   schedule_begin();  // the rules from /lfs/sched.pb (they fire once the clock is valid)
   loop_begin();  // the loops + a run in progress (it resumes in sync on the first poll)
@@ -8402,13 +8599,9 @@ void setup() {
   // Drive the LEDs from a dedicated high-priority task so the pattern cadence
   // no longer rides on loop()'s cooperative WiFi/HTTP/BLE servicing.
   boot_step(lm_bootmark::kTasks);
-  static StackType_t render_stack[kRenderTaskStack / sizeof(StackType_t)];
-  static StaticTask_t render_tcb;
 #if LM_OTA_FAULT == 2
   // Fault-injection build (HITL OTA gate): never render, so the health check fails.
   Log().printf("[ota] LM_OTA_FAULT=2: render task not started (fault-injection build)\n");
-  (void)render_stack;
-  (void)render_tcb;
 #else
   power_begin();
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -8418,11 +8611,11 @@ void setup() {
   // Render on core 0 and the dual-core worker on core 1 (fx_smp.rs): unpinned, the
   // two could land on the same core and take turns instead.
   smp_start();
+  static StaticTask_t render_tcb;
   xTaskCreateStaticPinnedToCore(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
-                                render_stack, &render_tcb, 0);
+                                g_render_stack, &render_tcb, 0);
 #else
-  xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
-                    render_stack, &render_tcb);
+  render_task_launch(lm_rhythm::kHandoverMs);
 #endif
 #endif
 #if !defined(LM_NETSTACK)
@@ -8717,6 +8910,9 @@ void loop() {
 
 static void loop_pre() {
   boot_mark_poll();
+#if !CONFIG_IDF_TARGET_ESP32P4 && LM_OTA_FAULT != 2
+  if (!g_render_launched) render_task_launch(0);
+#endif
 #if defined(LM_NETSTACK)
   big_reply_free();
 #endif
@@ -8887,6 +9083,7 @@ static void loop_post() {
   LOOP_TIMED("perf_report", emit_perf_report_if_due());
   emit_fps_lag_if_changed();
   LOOP_TIMED("fx_debugger", poll_fx_debugger());
+  LOOP_TIMED("power_rhythm", poll_power_rhythm());
   LOOP_TIMED("kiosk", poll_kiosk());
 #if defined(LM_NETSTACK)
   LOOP_TIMED("mesh_sessions", poll_mesh_sessions());

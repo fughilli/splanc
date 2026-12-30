@@ -10,7 +10,7 @@ use ledmapper_player_ffi::kiosk_ffi::{
     self as k, apply, classify, decode, encode, lm_kiosk_apply_runtime, lm_kiosk_build_push, lm_kiosk_console,
     lm_kiosk_enabled, lm_kiosk_encode_attract, lm_kiosk_gate, lm_kiosk_gen, lm_kiosk_msg_locked,
     lm_kiosk_push_done, lm_kiosk_record, lm_kiosk_reverted, lm_kiosk_seed, lm_kiosk_take_capture, lm_kiosk_tick,
-    lm_kiosk_drop, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, revert_after_ms, Class, Request, DEFAULT_CONFIG,
+    lm_kiosk_drop, lm_kiosk_power_unlock, lm_kiosk_power_unlock_on, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, revert_after_ms, Class, Request, DEFAULT_CONFIG,
     RECORD_LEN, RECORD_LEN_V1, SRC_BLE, SRC_LINK2, SRC_LINK3, SRC_WSS, TICK_DROP_BLE, TICK_PUSH, TICK_REVERT,
 };
 use ledmapper_player_ffi::{lm_fx_shade, lm_fx_update, lm_player_handle, lm_player_init, lm_player_replay, FEATURES};
@@ -217,6 +217,14 @@ fn record_and_rules() {
     assert_eq!((d1.enabled, d1.timeout_s, d1.secret(), d1.name()), (true, 90, &b"boo"[..], &b"glow"[..]));
     assert_eq!((d1.pass_gen, d1.pass_required, d1.loop_on_idle, d1.visitor_mesh, d1.visitor_ai, d1.n_effects), (0, true, true, true, true, 0));
     assert!(!d1.pass_needed(), "no pass yet: nothing to require");
+    assert!(d1.power_unlock, "on for a kiosk set up before the switch existed");
+    // ... with v2 firmware too: it left the bit 0. Off is the bit.
+    let flags2 = RECORD_LEN_V1 + 16 + 4 + 4;
+    assert_eq!(encode(&c)[flags2] & 0xF0, 0);
+    let mut off = c;
+    off.power_unlock = false;
+    assert_eq!(encode(&off)[flags2] & 0xF0, 0x10);
+    assert_eq!(decode(&encode(&off)), Some(off));
     // v2 fields round-trip.
     let mut c2 = c;
     c2.pass = [7; 16];
@@ -278,6 +286,9 @@ fn record_and_rules() {
     assert_eq!(apply(&d, &Request { visitor_mesh_group: Some(256), ..Default::default() }, false), Err("kiosk_bad_config"));
     let (g, _) = apply(&d, &Request { visitor_mesh: Some(false), visitor_mesh_group: Some(7), visitor_ai: Some(false), loop_on_idle: Some(false), ..Default::default() }, false).unwrap();
     assert_eq!((g.visitor_mesh, g.visitor_mesh_group, g.visitor_ai, g.loop_on_idle), (false, 7, false, false));
+    assert!(g.power_unlock, "kept when a config doesn't say");
+    let (g, _) = apply(&g, &Request { power_unlock: Some(false), ..Default::default() }, false).unwrap();
+    assert!(!g.power_unlock);
 }
 
 #[test]
@@ -462,4 +473,38 @@ fn kiosk_flow() {
     assert!(unsafe { lm_kiosk_enabled() });
     assert!(!unsafe { lm_kiosk_seed(core::ptr::null(), 0) } || unsafe { lm_kiosk_enabled() });
     let _ = k::EVENT_NONE;
+
+    // The power rhythm: kiosk mode off without the secret, and nothing else changes.
+    assert!(unsafe { lm_kiosk_seed(rec.as_ptr(), rec.len()) });
+    assert!(get(b, now).power_unlock().copied() == Some(true), "on by default, and always reported");
+    assert!(unsafe { lm_kiosk_power_unlock_on() });
+    let g2 = unsafe { lm_kiosk_gen() };
+    assert!(unsafe { lm_kiosk_power_unlock() });
+    assert!(!unsafe { lm_kiosk_enabled() } && !unsafe { lm_kiosk_power_unlock_on() });
+    assert_ne!(unsafe { lm_kiosk_gen() }, g2, "persisted");
+    let mut after = [0u8; RECORD_LEN];
+    unsafe { lm_kiosk_record(after.as_mut_ptr()) };
+    let mut want = decode(&rec).unwrap();
+    want.enabled = false;
+    assert_eq!(decode(&after), Some(want), "the secret, the pass, the show and the settings stay");
+    assert!(matches!(rename(b, now), Some(SMsg::Welcome(_))));
+    // No kiosk: nothing to do.
+    let g3 = unsafe { lm_kiosk_gen() };
+    assert!(!unsafe { lm_kiosk_power_unlock() });
+    assert_eq!(unsafe { lm_kiosk_gen() }, g3);
+
+    // The owner's switch is off: the lock stays. A visitor can't change the switch.
+    let mut m = pb::SetKioskConfig::default();
+    m.set_enabled(true);
+    m.set_power_unlock(false);
+    assert_eq!(status(send(w, now, CMsg::SetKioskConfig(m))).power_unlock().copied(), Some(false));
+    assert!(unsafe { lm_kiosk_enabled() } && !unsafe { lm_kiosk_power_unlock_on() });
+    assert!(!unsafe { lm_kiosk_power_unlock() });
+    assert!(unsafe { lm_kiosk_enabled() }, "the lock stays");
+    let mut m = pb::SetKioskConfig::default();
+    m.set_power_unlock(true);
+    assert_eq!(err_code(send(b, now, CMsg::SetKioskConfig(m))), "kiosk_locked");
+    // The USB console still turns it off.
+    assert!(unsafe { lm_kiosk_console(line.as_ptr(), line.len(), reply.as_mut_ptr(), reply.len()) } > 0);
+    assert!(!unsafe { lm_kiosk_enabled() });
 }

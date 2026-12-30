@@ -125,6 +125,9 @@ const CSS = `
 .sc-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 
 /* Kiosk setup (kioskSetup.ts) */
+.ks-help { display: flex; flex-direction: column; gap: var(--sp-3); }
+.ks-help p, .ks-help ol, .ks-help ul { margin: 0; }
+.ks-help ol, .ks-help ul { padding-inline-start: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
 .ks-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .ks-summary {
   margin: 0;
