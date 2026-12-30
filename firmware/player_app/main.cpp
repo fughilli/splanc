@@ -6964,7 +6964,10 @@ static void poll_power_rhythm(bool starting = false) {
 #if defined(LM_LINK)
 // netstack_setup() waits here for the front end (about 4 s, up to 15 s): a power-on counts after
 // a second all the same.
-extern "C" void lm_link_waiting(void) { poll_power_rhythm(/*starting=*/true); }
+extern "C" void lm_link_waiting(void) {
+  if (safe_start_bare()) return;  // a bare start reads no settings (#2435)
+  poll_power_rhythm(/*starting=*/true);
+}
 #elif defined(LM_NETSTACK)
 // Elsewhere setup() is busy in one piece for up to 2.4 s (the first network scan), and the count
 // must not wait for that. If this start may count, a task of its own does it after a second: only
