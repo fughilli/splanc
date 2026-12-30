@@ -1,7 +1,8 @@
-"""SAE, WPA3-Personal's password authentication, station side (IEEE 802.11-2020 12.4).
+"""WPA3-Personal, station side: SAE, the password authentication (IEEE 802.11-2020 12.4), and
+the link after it (keys, protected management frames).
 
-no_std, zero-dependency, no allocation. Host-tested against the standard's vectors in
-:sae_test. The caller provides SHA-256 and the P-256 scalar multiplication (`Prims`).
+no_std, no allocation; AES and the frame codecs are the netstack's. Host-tested against the
+standard's vectors in :sae_test. The caller provides SHA-256 and the P-256 scalar multiplication (`Prims`).
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
@@ -13,13 +14,16 @@ rust_library(
     name = "sae",
     srcs = [
         "src/lib.rs",
+        "src/link.rs",
         "src/p256.rs",
+        "src/rsn.rs",
     ],
     crate_name = "ledmapper_sae",
     crate_root = "src/lib.rs",
     edition = "2021",
     # Runs only while joining a network: built for size (//firmware:rust_size.bzl).
     rustc_flags = COLD_CRATE_RUSTC_FLAGS,
+    deps = ["//firmware/netstack"],
 )
 
 rust_test(
@@ -27,4 +31,5 @@ rust_test(
     srcs = glob(["src/*.rs"]),
     crate_root = "src/lib.rs",
     edition = "2021",
+    deps = ["//firmware/netstack"],
 )
