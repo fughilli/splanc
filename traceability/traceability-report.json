@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6449,
+    "test_cases": 6452,
     "test_cases_owned": 1105,
-    "test_cases_unowned": 5344,
+    "test_cases_unowned": 5347,
     "test_cases_quarantined": 0,
     "gaps": 161
   },
@@ -3700,6 +3700,14 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:p4_eth_ddp": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:p4_eth_ddp_imports": {
         "cases": 1,
         "owned": 0,
@@ -3726,7 +3734,23 @@
         "synthetic": true,
         "ran": true
       },
+      "//pi/hitl/harness:p4_reserve_faults": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
       "//pi/hitl/harness:p4_reserve_faults_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:p4_tracker_start": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -20900,6 +20924,16 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:p4_eth_ddp#[target]",
+      "target": "//pi/hitl/harness:p4_eth_ddp",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:p4_eth_ddp_imports#[target]",
       "target": "//pi/hitl/harness:p4_eth_ddp_imports",
       "path": "[target]",
@@ -20931,8 +20965,28 @@
       "synthetic": true
     },
     {
+      "case": "//pi/hitl/harness:p4_reserve_faults#[target]",
+      "target": "//pi/hitl/harness:p4_reserve_faults",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//pi/hitl/harness:p4_reserve_faults_imports#[target]",
       "target": "//pi/hitl/harness:p4_reserve_faults_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:p4_tracker_start#[target]",
+      "target": "//pi/hitl/harness:p4_tracker_start",
       "path": "[target]",
       "owner": null,
       "via": null,
