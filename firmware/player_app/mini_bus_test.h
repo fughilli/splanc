@@ -7,7 +7,12 @@
 //   MINI SIM GONE <chip> 0|1     the chip doesn't answer
 //   MINI SIM SLOW 0|1            lost transfers time out after 20 ms, instead of a missing ACK
 //   MINI SIM MA <port> <mA>      the port's current at full scale; it follows the limiter
-//   MINI SIM MV <mV>             what the rail's monitor reads
+//   MINI SIM MV <mV>             what the rail's monitor reads; 0 = the rail follows GPIO15
+//   MINI SIM TAU <ms>            how slowly that rail falls from 12 to 5 V
+//   MINI SIM STUCK <port> 0|1    the port's fault line reads "fine" although the port is off
+//   MINI SIM KEEP 0|1            simulate from the next start on, with TAU and STUCK | forget all settings
+//   MINI SIM LAB4                the settings an older image leaves: 12 V confirmed, port 0 off
+//   MINI SIM RESTART             restart the lamp, as an update does
 //   MINI SIM FAULT <port> 0|1    the port's fault line
 // <chip>: p0 p1 rail exp pd temp all. Included by mini_board.cpp only, inside its anonymous namespace.
 #pragma once
@@ -28,10 +33,69 @@ Chip g_chips[] = {{"p0", kAddrInaPort0, 0, 0, 0, false},
                   {"temp", kAddrTemp, 0, 0, 0, false}};
 volatile bool g_on = false, g_slow = false;
 volatile uint32_t g_mv = 5000, g_ma[2] = {}, g_ma_t0 = 0, g_lost = 0;
-volatile bool g_fault[2] = {};
+volatile bool g_fault[2] = {}, g_stuck[2] = {};
+volatile uint32_t g_tau = 10500;
+float g_rail = 5050;  // the rail that follows GPIO15
+uint32_t g_rail_t = 0;
 uint8_t g_out1 = 0, g_cfg1 = 0xFF;
 
 bool active() { return g_on; }
+
+// pin_out leaves an output's input buffer off, so its level would always read 0.
+bool pin_high(int gpio) {
+  gpio_input_enable((gpio_num_t)gpio);
+  return gpio_get_level((gpio_num_t)gpio);
+}
+
+uint32_t rail_now() {
+  const uint32_t now = millis();
+  if (g_mv) {
+    g_rail = g_mv;
+  } else if (pin_high(kGpioRail12V)) {
+    g_rail = 11850;
+  } else {
+    g_rail = 5050 + (g_rail - 5050) * expf(-(float)(now - g_rail_t) / (float)g_tau);
+  }
+  g_rail_t = now;
+  return (uint32_t)g_rail;
+}
+
+// Before the driver reads its settings: the rail a warm restart leaves behind.
+void boot() {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  g_on = p.getUChar("mini_simkp", 0) != 0;
+  if (g_on) {
+    g_mv = 0;
+    g_tau = p.getUShort("mini_simtau", 10500);
+    const uint8_t stuck = p.getUChar("mini_simst", 0);
+    g_stuck[0] = stuck & 1, g_stuck[1] = stuck & 2;
+    g_rail = p.getUChar("mini_rail", 0) ? 11850 : 5050;
+    g_rail_t = millis();
+    Log().printf("[mini-test] t=%lu starts simulated: rail %lu mV\n", (unsigned long)g_rail_t, (unsigned long)g_rail);
+  }
+  p.end();
+}
+
+void settings(const char *cmd, bool keep) {
+  Preferences p;
+  if (!p.begin("ledmapper", false)) return;
+  if (!strcasecmp(cmd, "LAB4")) {
+    p.remove("mini_r12ok");
+    p.putUChar("mini_rail", 1);
+    p.putUChar("mini_r12try", 0);
+    p.putUChar("mini_pen", 2);
+  } else if (keep) {
+    p.putUChar("mini_simkp", 1);
+    p.putUShort("mini_simtau", (uint16_t)g_tau);
+    p.putUChar("mini_simst", (g_stuck[0] ? 1 : 0) | (g_stuck[1] ? 2 : 0));
+  } else {
+    for (const char *k : {"mini_simkp", "mini_simtau", "mini_simst", "mini_r12ok", "mini_r12try", "mini_rail", "mini_pen"}) {
+      p.remove(k);
+    }
+  }
+  p.end();
+}
 
 bool lost(uint8_t addr) {
   for (const Chip &c : g_chips) {
@@ -65,7 +129,7 @@ void ports_now(bool exp_in_reset) {
 }
 
 esp_err_t xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
-  const bool in_reset = !gpio_get_level((gpio_num_t)kGpioExpReset);
+  const bool in_reset = !pin_high(kGpioExpReset);
   ports_now(in_reset);
   if (lost(addr)) {
     g_lost = g_lost + 1;
@@ -84,8 +148,8 @@ esp_err_t xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t r
     }
     const uint8_t en = g_cfg1 == 0 ? g_out1 & 3 : 0;
     uint8_t in0 = 0xFF;
-    if (!(en & 1) || g_fault[0]) in0 &= (uint8_t)~kExpFault0;
-    if (!(en & 2) || g_fault[1]) in0 &= (uint8_t)~kExpFault1;
+    if ((!(en & 1) && !g_stuck[0]) || g_fault[0]) in0 &= (uint8_t)~kExpFault0;
+    if ((!(en & 2) && !g_stuck[1]) || g_fault[1]) in0 &= (uint8_t)~kExpFault1;
     rd[0] = reg == kExpRegId ? kExpId : reg == kExpRegIn0 ? in0 : reg == kExpRegOut1 ? g_out1
             : reg == kExpRegCfg1 ? g_cfg1 : 0;
     return ESP_OK;
@@ -98,7 +162,7 @@ esp_err_t xfer(uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t r
       if ((i == p || i == 2) && g_cfg1 == 0 && ((g_out1 >> p) & 1)) ma += g_ma[p] * g_limit_q8 / 256;
     }
     const uint16_t v = reg == kInaRegMfr ? kInaMfrId : reg == kInaRegDie ? kInaDieId
-                       : reg == kInaRegBus ? (uint16_t)(g_mv * 4 / 5)
+                       : reg == kInaRegBus ? (uint16_t)(rail_now() * 4 / 5)
                        : reg == kInaRegShunt ? (uint16_t)((uint64_t)ma * kInas[i].shunt_uohm / 2500)
                        : 0;
     rd[0] = (uint8_t)(v >> 8);
@@ -131,7 +195,8 @@ void console(char **save) {
     for (Chip &c : g_chips) c.percent = c.burst_ms = c.gap_ms = 0, c.gone = false;
     g_ma[0] = g_ma[1] = 0;
     g_mv = 5000;
-    g_fault[0] = g_fault[1] = g_slow = false;
+    g_fault[0] = g_fault[1] = g_stuck[0] = g_stuck[1] = g_slow = false;
+    g_tau = 10500;
     rtc_gpio_pulldown_dis(GPIO_NUM_6);
     rtc_gpio_pulldown_dis(GPIO_NUM_7);
     rtc_gpio_pullup_en(GPIO_NUM_6);
@@ -149,6 +214,16 @@ void console(char **save) {
     g_ma_t0 = millis();
   } else if (!strcasecmp(cmd, "MV")) {
     g_mv = a[1] ? strtoul(a[1], nullptr, 10) : 5000;
+  } else if (!strcasecmp(cmd, "TAU")) {
+    g_tau = a[1] ? strtoul(a[1], nullptr, 10) : 10500;
+    if (!g_tau) g_tau = 1;
+  } else if (!strcasecmp(cmd, "STUCK")) {
+    g_stuck[port] = n2 != 0;
+  } else if (!strcasecmp(cmd, "KEEP") || !strcasecmp(cmd, "LAB4")) {
+    settings(cmd, port);
+  } else if (!strcasecmp(cmd, "RESTART")) {
+    Log().printf("[mini-test] t=%lu sim restarts\n", (unsigned long)millis());
+    lm_planned_restart();
   } else if (!strcasecmp(cmd, "FAULT")) {
     g_fault[port] = n2 != 0;
   } else {

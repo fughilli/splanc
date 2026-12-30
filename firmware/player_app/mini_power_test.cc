@@ -207,12 +207,14 @@ struct Rig12 {
   bool en = false;
   int ons = 0, to_12 = 0, writes = 0;
   bool flag = false;
+  bool wires = true;  // the eFuses report "off" while their ports are off
   explicit Rig12(uint32_t t, double mv = 5000) : now(t), v(mv) {}
   void run(uint32_t ms, bool want, bool dip = false, double tau_ms = 10500) {
     for (uint32_t e = 0; e < ms; e += 50) {
       r.request(want);
       const bool off = !en, was = r.sel_12v();
-      const Rail::Out o = r.step(now += 50, off, (uint32_t)v);
+      const Rail::Out o = r.step(now += 50, off, (uint32_t)v, true, wires);
+      want = want && !r.refused_12v();  // what the task does with its setting
       if (o.sel_12v && !was) {
         to_12++;
         assert(off);  // the ports read as off in the round that selects 12 V
@@ -300,6 +302,51 @@ static void test_rail_12v_comes_back(uint32_t t0) {
   assert(c.writes == 2 && c.r.held_12v());
 }
 
+static void test_rail_fault_wires(uint32_t t0) {
+  // A new 12 V with a port that reads as on although it is off: never 12 V, back to 5 V with
+  // the ports on, and it stays there.
+  Rig12 a(t0);
+  a.wires = false;
+  a.run(1000, false);
+  assert(a.en && a.ons == 1);
+  a.run(Rail::kWiresMs - 100, true);
+  assert(!a.en && !a.r.refused_12v() && a.r.state() == Rail::kDraining);
+  a.run(1000, true);
+  assert(a.r.refused_12v() && a.en && a.ons == 2 && a.r.state() == Rail::kReady && !a.r.sel_12v());
+  a.run(300000, false);
+  assert(a.to_12 == 0 && a.writes == 0 && a.ons == 2 && a.r.refused_12v());
+  // Asked again: the same check again, and 12 V once the wires say "off".
+  a.run(3000, true);
+  assert(!a.r.refused_12v() && a.to_12 == 0);
+  a.wires = true;
+  a.run(8000, true);
+  assert(a.to_12 == 1 && a.r.held_12v() && a.en);
+  // Confirmed now: the wires no longer keep the lamp dark, not after a dip and not at a start.
+  a.wires = false;
+  a.run(500, true, true);
+  a.run(3000, true);
+  assert(a.r.state() == Rail::kReady && a.r.sel_12v() && a.en);
+  Rig12 b(t0);
+  b.wires = false;
+  b.r.start(true, true);
+  b.run(1000, true);
+  assert(b.to_12 == 1 && b.en && !b.r.refused_12v());
+  // To 5 V and to 12 V again is a new wish. So is a stored one that never held.
+  a.run(30000, false);
+  a.run(6000, true);
+  assert(a.r.refused_12v() && !a.r.sel_12v() && a.en);
+  Rig12 c(t0);
+  c.wires = false;
+  c.r.start(true, false);
+  c.run(7000, true);
+  assert(c.to_12 == 0 && c.r.refused_12v() && c.en);
+  // The time limit counts only while the expander confirms the ports are off, and in one piece.
+  Rail d;
+  uint32_t t = t0;
+  d.start(true, false);
+  for (int i = 0; i < 2000; i++) assert(!d.step(t += 50, i % 60 != 0, 5000, true, false).sel_12v && !d.refused_12v());
+}
+
 static void test_rail_falls_slowly(uint32_t t0) {
   // 12 -> 5 V, by a user and across a restart: the ports wait for the band, it is no fault.
   for (double tau : {50.0, 1000.0, 10500.0, 12600.0}) {
@@ -369,6 +416,7 @@ static void test_uptime() {
     assert(r.state() == Rail::kFault && rail_run(r, now, 3000, good) == 1);
     test_rail_12v_comes_back(t0);
     test_rail_falls_slowly(t0);
+    test_rail_fault_wires(t0);
   }
 }
 

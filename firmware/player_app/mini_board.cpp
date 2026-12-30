@@ -23,6 +23,9 @@
 #include <esp_random.h>
 #include <esp_rom_sys.h>
 #include <freertos/semphr.h>
+#if defined(LM_MINI_BUS_TEST)
+#include "firmware/player_app/planned_restart.h"
+#endif
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
 
@@ -54,6 +57,7 @@ volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
 bool g_qwiic_on = true;
 bool g_failsafe = false;
+volatile bool g_refused_12v = false;  // the last wish for 12 V became 5 V: the ports didn't read as off
 TaskHandle_t g_task = nullptr;
 uint32_t g_i2c_errors = 0;
 
@@ -556,15 +560,15 @@ void task(void *) {
     if (wish != rail.want_12v()) r12_ok = false;  // set_rail_12v cleared it
     rail.request(wish);
     // What the expander says, not what it was told: a write can get lost, and 12 V on a port
-    // that is still on destroys a 5 V strip. For 12 V both eFuses must report "off" as well.
-    bool ports_off = false;
+    // that is still on destroys a 5 V strip. For a new 12 V both eFuses must report "off" too.
+    bool ports_off = false, wires_off = false;
     if (g_exp_up && !en_out[0] && !en_out[1] && rail.state() <= Rail::kDraining) {
       uint8_t o = 0, c = 0xFF, in0 = 0xFF;
       ports_off = twice([&] { return rd8(kAddrExpander, kExpRegOut1, &o); }) &&
                   twice([&] { return rd8(kAddrExpander, kExpRegCfg1, &c); }) &&
                   o == exp_out1(false, false) && c == 0;
-      if (ports_off && rail.want_12v()) {
-        ports_off = twice([&] { return rd8(kAddrExpander, kExpRegIn0, &in0); }) &&
+      if (ports_off && rail.want_12v() && !rail.ok_12v()) {
+        wires_off = twice([&] { return rd8(kAddrExpander, kExpRegIn0, &in0); }) &&
                     !(in0 & (kExpFault0 | kExpFault1));
       }
     }
@@ -576,10 +580,20 @@ void task(void *) {
     drain_wait = waits;
     if (waits && !drain_said && draining.due(now, 5000)) {
       drain_said = true;
-      Log().printf("[mini] rail: 12 V waits: both ports must read as off (is a strip powered from elsewhere?)\n");
+      Log().printf("[mini] rail: 12 V waits: the expander doesn't confirm that both ports are off\n");
     }
     const Rail::State was = rail.state();
-    const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2]) : rail.blind();
+    const bool was_refused = rail.refused_12v();
+    const Rail::Out ro = s.ina_ok[2] ? rail.step(now, ports_off, s.mv[2], fresh[2], wires_off) : rail.blind();
+    if (rail.refused_12v() && !was_refused) {
+      g_want_12v = false;
+      g_refused_12v = true;
+      nvs_put("mini_rail", 0);
+      if (r12_try) nvs_put("mini_r12try", 0);
+      r12_try = false;
+      Log().printf("[mini] 12 V REFUSED: a port that is switched off doesn't read as off (faults %02x): back to 5 V. "
+                   "Is a strip powered from elsewhere? Ask again with MINI RAIL 12\n", s.exp_in0);
+    }
     if (was != Rail::kFault && rail.state() == Rail::kFault) {
       const bool stays = stayed = rail.stays_off();
       Log().printf("[mini] rail fault at %lu mV: ports off, %s\n", (unsigned long)s.mv[2],
@@ -892,12 +906,16 @@ void begin() {
   pin_out(kGpioStatusLed, 1);
   pin_out(kGpioPowerLed, 0);
   delayMicroseconds(10);
+#if defined(LM_MINI_BUS_TEST)
+  mini_bus_test::boot();
+#endif
   Preferences p;
   if (p.begin("ledmapper", true)) {
     g_want_12v = p.getUChar("mini_rail", 0) != 0;
     g_port_want = p.getUChar("mini_pen", 0x3) & 0x3;
     g_qwiic_on = p.getUChar("mini_qwiic", 1) != 0;
-    g_boot_12v_ok = p.getUChar("mini_r12ok", 0) != 0;
+    // An older image has no mini_r12ok, but it cleared mini_r12try once 12 V had held 5 s.
+    g_boot_12v_ok = p.getUChar("mini_r12ok", p.getUChar("mini_r12try", 1) == 0) != 0;
     const bool r12_failed = p.getUChar("mini_r12try", 0) != 0;
     p.end();
     if (r12_failed) {
@@ -951,6 +969,7 @@ void set_rail_12v(bool v12) {
     p.putUChar("mini_rail", v12 ? 1 : 0);
     p.end();
   }
+  g_refused_12v = false;
   g_want_12v = v12;
 }
 
@@ -998,7 +1017,7 @@ void log_status() {
   char c[40];
   Log().printf(
       "[mini] rail %s %s%s %lumV %ldmA | p0 %s %ldmA p1 %s %ldmA | qwiic %lumV %ldmA | in %s | "
-      "%ld.%01ldC | budget %lumA/%lumA lim %u/256 | faults %02x i2c_err %lu | round max %lu us gap max %lu ms\n",
+      "%ld.%01ldC | budget %lumA/%lumA lim %u/256 | faults %02x i2c_err %lu | round max %lu us gap max %lu ms%s%s\n",
       s.rail_sel_12v ? "12V" : "5V", Rail::name(s.rail),
       s.rail == Rail::kFault ? (s.rail_fault == Rail::kFaultOver    ? "(over)"
                                 : s.rail_fault == Rail::kFaultUnder ? "(under)"
@@ -1009,7 +1028,9 @@ void log_status() {
       contract_str(s.contract, c, sizeof c), (long)(s.temp_mdeg / 1000),
       (long)(labs(s.temp_mdeg) % 1000 / 100), (unsigned long)s.budget.port_ma[0],
       (unsigned long)s.budget.total_ma, (unsigned)s.limit_q8, s.exp_in0, (unsigned long)s.i2c_errors,
-      (unsigned long)g_round_max_us, (unsigned long)g_gap_max_ms);
+      (unsigned long)g_round_max_us, (unsigned long)g_gap_max_ms,
+      s.rail_want_12v ? "" : g_refused_12v ? " | 12 V REFUSED" : g_failsafe ? " | FAIL-SAFE 5 V" : "",
+      s.port[0] == Port::kLockout || s.port[1] == Port::kLockout ? " | LOCKOUT" : "");
   g_round_max_us = g_gap_max_ms = 0;
 }
 

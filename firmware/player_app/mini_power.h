@@ -367,6 +367,8 @@ class Rail {
   // converter skips pulses at light load): 80 uF into 131.6k reaches the 5 V band after 8 s,
   // 10 s with +20 % capacitance. Calculated, not measured.
   static constexpr uint32_t kFallMs = 20000;
+  // A new 12 V waits this long for the eFuses to report "off" too, then it is refused.
+  static constexpr uint32_t kWiresMs = 5000;
 
   // Once, before the first step: the stored setting, and whether 12 V has held since it was made.
   void start(bool v12, bool held_before) {
@@ -378,7 +380,8 @@ class Rail {
   void request(bool v12) {
     if (v12 == want_12v_) return;
     want_12v_ = v12;
-    ok_12v_ = held_12v_ = false;
+    ok_12v_ = held_12v_ = have_w_ = false;
+    if (v12) refused_ = false;
     st_ = kDraining;
     have_t_ = false;
   }
@@ -394,15 +397,18 @@ class Rail {
   Out blind() {
     if (st_ != kFault) {
       st_ = kDraining;
-      have_t_ = false;
+      have_t_ = have_w_ = false;
     }
     good_ms_ = 0;
     have_good_ = false;
     return {sel_12v_, false};
   }
   // ports_off: both ENs are low, read back from the expander. rail_mv: the rail INA's bus voltage; fresh: read this round.
+  // wires_off: both eFuses report "off" as well. Only a 12 V that has yet to hold needs it: the
+  // strips may be 5 V ones. At a confirmed 12 V they are 12 V strips, and nobody has measured
+  // what that line does on every board, so it must not keep the lamp dark.
   // Only a fresh reading is judged, so an under-voltage takes two that lie kBadMs apart.
-  Out step(uint32_t now, bool ports_off, uint32_t rail_mv, bool fresh = true) {
+  Out step(uint32_t now, bool ports_off, uint32_t rail_mv, bool fresh = true, bool wires_off = true) {
     if (!started_) {  // a restart may have left the rail at 12 V
       started_ = falling_ = true;
       fall_t_ = now;
@@ -415,9 +421,20 @@ class Rail {
         [[fallthrough]];
       case kDraining:
         if (!ports_off) {
-          have_t_ = false;
+          have_t_ = have_w_ = false;
           break;
         }
+        if (want_12v_ && !ok_12v_ && !wires_off) {
+          have_t_ = false;
+          if (!have_w_) {
+            w_t_ = now;
+            have_w_ = true;
+          }
+          if (now - w_t_ < kWiresMs) break;
+          want_12v_ = false;  // and on to 5 V
+          refused_ = true;
+        }
+        have_w_ = false;
         if (!have_t_) {
           t_ = now;
           have_t_ = true;
@@ -486,6 +503,8 @@ class Rail {
   // Only clear_fault() or another setting ends this fault.
   bool stays_off() const { return st_ == kFault && (fault_ == kFaultOver || (want_12v_ && !ok_12v_)); }
   bool held_12v() const { return held_12v_; }  // since the wish or the start
+  bool ok_12v() const { return ok_12v_; }
+  bool refused_12v() const { return refused_; }  // the last wish for 12 V became 5 V (kWiresMs)
   Fault last_fault() const { return fault_; }
   uint32_t back_ms() const { return back_.ms(); }
   bool want_12v() const { return want_12v_; }
@@ -517,8 +536,8 @@ class Rail {
   State st_ = kBoot;
   Fault fault_ = kFaultNone;
   bool want_12v_ = false, sel_12v_ = false, ok_12v_ = false, held_12v_ = false;
-  bool started_ = false, falling_ = false;
-  uint32_t ready_t_ = 0, fall_t_ = 0;
+  bool started_ = false, falling_ = false, have_w_ = false, refused_ = false;
+  uint32_t ready_t_ = 0, fall_t_ = 0, w_t_ = 0;
   bool have_t_ = false, have_bad_ = false, have_good_ = false;
   uint32_t t_ = 0, bad_t_ = 0, good_at_ = 0, good_ms_ = 0;
   ComeBack back_;
