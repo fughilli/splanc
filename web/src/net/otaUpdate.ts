@@ -35,6 +35,7 @@
 import type { WifiLink } from "./wifiPolicy";
 import type { WelcomeMessage } from "@ledmapper/protocol";
 import type { OtaStatusFlat } from "./proto";
+import { waitsForUpdate } from "./safeStart";
 
 export const MANIFEST_LEN = 108;
 
@@ -208,6 +209,11 @@ export function splitPackage(pkg: Uint8Array): OtaPackage {
 export function inLoader(w: WelcomeMessage | null): boolean {
   const ota = (w as unknown as { ota?: { mode?: string } } | null)?.ota;
   return ota?.mode === "MODE_LOADER";
+}
+
+/** It answers only the update protocol: in its updater, or a P4 that couldn't start normally. */
+export function onlyUpdates(w: WelcomeMessage | null): boolean {
+  return inLoader(w) || waitsForUpdate(w);
 }
 
 /** Why the lamp is in its updater (firmware/ota boot.rs Reason::code), "" when it isn't. */

@@ -154,6 +154,7 @@ export type PulledMappingBundle = MappingBundle & { groupsHash: number };
 export { applyAt } from "./liveControl";
 import type { CaptureProfileFlat } from "../capture/captureProfile";
 import type { UpdateLink } from "./otaUpdate";
+import { usableWelcome, waitsForUpdate, WAITING_ERROR } from "./safeStart";
 import { normalizeWifiPolicy, wifiPolicyMessage, type WifiPolicy, type WifiPolicyRequest } from "./wifiPolicy";
 import {
   configToWire as ethConfigToWire,
@@ -705,6 +706,8 @@ export class LedMapperClient {
   /** Upload windows in flight (SocketLike.uploadWindow depth > 1), oldest first: the device
    * handles windows in order and acks each, so chunk_acks match first-in first-out. */
   private ackFifo: { uploadId: number; seq: number; resolve: () => void; reject: (e: Error) => void }[] = [];
+  /** The lamp said that it only waits for an update (net/safeStart.ts). */
+  private saidWaiting = false;
   // One-shot listeners for the next handshake's welcome (waitForWelcome).
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   /** Messages received on the current socket (checkAlive: any answer proves the link). */
@@ -1044,9 +1047,11 @@ export class LedMapperClient {
           this.noteRx();
           this.events.onFrame?.(ev.data);
         }
-        const msg = this.parse(ev.data);
+        let msg = this.parse(ev.data);
         if (msg === null) return;
         if (msg.type === "welcome") {
+          msg = usableWelcome(msg);
+          if (waitsForUpdate(msg)) this.saidWaiting = true;
           // A new welcome (a reconnect, or an update since) says afresh what it can relay.
           if (!welcomed) this.meshNoGateway_ = false;
           this.welcome_ = msg;
@@ -1099,6 +1104,12 @@ export class LedMapperClient {
           return;
         }
         this.dispatch(msg);
+        // A P4 lamp restarted behind its front end, which kept this connection: its welcome
+        // is from before. Connect afresh, once, to hear what the lamp is now.
+        if (msg.type === "error" && msg.code === WAITING_ERROR && !this.saidWaiting) {
+          this.saidWaiting = true;
+          this.expectRestart();
+        }
       };
       sock.onerror = () => {
         // onclose always follows; reconnect handled there.
@@ -3459,6 +3470,13 @@ export class LedMapperClient {
       const chunk = this.otaFifo.shift();
       if (chunk) {
         chunk.reject(new ServerErrorReply(msg.code, msg.message));
+        return;
+      }
+      if (msg.code === WAITING_ERROR && this.pingWaiters.size > 0) {
+        // The answer to a liveness ping: the link works, and nothing was changed.
+        const [t0, ping] = this.pingWaiters.entries().next().value!;
+        this.pingWaiters.delete(t0);
+        ping.reject(new ServerErrorReply(msg.code, msg.message));
         return;
       }
       this.events.onServerError?.(msg.code, msg.message);

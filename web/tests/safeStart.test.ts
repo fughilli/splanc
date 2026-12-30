@@ -4,7 +4,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create, fromBinary, toBinary, toJson } from "@bufbuild/protobuf";
 import { WelcomeSchema } from "../src/gen/ledmapper_pb";
-import { safeStartNote, type SafeStartFields } from "../src/net/safeStart";
+import type { ServerMessage } from "@ledmapper/protocol";
+import { LedMapperClient, type SocketLike } from "../src/net/client";
+import { onlyUpdates } from "../src/net/otaUpdate";
+import { encodeServer } from "../src/net/proto";
+import { safeStartNote, usableWelcome, waitsForUpdate, WAITING_TEXT, type SafeStartFields } from "../src/net/safeStart";
 
 test("a normal start, or older firmware: nothing", () => {
   assert.equal(safeStartNote(null), null);
@@ -50,4 +54,79 @@ test("it names only what is off", () => {
   assert.match(body(["network_outputs"]), /For now the network outputs are off\. /);
   assert.match(body(["ethernet", "driver", "effect"]), /For now Ethernet, the sensor driver and your saved effect are off\. /);
   assert.doesNotMatch(body([]), /For now/);
+});
+
+const WAITING = { reason: 2, failedStarts: 6, waitingForUpdate: true };
+
+test("waiting for an update: only that text and the update, as the lamp's bytes decode", () => {
+  const bytes = toBinary(WelcomeSchema, create(WelcomeSchema, { safeStart: WAITING }));
+  const w = toJson(WelcomeSchema, fromBinary(WelcomeSchema, bytes)) as SafeStartFields;
+  assert.equal(waitsForUpdate(w), true);
+  assert.equal(onlyUpdates(w as never), true);
+  const note = safeStartNote(w)!;
+  assert.equal(note.body, WAITING_TEXT);
+  assert.deepEqual(note.action, { label: "Update", hash: null });
+  assert.equal(waitsForUpdate({ safeStart: { reason: 2, failedStarts: 3 } }), false, "a safe start still takes everything");
+});
+
+test("a waiting lamp keeps only the features its update needs", () => {
+  const features = ["ota", "ota_inapp", "ota_pipeline", "ota_deflate", "tls_rx16k", "tls_info", "mesh", "storage", "kiosk", "power"];
+  assert.deepEqual(usableWelcome({ features, safeStart: WAITING }).features, ["ota", "ota_inapp", "ota_pipeline", "ota_deflate", "tls_rx16k"]);
+  const normal = { features };
+  assert.equal(usableWelcome(normal), normal);
+});
+
+class FakeSocket implements SocketLike {
+  readyState = 0;
+  sent = 0;
+  onopen: ((ev?: unknown) => void) | null = null;
+  onclose: ((ev?: unknown) => void) | null = null;
+  onerror: ((ev?: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  welcome(safeStart?: typeof WAITING): void {
+    this.readyState = 1;
+    this.onopen?.();
+    const codeParams = { ledCount: 64, bits: 6, encoding: "hue", symbols: 2, bitPeriodMs: 100, syncPattern: "on_off", cycleFrames: 8 };
+    this.receive({ type: "welcome", sessionId: "s", codeParams, solverBenchMs: null, features: ["ota", "ota_inapp", "mesh"], ...(safeStart ? { safeStart } : {}) });
+  }
+  receive(msg: unknown): void {
+    this.onmessage?.({ data: encodeServer(msg as ServerMessage) });
+  }
+  send(): void {
+    this.sent++;
+  }
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+}
+
+test("the lamp restarted behind an open connection: its first refusal makes the app ask afresh, once", async () => {
+  const sockets: FakeSocket[] = [];
+  const due: (() => void)[] = [];
+  const stray: string[] = [];
+  const client = new LedMapperClient("wss://lamp.test/ws", {
+    socketFactory: () => (sockets.push(new FakeSocket()), sockets[sockets.length - 1]!),
+    schedule: (fn: () => void, ms: number) => void (ms < 5000 && due.push(fn)),
+  });
+  client.events = { onServerError: (code) => void stray.push(code) };
+  const up = client.connect();
+  sockets[0]!.welcome();
+  await up;
+  const refused = assert.rejects(client.getMesh(), /couldn't start normally/);
+  const refusal = { type: "error", code: "bare_start", message: "this lamp couldn't start normally and only takes an update now" };
+  sockets[0]!.receive(refusal);
+  await refused;
+  assert.equal(sockets[0]!.readyState, 3, "the old connection is dropped");
+  for (const fn of due.splice(0)) fn();
+  assert.equal(sockets.length, 2);
+  sockets[1]!.welcome(WAITING);
+  assert.equal(waitsForUpdate(client.welcome), true);
+  assert.deepEqual(client.welcome!.features, ["ota", "ota_inapp"]);
+  const alive = client.checkAlive();
+  sockets[1]!.receive(refusal);
+  assert.equal(await alive, true, "a refused ping still proves the link");
+  assert.deepEqual(stray, [], "and is no error to show");
+  assert.equal(sockets[1]!.readyState, 1, "it knows now: no second reconnect");
+  client.close();
 });

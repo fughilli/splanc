@@ -66,6 +66,7 @@ import {
   IMPROVE_WIFI_TEXT,
   inLoader,
   loaderReason,
+  onlyUpdates,
   keepPoweredText,
   maxManifestAsset,
   LOADER_UNPROVEN_TEXT,
@@ -81,6 +82,7 @@ import {
   type OtaProgress,
 } from "../../net/otaUpdate";
 import { prepareUpdater } from "../../net/loaderWrite";
+import { waitsForUpdate, WAITING_TEXT } from "../../net/safeStart";
 
 let openHandle: SheetHandle | null = null;
 
@@ -346,7 +348,9 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   if (target && board) {
     const w = target.welcome!;
     const name = w.deviceName || w.mac || "the connected device";
-    const otaEntry = otaEntryFor(index.entries, selected, board);
+    // A lamp that waits for an update takes no older version: it gets the newest.
+    const waiting = waitsForUpdate(w);
+    const otaEntry = otaEntryFor(index.entries, waiting ? null : selected, board);
     if (!otaEntry) {
       sheet.body.append(
         note(`No firmware release has a ${boardLabel(board)} image yet, so ${name} can't be updated over Wi-Fi from here.`),
@@ -364,6 +368,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       if (inLoader(w)) {
         sheet.body.append(note(target.url.startsWith("ble:") ? rescueIntro(name, loaderReason(w)) : updaterText(name, w)));
       }
+      if (waiting) sheet.body.append(note(WAITING_TEXT));
       // The app advertises "ota" even on the legacy (pre-OTA) partition layout, where
       // an update over Wi-Fi can only be refused: ask the device up front and, if it
       // still has the old layout, say what to do instead of offering a doomed button.
@@ -833,8 +838,8 @@ async function startOtaUpdate(
   entry: FirmwareEntry,
   client: LedMapperClient,
 ): Promise<void> {
-  // A MAX fetches the image itself, and a lamp in its updater has nothing to lose by going on.
-  const look = !pullsImage(client.welcome) && !inLoader(client.welcome) && !client.url.startsWith("ble:");
+  // A MAX fetches the image itself, and a lamp that only takes an update has nothing to lose.
+  const look = !pullsImage(client.welcome) && !onlyUpdates(client.welcome) && !client.url.startsWith("ble:");
   if (look && !(await wifiGoesOn(sheet, index, entry, client))) return;
   sheet.body.innerHTML = "";
   const status = document.createElement("div");
