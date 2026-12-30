@@ -518,3 +518,190 @@ fn restart_into_the_updater_proves_a_written_loader_and_stays() {
     let why = unsafe { core::ffi::CStr::from_ptr(ota_ldrw_after_stay_visit(Loader::Unproven as u8)) };
     assert_eq!(why.to_str().unwrap(), "loader_not_proven");
 }
+
+// -- #2501 review: the record against the partition, the way back, and what proves a loader --
+
+fn head(f: &Flash, size: u32) -> [u8; 32] {
+    head_of(size, |i| block(&f.0[..size as usize], i))
+}
+
+/// The partition as the app sees it: `verifies` stands for the image check (a torn image fails
+/// it), heads are read from the fake flash.
+fn fix(nvs: &Nvs, f: &Flash, own: Option<([u8; 32], u32)>, verifies: bool) -> Fix {
+    reconcile(nvs.get().as_ref(), own, &mut || verifies, &mut |size| Some(head(f, size)))
+}
+
+#[test]
+fn a_failed_store_after_block_0_is_judged_again_never_left_usable() {
+    // Review point 1: the first store after block 0 fails. Sector 0 is already rewritten, the
+    // record still says block 0. The app used to keep its "usable" from before the write.
+    let old = image(BLOCK * 3, 1);
+    let img = image(BLOCK * 3, 9);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(Some(1)); // the record at the start, then nothing
+    let mut f = Flash(old.clone());
+    let own = Some((head(&f, old.len() as u32), old.len() as u32));
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    let r = sess.block(&s[0].0, &s[0].1, &mut nvs, &mut f);
+    assert_eq!(r, Err(Stop::NoRecord));
+    assert_eq!(nvs.get().unwrap().chain.next_block, 0, "the record lags: still block 0");
+    assert_ne!(&f.0[..BLOCK], &old[..BLOCK], "sector 0 was rewritten");
+    // The old rule (keep what it was) would have handed an update to a torn loader.
+    assert_eq!(app_update_way(Loader::Usable), UpdateWay::Go);
+    let after = loader_after_block(r, Loader::Usable);
+    assert_eq!(after, None, "judged again from the partition");
+    // Judged again: not the own loader any more, and the image doesn't verify.
+    assert_eq!(fix(&nvs, &f, own, false), Fix::Torn);
+    let state = loader_state(nvs.get().as_ref(), false, false);
+    assert_eq!(state, Loader::Broken);
+    assert_eq!(app_update_way(state), UpdateWay::WriteLoader);
+    // A flash error before the erase leaves the own loader: usable after all.
+    let f2 = Flash(old.clone());
+    assert_eq!(fix(&nvs, &f2, own, true), Fix::Keep);
+    // The C mapping: a store or flash failure says judge, a refused block keeps the state.
+    assert_eq!(ota_ldrw_after_block(LDRW_NO_RECORD, 0), OTA_LDRW_JUDGE);
+    assert_eq!(ota_ldrw_after_block(LDRW_FLASH, 0), OTA_LDRW_JUDGE);
+    assert_eq!(ota_ldrw_after_block(LDRW_BAD_BLOCK, 0), 0);
+    assert_eq!(ota_ldrw_after_block(0, 0), Loader::Broken as u8);
+    assert_eq!(ota_ldrw_after_block(1, 3), Loader::Unproven as u8);
+}
+
+#[test]
+fn a_record_that_outlived_a_cable_install_is_dropped() {
+    // Review point 4: the web flasher keeps NVS, so a record can describe a loader no longer there.
+    let img = image(BLOCK * 3, 9);
+    let cable = image(BLOCK * 3 + 500, 4);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    // a) Written (stage 2), then another loader by cable: the record goes, so offering the
+    //    recorded loader again writes it instead of answering "installed".
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 4]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true));
+    sess.proven(&mut nvs).unwrap();
+    assert_eq!(fix(&nvs, &f, None, true), Fix::Keep, "still the recorded loader");
+    f.0[..cable.len()].copy_from_slice(&cable);
+    assert_eq!(fix(&nvs, &f, None, true), Fix::Forget);
+    // b) Stage 1 past block 0, then a complete loader by cable: no longer Broken.
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 4]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    sess.block(&s[0].0, &s[0].1, &mut nvs, &mut f).unwrap();
+    assert_eq!(fix(&nvs, &f, None, false), Fix::Torn, "half written");
+    f.0[..cable.len()].copy_from_slice(&cable);
+    assert_eq!(fix(&nvs, &f, None, true), Fix::Forget);
+    // c) Every block in, only the last store failed: written, not broken.
+    let mut nvs = Nvs::new(Some(3)); // record, block 0, block 1; block 2's store fails
+    let mut f = Flash(vec![0xAA; BLOCK * 4]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Err(Stop::NoRecord));
+    assert_eq!(nvs.get().unwrap().stage, Stage::Writing);
+    assert_eq!(fix(&nvs, &f, None, true), Fix::Written);
+}
+
+#[test]
+fn the_own_loader_written_back_drops_the_record_only_after_a_whole_read_back() {
+    // The way back: the lamp's own loader (the one it came with) written over a failed one.
+    // Never `Proven` by a write: the record is dropped, and only once the whole partition
+    // reads back as the own loader. A cut anywhere before leaves a record that isn't usable.
+    let own_img = image(BLOCK * 3 + 100, 1);
+    let own = Some((head_of(own_img.len() as u32, |i| block(&own_img, i)), own_img.len() as u32));
+    let new_img = image(BLOCK * 4, 9); // covers every sector the own loader uses
+    // The new loader is written and fails here.
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(own_img.clone());
+    f.0.resize(BLOCK * 4, 0xFF);
+    let mut sess = Session::begin(&manifest(&new_img, 20), &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &stream(&new_img), &mut nvs, &mut f), Ok(true));
+    assert_eq!(loader_state(nvs.get().as_ref(), true, true), Loader::Failed);
+    // The return package: the own loader, cut after every block in turn.
+    let m = manifest(&own_img, 1);
+    let s = stream(&own_img);
+    for cut in 0..s.len() {
+        let mut n2 = Nvs { rec: nvs.rec, room: None, puts: 0 };
+        let mut f2 = Flash(f.0.clone());
+        let mut sess = Session::begin(&m, &mut n2).unwrap();
+        for (i, (b, nx)) in s.iter().enumerate().take(cut + 1) {
+            let done = sess.block(b, nx, &mut n2, &mut f2).unwrap();
+            assert_eq!(done, i + 1 == s.len());
+        }
+        let rec = n2.get().expect("a record until the read-back");
+        let got = fix(&n2, &f2, own, cut + 1 == s.len());
+        if cut + 1 < s.len() {
+            assert_eq!(rec.stage, Stage::Writing);
+            assert_eq!(got, Fix::Torn, "cut after block {cut}: torn, never no record");
+            assert_eq!(loader_state(Some(&rec), false, false), Loader::Broken);
+        } else {
+            // Whole: the store says written (after the read-back in `block`), and the next
+            // judge (now, or after a cut before the drop) drops it: the lamp as it came.
+            assert_eq!(rec.stage, Stage::Written);
+            assert_eq!(got, Fix::Forget);
+            assert_eq!(loader_state(None, true, false), Loader::Usable);
+        }
+        // Damage under a written block before the read-back: never dropped.
+        if cut + 1 == s.len() {
+            f2.0[10] ^= 1;
+            assert_eq!(fix(&n2, &f2, own, false), Fix::Torn);
+        }
+    }
+}
+
+#[test]
+fn no_record_is_usable_only_when_the_partition_holds_the_own_loader() {
+    let own_img = image(BLOCK * 2 + 9, 1);
+    let own = Some((head_of(own_img.len() as u32, |i| block(&own_img, i)), own_img.len() as u32));
+    let nvs = Nvs::new(None);
+    let mut f = Flash(own_img.clone());
+    f.0.resize(BLOCK * 3, 0xFF);
+    assert_eq!(fix(&nvs, &f, own, false), Fix::Keep, "the own loader: no image check needed");
+    // Something else in its place with no record: a loader by cable (verifies) becomes the
+    // lamp's own; anything that doesn't verify is torn.
+    f.0[BLOCK + 3] ^= 0x40;
+    assert_eq!(fix(&nvs, &f, own, true), Fix::NoteOwn);
+    assert_eq!(fix(&nvs, &f, own, false), Fix::Torn);
+    // Nothing noted (the lamp as shipped): no record rests on no write having touched it.
+    assert_eq!(fix(&nvs, &f, None, false), Fix::Keep);
+}
+
+#[test]
+fn the_return_package_and_newer_loaders_in_every_state() {
+    // Unproven, torn or failed: the lamp's own loader (the return package) is always taken,
+    // with no marker, whatever loader failed (only the failed one itself is refused).
+    for st in [Loader::Unproven, Loader::Broken, Loader::Failed] {
+        assert_eq!(loader_offer(st, false), Ok(()), "{st:?}");
+        assert_eq!(first_block(true, false), Ok(()), "{st:?}: own, no marker");
+        assert!(matches!(may_write_loader(st, 3, true, Link::Wifi, false), Ok(())), "{st:?}");
+    }
+    assert_eq!(loader_offer(Loader::Failed, true), Err("loader_failed_here"));
+    // Proven (usable): a newer signed loader with a marker is still taken; once proven, the
+    // new loader is the lamp's own, so the 1.19.5 loader (no marker) is not.
+    assert_eq!(loader_offer(Loader::Usable, false), Ok(()));
+    assert_eq!(first_block(false, true), Ok(()));
+    assert_eq!(first_block(false, false), Err("no_marker"));
+    assert_eq!(ota_ldrw_offer(Loader::Failed as u8, true), 1);
+    assert_eq!(ota_ldrw_first_block(false, false), 1);
+}
+
+#[test]
+fn only_the_proving_visit_proves_a_loader() {
+    // No write ends in Proven: every block, a resume, a re-judge, the own loader written back.
+    let img = image(BLOCK * 2 + 5, 3);
+    let m = manifest(&img, 20);
+    let s = stream(&img);
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(vec![0xAA; BLOCK * 3]);
+    let mut sess = Session::begin(&m, &mut nvs).unwrap();
+    for (b, nx) in &s {
+        sess.block(b, nx, &mut nvs, &mut f).unwrap();
+        assert_ne!(nvs.get().unwrap().stage, Stage::Proven);
+    }
+    let _ = Session::begin(&m, &mut nvs).unwrap();
+    assert_eq!(fix(&nvs, &f, None, true), Fix::Keep);
+    assert_eq!(nvs.get().unwrap().stage, Stage::Written);
+    assert_eq!(loader_state(nvs.get().as_ref(), true, false), Loader::Unproven);
+    // Only `proven` (called when the visit's loader reported back) sets it.
+    sess.proven(&mut nvs).unwrap();
+    assert_eq!(nvs.get().unwrap().stage, Stage::Proven);
+}

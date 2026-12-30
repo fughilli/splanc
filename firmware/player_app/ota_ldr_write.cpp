@@ -128,12 +128,47 @@ void refresh() {
   if (!ota_ldrw_state(&kIo, &g_state)) memset(&g_state, 0, sizeof g_state);
 }
 
+bool verify_cb() { return factory_verifies(); }
+
+void forget_record() {
+  Preferences p;
+  if (p.begin(kNs, false)) {
+    p.remove("rec");
+    p.end();
+  }
+}
+
 // The loader in place, from the record, the partition and the written loader's own note.
-// Verifying the partition (≈0.3 s) only when a record says it may have changed.
+// One read of the partition by chain head (the image check, ≈0.3 s, only when that doesn't
+// settle it).
 void judge() {
   refresh();
   bool verifies = true, failed = false;
-  if (g_state.stage != 0 && g_state.stage != 3) verifies = factory_verifies();
+  // The record against the partition, by chain head: a cable install keeps NVS, the store
+  // can fail after a block, and the own loader written back drops its record only here,
+  // after a whole read-back. No record and no own loader noted (as shipped): nothing over
+  // the air has touched the partition, so it is the loader the lamp came with.
+  switch (ota_ldrw_reconcile(&kIo, g_own_known ? g_own : nullptr, verify_cb)) {
+    case OTA_LDRW_FIX_FORGET:
+      Log().printf("[ldrw] record v%lu dropped: the partition holds %s\n", (unsigned long)g_state.version,
+                   g_state.stage == 2 ? "a whole loader not proven by a visit (own, or by cable)" : "another loader");
+      forget_record();
+      refresh();
+      break;
+    case OTA_LDRW_FIX_WRITTEN:
+      Log().printf("[ldrw] loader v%lu was written whole; only the last store had failed\n",
+                   (unsigned long)g_state.version);
+      refresh();
+      break;
+    case OTA_LDRW_FIX_NOTE_OWN:
+      note_own();
+      break;
+    case OTA_LDRW_FIX_TORN:
+      verifies = false;
+      break;
+    default:
+      break;
+  }
   if (g_state.stage == 2) {
     Preferences o;
     uint32_t f = 0;
@@ -206,12 +241,11 @@ const char *check_first_block(const uint8_t *b, size_t len, bool own) {
     if (b[i] != mine[i]) return "wrong_chip";
   }
   lm_loader::Marker mk;
-  if (own) return nullptr;  // it has run here: no marker needed (the 1.19.5 loader has none)
-  if (!lm_loader::read_marker(b + lm_loader::kMarkerOffset, sizeof mk, &mk) || mk.board != 0 ||
-      (mk.features & lm_loader::kFeatureProbe) == 0) {
-    return "no_marker";
-  }
-  return nullptr;
+  // The lamp's own loader has run here: no marker needed (the 1.19.5 loader has none). Any
+  // other must report back, or no visit could prove it.
+  const bool reports = lm_loader::read_marker(b + lm_loader::kMarkerOffset, sizeof mk, &mk) &&
+                       mk.board == 0 && (mk.features & lm_loader::kFeatureProbe) != 0;
+  return ota_ldrw_first_block(own, reports) != 0 ? "no_marker" : nullptr;
 }
 
 const char *refusal(int32_t c) {
@@ -319,9 +353,9 @@ Answer begin(const uint8_t *manifest, size_t len, bool proven, bool ble) {
   if (mc.size > g_factory->size) return answer(OTA_STATE_FAILED, "too_large");
   if (const char *err = check_signature(manifest, len)) return answer(OTA_STATE_FAILED, err);
   judge();
-  const bool same_head = g_state.stage != 0 && g_state.version == mc.version && g_state.size == mc.size;
+  const bool same_head = g_state.stage != 0 && memcmp(g_state.head, mc.sha256, 32) == 0;
   // The loader that gave up here once won't start here now: another release, or an older one.
-  if (g_loader == OTA_LDRW_FAILED && same_head) return answer(OTA_STATE_FAILED, "loader_failed_here");
+  if (ota_ldrw_offer(g_loader, same_head) != 0) return answer(OTA_STATE_FAILED, "loader_failed_here");
   // With a loader in place: a proven app that has stayed up, and on 4 MB Wi-Fi only. Without
   // one (failed, half written): any link, so the lamp always gets a loader again.
   const bool in_place = g_loader == OTA_LDRW_USABLE || g_loader == OTA_LDRW_UNPROVEN;
@@ -338,8 +372,11 @@ Answer begin(const uint8_t *manifest, size_t len, bool proven, bool ble) {
   memcpy(g_head, mc.sha256, 32);
   const int32_t r = ota_ldrw_begin(&kIo, manifest, len, 0);
   if (r < 0) return answer(OTA_STATE_FAILED, refusal(r));
-  if (r == 1) {
-    // A new write: the old loader's notes would make this one look proven (or failed).
+  g_stay_why = nullptr;  // a new write: the last stay visit's reason is about another loader
+  refresh();
+  if (g_state.stage == 1 && g_state.next_block == 0) {
+    // Nothing written yet (new, or a resume after a cut before the notes went): the old
+    // loader's notes would make this one look proven (or failed).
     Preferences o;
     if (o.begin(kOtaNs, false)) {
       o.remove("ldr_up");
@@ -390,19 +427,27 @@ Answer chunk(uint32_t offset, const uint8_t *data, size_t len) {
   }
   const int32_t r = ota_ldrw_block(&kIo, g_buf, bl, g_buf + bl);
   g_fill = 0;
+  const uint8_t after = ota_ldrw_after_block(r, g_loader);
   if (r < 0) {
     if (r == OTA_LDRW_FLASH || r == OTA_LDRW_NO_RECORD) end_session();
+    // The block may have erased or written its sector before it stopped: judge again.
+    if (after == OTA_LDRW_JUDGE) {
+      judge();
+    } else {
+      g_loader = after;
+    }
     Log().printf("[ldrw] block %lu refused: %s\n", (unsigned long)i, refusal(r));
     return answer(r == OTA_LDRW_BAD_BLOCK ? OTA_STATE_RECEIVING : OTA_STATE_FAILED, refusal(r));
   }
-  g_loader = OTA_LDRW_BROKEN;
+  g_loader = after;
   if (r == 0) return answer(OTA_STATE_RECEIVING, nullptr);
   end_session();
-  g_loader = OTA_LDRW_UNPROVEN;
   g_chance_at = millis();
-  if (is_own(g_head) && ota_ldrw_proven(&kIo) == 0) {
-    g_loader = OTA_LDRW_USABLE;
-    Log().printf("[ldrw] this lamp's own loader written back: in place again\n");
+  if (is_own(g_head)) {
+    // The lamp's own loader, read back whole: its record goes (never proven by a write).
+    judge();
+    Log().printf("[ldrw] this lamp's own loader written back: %s\n",
+                 g_loader == OTA_LDRW_USABLE ? "in place again" : "not confirmed, judged again");
     return answer(OTA_STATE_INSTALLED, nullptr);
   }
   Log().printf("[ldrw] loader v%lu written and verified; proving visit when the lamp is unused\n",

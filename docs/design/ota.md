@@ -199,13 +199,40 @@ Writing its own back needs no marker and no visit: it has started on this lamp b
 release bundle carries both packages (`loader_package` and `loader_return_package`, the
 previous field release's loader), so this works without internet.
 
+**What "proven" means, and when the return package helps** (host tests in
+`firmware/ota/tests/ldr_write.rs`):
+
+- A loader is proven only by the full proving visit: it started here and reported back
+  (`ldr_up`). No write sets it. Writing the lamp's own loader back doesn't set it either: its
+  write record is dropped, so the lamp is as it came, and only after the whole partition reads
+  back as that loader (a cut before that leaves the record, judged half written).
+- An unproven, half-written or failed new loader always takes the return package (the lamp's
+  own loader; only the loader that failed here is refused again).
+- Once a new loader is proven, it is the lamp's own, and the return package (the 1.19.5
+  loader, which has no marker) is refused (`no_marker`): the lamp doesn't go back to an older
+  loader once a newer one has proven itself. The return package is for an unproven or failed
+  new loader only.
+- A proven loader still takes a newer signed loader, so a fault found later is fixed over the
+  air.
+
+**The record against the partition.** A cable install (web flasher) keeps NVS, so the write
+record can outlive the loader it describes. Each start, and before each loader write, the
+record is checked against the partition by chain head (`reconcile`): a verifying loader that
+isn't the record's drops the record (it came by cable); every block in but the last store
+failed marks it written; no record with the lamp's own loader noted needs the partition to
+be that loader (else, if it verifies, it came by cable and is noted as the lamp's own; if
+not, it counts as half written). With no record and no own loader noted (a lamp as shipped,
+before any write over the air), "no record" rests on this: every write stores its record
+before its first erase and drops it only after a whole read-back, so nothing over the air has
+touched the partition since the loader the lamp came with.
+
 | State | What happens | The way back |
 |---|---|---|
 | Write begun, partition not touched yet | the old loader is in place: updates, crash loops and "restart into the loader" as always | none needed; the write resumes later |
-| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); "forget Wi-Fi" waits (about 12 min over Bluetooth); the app keeps running | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
+| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); the app keeps running ("forget Wi-Fi" is to wait here, about 12 min over Bluetooth: not wired yet, `ota_app_forget_wifi_wait_ms` has no caller at this version) | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
 | Written, not yet started here | no hand-over yet. A visit (`probe`, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group's look), at most 3 automatic visits; (b) within an update the user starts (`proving_loader`), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured | by itself at the next dark moment, or the next update |
 | ... the visit gets no answer (power cut during it) | as above; automatic visits stop after 3 | the next update visits again; or write a loader |
-| **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`); "forget Wi-Fi" waits | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit, it is in place at once), or another release, over Wi-Fi or Bluetooth; then the update |
+| **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`) | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit; once it reads back whole its record is dropped and it is in place), or another release, over Wi-Fi or Bluetooth; then the update |
 | Written and proven (`ldr_up` = its marker version) | the loader in place, as always | none needed |
 | ... and the settings store is full | a write whose record can't be stored doesn't begin (nothing erased); a record that lags keeps at most one block to rewrite | the write resumes once a later start has room |
 

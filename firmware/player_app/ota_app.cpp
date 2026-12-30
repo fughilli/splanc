@@ -506,17 +506,6 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         return ldrw_reply(lm_ldrw::begin(msg + m.manifest_off, m.manifest_len, ota_app_proven(), ble),
                           out, cap);
       }
-      // The update runs in the loader in place: a written one not yet started here is proven
-      // first, by a short visit within this update; with none in place, one is written first.
-      switch (lm_ldrw::update_way()) {
-        case OTA_LDRW_WAY_PROVE_FIRST:
-          schedule_handoff(OTA_HANDOFF_PROBE);
-          return status_reply(OTA_STATE_REBOOTING, "proving_loader", out, cap);
-        case OTA_LDRW_WAY_WRITE_LOADER:
-          return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
-        default:
-          break;
-      }
       // Shape, size and version order only: the LOADER is the authority on the signature
       // (it holds the trusted key), so a bad signature costs one round trip through it.
       const char *err = ota_check_offer(msg + m.manifest_off, m.manifest_len, true, g_slot->size,
@@ -530,6 +519,18 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
         Log().printf("[ota] an older package over an image that isn't proven: %s\n", err ? err : "ok");
       }
       if (err != nullptr) return status_reply(OTA_STATE_FAILED, err, out, cap);
+      // The update runs in the loader in place: a written one not yet started here is proven
+      // first, by a short visit within this update; with none in place, one is written first.
+      // After the offer check, so a package refused anyway never costs the dark visit.
+      switch (lm_ldrw::update_way()) {
+        case OTA_LDRW_WAY_PROVE_FIRST:
+          schedule_handoff(OTA_HANDOFF_PROBE);
+          return status_reply(OTA_STATE_REBOOTING, "proving_loader", out, cap);
+        case OTA_LDRW_WAY_WRITE_LOADER:
+          return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
+        default:
+          break;
+      }
       Log().printf("[ota] update offered: handing over to the loader\n");
       schedule_handoff(OTA_HANDOFF_UPDATE);
       return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);

@@ -226,6 +226,7 @@ typedef struct {
   uint32_t version;
   uint32_t size;
   uint32_t next_block;
+  uint8_t head[32];  // the record's chain head (zero with no record)
 } OtaLdrwState;
 
 int32_t ota_ldrw_begin(const OtaLdrIo *io, const uint8_t *manifest, size_t len, uint32_t floor);
@@ -239,6 +240,21 @@ bool ota_ldrw_head_of_factory(const OtaLdrIo *io, uint32_t size, uint8_t out[32]
 #define OTA_LDRW_FAILED 2    // started and gave up: write a loader again
 #define OTA_LDRW_BROKEN 3    // half written or not verifying: finish, or write another
 uint8_t ota_ldrw_loader_state(const OtaLdrIo *io, bool factory_verifies, bool failed);
+// The record against the loader in the partition (a cable install keeps NVS): 0 keep, 1 forget
+// (remove the record), 2 written (stored), 3 note the loader in place as own, 4 torn.
+#define OTA_LDRW_FIX_KEEP 0
+#define OTA_LDRW_FIX_FORGET 1
+#define OTA_LDRW_FIX_WRITTEN 2
+#define OTA_LDRW_FIX_NOTE_OWN 3
+#define OTA_LDRW_FIX_TORN 4
+uint8_t ota_ldrw_reconcile(const OtaLdrIo *io, const uint8_t *own36, bool (*verify)(void));
+// After a block (ota_ldrw_block's result): the loader in place, or OTA_LDRW_JUDGE.
+#define OTA_LDRW_JUDGE 0xFF
+uint8_t ota_ldrw_after_block(int32_t rc, uint8_t was);
+// A loader offer: 0 take it, 1 loader_failed_here (the one that gave up here).
+uint8_t ota_ldrw_offer(uint8_t state, bool same_as_failed);
+// Its first block: 0 take it, 1 no_marker (not the lamp's own, and no marker that reports back).
+uint8_t ota_ldrw_first_block(bool own, bool reports_back);
 #define OTA_LDRW_WAY_GO 0
 #define OTA_LDRW_WAY_PROVE_FIRST 1
 #define OTA_LDRW_WAY_WRITE_LOADER 2

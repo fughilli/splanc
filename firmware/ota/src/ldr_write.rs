@@ -357,6 +357,104 @@ pub fn loader_state(rec: Option<&Record>, factory_verifies: bool, failed: bool) 
     }
 }
 
+/// The record against the loader actually in the partition. A cable install keeps NVS (the
+/// web flasher doesn't erase it), so a record can outlive the loader it describes; and the
+/// store can fail after the last block. Checked by chain head, so only a whole read-back of
+/// the partition ever drops a record or marks it written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fix {
+    /// The record (or its absence) says what is in the partition.
+    Keep,
+    /// Drop the record: the partition holds a verifying loader that isn't the record's (it came
+    /// by cable), or the lamp's own loader written back and read back whole (the lamp is as it
+    /// came: no record, never `Proven` without a visit).
+    Forget,
+    /// Every block is in and the partition's head is the record's: only the last store failed.
+    Written,
+    /// No record and a verifying loader other than the noted own one: it came by cable, so it
+    /// is the lamp's own now.
+    NoteOwn,
+    /// No loader that verifies, whatever the record says: half written.
+    Torn,
+}
+
+/// `own`: the noted head and size of the lamp's own loader (the one it came with, or the last
+/// proven), if noted. `verify()`: the partition holds an image that verifies (≈0.3 s);
+/// `head(size)`: the chain head of its first `size` bytes, None if unreadable.
+pub fn reconcile(
+    rec: Option<&Record>,
+    own: Option<([u8; 32], u32)>,
+    verify: &mut dyn FnMut() -> bool,
+    head: &mut dyn FnMut(u32) -> Option<[u8; 32]>,
+) -> Fix {
+    let own_in_place = |head: &mut dyn FnMut(u32) -> Option<[u8; 32]>| match own {
+        Some((h, size)) => head(size) == Some(h),
+        None => false,
+    };
+    let Some(r) = rec else {
+        // No record: no write over the air touched the partition since the last whole
+        // read-back (a write stores its record before its first erase, and drops it only
+        // after one). With an own loader noted, it must be that one.
+        if own.is_none() || own_in_place(head) {
+            return Fix::Keep;
+        }
+        return if verify() { Fix::NoteOwn } else { Fix::Torn };
+    };
+    if r.stage == Stage::Writing && r.chain.next_block == 0 {
+        // A begun write whose first block may have been erased before the store failed.
+        return if own_in_place(head) || verify() { Fix::Keep } else { Fix::Torn };
+    }
+    if head(r.chain.size) == Some(r.head) {
+        return match r.stage {
+            Stage::Writing => Fix::Written,
+            Stage::Written if own.map(|o| o.0) == Some(r.head) => Fix::Forget,
+            _ => Fix::Keep,
+        };
+    }
+    if verify() {
+        Fix::Forget
+    } else {
+        Fix::Torn
+    }
+}
+
+/// A loader offer, before anything is sent: the one that gave up here (`same_as_failed`: the
+/// failed record's head) is not taken again. Any other signed loader is, in every state: a
+/// proven loader still takes a newer one (a fault found later is fixed over the air), and an
+/// unproven, torn or failed one takes any (the way back).
+pub fn loader_offer(state: Loader, same_as_failed: bool) -> Result<(), &'static str> {
+    if state == Loader::Failed && same_as_failed {
+        return Err("loader_failed_here");
+    }
+    Ok(())
+}
+
+/// The first block of an offered loader: the lamp's own (the one it came with, or the last
+/// proven; it has started here) needs no marker; any other must carry one that reports back,
+/// or no visit could ever prove it. So once a new loader is proven, it is the lamp's own and
+/// the 1.19.5 loader (no marker) is refused: the return package helps only while the new one
+/// is unproven, torn or failed.
+pub fn first_block(own: bool, reports_back: bool) -> Result<(), &'static str> {
+    if own || reports_back {
+        Ok(())
+    } else {
+        Err("no_marker")
+    }
+}
+
+/// What the app takes the loader in place to be after a block it sent. `None`: judge it from
+/// the partition again ([`reconcile`]), since the block may have erased or written its sector
+/// before it stopped (a failed store after block 0 leaves the record at block 0).
+pub fn loader_after_block(r: Result<bool, Stop>, was: Loader) -> Option<Loader> {
+    match r {
+        Ok(false) => Some(Loader::Broken),
+        Ok(true) => Some(Loader::Unproven),
+        Err(Stop::Refused(_)) => Some(was), // checked before its sector: untouched
+        Err(Stop::NotVerified) => Some(Loader::Broken),
+        Err(Stop::NoRecord | Stop::Flash) => None,
+    }
+}
+
 /// The app may hand over to the loader in place (update, crash loop, restart into it).
 pub fn ldr_ok(state: Loader) -> bool {
     state == Loader::Usable
@@ -624,6 +722,8 @@ pub struct OtaLdrwState {
     pub version: u32,
     pub size: u32,
     pub next_block: u32,
+    /// The record's chain head (the loader's identity; zero with no record).
+    pub head: [u8; 32],
 }
 
 /// Begin or resume writing loader `manifest` (its signature already verified by the caller
@@ -695,7 +795,7 @@ pub unsafe extern "C" fn ota_ldrw_proven(io: *const OtaLdrIo) -> i32 {
 pub unsafe extern "C" fn ota_ldrw_state(io: *const OtaLdrIo, out: *mut OtaLdrwState) -> bool {
     let (Some(io), Some(out)) = (io.as_ref(), out.as_mut()) else { return false };
     *out = match IoStore(io).get() {
-        None => OtaLdrwState { stage: 0, version: 0, size: 0, next_block: 0 },
+        None => OtaLdrwState { stage: 0, version: 0, size: 0, next_block: 0, head: [0; 32] },
         Some(r) => OtaLdrwState {
             stage: match r.stage {
                 Stage::Writing => 1,
@@ -705,6 +805,7 @@ pub unsafe extern "C" fn ota_ldrw_state(io: *const OtaLdrIo, out: *mut OtaLdrwSt
             version: r.chain.version,
             size: r.chain.size,
             next_block: r.chain.next_block,
+            head: r.head,
         },
     };
     true
@@ -730,6 +831,79 @@ pub unsafe extern "C" fn ota_ldrw_head_of_factory(io: *const OtaLdrIo, size: u32
     core::ptr::copy_nonoverlapping(h.as_ptr(), out, 32);
     true
 }
+
+/// [`reconcile`] of the stored record: 0 keep, 1 forget (the caller removes the record),
+/// 2 written (stored here), 3 note own (the caller notes the loader in place), 4 torn.
+/// `own`: 36 bytes (head, size LE) or null; `verify`: the partition's image verifies.
+///
+/// # Safety
+/// `io` valid; `own` null or 36 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_ldrw_reconcile(io: *const OtaLdrIo, own: *const u8, verify: extern "C" fn() -> bool) -> u8 {
+    let Some(io) = io.as_ref() else { return 0 };
+    let own = (!own.is_null()).then(|| {
+        let b = core::slice::from_raw_parts(own, 36);
+        let mut h = [0u8; 32];
+        h.copy_from_slice(&b[..32]);
+        (h, u32::from_le_bytes([b[32], b[33], b[34], b[35]]))
+    });
+    let mut st = IoStore(io);
+    let rec = st.get();
+    let mut f = IoSectors(io);
+    let fix = reconcile(rec.as_ref(), own, &mut || verify(), &mut |size| {
+        let mut bad = false;
+        let h = head_of_by(size, |i, h| bad |= f.hash(i, block_len(size, i), h).is_err());
+        (!bad).then_some(h)
+    });
+    match fix {
+        Fix::Keep => 0,
+        Fix::Forget => 1,
+        Fix::Written => {
+            let Some(r) = rec else { return 0 };
+            let mut c = r.chain;
+            c.next_block = blocks(c.size);
+            c.expect = END; // as the last block's store would have left it
+            match st.put(&Record { stage: Stage::Written, chain: c, ..r }) {
+                Ok(()) => 2,
+                Err(()) => 0,
+            }
+        }
+        Fix::NoteOwn => 3,
+        Fix::Torn => 4,
+    }
+}
+
+/// [`loader_after_block`] of a block's result code: a state, or 0xFF to judge again.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_after_block(rc: i32, was: u8) -> u8 {
+    let r = match rc {
+        0 => Ok(false),
+        1 => Ok(true),
+        LDRW_NO_RECORD => Err(Stop::NoRecord),
+        LDRW_FLASH => Err(Stop::Flash),
+        LDRW_NOT_VERIFIED => Err(Stop::NotVerified),
+        _ => Err(Stop::Refused(Refused::BadBlock)),
+    };
+    match loader_after_block(r, state_of(was)) {
+        Some(l) => l as u8,
+        None => OTA_LDRW_JUDGE,
+    }
+}
+
+/// [`loader_offer`]: 0 take it, 1 loader_failed_here.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_offer(state: u8, same_as_failed: bool) -> u8 {
+    loader_offer(state_of(state), same_as_failed).is_err() as u8
+}
+
+/// [`first_block`]: 0 take it, 1 no_marker.
+#[no_mangle]
+pub extern "C" fn ota_ldrw_first_block(own: bool, reports_back: bool) -> u8 {
+    first_block(own, reports_back).is_err() as u8
+}
+
+/// [`ota_ldrw_after_block`]: judge the loader from the partition again.
+pub const OTA_LDRW_JUDGE: u8 = 0xFF;
 
 /// End this session (the record stays: a later begin with the same loader resumes).
 #[no_mangle]

@@ -10,13 +10,16 @@ new loader"). One C6 per hold, each phase its own hold, back on the release at t
          back in the app with ldr_fail; app updates are refused (loader_unproven), the same
          loader again too (loader_failed_here); a good loader written again, proven by a
          dark visit, and an update through it: the way back, without a cable.
+  stay   a user's "restart into the updater" with a written loader not started here yet: the
+         visit proves it and the lamp stays in the loader; idle, it gives the lamp back, and the
+         app reports the stay proved the loader.
   full   the settings store full (an NVS image built on the host, flashed over USB): the
          write does not begin (store_full), nothing is erased, the old loader still answers.
 
 Every restart is a console CLOCK RESTART (esp_restart, never counted as a crash). Secrets: the
 rig's Wi-Fi details go only into the 0600 NVS image, never into a log.
 
-    bazel run //pi/hitl/harness:loader_write -- --phases write crash full --bundle B.tar \\
+    bazel run //pi/hitl/harness:loader_write -- --phases write crash full stay --bundle B.tar \\
         --app-ota A.ota --loader L.bin --loader-other L2.bin --loader-crash LC.bin \\
         --ota-sign ota_sign --key keys/test.key --restore-bundle R.tar --restore-version 1.19.5
 """
@@ -26,6 +29,7 @@ import argparse
 import asyncio
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -330,6 +334,34 @@ def phase_stay(h: Hold, a) -> None:
     h.update(a.app_ota, "an update through the loader the stay proved")
 
 
+FACTORY_OFF = 0x10000  # firmware/loader/partitions_ota.csv: the loader (factory) partition
+FACTORY_PROBE = 0x1000  # its first sector: block 0, the first one a write erases
+
+
+def factory_digest(r, tag: str) -> str:
+    """sha256 of the loader partition's first sector, read over USB (the console must be
+    closed; esptool resets the board after it). "" if the read failed."""
+    f = f"{r.tmp}/factory-{tag}.bin"
+    p = r.ssh_serialized(
+        f'esptool --chip esp32c6 -p "$HITL_TTY" --before {r.esptool_before} --after hard_reset '
+        f"read_flash {FACTORY_OFF:#x} {FACTORY_PROBE:#x} {f} && sha256sum {f} && rm -f {f}",
+        capture=True,
+        timeout=120,
+    )
+    m = re.search(r"\b([0-9a-f]{64})\b", p.stdout or "")
+    return m.group(1) if p.returncode == 0 and m else ""
+
+
+def nothing_erased(before: str, after: str) -> tuple[bool, str]:
+    """The loader's first sector is the same after a refused write as before it."""
+    if not before or not after:
+        return (
+            False,
+            f"factory sector not read (before {before[:12] or '?'}, after {after[:12] or '?'})",
+        )
+    return before == after, f"factory sector 0 {before[:12]} -> {after[:12]}"
+
+
 def phase_full(h: Hold, a, r) -> None:
     good_m, _ = a.signed_good
     ssid, psk = r.wifi()
@@ -342,6 +374,7 @@ def phase_full(h: Hold, a, r) -> None:
         (remote,) = r.scp_to([img])
     con = h.con
     con.close()
+    before = factory_digest(r, "before")
     r.ssh_serialized(
         f'esptool --chip esp32c6 -p "$HITL_TTY" --before {r.esptool_before} '
         f"--after hard_reset write_flash 0x9000 {remote} && rm -f {remote}",
@@ -356,10 +389,12 @@ def phase_full(h: Hold, a, r) -> None:
     )
     time.sleep(25)
     h.begin_expect(good_m, "store_full", "a loader write with the store full does not begin")
-    t0 = time.monotonic()
-    h.check(h.con.ask("", r"\[ldrw\] block 0", 3, since=t0) is None, "nothing was erased")
     st = h.status()
     h.check(st is not None, "the lamp still answers")
+    # Read over USB, not inferred from the console: the loader's first sector is unchanged.
+    h.con.close()
+    ok, why = nothing_erased(before, factory_digest(r, "after"))
+    h.check(ok, f"nothing was erased ({why})")
 
 
 def run(a) -> int:
@@ -372,7 +407,16 @@ def run(a) -> int:
         a.signed_other = signed(a.ota_sign, a.key, a.loader_other, a.loader_version, d)
         a.signed_crash = signed(a.ota_sign, a.key, a.loader_crash, a.loader_version, d)
     fails: list[str] = []
+    stopped = False
+
+    def _term(signum, _frame):
+        raise SystemExit(f"stopped by signal {signum}")
+
+    signal.signal(signal.SIGTERM, _term)  # a stop at the hold limit still restores the board
     for phase in a.phases:
+        if stopped:
+            fails.append(f"{phase}: not run (stopped)")
+            continue
         with ExitStack() as stack:
             r = Reservation(
                 server=a.server or None, owner=a.owner, sku="esp32c6", device=a.unit or None
@@ -399,7 +443,7 @@ def run(a) -> int:
                     timeout=300,
                 )
                 if fp.returncode != 0:
-                    raise SystemExit(f"flash rc={fp.returncode}")
+                    raise RuntimeError(f"flash rc={fp.returncode}")
                 size = re.search(
                     r"(\d+)MB flash", (fp.stdout or "") + (getattr(fp, "stderr", None) or "")
                 )
@@ -421,15 +465,21 @@ def run(a) -> int:
                     "full": lambda: phase_full(h, a, r),
                     "stay": lambda: phase_stay(h, a),
                 }[phase]()
-            except Exception as e:  # noqa: BLE001
+            except (
+                BaseException
+            ) as e:  # noqa: BLE001 - a stop from outside too: the restore still runs
                 (h.fails if h else fails).append(f"{phase}: {e!r}")
+                stopped = stopped or not isinstance(e, Exception)
             finally:
                 if h and a.out:
                     os.makedirs(a.out, exist_ok=True)
                     with open(os.path.join(a.out, f"serial-{phase}.log"), "w") as f:
                         f.write("\n".join(x for _, x in h.con.lines))
                 if h:
-                    h.con.close()
+                    try:
+                        h.con.close()
+                    except BaseException:  # noqa: BLE001
+                        pass
                 rb = os.path.basename(a.restore_bundle)
                 ok = False
                 for attempt in (1, 2):  # bounded: one retry, then reported, never a loop
@@ -450,13 +500,22 @@ def run(a) -> int:
                         _log(
                             f"[restore] {rb} (try {attempt}): rc={fp.returncode}, {a.restore_version} read back: {ok}"
                         )
-                    except Exception as e:  # noqa: BLE001
+                    except (
+                        BaseException
+                    ) as e:  # noqa: BLE001 - a stop mid-restore: the second try still runs
                         _log(f"[restore] {rb} (try {attempt}): {e!r}")
+                        stopped = stopped or not isinstance(e, Exception)
                     if ok:
                         break
                 if not ok:
                     fails.append(f"{phase}: restore to {a.restore_version} not confirmed")
+                    _log(
+                        f"CLEANUP INCOMPLETE {r._unit} phase {phase}: {a.restore_version} not read back"
+                    )
+                else:
+                    _log(f"PUBLISHED BACK {r._unit} phase {phase}")
             fails += [f"{phase}: {x}" for x in (h.fails if h else [])]
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     _log(f"restarts over all phases: {Hold.restarts}")
     _log(f"RESULT {'FAIL ' + '; '.join(fails) if fails else 'PASS'}")
     return 1 if fails else 0
@@ -464,7 +523,7 @@ def run(a) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--phases", nargs="+", default=["write", "crash", "full"])
+    ap.add_argument("--phases", nargs="+", default=["write", "crash", "full", "stay"])
     ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "loader_write"))
     ap.add_argument("--unit", default=os.environ.get("HITL_DEVICE"))
