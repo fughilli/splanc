@@ -92,6 +92,8 @@ class Lamp implements OtaDevice {
   getOtaStatus(): Promise<OtaStatusFlat> {
     return Promise.resolve(this.st("STATE_IDLE", "", 0));
   }
+  /** This package is refused at its first block: older than the lamp's proven updater. */
+  noMarker = 0;
   async otaBegin(m: Uint8Array): Promise<OtaStatusFlat> {
     const dv = new DataView(m.buffer, m.byteOffset);
     const version = dv.getUint32(0, true);
@@ -130,6 +132,7 @@ class Lamp implements OtaDevice {
     assert.equal(offset, this.took.length);
     assert.equal(Math.floor(offset / LOADER_RECORD), Math.floor((offset + data.length - 1) / LOADER_RECORD), "one record per chunk");
     this.chunks.push([offset, data.length]);
+    if (this.noMarker === this.session?.version && offset + data.length >= LOADER_RECORD) return this.st("STATE_FAILED", "no_marker", 0);
     const start = offset - (offset % LOADER_RECORD);
     this.took.push(...data);
     const end = this.took.length === STREAM || this.took.length % LOADER_RECORD === 0;
@@ -198,6 +201,19 @@ test("an updater that gave up here is replaced by the one to go back to", async 
   alone.failedHere = 2;
   await assert.rejects(prepareUpdater(alone, { loader: loaderPkg(2) }), code("loader_failed_here"));
   await assert.rejects(prepareUpdater(new Lamp(), {}), code("no_package"));
+});
+
+test("a lamp with a proven newer updater refuses the earlier one: nothing left to do, no error", async () => {
+  const lamp = new Lamp();
+  lamp.failedHere = 2;
+  lamp.noMarker = 1;
+  assert.equal(await prepareUpdater(lamp, { loader: loaderPkg(2), back: loaderPkg(1) }), "working");
+  assert.deepEqual(lamp.begins, [2, 1], "asked once");
+  // The new updater itself refused that way is an error: the file is not right for the lamp.
+  const other = new Lamp();
+  other.noMarker = 2;
+  await assert.rejects(prepareUpdater(other, { loader: loaderPkg(2), back: loaderPkg(1) }), code("no_marker"));
+  assert.deepEqual(other.begins, [2]);
 });
 
 test("other refusals end it with words for them, and the other package isn't tried", async () => {
