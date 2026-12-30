@@ -4978,6 +4978,7 @@ py_binary(
         "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
+        "//firmware/ota:ota_sign",
         "//fx_compiler:fx_compile",
         "@hitl_reserve//cmd/hitl",
     ],
