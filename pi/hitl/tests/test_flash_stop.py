@@ -22,14 +22,15 @@ HARNESS = os.path.dirname(os.path.abspath(hitl_client.__file__))
 # Stands in for `ssh user@host ARGS...`: like ssh, joins ARGS into one shell command here.
 FAKE_SSH = "import os, sys\nos.execvp('sh', ['sh', '-c', ' '.join(sys.argv[2:])])\n"
 
-# A flash that takes STEPS x 0.1 s and only ends the image with DONE when complete.
+# A flash that takes STEPS x 0.1 s and only ends the image with DONE when complete. Its
+# process id is in hitl-flash.pid while it runs (tearDown).
 FAKE_FLASH = textwrap.dedent(
     """\
     #!/bin/sh
-    out="$1"; : > "$out"
+    out="$1"; echo $$ > "$0.pid"; : > "$out"
     i=0
     while [ $i -lt "$STEPS" ]; do echo "chunk $i" >> "$out"; sleep 0.1; i=$((i+1)); done
-    echo DONE >> "$out"
+    echo DONE >> "$out"; rm "$0.pid"
     """
 )
 
@@ -68,7 +69,27 @@ class FlashStopTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""))
 
     def tearDown(self) -> None:
+        # Past the limit the stop leaves the flash running (on a rig: at the far end of the
+        # ssh). End it first: its next write would put the image back into the folder while
+        # that is being deleted (#2466).
+        try:
+            with open(os.path.join(self.tmp.name, "hitl-flash.pid")) as f:
+                pid = int(f.read())
+            os.kill(pid, signal.SIGKILL)
+        except (FileNotFoundError, ProcessLookupError):
+            pass  # it finished by itself
+        else:
+            end = time.monotonic() + 10
+            while self._runs(pid):
+                self.assertLess(time.monotonic(), end, "the fake flash did not end")
+                time.sleep(0.01)  # waitfor-exempt: bounded by `end`
         self.tmp.cleanup()
+
+    @staticmethod
+    def _runs(pid: int) -> bool:
+        """False once it is gone, or dead and not yet collected by init (a zombie)."""
+        ps = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+        return ps.stdout.strip()[:1] not in ("", "Z")
 
     def _run(self, steps: int, limit: float, group: bool) -> tuple[int, str, str]:
         env = dict(self.env, STEPS=str(steps), HITL_FLASH_STOP_LIMIT_S=str(limit))
