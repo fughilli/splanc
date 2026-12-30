@@ -35,7 +35,10 @@ fn id(i: usize) -> NodeId {
 /// The radiolarians (§10.1): fixtures on a 3 m circle (3–6 m apart), in metal enclosures
 /// (15 dB each way, an estimate until R0 measures it), clocks off by up to ~0.2 s and ±20 ppm.
 fn room(n: usize, seed: u64) -> World {
-    let mut w = World::new(RadioModel::default(), seed);
+    room_in(World::new(RadioModel::default(), seed), n)
+}
+
+fn room_in(mut w: World, n: usize) -> World {
     for i in 0..n {
         let a = i as f64 * std::f64::consts::TAU / n as f64;
         let place = Placement {
@@ -5505,5 +5508,48 @@ fn a_room_full_of_lamps_shares_one_time() {
 fn two_full_rooms_joined_by_one_lamp_share_one_time() {
     for (between, seed) in [(1, 1), (1, 2), (2, 3)] {
         many_lamps_share_one_time(10, between, 300, seed);
+    }
+}
+
+/// The firmware's own 802.11 backhaul, at the pace of real boards: four lamps join and
+/// every one answers every command in time.
+#[test]
+fn a_small_room_answers_over_the_firmware_radio() {
+    for gateway_ms in [1, 2] {
+        let mut w = World::new(RadioModel::default(), 9_100);
+        w.real_radio();
+        let mut w = room_in(w, 5);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2, 3, 4], &c, 300, 60_000);
+        w.unlock_and_sync(GW, SESSION, &[0, 1, 2, 3, 4], 60_000).expect("session");
+        (1..5).for_each(|i| report_status(&mut w, i));
+        w.run_until(60_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).count() == 4);
+        w.like_boards(gateway_ms);
+        w.run_ms(5_000);
+        let mut seen: std::collections::BTreeSet<(usize, u32)> = Default::default();
+        for op in 101..=120u32 {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &[0xfa, 0x01, 5, 0x0d, 0, 0, 0, 0x3f], 31, 2_000_000).expect("send");
+            let mut done = None;
+            for ms in 1..2_500 {
+                w.run_ms(1);
+                for i in 1..5 {
+                    for (_, origin, op_id, inner) in w.nodes[i].controls() {
+                        if seen.insert((i, op_id)) {
+                            let arm = splanc_mesh::gateway::relay_arm(&inner).map_or(0, |a| a as u8);
+                            let _ = w.nodes[i].stack.reply(origin, &ReplyMsg { op_id, status: Status::Ok, arm, code: 0 });
+                        }
+                    }
+                }
+                if let Some(r) = w.nodes[GW].stack.fanout.take_done_op(op) {
+                    done = Some((ms, (0..r.n).filter(|&k| r.status[k] == Status::Ok).count()));
+                    break;
+                }
+            }
+            let (ms, ok) = done.expect("a result");
+            assert_eq!(ok, 4, "gateway {gateway_ms} ms, command {op}");
+            assert!(ms < 1_500, "gateway {gateway_ms} ms, command {op}: {ms} ms");
+            w.run_ms(1_000);
+        }
     }
 }

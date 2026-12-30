@@ -43,8 +43,11 @@ use splanc_mesh::blob::{id_of, sha256, BlobDone, BlobId, BlobStore, Hash, SceneM
 use splanc_mesh::gateway::{ReplyMsg, Status};
 use splanc_mesh::ports::{ControlHeader, Port, Targets};
 use splanc_mesh::stack::{CustodianStore, Event, MeshStack, SendError, StackConfig, FETCH_TIMEOUT_US};
+use splanc_mesh::wifi_p2p::WifiP2p;
 use swarm_net::mesh::Relay;
 use swarm_net::update::Flash;
+
+pub mod real_radio;
 
 /// The mesh payload capacity on 802.11 (§5.2).
 pub const P: usize = 200;
@@ -260,6 +263,8 @@ struct Tx {
     bytes: Vec<u8>,
     dst: Option<NodeId>,
     rate: Rate,
+    /// Sent by the firmware's backhaul ([`real_radio`]): `bytes` is the whole 802.11 frame.
+    real: bool,
 }
 
 /// A node's broadcast rate controller (Q12; design §4.6). Its feedback is its neighbours'
@@ -297,6 +302,10 @@ struct Station {
     /// The last time beacon's completion on this node's clock (M4), until taken.
     stamp: Option<TxStamp>,
     rx: VecDeque<(i64, Vec<u8>, RxMeta)>,
+    /// With the firmware's backhaul ([`real_radio`]): the frame it armed, and those it heard.
+    armed: Option<real_radio::Armed>,
+    heard: Vec<real_radio::Heard>,
+    hold_until: i64,
     last_tx_us: Option<i64>,
     ctl: RateCtl,
     /// The 802.11 channel the radio is on (0: every channel, the default single-channel
@@ -481,6 +490,19 @@ impl Medium {
                 continue;
             }
             self.stats.receptions += 1;
+            if self.air[tx_i].real {
+                let jitter = ((self.rand() * 2.0 - 1.0) * self.m.jitter_us as f64) as i64;
+                let x = &self.air[tx_i];
+                let h = real_radio::Heard { bytes: x.bytes.clone(), rssi: rssi.round().clamp(-128.0, 0.0) as i8, rate, rx_us: self.local(to, start) + jitter + self.late[to] };
+                let mac = real_radio::mac_of(self.st[to].id);
+                self.st[to].heard.push(h);
+                // The MAC confirms a frame for it at once, whatever becomes of it later; the
+                // ACK crosses the same lossy link.
+                if self.st[from].armed.as_ref().is_some_and(|a| a.to == Some(mac)) && self.rand() >= self.loss[to][from] {
+                    self.st[from].armed.as_mut().unwrap().acked = true;
+                }
+                continue;
+            }
             if robust[to] {
                 got_robust += 1;
             }
@@ -544,8 +566,13 @@ impl Medium {
                     self.st[i].attempt_us = None;
                     continue;
                 };
-                let rate = self.rate_of(i);
-                let air = rate.airtime_us(bytes.len());
+                let real = self.st[i].armed.as_ref().map(|a| a.rate);
+                let rate = real.unwrap_or_else(|| self.rate_of(i));
+                // (A whole frame has its header in it.)
+                let air = rate.airtime_us(bytes.len() - if real.is_some() { ledmapper_netstack::p2p::OVERHEAD } else { 0 });
+                if let Some(a) = self.st[i].armed.as_mut() {
+                    a.end = Some(self.now + air);
+                }
                 self.stats.frames += 1;
                 self.stats.airtime_us += air;
                 if stamp {
@@ -556,7 +583,7 @@ impl Medium {
                     self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15, air_us: air as u16 });
                 }
                 self.sniffer.push(Sniffed { from: i, start_us: self.now, bytes: bytes.clone() });
-                self.air.push(Tx { from: i, start: self.now, end: self.now + air, bytes, dst, rate });
+                self.air.push(Tx { from: i, start: self.now, end: self.now + air, bytes, dst, rate, real: real.is_some() });
                 self.st[i].last_tx_us = Some(self.now);
                 let b = self.backoff();
                 let p = self.st[i].place;
@@ -625,7 +652,7 @@ impl Air {
     fn add(&self, id: NodeId, place: Placement) -> usize {
         let mut m = self.0.borrow_mut();
         let i = m.st.len();
-        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), last_tx_us: None, ctl: RateCtl::default(), chan: 0 });
+        m.st.push(Station { place, id, online: false, queue: VecDeque::new(), attempt_us: None, stamp: None, rx: VecDeque::new(), armed: None, heard: Vec::new(), hold_until: 0, last_tx_us: None, ctl: RateCtl::default(), chan: 0 });
         for row in m.shadow.iter_mut() {
             row.push((0.0, 0));
         }
@@ -721,6 +748,10 @@ impl Air {
 pub struct SimPort {
     air: Air,
     index: usize,
+    /// The firmware's backhaul instead of the plain port ([`World::real_radio`]).
+    pub wifi: Option<Box<WifiP2p>>,
+    /// Frames the mesh took from `wifi`.
+    pub taken: u32,
 }
 
 impl Backhaul for SimPort {
@@ -733,10 +764,16 @@ impl Backhaul for SimPort {
     }
 
     fn take_tx_stamp(&mut self) -> Option<TxStamp> {
+        if let Some(w) = &mut self.wifi {
+            return w.take_tx_stamp();
+        }
         self.air.0.borrow_mut().st[self.index].stamp.take()
     }
 
     fn send_class(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass) -> Result<(), Busy> {
+        if let Some(w) = &mut self.wifi {
+            return w.send_class(frame, dst, class);
+        }
         assert!(frame.len() <= MTU, "frame of {} bytes over the MTU", frame.len());
         let mut m = self.air.0.borrow_mut();
         let (qmax, now, i) = (m.m.queue, m.now, self.index);
@@ -759,6 +796,11 @@ impl Backhaul for SimPort {
     }
 
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta> {
+        if let Some(w) = &mut self.wifi {
+            let m = w.recv(buf);
+            self.taken += m.is_some() as u32;
+            return m;
+        }
         let mut m = self.air.0.borrow_mut();
         let now = m.now;
         let s = &mut m.st[self.index];
@@ -771,14 +813,42 @@ impl Backhaul for SimPort {
         Some(RxMeta { len: n, ..meta })
     }
 
-    fn may_send(&self, _now_us: i64) -> bool {
+    fn may_send(&self, now_us: i64) -> bool {
+        if let Some(w) = &self.wifi {
+            return w.may_send(now_us);
+        }
         let m = self.air.0.borrow();
         m.st[self.index].queue.len() < m.m.queue
+    }
+
+    fn links(&self, now_us: i64, out: &mut [splanc_mesh::topo::Link]) -> usize {
+        self.wifi.as_ref().map_or(0, |w| w.links(now_us, out))
+    }
+
+    fn opened(&mut self, now_us: i64, meta: &RxMeta, src: NodeId) {
+        if let Some(w) = &mut self.wifi {
+            w.opened(now_us, meta, src);
+        }
+    }
+
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        if let Some(w) = &mut self.wifi {
+            w.peer_away(now_us, node);
+        }
+    }
+
+    fn set_readable(&mut self, r: splanc_mesh::backhaul::Readable) {
+        if let Some(w) = &mut self.wifi {
+            w.set_readable(r);
+        }
     }
 }
 
 impl LegHost for SimPort {
-    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], _keep_free: usize) -> bool {
+    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], keep_free: usize) -> bool {
+        if let Some(w) = &mut self.wifi {
+            return w.inject_rx(meta, payload, keep_free);
+        }
         let mut m = self.air.0.borrow_mut();
         let now = m.now;
         m.st[self.index].rx.push_back((now, payload.to_vec(), meta));
@@ -791,11 +861,17 @@ impl LegHost for SimPort {
         mac
     }
     fn clock_us(&self) -> i64 {
+        if let Some(w) = &self.wifi {
+            return w.clock_us();
+        }
         0
     }
     /// Whether `node` is on the air within this device's hearing (the firmware: a neighbour
     /// heard recently), so a unicast to it needs no BLE link.
-    fn reaches(&self, node: NodeId, _now_us: i64) -> bool {
+    fn reaches(&self, node: NodeId, now_us: i64) -> bool {
+        if let Some(w) = &self.wifi {
+            return w.reaches(node, now_us);
+        }
         let m = self.air.0.borrow();
         let Some(j) = m.st.iter().position(|s| s.id == node) else { return false };
         j != self.index && m.st[j].online && m.extra[j][self.index].is_some() && m.rssi(j, self.index).is_some_and(|r| r >= Rate::Dsss1.sensitivity_dbm())
@@ -977,6 +1053,15 @@ pub struct SimNode {
     pub looks: bool,
     /// Its player can't show what it is sent (every scene fails): it stays behind.
     pub stuck: bool,
+    /// Milliseconds from the end of one pass of its main loop to the next
+    /// ([`World::like_boards`]). On a C6 it grows with the LEDs it drives.
+    pub pass_ms: i64,
+    /// What each frame it takes in adds to that pass (µs): opening it, and the mesh's work.
+    pub frame_us: i64,
+    /// Its next pass, and from when until when this one sends ([`real_radio`]; global time).
+    next_pass: i64,
+    pump_from: i64,
+    pump_until: i64,
 }
 
 /// A group effect's id in the simulator.
@@ -1047,6 +1132,7 @@ pub struct World {
     pub admin: AdminSigner,
     pub mesh_id: u32,
     pub ble: BleSim,
+    real_radio: bool,
 }
 
 /// The BLE side of the world (design §7): who hears whose adverts, and the links.
@@ -1335,12 +1421,13 @@ impl World {
             admin: AdminSigner::from_secret(admin_secret, mesh_id),
             mesh_id,
             // (Seeded, or every run would see the same packets on its links.)
+            real_radio: false,
             ble: BleSim { rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, late_most: 1, interval_us: BLE_INTERVAL_US, ..BleSim::default() },
         }
     }
 
     fn make_stack(&self, index: usize, id: NodeId, class: Class, counter_mark: u64) -> Stack {
-        let mut port = WithBle::new(SimPort { air: self.air.clone(), index });
+        let mut port = WithBle::new(SimPort { air: self.air.clone(), index, wifi: self.real_radio.then(|| real_radio::wifi(id, self.mesh_id)), taken: 0 });
         // The firmware lends the link's memory per link; the sim keeps one lent.
         port.ble.lend(Box::leak(Box::new(LinkMem::new())));
         let fw_key = swarm_net::crypto::signing::p256_public_key(&FW_SECRET);
@@ -1379,6 +1466,11 @@ impl World {
             radio_ch: 0,
             looks: false,
             stuck: false,
+            pass_ms: 1,
+            frame_us: 0,
+            next_pass: 0,
+            pump_from: 0,
+            pump_until: 0,
         });
         index
     }
@@ -1407,6 +1499,8 @@ impl World {
         m.st[i].online = false;
         m.st[i].queue.clear();
         m.st[i].rx.clear();
+        m.st[i].armed = None;
+        m.st[i].heard.clear();
         m.st[i].attempt_us = None;
     }
 
@@ -1445,16 +1539,64 @@ impl World {
         self.air.0.borrow().local(i, self.now)
     }
 
+    /// From now on every device added sends and receives through the firmware's own 802.11
+    /// backhaul ([`real_radio`]). Call it before [`World::add`], and set each device's
+    /// [`SimNode::pass_ms`] to what its LEDs make it.
+    pub fn real_radio(&mut self) {
+        assert!(self.nodes.is_empty(), "before the first device");
+        self.real_radio = true;
+    }
+
+    /// The pace of C6 boards with 60 LEDs (measured, see [`real_radio`]); device 0 is the
+    /// gateway, which reads faster: every `gateway_ms`, 1 and 2 bracket the board.
+    pub fn like_boards(&mut self, gateway_ms: i64) {
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            n.pass_ms = if i == 0 { gateway_ms } else { 3 };
+            n.frame_us = 220;
+        }
+    }
+
+    /// The air up to `to`, with the radios of the devices that are sending served all along.
+    fn radios(&mut self, to: i64) {
+        let mut t = self.now;
+        while t < to {
+            t = (t + real_radio::STEP_US).min(to);
+            self.air.0.borrow_mut().advance(t);
+            for n in &mut self.nodes {
+                let (online, local) = {
+                    let m = self.air.0.borrow();
+                    (m.st[n.index].online, m.local(n.index, t))
+                };
+                let w = n.stack.node.backhaul.inner.wifi.as_mut().unwrap();
+                real_radio::receive(w, &self.air, n.index);
+                if !online || t < n.pump_from || t > n.pump_until {
+                    continue;
+                }
+                w.pump(local, &mut real_radio::SimRadio { air: self.air.clone(), index: n.index });
+                if !w.inflight() {
+                    n.pump_until = 0; // nothing in the air: the pass goes on, and the next starts after the rest of it
+                    n.next_pass = t + n.pass_ms * 1_000;
+                }
+            }
+        }
+    }
+
     /// Advance `ms` milliseconds: the channel, then every powered device ticks on its clock.
     pub fn run_ms(&mut self, ms: i64) {
         let end = self.now + ms * 1_000;
         let mut renew: Vec<(usize, u32, u32)> = Vec::new();
         while self.now < end {
+            if self.real_radio {
+                self.radios(self.now + self.tick_us);
+            }
             self.now += self.tick_us;
             self.air.0.borrow_mut().advance(self.now);
             for k in 0..self.nodes.len() {
                 let i = self.nodes[k].index;
                 if !self.air.0.borrow().st[i].online {
+                    continue;
+                }
+                if self.now < self.nodes[k].next_pass {
                     continue;
                 }
                 let local = self.local(i);
@@ -1469,11 +1611,16 @@ impl World {
                         a.st[i].chan = ch;
                     }
                 }
+                let frames = n.stack.node.backhaul.inner.taken;
                 let mut evs = Vec::new();
                 n.stack.tick_blobs(local, &mut n.flash, &mut n.blobs, &mut self.scratch, &mut |e| evs.push((now, Ev::from(e))));
                 // The low-priority crypto task gets one job per tick (a few ms of CPU on a C6
                 // in the gaps between render frames; here it is free).
                 n.stack.run_crypto(local);
+                let work = (n.stack.node.backhaul.inner.taken - frames) as i64 * n.frame_us;
+                n.pump_from = now + work;
+                n.pump_until = n.pump_from + real_radio::PUMP_US;
+                n.next_pass = if self.real_radio { n.pump_until } else { now } + n.pass_ms * 1_000;
                 if let Some(st) = n.store.as_mut() {
                     n.stack.pump_custodian(local, st);
                 }
@@ -1744,8 +1891,8 @@ mod air_tests {
         let b = air.add(2, Placement { clock_offset_us: 1_000_000, clock_ppm: 100.0, ..Placement::at(3.0, 0.0) });
         air.0.borrow_mut().st[a].online = true;
         air.0.borrow_mut().st[b].online = true;
-        let mut pa = SimPort { air: air.clone(), index: a };
-        let mut pb = SimPort { air: air.clone(), index: b };
+        let mut pa = SimPort { air: air.clone(), index: a, wifi: None, taken: 0 };
+        let mut pb = SimPort { air: air.clone(), index: b, wifi: None, taken: 0 };
         air.0.borrow_mut().advance(10_000_000);
         pa.send(&[1; 100], None).unwrap();
         air.0.borrow_mut().advance(10_010_000);
@@ -1771,8 +1918,8 @@ mod air_tests {
         for i in [a, b, c] {
             air.0.borrow_mut().st[i].online = true;
         }
-        let mut pa = SimPort { air: air.clone(), index: a };
-        let mut pc = SimPort { air: air.clone(), index: c };
+        let mut pa = SimPort { air: air.clone(), index: a, wifi: None, taken: 0 };
+        let mut pc = SimPort { air: air.clone(), index: c, wifi: None, taken: 0 };
         // Force both to start together.
         pa.send(&[1; 200], None).unwrap();
         pc.send(&[2; 200], None).unwrap();
@@ -1790,8 +1937,8 @@ mod air_tests {
         for i in [a, b, c] {
             air.0.borrow_mut().st[i].online = true;
         }
-        let mut pa = SimPort { air: air.clone(), index: a };
-        let mut pb = SimPort { air: air.clone(), index: b };
+        let mut pa = SimPort { air: air.clone(), index: a, wifi: None, taken: 0 };
+        let mut pb = SimPort { air: air.clone(), index: b, wifi: None, taken: 0 };
         pa.send(&[1; 200], None).unwrap();
         pb.send(&[2; 200], None).unwrap();
         {
