@@ -117,6 +117,6 @@ jobs:
         run: |
           bazel test -c opt --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors \
             //firmware/player_app:member_topics_test //firmware/player_app:topic_pool_test \
-            //firmware/player_app:mini_power_test //firmware/player_app:led_ceiling_test //firmware/player_app:mesh_ffi_test \
+            //firmware/player_app:mini_power_test //firmware/player_app:led_ceiling_test //firmware/player_app:led_output_test //firmware/player_app:led_output_paths_test //firmware/player_app:mesh_ffi_test \
             //firmware/player_app:never_pins_test //firmware/player:session_test \
             //firmware/loader:layout_8mb_test

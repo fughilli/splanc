@@ -4313,7 +4313,11 @@ static IdentifyFrame s_identify;  // identify_blink_frame's result (render task 
 // board's current limiter and, on splanc.mini, a ceiling (mini_board.h kMappingMax) act here.
 static inline Rgb raw_led(const uint8_t *c, uint32_t board_q8) {
 #if defined(LM_BOARD_SPLANC_MINI)
-  const LedPx p = led_under(c, mini_board::kMappingMax);
+  uint32_t most = mini_board::kMappingMax;
+#if defined(LM_MINI_12V_CEILING_PCT)
+  if (const uint32_t c12 = mini_board::out_ceiling(); c12 < 255) most = c12;
+#endif
+  const LedPx p = led_under(c, most);
   return Rgb((uint8_t)((p.c[0] * board_q8) >> 8), (uint8_t)((p.c[1] * board_q8) >> 8),
              (uint8_t)((p.c[2] * board_q8) >> 8));
 #else
@@ -4637,8 +4641,12 @@ static uint32_t render_once() {
   // The board's current limiter (splanc.mini: the input's power budget; 256 elsewhere).
   const uint16_t board_q8 = mini_board::limit_q8();
   if (board_q8 < 256) power_q8 = (uint16_t)(((uint32_t)power_q8 * board_q8) >> 8);
-  g_frame_scale = power_q8 >= 256 ? g_brightness
-                                  : (uint8_t)(((uint32_t)g_brightness * power_q8) >> 8);
+  uint8_t level = g_brightness;
+#if defined(LM_MINI_12V_CEILING_PCT)
+  // The LED driver holds the ceiling; a level under it keeps the content's contrast.
+  if (const uint32_t c = mini_board::out_ceiling(); level > c) level = (uint8_t)c;
+#endif
+  g_frame_scale = power_q8 >= 256 ? level : (uint8_t)(((uint32_t)level * power_q8) >> 8);
 #if defined(LM_PDM)
   g_scale_q16 = (uint32_t)(((uint64_t)(g_brightness == 255 ? 65536u : g_brightness * 257u) *
                             lm_power_level_q16()) >> 16);

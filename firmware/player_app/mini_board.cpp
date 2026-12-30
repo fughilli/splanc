@@ -50,7 +50,7 @@ volatile bool g_bus_held = false;      // the bus lines are held low: transfers 
 volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the expander in reset
 // Since the last status line: the longest gap between rounds, and the longest round itself.
 volatile uint32_t g_gap_max_ms = 0, g_round_max_us = 0;
-volatile bool g_want_12v = false;
+volatile bool g_want_12v = false, g_sel_12v = false;
 bool g_boot_12v = false;     // the stored setting, after the fail-safe
 bool g_boot_12v_ok = false;  // 12 V has held since that setting was made
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
@@ -374,6 +374,12 @@ void rail_soft_ramp(uint32_t t0) {
   pin_out(kGpioRail12V, 1);
 }
 
+void ceiling_note() {
+#if defined(LM_MINI_12V_CEILING_PCT)
+  Log().printf("[mini] 12 V: output capped at %d %%\n", LM_MINI_12V_CEILING_PCT);
+#endif
+}
+
 // The expander's reset line: held low drops both eFuse enables to their pull-downs.
 void exp_reset_apply() { gpio_set_level((gpio_num_t)kGpioExpReset, !(g_bus_dead || g_wdog_held || g_exp_gone)); }
 
@@ -617,7 +623,9 @@ void task(void *) {
       g_trace.n = 0;
       trace_t0 = now;
       tracing = true;
+      g_sel_12v = ro.sel_12v;
       if (ro.sel_12v) {
+        ceiling_note();
         rail_soft_ramp(trace_t0);
       } else {
         gpio_set_level((gpio_num_t)kGpioRail12V, 0);
@@ -933,6 +941,7 @@ void begin() {
   else if (g_trace.magic != kTraceMagic) g_trace.n = 0;
   Log().printf("[mini] board driver: rail %s requested, ports %s%s\n", g_want_12v ? "12 V" : "5 V",
                (g_port_want & 1) ? "0" : "-", (g_port_want & 2) ? "1" : "-");
+  if (g_want_12v) ceiling_note();
   // Qwiic port power (TPS2552 switch, IO8 active low): on by default, so a module on the port
   // is on the sensor bus when sensor_begin probes it (begin runs right after; the driver VM
   // and scan_i2c bring the bus up on demand either way).
@@ -955,6 +964,11 @@ void begin() {
 }
 
 uint16_t limit_q8() { return g_limit_q8; }
+
+#if defined(LM_MINI_12V_CEILING_PCT)
+static_assert(LM_MINI_12V_CEILING_PCT > 0 && LM_MINI_12V_CEILING_PCT <= 100);
+uint32_t out_ceiling() { return g_want_12v || g_sel_12v ? 255u * LM_MINI_12V_CEILING_PCT / 100 : 255u; }
+#endif
 
 void snapshot(Snapshot *out) {
   taskENTER_CRITICAL(&g_mux);

@@ -1,4 +1,7 @@
 #include "firmware/player_app/ws2812.h"
+#if defined(LM_MINI_12V_CEILING_PCT)
+#error "the ceiling at 12 V is in ws2812_parlio.cpp only"
+#endif
 
 #include <driver/rmt_encoder.h>
 #include <driver/rmt_tx.h>

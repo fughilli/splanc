@@ -47,6 +47,11 @@ void begin();
 // The brightest the mapping pattern and the counting probe get (25 %): they are full-scale
 // colours on every LED, for minutes, and the app chooses their level.
 constexpr uint32_t kMappingMax = 63;
+#if defined(LM_MINI_12V_CEILING_PCT)
+// DEMO ONLY: the brightest an LED gets while the rail is at 12 V or is to go there, 255 = no
+// ceiling. The LED driver applies it to all light data (any task; lock-free).
+uint32_t out_ceiling();
+#endif
 // The current limiter's scale for this frame, 256 = unlimited (render task; lock-free).
 uint16_t limit_q8();
 // Copy the latest state (any task).

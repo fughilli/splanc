@@ -33,6 +33,10 @@
 #include <cstring>
 
 #include "firmware/player_app/ws2812.h"
+#if defined(LM_MINI_12V_CEILING_PCT)
+#include "firmware/player_app/led_ceiling.h"
+#include "firmware/player_app/mini_board.h"
+#endif
 
 #ifndef LM_MAX_LEDS
 #error "LM_MAX_LEDS must be defined by the build — see //firmware/player_app:led_caps.bzl"
@@ -193,10 +197,20 @@ void route(int ch) {
   g_routed = ch;
 }
 
+// A pixel as it goes out. The ceiling sits here because every light passes here, whoever drew it.
+#if defined(LM_MINI_12V_CEILING_PCT)
+uint32_t g_ceiling = 0;  // for the frame being staged (ws2812_stage)
+#define LM_PIXEL(px, p)                         \
+  const LedPx px##_ = led_under(p, g_ceiling); \
+  const uint8_t *px = px##_.c
+#else
+#define LM_PIXEL(px, p) const uint8_t *px = p
+#endif
+
 // One lane: `n` pixels from `rgb` in wire order `ord` -> n * 9 bytes.
 void encode_lane(uint8_t *dst, const uint8_t *rgb, uint32_t n, const uint8_t *ord) {
   for (uint32_t i = 0; i < n; i++) {
-    const uint8_t *px = &rgb[3 * i];
+    LM_PIXEL(px, &rgb[3 * i]);
     for (int k = 0; k < 3; k++) {
       const uint32_t s = kSamples[px[ord[k]]];
       *dst++ = static_cast<uint8_t>(s);
@@ -210,10 +224,13 @@ void encode_lane(uint8_t *dst, const uint8_t *rgb, uint32_t n, const uint8_t *or
 // is all-low samples (not zero BITS, which would still pulse high).
 void encode_two(uint8_t *dst, uint32_t len, const uint8_t *rgb0, uint32_t n0, const uint8_t *ord0,
                 const uint8_t *rgb1, uint32_t n1, const uint8_t *ord1) {
+  static constexpr uint8_t kNone[3] = {};
   for (uint32_t i = 0; i < len; i++) {
+    LM_PIXEL(px0, i < n0 ? &rgb0[3 * i] : kNone);
+    LM_PIXEL(px1, i < n1 ? &rgb1[3 * i] : kNone);
     for (int k = 0; k < 3; k++) {
-      const uint32_t s0 = i < n0 ? kSamples[rgb0[3 * i + ord0[k]]] : 0;
-      const uint32_t s1 = i < n1 ? kSamples[rgb1[3 * i + ord1[k]]] : 0;
+      const uint32_t s0 = i < n0 ? kSamples[px0[ord0[k]]] : 0;
+      const uint32_t s1 = i < n1 ? kSamples[px1[ord1[k]]] : 0;
       for (int b = 0; b < 3; b++) {
         const uint16_t w = kSpread[(s0 >> (8 * b)) & 0xff] |
                            static_cast<uint16_t>(kSpread[(s1 >> (8 * b)) & 0xff] << 1);
@@ -282,6 +299,9 @@ void ws2812_stage(const uint8_t *rgb, uint32_t count0, uint32_t count1,
                   const uint8_t *order_override) {
   g_layout = Layout::kNone;
   if (!g_n_chan) return;
+#if defined(LM_MINI_12V_CEILING_PCT)
+  g_ceiling = mini_board::out_ceiling();
+#endif
   if (g_n_chan < 2) count1 = 0;  // no channel 1 configured
   if (count0 + count1 > g_max_leds) return;
   const uint8_t *ord0 = order_override ? order_override : g_order[0];
