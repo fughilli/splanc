@@ -4879,14 +4879,6 @@ fn applied_together(w: &World, op: u32) {
     }
 }
 
-/// Every node applied `op` once. Not on one instant: with 11 or more lamps in range of each
-/// other some keep their own time (#2383). Use [`applied_together`] here once that is fixed.
-fn applied_once(w: &World, op: u32) {
-    for (i, n) in w.nodes.iter().enumerate() {
-        assert_eq!(n.applied.iter().filter(|a| a.op_id == op).count(), 1, "op {op} node {i}: applied once");
-    }
-}
-
 /// #2332: both messages of a share were one unacked broadcast. A member deaf for longer than
 /// the link's retries at the first one never fetched, the gateway waited for it for
 /// FETCH_TIMEOUT_US, and the whole mesh switched 12 s late. The gateway now sends the message
@@ -4979,7 +4971,7 @@ fn a_copy_of_several_packets_goes_out_once() {
         }
     });
     eprintln!("{} members: applied everywhere after {ms} ms", N - 1);
-    applied_once(&w, op);
+    applied_together(&w, op);
     assert!(controls >= 3, "the outbox was kept busy");
     // The second copy (4.5 s) reaches everybody. An answer the gateway drops then (more come in
     // one tick than it keeps, #2386) is asked for by the third one at 8 s.
@@ -4996,7 +4988,7 @@ fn copies_in_a_healthy_large_mesh() {
         let ms = share_with(&mut w, op, |_, _| {});
         let sent = w.nodes[GW].stack.node.net.mesh.stats.originated - sent0;
         eprintln!("{} members, nothing lost: applied everywhere after {ms} ms, {} packets of copies, {sent} sent in all", n - 1, w.nodes[GW].stack.fanout.stats.resent);
-        applied_once(&w, op);
+        applied_together(&w, op);
     }
 }
 
@@ -5009,7 +5001,7 @@ fn a_share_reaches_every_lamp_of_a_healthy_mesh() {
             let mut w = share_mesh_of(n, 5_000 + seed);
             let op = 0x4000_0051;
             let ms = share_with(&mut w, op, |_, _| {});
-            applied_once(&w, op);
+            applied_together(&w, op);
             assert!(ms < 3_000, "{} members, seed {seed}: {ms} ms", n - 1);
         }
     }

@@ -23,3 +23,6 @@ MAC address | (shared/deflog/testdata/.*|web/tests/logRecords\.fixture\.ts) | 02
 LAN address | shared/deflog/testdata/.* | 10\.100\.50\..*
 Wi-Fi name | (shared/deflog/testdata/.*|web/tests/logRecords\.fixture\.ts) | TestWiFi|Cabin-WiFi\.net|02:aa:bb:01:cc:00|02:aa:bb:01:cc:dd|04:05:06:af:b0:09|06:07:08:09:0a:0b|aa:01:bb:cc:02:dd|c2:aa:bb:01:cc:02
 certificate fingerprint | .* | (0123456789abcdef){4}
+
+# Published on splanc.io/privacy: the contact address of the privacy notice.
+email address | docs/privacy\.md | privacy@fug\.studio

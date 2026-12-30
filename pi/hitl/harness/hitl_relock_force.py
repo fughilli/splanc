@@ -122,7 +122,9 @@ async def drive(url: str, fx: dict, n: int) -> None:
                     await c.sock.send(flood)
                     await asyncio.sleep(0.004)
             await _drain(c, 1.0)
-            await asyncio.sleep(1.0)  # room for every relock try before the next load
+            # Room for the usual 5 to 9 relocks (0.2 to 0.3 s each) before the next load. A load
+            # that needs more ends without a kept lock and doesn't count (MIN_VERDICTS).
+            await asyncio.sleep(1.5)
             if i % 20 == 0:
                 _log(f"[rlf] iteration {i}/{n}")
     finally:
