@@ -477,6 +477,12 @@ bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5) {
   return false;
 }
 
+uint32_t c6_bundle_front_end_offset(const C6Bundle& b) {
+  const uint8_t* md5;
+  if (c6_bundle_md5(b, C6_APP0_OFFSET, &md5)) return C6_APP0_OFFSET;
+  return c6_bundle_md5(b, C6_HUGE_APP_APP0, &md5) ? C6_HUGE_APP_APP0 : 0;
+}
+
 bool c6_card_answers(const C6Pins& pins) {
   Ctx c = {};
   const bool up = host_up(c, pins);
@@ -555,14 +561,15 @@ int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(con
     LOG(c, "c6flash: this board has no IO9 wire: the ROM downloader is out of reach\n");
     return C6_FLASH_NO_CARD;
   }
-  // The front end: the bundle's image at C6_APP0_OFFSET, written at huge_app's app0.
+  // The front end, written at huge_app's app0.
   Image im = {};
+  const uint32_t from = c6_bundle_front_end_offset(bundle);
   {
     const uint32_t count = le32(bundle.data + 4);
     const uint8_t* entry = bundle.data + 40;
     const uint8_t* z = entry + count * 28;
     for (uint32_t i = 0; i < count; i++, entry += 28) {
-      if (le32(entry) == C6_APP0_OFFSET) {
+      if (from != 0 && le32(entry) == from) {
         im = {C6_HUGE_APP_APP0, le32(entry + 4), le32(entry + 8), entry + 12, z};
         break;
       }
@@ -570,7 +577,7 @@ int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(con
     }
   }
   if (!im.z) {
-    LOG(c, "c6flash: the bundle has no front end at 0x%x\n", (unsigned)C6_APP0_OFFSET);
+    LOG(c, "c6flash: the bundle has no front end\n");
     return -1;
   }
   const int64_t t0 = esp_timer_get_time();

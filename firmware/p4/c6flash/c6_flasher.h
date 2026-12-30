@@ -81,6 +81,9 @@ size_t c6_flash_dma_size();
 enum { C6_FLASH_WRONG_LAYOUT = -30 };
 constexpr uint32_t C6_APP0_OFFSET = 0x70000;     // the front end in a bundle (our layout's ota_0)
 constexpr uint32_t C6_HUGE_APP_APP0 = 0x10000;   // huge_app's app0 (ota_0)
+// The offset of the front end in a bundle: C6_APP0_OFFSET, or 0x10000 in 1.19.3's and older
+// ones, which were made for huge_app. 0: it has none.
+uint32_t c6_bundle_front_end_offset(const C6Bundle& b);
 // `rom_answered`, when given, runs once the ROM and the stub answer, before anything is
 // written: the player remembers the wire there, so a cut write is retried at the next boot.
 int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...),

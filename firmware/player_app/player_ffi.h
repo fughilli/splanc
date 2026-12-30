@@ -947,6 +947,8 @@ size_t lm_sched_status_line(int64_t now_ms, uint8_t *out, size_t cap);
 size_t lm_sched_loc_record(uint8_t *out);
 // A schedule brightness ramp is running (no per-step log / push).
 bool lm_sched_ramping(void);
+// No ramp is running and no rule fires within `ms`. Under the player mutex.
+bool lm_sched_quiet(uint32_t ms);
 
 // -- Scenes (scene_ffi.rs, docs/design/mesh-messaging.md §4) --------------------------
 // The mesh's stored scenes live in /lfs/scenes.pb (<= LM_SCENE_FILE_CAP bytes); main.cpp

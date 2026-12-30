@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -60,12 +61,39 @@ struct C6Board {
 void set_c6_board(const C6Board &b);
 // The next write through the ROM is cut by a power loss: the C6 is left with no front end.
 void cut_power_in_next_rom_write();
+// The next `n` entries into the ROM through the wire fail (the C6 starts its app instead).
+void miss_next_rom_entries(int n);
 // Whether the C6 runs the front end the P4 carries now.
 bool c6_runs_carried_image();
+// This P4 image is still on trial, or an update is being uploaded (ota_p4.cpp).
+void set_ota_busy(bool busy);
+// A schedule rule is about to fire; whether the Welcome announces the front end's update.
+void set_rule_due(bool due);
+bool update_announced();
+// ...or that only USB updates its radio chip ("fe_usb").
+bool usb_only_reported();
+// Where the power goes in an update through the flasher (c6dfu_client.cpp, relay_main.cpp).
+enum class Cut { kNone, kBeforeBlank, kAfterBlank, kErase, kWrite, kBeforeCheck, kBeforeChoice, kAfterChoice };
+void cut_power_at(Cut at);
+void cut_power();  // now
+// One life of the lamp, from power-on to a power cut (cut_power_at, cut_power), in a process of
+// its own: afterwards this one is the lamp switched off, both chips' RAM fresh, with the flash
+// and NVS that life left. False: the power was never cut, or a check in it failed.
+bool until_power_cut(const std::function<void()> &life);
+// This P4 image is on trial (ota_p4.cpp), over a release that can or can't talk to a C6 in its
+// flasher (1.19.4 on). Then what a power cut brings back: that release, which carries the other
+// front end. (It is played by today's code; the real 1.19.4 and 1.19.5 were run by hand.)
+void set_trial(bool on_trial, bool target_knows_flasher = true);
+void set_p4_rolled_back();
+// The carried front end starts and never says HELLO; the one before it is in the other slot.
+void set_new_front_end_wont_run(bool wont);
+void set_previous_in_other_slot(bool have);
+bool c6_in_flasher();
 // What the P4 did to the C6.
 struct C6Updates {
   int straps = 0;            // SDIO D2 strap resets
-  int flasher_installs = 0;  // front ends written through the flasher
+  int flasher_installs = 0;  // installs through the flasher
+  int app_writes = 0;        // ...that erased and wrote the front end's slot
   int rom_tries = 0;         // ROM-path attempts (c6_flash_huge_app)
   int rom_writes = 0;        // front ends written into huge_app's app0 through the ROM
 };
