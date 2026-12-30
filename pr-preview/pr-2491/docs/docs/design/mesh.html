@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh discovery and invitations, over Wi-Fi or Bluetooth" href="mesh-discovery-invite.html"><link rel="prev" title="Splanc on ESP32-P4 + ESP32-C6 (split player)" href="p4-c6-split.html">
-        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
 
-    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh networking: one app connection manages every fixture - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -1098,7 +1098,7 @@ advance, and never collapses the way 1 Mb/s does at 32 nodes.</p></li>
 the congestion rule against the node’s own offered load, or adds a 6 Mb/s floor once every
 solid neighbour is reached.</p></li>
 </ul>
-<p><img alt="PHY rate: fixed vs adaptive" src="../../images/phy-rate.png" /></p>
+<p><img alt="PHY rate: fixed vs adaptive" src="../../../../shared/files/43a6a9b2474193d6314d.png" /></p>
 <p><strong>Pass criteria</strong> (the gate, not a number picked up front):</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
@@ -1621,8 +1621,8 @@ UWB range (~15 m with 3 dB enclosure loss per end) reaches only part of a large 
 Beyond that, relays are 802.11. UWB’s gain over a two-tier 802.11 tree is small in this
 model: it fixes the 6- and 16-fixture redundancy gap, and its airtime (≤ 5 %) is its own.</p></li>
 </ul>
-<p><img alt="Tree vs flood across mesh size" src="../../images/tree-scale.png" /></p>
-<p><img alt="Walking people and moving fixtures, 32 fixtures" src="../../images/tree-dynamics.png" /></p>
+<p><img alt="Tree vs flood across mesh size" src="../../../../shared/files/c734366dd5714ab4a8d1.png" /></p>
+<p><img alt="Walking people and moving fixtures, 32 fixtures" src="../../../../shared/files/a3b1cce07efe2fbe811b.png" /></p>
 <p><strong>Model limits.</strong> <code class="docutils literal notranslate"><span class="pre">dist.rs</span></code> is a packet-level model, lighter than the full <code class="docutils literal notranslate"><span class="pre">meshsim</span></code> stack: no
 crypto, queues or swarm pages. Its absolute live capacity is optimistic against §10.6, where
 the full stack gave 32 fixtures no rate at ≥ 99 %. The comparisons between schemes are the
@@ -1718,10 +1718,10 @@ full MACs make any overheard copy count.</p></li>
 </table>
 </div>
 <p>(delivered / latency p99 / 802.11 airtime; 30 Hz, 50 % UWB, multi-hop UWB, people walking.)</p>
-<p><img alt="automatic switch on a membership ramp" src="../../images/tree-switch.png" /></p>
-<p><img alt="broadcast authenticator vs per-receiver MACs" src="../../images/tree-auth.png" /></p>
-<p><img alt="one-hop vs multi-hop UWB" src="../../images/tree-uwbhop.png" /></p>
-<p><img alt="relay cache depth" src="../../images/tree-cache.png" /></p>
+<p><img alt="automatic switch on a membership ramp" src="../../../../shared/files/d5da11bb598527b4d117.png" /></p>
+<p><img alt="broadcast authenticator vs per-receiver MACs" src="../../../../shared/files/4a7ee6904581b64dff2b.png" /></p>
+<p><img alt="one-hop vs multi-hop UWB" src="../../../../shared/files/842d3c18c3872ada81e5.png" /></p>
+<p><img alt="relay cache depth" src="../../../../shared/files/3ee49829ee149d72577c.png" /></p>
 </section>
 </section>
 <section id="time-sync-and-apply-at-across-the-mesh">
@@ -2011,7 +2011,7 @@ With interpolation a 30 Hz mesh rate already renders as smooth motion at 60+ fps
 playout delay is the price.</p></li>
 <li><p>A track holds 8 keyframes (enough for the delay at 120 Hz).</p></li>
 </ul>
-<p><img alt="live update rate, delivery and smoothness" src="../../images/live-rate.png" /></p>
+<p><img alt="live update rate, delivery and smoothness" src="../../../../shared/files/04480f624bada7560e3f.png" /></p>
 <p>So the radiolarians (6 fixtures) can take 60 Hz live moves at ≥ 97 % and render them smoothly.
 A 16-fixture install runs comfortably at 45 Hz. Past ~32 fixtures the per-receiver MACs are
 the limit. Above 24 members live moves use the broadcast authenticator (§7.9, Q19).</p>
@@ -2869,7 +2869,7 @@ value for longer than that moment.</p></li>
 <p><strong>Costs.</strong> No new bytes; CPU as verify-first. RAM on the C6: verifier 656 B (one flag per
 pending packet plus the cooldown); the stack’s best-of-N state is 12 B; <code class="docutils literal notranslate"><span class="pre">MeshStack</span></code> stays at
 17,768 B.</p>
-<p><img alt="live latency above 24 members: options and an insider" src="../../images/tree-live.png" /></p>
+<p><img alt="live latency above 24 members: options and an insider" src="../../../../shared/files/97195d28a6746e0819a7.png" /></p>
 <p><strong>Containing an insider that floods forged live moves (Q25, <code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/forensics.rs</span></code>).</strong></p>
 <p>Apply-then-verify bounds each forgery, but a persistent forger keeps members verifying first,
 and at 30 Hz crowds their verify buffers: delivery falls to 68 % while it lasts. The goal:
@@ -2987,7 +2987,7 @@ again after.</p></li>
 <li><p><strong>Two lying together,</strong> or a forger impersonating a neighbour, can get an innocent fixture
 ignored for a minute. Nothing worse happens, because only the admin can remove a fixture.</p></li>
 </ul>
-<p><img alt="containing an insider: delivery, latency, collateral" src="../../images/tree-quarantine.png" /></p>
+<p><img alt="containing an insider: delivery, latency, collateral" src="../../../../shared/files/eb58eed6780d30204d01.png" /></p>
 <p><strong>What the admin sees (Q26, decided).</strong> When the gateway blocks a fixture, the app first
 shows the evidence and only then offers removal (rotation, §7.6). Nothing is removed
 automatically. The gateway sends the app a <code class="docutils literal notranslate"><span class="pre">MeshQuarantine</span></code> event, and keeps the latest per
@@ -3483,7 +3483,7 @@ flood, per-receiver MACs):</p>
 <p><strong>Mesh frames default to 6 Mb/s OFDM</strong> (meshsim’s default now; M3 for the radio, after
 M3a checks the range through the enclosures). Live moves should be coalesced to ≤ 30 Hz
 on the mesh. Above 24 members, live moves use the broadcast authenticator (§7.9).</p>
-<p><img alt="live control vs nodes, 1 vs 6 Mb/s" src="../../images/airtime.png" /></p>
+<p><img alt="live control vs nodes, 1 vs 6 Mb/s" src="../../../../shared/files/4b62960b5225d34675ca.png" /></p>
 </li>
 <li><p><strong>Pull-based bulk (effect blobs, firmware, catch-up) does not need queue space.</strong> Its pages
 live in flash, and requests pull them hop by hop. Through a C6 cut vertex (two clusters
@@ -3555,7 +3555,7 @@ pace itself is the backpressure.</p></li>
 ever filled a C6’s queue, and live control is never spilled (relayed late, it is worse
 than not at all: an early version that spilled it pushed 64-node p99 latency to 1.9 s).</p></li>
 </ul>
-<p><img alt="push bursts through a C6 cut vertex" src="../../images/stress-bursts.png" /></p>
+<p><img alt="push bursts through a C6 cut vertex" src="../../../../shared/files/5a865b1a442dea87ae30.png" /></p>
 </li>
 <li><p><strong>The hop limit, not capacity, limits line and chain venues.</strong></p>
 <ul>
@@ -3607,8 +3607,8 @@ fixed 3).</p>
 </ul>
 </li>
 </ul>
-<p><img alt="fixed vs adaptive hop limit" src="../../images/hops.png" /></p>
-<p><img alt="big images and hop limits" src="../../images/stress-images-hops.png" /></p>
+<p><img alt="fixed vs adaptive hop limit" src="../../../../shared/files/f6620a14ab1d9461364d.png" /></p>
+<p><img alt="big images and hop limits" src="../../../../shared/files/d9fca0cf32f8ce205b3e.png" /></p>
 </li>
 </ol>
 <p><strong>Does capacity awareness earn its RAM?</strong> Partly.</p>
@@ -3620,7 +3620,7 @@ pages, §5.5), the spill and custody path can go behind a feature, and the P4/Pi
 to: deep gateway rosters, bulk sources, and page servers.</p></li>
 <li><p>Open mode (M7b) needs 1.4 KB on the C6 when compiled in (§10.4).</p></li>
 </ul>
-<p><img alt="C6 RAM before and after M2" src="../../images/ram.png" /></p>
+<p><img alt="C6 RAM before and after M2" src="../../../../shared/files/34fdeff3a9c710952c7a.png" /></p>
 </section>
 </section>
 <section id="uwb-backhaul-later">
