@@ -2491,6 +2491,8 @@ mod test_topics {
         pub static READS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
         /// What lm_topic_pub answers: (generation, hz, mesh scope, prefix).
         pub static PUB: RefCell<(u32, u32, bool, Vec<u8>)> = const { RefCell::new((0, 0, false, Vec::new())) };
+        /// What lm_topic_local answers: a driver's topics (name, value, change counter).
+        pub static LOCALS: RefCell<Vec<(String, f32, u32)>> = const { RefCell::new(Vec::new()) };
     }
 }
 
@@ -2664,8 +2666,16 @@ mod stubs {
     #[no_mangle]
     extern "C" fn lm_topic_forget_mesh() {}
     #[no_mangle]
-    extern "C" fn lm_topic_local(_: u32, _: *mut u8, _: *mut u8, _: *mut f32, _: *mut u32) -> u32 {
-        0
+    unsafe extern "C" fn lm_topic_local(k: u32, name: *mut u8, len: *mut u8, vals: *mut f32, gen: *mut u32) -> u32 {
+        crate::test_topics::LOCALS.with(|l| {
+            let l = l.borrow();
+            let Some((n, v, g)) = l.get(k as usize) else { return 0 };
+            core::ptr::copy_nonoverlapping(n.as_ptr(), name, n.len());
+            *len = n.len() as u8;
+            *vals = *v;
+            *gen = *g;
+            1
+        })
     }
     #[no_mangle]
     extern "C" fn lm_topic_mb_stats(_: *mut u32, _: *mut u32) {}
@@ -3119,13 +3129,37 @@ mod tests {
             let q = row(m, 1, t).expect("r/imu/quat row");
             assert_eq!((q[3], q[16], &q[17..27]), (1, 10, &b"r/imu/quat"[..]));
             assert!(tx_line(m, t).starts_with("[mesh] topic tx hz=10 scope=mesh "), "{}", tx_line(m, t));
-            // A longer prefix pushes the IMU's last topics out of the packet: the rows say so.
-            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (2, 10, false, b"rock/".to_vec()));
-            for _ in 0..100 {
+            // A longer prefix, and a driver's topics next to the IMU's: more than one packet
+            // holds. They take turns (#2369): each one goes out, and its row gives its own age
+            // and rate, half the packets' here.
+            crate::test_topics::LOCALS.with(|l| *l.borrow_mut() = std::vec![("pad/taps".into(), 1.0, 1), ("pad/name_too_long_now".into(), 1.0, 1)]);
+            crate::test_topics::PUB.with(|p| *p.borrow_mut() = (2, 20, false, b"rock/".to_vec()));
+            for _ in 0..1200 {
                 t += 5_000;
                 ns_mesh_tick(m, t, 1, 1);
             }
-            assert!(row(m, 6, t).is_some() && row(m, 7, t).is_none(), "six of seven fit with rock/");
+            let names: std::vec::Vec<_> = (1..=8).map(|k| row(m, k, t).unwrap()).map(|r| r[17..17 + r[16] as usize].to_vec()).collect();
+            assert_eq!(names[0], b"rock/imu/quat");
+            assert_eq!(names[6..], [b"rock/imu/shake_count".to_vec(), b"rock/pad/taps".to_vec()]);
+            assert!(row(m, 9, t).is_none(), "a name too long to publish is not listed");
+            for k in 1..=8 {
+                let r = row(m, k, t).unwrap();
+                let (rate, age) = (u16::from_le_bytes([r[6], r[7]]), u32::from_le_bytes([r[8], r[9], r[10], r[11]]));
+                assert!((90..=210).contains(&rate) && age <= 110, "row {k}: rate x10 {rate}, age {age} ms");
+            }
+            // At rest (no synthetic IMU, the driver's value unchanged): keepalives only, also
+            // with the topic that can never go out.
+            assert_eq!(ns_mesh_set(m, 41, 0), 1);
+            let sent = |l: std::string::String| -> u32 { l.split(" tx=").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap() };
+            let before = sent(tx_line(m, t));
+            for _ in 0..800 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            let n = sent(tx_line(m, t)) - before;
+            assert!((7..=9).contains(&n), "4 s at rest: {n} packets");
+            crate::test_topics::LOCALS.with(|l| l.borrow_mut().clear());
+            assert_eq!(ns_mesh_set(m, 41, 1), 1);
             crate::test_topics::PUB.with(|p| *p.borrow_mut() = (3, 20, false, std::vec::Vec::new()));
             for _ in 0..10 {
                 t += 5_000;

@@ -1,5 +1,5 @@
 // Driver: read one splanc.touch and publish its tap counter to the other pieces.
-export int taps : topic "pad/taps";
+export float taps : topic "pad/taps";
 
 int cfg_addr() { return 48; }  // 0x30
 

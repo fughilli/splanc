@@ -20,8 +20,9 @@
 //! - **Out.** One packet per pacer slot on [`Port::Topic`] carries the native IMU's `imu/*`
 //!   (when a sensor runs, or `MESH TOPIC fake on`) and the topics local drivers export
 //!   (`export vec3 spin : topic "rock/spin"`, uniform_pool.rs `lm_topic_local`). Sent on
-//!   change at the pacer's rate (default 20 Hz), a keepalive every 500 ms otherwise. Local
-//!   scope (one hop) by default; `MESH TOPIC scope mesh` floods.
+//!   change at the pacer's rate (default 20 Hz), a keepalive every 500 ms otherwise. What does
+//!   not fit goes in the next packet: the topic sent longest ago first ([`topic::Turns`]).
+//!   Local scope (one hop) by default; `MESH TOPIC scope mesh` floods.
 //! - **In.** A packet's records go to the pool's mailbox (`lm_topic_post`) with their age on
 //!   this fixture's clock (mesh time stamps), and to the `MESH TOPICS` report.
 //! - **Neighbours.** Every [`TOPO_EVERY_US`]: `mesh/peers` (live one-hop neighbours) and
@@ -30,7 +31,7 @@
 //!   sent.
 
 use splanc_mesh::ports::Port;
-use splanc_mesh::topic::{self, imu, Header, Origins, Pacer, Scope, Writer};
+use splanc_mesh::topic::{self, imu, Header, Origins, Pacer, Scope, Turns, Writer};
 use splanc_mesh::topo::{self, Link, PoseKnown, NEIGHBOURS};
 use splanc_mesh::NodeId;
 
@@ -56,6 +57,9 @@ extern "C" {
 
 /// Local driver topics tracked (uniform_pool.rs `OUT_CAP`).
 const LOCAL: usize = 4;
+/// Topics this member can publish: the IMU's, then its drivers'.
+const IMU: usize = imu::TOPICS.len();
+const OWN: usize = IMU + LOCAL;
 /// Topics a receiver lists in `MESH TOPICS` (the first heard keep their rows).
 pub const SEEN: usize = 8;
 /// The neighbour topics' period.
@@ -160,7 +164,7 @@ pub(crate) struct Topics {
     seq: u16,
     /// The IMU's event counters last sent (a step goes at the next slot).
     events: [f32; 2],
-    /// Local driver topics' publication counters last sent.
+    /// Local driver topics' change counters last sent.
     local_gen: [u32; LOCAL],
     pub(crate) tx: u32,
     pub(crate) tx_refused: u32,
@@ -182,15 +186,13 @@ pub(crate) struct Topics {
     /// Put before every published name (`rock/`): set_topic{publish}.
     pub(crate) prefix: [u8; mr::PREFIX],
     pub(crate) prefix_len: u8,
-    /// What the last packet carried: how many of the IMU's topics (a long prefix can push the
-    /// last ones out of the packet), and the local topics' count.
-    sent_imu: u8,
-    sent_local: u8,
-    pub(crate) last_tx_us: i64,
-    /// Packets sent in the current rate window, its start, and the last window's rate x10.
-    win_n: u32,
+    /// When each own topic last went out (the IMU's, then the drivers').
+    turns: Turns<OWN>,
+    /// Each own topic's sends in the current rate window, its start, and the last window's
+    /// rates x10.
+    win_n: [u8; OWN],
     win_start_us: i64,
-    pub(crate) rate_x10: u16,
+    rate_x10: [u16; OWN],
 }
 
 /// The publish rate's window.
@@ -217,12 +219,10 @@ impl Default for Topics {
             pub_gen: 0,
             prefix: [0; mr::PREFIX],
             prefix_len: 0,
-            sent_imu: 0,
-            sent_local: 0,
-            last_tx_us: 0,
-            win_n: 0,
+            turns: Turns::default(),
+            win_n: [0; OWN],
             win_start_us: 0,
-            rate_x10: 0,
+            rate_x10: [0; OWN],
         }
     }
 }
@@ -409,14 +409,37 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
         *w = width as u8;
         n_local += 1;
     }
-    let local_gen = st!(m).local_gen;
-    let changed_local = local[..n_local].iter().enumerate().any(|(k, l)| l.4 != local_gen[k]);
     let (fake, events) = (st!(m).fake, st!(m).events);
     let changed_imu = imu_vals.is_some_and(|v| fake || imu::moving(&v) || [v[imu::EVENTS[0]], v[imu::EVENTS[1]]] != events);
     if imu_vals.is_none() && n_local == 0 {
         return;
     }
-    if !st!(m).pacer.due(now_us, changed_imu || changed_local) {
+    // What can go out: a topic whose prefixed name is too long, or whose value is no number,
+    // never can, and must not count as waiting.
+    let t = st!(m);
+    let now_ms = (now_us / 1000) as u32;
+    let mut nb = [0u8; topic::NAME_MAX];
+    let (mut own, mut changed_local, mut overdue) = (0u16, false, false);
+    for k in 0..OWN {
+        let ok = match k.checked_sub(IMU) {
+            None => imu_vals.is_some_and(|v| {
+                let (name, i, n) = imu::TOPICS[k];
+                prefixed(t, name.as_bytes(), &mut nb).is_some() && v[i..i + n].iter().all(|x| x.is_finite())
+            }),
+            Some(l) => l < n_local && {
+                let (name, nl, vals, w, gen) = &local[l];
+                let ok = prefixed(t, &name[..*nl as usize], &mut nb).is_some_and(topic::valid_name)
+                    && vals[..*w as usize].iter().all(|x| x.is_finite());
+                changed_local |= ok && *gen != t.local_gen[l];
+                ok
+            },
+        };
+        if ok {
+            own |= 1 << k;
+            overdue |= t.turns.overdue(k, now_ms);
+        }
+    }
+    if own == 0 || !t.pacer.due(now_us, changed_imu || changed_local || overdue) {
         return;
     }
     let stamp = m.stack.time.synced().then(|| m.stack.time.mesh_us(now_us));
@@ -425,21 +448,17 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
     let Some(mut w) = Writer::new(&mut b[..cap], Header::new(st!(m).seq, stamp, st!(m).scope, st!(m).fake)) else {
         return;
     };
-    let mut nb = [0u8; topic::NAME_MAX];
-    let mut imu_n = 0u8;
-    if let Some(v) = imu_vals {
-        for (name, i, n) in imu::TOPICS {
-            match prefixed(st!(m), name.as_bytes(), &mut nb) {
-                Some(full) if w.push(full, &v[i..i + n]) => imu_n += 1,
-                _ => break,
-            }
-        }
-    }
-    let mut sent_gen = st!(m).local_gen;
-    for (k, (name, nl, vals, width, gen)) in local[..n_local].iter().enumerate() {
-        let Some(full) = prefixed(st!(m), &name[..*nl as usize], &mut nb) else { continue };
-        if w.push(full, &vals[..*width as usize]) {
-            sent_gen[k] = *gen;
+    // The topic that has waited longest first, then whatever else still fits.
+    let (mut left, mut done) = (own, 0u16);
+    while let Some(k) = st!(m).turns.next(left, now_ms) {
+        left &= !(1 << k);
+        let (name, vals) = match (k.checked_sub(IMU), &imu_vals) {
+            (Some(l), _) => (&local[l].0[..local[l].1 as usize], &local[l].2[..local[l].3 as usize]),
+            (None, Some(v)) => (imu::TOPICS[k].0.as_bytes(), &v[imu::TOPICS[k].1..][..imu::TOPICS[k].2]),
+            (None, None) => continue,
+        };
+        if prefixed(st!(m), name, &mut nb).is_some_and(|full| w.push(full, vals)) {
+            done |= 1 << k;
         }
     }
     if w.is_empty() {
@@ -459,19 +478,29 @@ pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
             t.tx_bytes = t.tx_bytes.wrapping_add(len as u32);
             t.tx_records = t.tx_records.wrapping_add(records as u32);
             t.seq = t.seq.wrapping_add(1);
-            t.local_gen = sent_gen;
-            t.sent_imu = imu_n;
-            t.sent_local = n_local as u8;
-            t.last_tx_us = now_us;
-            t.win_n += 1;
+            t.turns.mark(done, now_ms);
             if now_us - t.win_start_us >= RATE_WINDOW_US {
                 let span = (now_us - t.win_start_us).max(1);
-                t.rate_x10 = if t.win_start_us == 0 { 0 } else { (i64::from(t.win_n) * 10_000_000 / span).min(i64::from(u16::MAX)) as u16 };
-                t.win_n = 0;
+                let first = t.win_start_us == 0;
+                for (r, n) in t.rate_x10.iter_mut().zip(&mut t.win_n) {
+                    *r = if first { 0 } else { (i64::from(*n) * 10_000_000 / span).min(i64::from(u16::MAX)) as u16 };
+                    *n = 0;
+                }
                 t.win_start_us = now_us;
             }
+            for k in (0..OWN).filter(|k| done & 1 << k != 0) {
+                t.win_n[k] = t.win_n[k].saturating_add(1);
+                if let Some(l) = k.checked_sub(IMU) {
+                    t.local_gen[l] = local[l].4;
+                }
+            }
             if let Some(v) = imu_vals {
-                t.events = [v[imu::EVENTS[0]], v[imu::EVENTS[1]]];
+                // The counters whose topics went.
+                for (e, i) in t.events.iter_mut().zip(imu::EVENTS) {
+                    if imu::TOPICS.iter().enumerate().any(|(k, x)| x.1 == i && done & 1 << k != 0) {
+                        *e = v[i];
+                    }
+                }
             }
         }
         Err(_) => st!(m).tx_refused += 1,
@@ -573,27 +602,37 @@ pub(crate) fn member_row(m: &Mesh, k: usize, now_us: i64, out: &mut [u8; mr::SIZ
         *out = mr::publisher(hz, t.scope == Scope::Mesh, t.fake, t.tx, t.tx_refused, &t.prefix[..t.prefix_len as usize]);
         return true;
     }
-    let age = (t.last_tx_us != 0).then(|| ((now_us - t.last_tx_us).max(0) / 1000).min(i64::from(u32::MAX - 1)) as u32);
     let scope = (t.scope == Scope::Mesh) as u8;
+    let now_ms = (now_us / 1000) as u32;
     let mut i = k - 1;
     let mut nb = [0u8; topic::NAME_MAX];
-    let imu_n = t.sent_imu as usize;
-    if i < imu_n {
-        let (name, _, n) = imu::TOPICS[i];
-        let Some(full) = prefixed(t, name.as_bytes(), &mut nb) else { return false };
-        *out = mr::topic(&mr::Topic { role: mr::ROLE_PUBLISHES, width: n as u8, flags: scope, rate_x10: t.rate_x10, age_ms: age, name: full, ..mr::Topic::default() });
-        return true;
-    }
-    i -= imu_n;
-    if i < t.sent_local as usize {
+    // Its own topics, each with its own age and rate: only those that did go out.
+    for k in 0..OWN {
+        let Some(age) = t.turns.age_ms(k, now_ms) else { continue };
         let (mut name, mut nl, mut vals, mut gen) = ([0u8; topic::NAME_MAX + 1], 0u8, [0.0f32; topic::VALS_MAX], 0u32);
-        // SAFETY: the buffers hold NAME_MAX + 1 bytes and VALS_MAX floats (see tx).
-        let width = unsafe { lm_topic_local(i as u32, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) };
-        let Some(full) = prefixed(t, &name[..(nl as usize).min(topic::NAME_MAX)], &mut nb) else { return false };
-        *out = mr::topic(&mr::Topic { role: mr::ROLE_PUBLISHES, width: width as u8, flags: scope, rate_x10: t.rate_x10, age_ms: age, name: full, ..mr::Topic::default() });
-        return true;
+        let (name, width) = match k.checked_sub(IMU) {
+            None => (imu::TOPICS[k].0.as_bytes(), imu::TOPICS[k].2 as u32),
+            Some(l) => {
+                // SAFETY: the buffers hold NAME_MAX + 1 bytes and VALS_MAX floats (see tx).
+                let w = unsafe { lm_topic_local(l as u32, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) };
+                (&name[..(nl as usize).min(topic::NAME_MAX)], w)
+            }
+        };
+        let Some(full) = prefixed(t, name, &mut nb).filter(|_| width != 0) else { continue };
+        if i == 0 {
+            *out = mr::topic(&mr::Topic {
+                role: mr::ROLE_PUBLISHES,
+                width: width as u8,
+                flags: scope,
+                rate_x10: t.rate_x10[k],
+                age_ms: Some(age.min(u32::MAX - 1)),
+                name: full,
+                ..mr::Topic::default()
+            });
+            return true;
+        }
+        i -= 1;
     }
-    i -= t.sent_local as usize;
     let Some(s) = t.seen.iter().filter(|s| s.name_len != 0).nth(i) else { return false };
     let r = t.rx.o.iter().find(|r| r.rx > 0 && r.origin == s.origin);
     *out = mr::topic(&mr::Topic {
