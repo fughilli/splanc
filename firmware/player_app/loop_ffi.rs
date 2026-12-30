@@ -345,6 +345,7 @@ unsafe fn resume(at_ms: Option<i64>, fade_ms: Option<u32>) {
     rs.run.rejoin();
     STAGE = None;
     QUEUED = None;
+    sched_ffi::drop_loop_steps();
     LAST_POLL_MS = i64::MIN; // plan on the next pass
     RESUME_AT_MS = at_ms;
     RESUME_FADE_MS = fade_ms;
@@ -489,6 +490,7 @@ pub unsafe extern "C" fn lm_loop_start(file: *const u8, len: usize, now_ms: i64)
     RUN = Some(RunState { run: Run::new(info, anchor_us), slot: slot as u8, source, uptime, wall_anchor_ms: wall_ms });
     STAGE = None;
     QUEUED = None;
+    sched_ffi::drop_loop_steps();
     PAUSE = PAUSE_NONE;
     if !from_record {
         RECORD_CHANGED = true;

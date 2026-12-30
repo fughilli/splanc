@@ -305,6 +305,7 @@ fn loops_end_to_end() {
     unsafe { lm_clock_test_reset() };
     *FS.lock().unwrap() = Some(HashMap::new());
     *LOOPS.lock().unwrap() = Some(HashMap::new());
+    *RECORD_WRITES.lock().unwrap() = 0;
     lm_player_init(16);
     unsafe { lm_loop_test_reset() };
     assert!(FEATURES.contains(&"loop"), "the app shows its loop screens only on \"loop\"");
@@ -617,6 +618,31 @@ fn several_corrections_in_a_row() {
     assert_eq!(log.iter().filter(|l| l.starts_with("[loop] move id=1 idx=1")).count(), 3, "{log:?}");
     assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "{at:?} {log:?}");
     assert!(on_time(at[0].1, 10_000) && on_time(at[1].1, 30_000), "{at:?} {log:?}");
+}
+
+#[test]
+fn a_restarted_run_leaves_no_second_boundary_queued() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Green is planned for 10 900 (0.9 s behind). The loop is stopped and started again at
+    // the same anchor, or paused and resumed, and plans green anew; then the clock is put right.
+    for (off, on) in [
+        (pb::LoopAction::Stop, pb::LoopAction::Play),
+        (pb::LoopAction::Pause, pb::LoopAction::Resume),
+    ] {
+        restarted(10_000, 900);
+        watch(1_000, 9_096);
+        control(off, 1, None, 9_096);
+        watch(9_096, 9_200);
+        control(on, 1, (on == pb::LoopAction::Play).then_some(T0_MS), 9_200);
+        let (mut at, mut log) = watch(9_200, 9_704);
+        set_clock(T0_MS + 19_704, 5, 9_704);
+        let (a, l) = watch(9_704, 33_000);
+        at.extend(a);
+        log.extend(l);
+        let next: Vec<_> = at.iter().filter(|x| x.0 != 0).collect();
+        assert_eq!(next.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "{at:?} {log:?}");
+        assert!(on_time(next[0].1, 10_000) && on_time(next[1].1, 30_000), "{at:?} {log:?}");
+    }
 }
 
 #[test]
