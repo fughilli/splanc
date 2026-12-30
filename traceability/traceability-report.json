@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6443,
-    "test_cases_owned": 1103,
-    "test_cases_unowned": 5340,
+    "test_cases": 6449,
+    "test_cases_owned": 1105,
+    "test_cases_unowned": 5344,
     "test_cases_quarantined": 0,
-    "gaps": 159
+    "gaps": 161
   },
   "attribution": {
     "mode": "model",
@@ -6405,7 +6405,7 @@
         "ran": true
       },
       "//web:meshCatchUp_test": {
-        "cases": 8,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6429,7 +6429,7 @@
         "ran": true
       },
       "//web:meshFallback_test": {
-        "cases": 6,
+        "cases": 7,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6703,8 +6703,8 @@
         "ran": true
       },
       "//web:otaUpdate_test": {
-        "cases": 38,
-        "owned": 38,
+        "cases": 40,
+        "owned": 40,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -7482,7 +7482,7 @@
         "ran": true
       },
       "//web:wallClock_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -8315,6 +8315,15 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that can't take an old version says why, without a code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that can't take an old version says why, without a code",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
         "entities": [
@@ -8362,6 +8371,15 @@
         "severity": "warning",
         "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
         "entities": [
           "PR-39"
         ]
@@ -8423,7 +8441,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 842,
+      "owned_by_pattern": 844,
       "owned_by_whole": 10,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -64309,6 +64327,16 @@
       "file": "web/dist-test/tests/meshCatchUp.test.js"
     },
     {
+      "case": "//web:meshCatchUp_test#meshCatchUp::a refusal that says nothing about the firmware: no question, tried again later",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::a refusal that says nothing about the firmware: no question, tried again later",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
       "case": "//web:meshCatchUp_test#meshCatchUp::a second change while it is off: compared with the version from before the first",
       "target": "//web:meshCatchUp_test",
       "path": "meshCatchUp::a second change while it is off: compared with the version from before the first",
@@ -64372,6 +64400,16 @@
       "case": "//web:meshCatchUp_test#meshCatchUp::nothing outstanding: the lamps are asked nothing",
       "target": "//web:meshCatchUp_test",
       "path": "meshCatchUp::nothing outstanding: the lamps are asked nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshCatchUp.test.js"
+    },
+    {
+      "case": "//web:meshCatchUp_test#meshCatchUp::only one of the two can't tell: the user is asked",
+      "target": "//web:meshCatchUp_test",
+      "path": "meshCatchUp::only one of the two can't tell: the user is asked",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -64492,6 +64530,16 @@
       "case": "//web:meshFallback_test#meshFallback::a lone or locked gateway (MESH_SEND_NO_MESH): the effect still switches on the connected fixture",
       "target": "//web:meshFallback_test",
       "path": "meshFallback::a lone or locked gateway (MESH_SEND_NO_MESH): the effect still switches on the connected fixture",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshFallback.test.js"
+    },
+    {
+      "case": "//web:meshFallback_test#meshFallback::a mesh result while the mesh state is being read: the state is still the lamp's",
+      "target": "//web:meshFallback_test",
+      "path": "meshFallback::a mesh result while the mesh state is being read: the state is still the lamp's",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -66917,6 +66965,17 @@
       "file": "web/dist-test/tests/otaUpdate.test.js"
     },
     {
+      "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that can't take an old version says why, without a code",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a P4 lamp that can't take an old version says why, without a code",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
       "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
@@ -67030,6 +67089,17 @@
       "case": "//web:otaUpdate_test#otaUpdate::a pipelining device gets several chunks in flight and the image lands intact",
       "target": "//web:otaUpdate_test",
       "path": "otaUpdate::a pipelining device gets several chunks in flight and the image lands intact",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": [],
+      "file": "web/dist-test/tests/otaUpdate.test.js"
+    },
+    {
+      "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
+      "target": "//web:otaUpdate_test",
+      "path": "otaUpdate::a refusal without a text of its own still shows its code",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -73991,6 +74061,16 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/voice.test.js"
+    },
+    {
+      "case": "//web:wallClock_test#wallClock::a set by a tap or the agent is not called \"by hand\": that names a chosen time server or chip",
+      "target": "//web:wallClock_test",
+      "path": "wallClock::a set by a tap or the agent is not called \"by hand\": that names a chosen time server or chip",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/wallClock.test.js"
     },
     {
       "case": "//web:wallClock_test#wallClock::clock_state decodes into the flat state",
@@ -88964,8 +89044,8 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 82,
-        "passed": 77,
+        "members": 84,
+        "passed": 79,
         "failed": 0,
         "error": 0,
         "skipped": 0,
@@ -89348,6 +89428,15 @@
           "level": "simulation"
         },
         {
+          "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that can't take an old version says why, without a code",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself",
           "target": "//web:otaUpdate_test",
           "selector": "*",
@@ -89439,6 +89528,15 @@
         },
         {
           "case": "//web:otaUpdate_test#otaUpdate::a pipelining device gets several chunks in flight and the image lands intact",
+          "target": "//web:otaUpdate_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code",
           "target": "//web:otaUpdate_test",
           "selector": "*",
           "via": "model",
@@ -92191,7 +92289,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "77/82 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "79/84 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -92888,6 +92986,12 @@
     {
       "kind": "unlocked-member",
       "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that can't take an old version says why, without a code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a P4 lamp that isn't back in time: the message says it may still come back by itself is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
@@ -92919,6 +93023,12 @@
       "kind": "unlocked-member",
       "entity": "PR-39",
       "message": "//web:otaUpdate_test#otaUpdate::a lamp whose network is gone gets advice that works over Bluetooth too is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//web:otaUpdate_test#otaUpdate::a refusal without a text of its own still shows its code is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
