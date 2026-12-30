@@ -174,14 +174,72 @@ impl OptUs {
 /// look ([`crate::camp::LOOK_US`]) that began just before it is over by then.
 pub const AGAIN_AFTER_US: i64 = 1_300_000;
 
-/// The control to say again: the sealed bytes, so a lamp that has it refuses the copy.
+/// So often: one copy can get lost on the air, and no other lamp passes it on to the one that
+/// missed it if its own look comes next (their turns are 1.5 s apart). By the second, those are
+/// both back.
+pub const AGAIN_TIMES: u8 = 2;
+/// Different controls kept to say again, and the room for their bodies together.
+const AGAIN_KEPT: usize = 4;
+const AGAIN_BYTES: usize = 192;
+
+/// The controls to say again, oldest first: sequence and body, which seal to the same packet
+/// again, so a lamp that has it refuses the copy.
 struct Again {
-    due_us: OptUs,
     /// This lamp has just moved with the group: not before the last one followed (the finder,
     /// [`crate::camp::TELL_US`]).
     after_us: i64,
-    len: u16,
-    buf: [u8; RESEND_BYTES],
+    due_us: [i64; AGAIN_KEPT],
+    seq: [u64; AGAIN_KEPT],
+    session: u32,
+    n: u8,
+    left: [u8; AGAIN_KEPT],
+    len: [u8; AGAIN_KEPT],
+    /// The bodies, one after the other.
+    buf: [u8; AGAIN_BYTES],
+}
+
+impl Again {
+    const NONE: Again = Again { after_us: i64::MIN, due_us: [0; AGAIN_KEPT], seq: [0; AGAIN_KEPT], session: 0, n: 0, left: [0; AGAIN_KEPT], len: [0; AGAIN_KEPT], buf: [0; AGAIN_BYTES] };
+
+    /// Where body `i` begins (`n`: where the free room does).
+    fn at(&self, i: usize) -> usize {
+        self.len[..i].iter().map(|&l| l as usize).sum()
+    }
+
+    fn body(&self, i: usize) -> &[u8] {
+        let at = self.at(i);
+        &self.buf[at..at + self.len[i] as usize]
+    }
+
+    fn remove(&mut self, i: usize) {
+        let (at, n) = (self.at(i), self.n as usize);
+        self.buf.copy_within(at + self.len[i] as usize.., at);
+        self.due_us[i..n].rotate_left(1);
+        self.seq[i..n].rotate_left(1);
+        self.left[i..n].rotate_left(1);
+        self.len[i..n].rotate_left(1);
+        self.n -= 1;
+    }
+
+    fn room(&self, len: usize) -> bool {
+        (self.n as usize) < AGAIN_KEPT && self.at(self.n as usize) + len <= AGAIN_BYTES
+    }
+
+    fn push(&mut self, due_us: i64, seq: u64, body: &[u8]) {
+        let i = self.n as usize;
+        let at = self.at(i);
+        self.buf[at..at + body.len()].copy_from_slice(body);
+        (self.due_us[i], self.seq[i], self.left[i], self.len[i]) = (due_us, seq, AGAIN_TIMES, body.len() as u8);
+        self.n += 1;
+    }
+}
+
+/// `new` is the same control as `old` for the same lamps, with a newer value.
+fn same_control(old: &[u8], new: &[u8]) -> bool {
+    match (ControlHeader::decode(old), ControlHeader::decode(new)) {
+        (Some((a, old)), Some((b, new))) => a.targets == b.targets && crate::late::replaces(old, new),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -658,7 +716,7 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub stay: bool,
     /// The last control, effect or visitor's play heard over the mesh ([`crate::camp::DRIVEN_US`]).
     driven_us: OptUs,
-    /// Gateway: the last control nobody answers, to say once more ([`MeshStack::keep_again`]).
+    /// Gateway: the controls nobody answers, to say again ([`MeshStack::keep_again`]).
     again: Again,
     pub said_again: u32,
 }
@@ -825,7 +883,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(on_router, false);
         w!(stay, false);
         w!(driven_us, OptUs::NONE);
-        w!(again, Again { due_us: OptUs::NONE, after_us: i64::MIN, len: 0, buf: [0; RESEND_BYTES] });
+        w!(again, Again::NONE);
         w!(said_again, 0);
         w!(search, false);
         Ok(())
@@ -1449,8 +1507,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(h) = step.home {
             self.set_channel(h);
             self.again.after_us = now_us + crate::camp::TELL_US + 500_000;
-            if let Some(t) = self.again.due_us.get() {
-                self.again.due_us = OptUs::some(t.max(self.again.after_us));
+            for t in &mut self.again.due_us {
+                *t = (*t).max(self.again.after_us);
             }
         }
         Some(step)
@@ -2882,11 +2940,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
-            if packets == 1 && n <= per && len <= RESEND_BYTES {
+            if packets == 1 && n <= per {
                 if let Some((conn, op_id)) = self.keep_for {
-                    self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                    if len <= RESEND_BYTES {
+                        self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                    }
                 } else if port == Port::Control {
-                    self.keep_again(now_us, &buf[..len]);
+                    self.keep_again(now_us, session, seq, body);
                 }
             }
         }
@@ -2899,25 +2959,64 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(packets)
     }
 
-    /// Keep a control nobody answers (a slider's move, an agent's stream) to say once more, if
-    /// this group is out of touch with its router: a lamp on a look has missed it. The newest one
-    /// wins: it goes out again once nothing newer came for [`AGAIN_AFTER_US`]. The same bytes, so
-    /// only a lamp that has neither it nor a newer one takes it.
-    fn keep_again(&mut self, now_us: i64, bytes: &[u8]) {
+    /// Keep a control nobody answers (a slider's move, an agent's stream) to say again, if this
+    /// group is out of touch with its router: a lamp on a look has missed it. A newer value of the
+    /// same control takes its place; it goes out once none came for [`AGAIN_AFTER_US`]. The same
+    /// sequence, so a lamp that has it refuses it, and what is newer there stays ([`crate::late`]).
+    fn keep_again(&mut self, now_us: i64, session: u32, seq: u64, body: &[u8]) {
         let looking = !self.on_router && self.membership.state.is_some_and(|s| s.knows_router) && self.camp.contact_age(now_us, false) == crate::camp::NO_CONTACT;
-        if looking || now_us < self.again.after_us {
-            self.again.due_us = OptUs::some(self.again.after_us.max(now_us + AGAIN_AFTER_US));
-            self.again.len = bytes.len() as u16;
-            self.again.buf[..bytes.len()].copy_from_slice(bytes);
+        if !(looking || now_us < self.again.after_us) || body.len() > AGAIN_BYTES {
+            return;
         }
+        if self.again.session != session {
+            (self.again.session, self.again.n) = (session, 0);
+        }
+        for i in (0..self.again.n as usize).rev() {
+            if same_control(self.again.body(i), body) {
+                self.again.remove(i);
+            }
+        }
+        while !self.again.room(body.len()) {
+            // The oldest makes room: its copy goes now.
+            self.say(0);
+            self.again.remove(0);
+        }
+        self.again.push(self.again.after_us.max(now_us + AGAIN_AFTER_US), seq, body);
     }
 
+    /// Say kept control `i` again. False: no room in the outbox.
+    fn say(&mut self, i: usize) -> bool {
+        let (session, seq, body) = (self.again.session, self.again.seq[i], self.again.body(i));
+        let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == session) else { return true };
+        let only = ControlHeader::decode(body).map(|(h, _)| h.targets);
+        let mut rec = [(0u16, [0u8; 16]); R];
+        let mut n = 0;
+        for e in gs.roster().filter(|e| !matches!(only, Some(Targets::Nodes { ids, n }) if !ids[..n as usize].contains(&e.node))) {
+            rec[n] = (e.node, e.key);
+            n += 1;
+        }
+        if n == 0 || n > admin::recipients_per_packet(self.node.max_payload(), body.len()) {
+            return true;
+        }
+        let mut buf = [0u8; 256];
+        let Some(len) = admin::seal_command(self.node.guard.mesh_id, session, seq, Port::Control as u8, body, &rec[..n], &mut buf) else { return true };
+        let sent = self.node.net.send(BROADCAST, Port::Control as u8, &buf[..len], false).is_some();
+        self.said_again += u32::from(sent);
+        sent
+    }
+
+    /// Say the kept controls that are due, one a pass.
     fn say_again(&mut self, now_us: i64) {
-        if self.again.due_us.get().is_some_and(|t| now_us >= t) && !self.camp.looking() {
-            // (No room in the outbox: the next pass tries again.)
-            if self.node.net.send(BROADCAST, Port::Control as u8, &self.again.buf[..self.again.len as usize], false).is_some() {
-                self.again.due_us = OptUs::NONE;
-                self.said_again += 1;
+        if self.camp.looking() {
+            return;
+        }
+        // (No room in the outbox: the next pass tries again.)
+        let Some(i) = (0..self.again.n as usize).find(|&i| now_us >= self.again.due_us[i]) else { return };
+        if self.say(i) {
+            self.again.left[i] -= 1;
+            self.again.due_us[i] = now_us + AGAIN_AFTER_US;
+            if self.again.left[i] == 0 {
+                self.again.remove(i);
             }
         }
     }

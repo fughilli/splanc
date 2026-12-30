@@ -5629,6 +5629,89 @@ fn a_group_that_is_driven_without_end_still_gets_back() {
     }
 }
 
+/// What else happens to a control sent 0.3 s into a lamp's look, nobody answering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meanwhile {
+    Nothing,
+    /// The first copy after the look is lost on the air.
+    CopyLost,
+    /// An awaited control of another slider goes out before the copy: the copy is older then.
+    Awaited,
+    /// Another slider moves within the 1.3 s, nobody answering that either.
+    OtherSlider,
+    /// The same slider moves on.
+    SameSlider,
+}
+
+/// A lamp on a look misses a control. It gets it all the same, once, whatever else happens, and
+/// the gateway says nothing more than twice. (The other lamp's look follows 1.5 s after this
+/// one's: it is away when the copy goes out and passes nothing on.)
+#[test]
+fn a_control_sent_into_a_look_arrives_all_the_same() {
+    use Meanwhile::*;
+    for what in [Nothing, CopyLost, Awaited, OtherSlider, SameSlider] {
+        for seed in 0..3u64 {
+            let mut w = room(4, 7_500 + seed);
+            let c = creds(&w);
+            w.nodes[3].stack.on_router = true;
+            form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+            w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("synced");
+            let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+            for (i, n) in w.nodes.iter_mut().enumerate() {
+                n.radio_ch = ch;
+                n.stack.search = i != 3;
+            }
+            w.nodes[GW].stack.stay = true;
+            // (Below the first control a lamp takes in a session it takes none.)
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control(t, CONN, 9, Targets::All, &set_uniforms_msg(&[(9, 9.0)], true, 0)).expect("control");
+            w.run_ms(3_000);
+            w.set_online(3, false);
+            w.run_until(100_000, |w| w.nodes[1].stack.camp.looking()).expect("a look");
+            w.run_ms(300);
+            let send = |w: &mut World, op: u32, slot: u32| {
+                let t = w.local(GW);
+                w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(slot, op as f32)], true, 0)).expect("control");
+            };
+            let said = w.nodes[GW].stack.said_again;
+            send(&mut w, 1, 3);
+            for ms in 0..5_000 {
+                if ms == 500 && what == OtherSlider {
+                    send(&mut w, 2, 4);
+                }
+                if ms == 500 && what == SameSlider {
+                    send(&mut w, 2, 3);
+                }
+                if ms == 1_000 && what == Awaited {
+                    let t = w.local(GW);
+                    w.nodes[GW].stack.send_control_collect(t, CONN, 2, Targets::All, &set_uniforms_msg(&[(4, 2.0)], true, 0), 23, 3_000_000).expect("sent");
+                }
+                if what == CopyLost {
+                    let gone = (1_200..1_800).contains(&ms);
+                    for from in [GW, 2] {
+                        w.air.link_loss_oneway(from, 1, if gone { 1.0 } else { 0.0 });
+                    }
+                }
+                w.run_ms(1);
+            }
+            let got = |i: usize, op: u32| w.nodes[i].controls().iter().filter(|x| x.2 == op).count();
+            let said = w.nodes[GW].stack.said_again - said;
+            eprintln!("{what:?}, seed {seed}: the first control {}x on the lamp that looked, {}x on the other, second {}x and {}x, {said} said again", got(1, 1), got(2, 1), got(1, 2), got(2, 2));
+            if what != SameSlider {
+                assert_eq!((got(1, 1), got(2, 1)), (1, 1), "{what:?}, seed {seed}: the first control");
+            }
+            if what == SameSlider {
+                assert!(got(1, 1) <= 1, "{what:?}, seed {seed}");
+            }
+            if !matches!(what, Nothing | CopyLost) {
+                assert_eq!((got(1, 2), got(2, 2)), (1, 1), "{what:?}, seed {seed}: the second control");
+            }
+            // (The newer value of the same slider goes instead of the older one, not besides.)
+            assert!(said <= if what == OtherSlider { 4 } else { 2 }, "{what:?}, seed {seed}: {said} said again");
+        }
+    }
+}
+
 /// Lamps wait on their router's channel for it to come back, and a lone lamp that was in touch
 /// more lately sweeps by. It joins them; they must not all go where it just happened to be.
 #[test]
