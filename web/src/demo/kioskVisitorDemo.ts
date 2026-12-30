@@ -85,6 +85,7 @@ export function setupKioskVisitorDemo(kind: string): void {
       { slot: 2, value: [0.4, 0.2, 1] },
     ],
     deck,
+    ...(variant === "many" ? { manifest: new Uint8Array(), current: [], unavailable: { fxbBytes: 0 } } : {}),
   });
   c["getLoops"] = async () => ({ type: "loop_state", loops: [{ id: 2, name: "Evening", nEntries: 5, cycleS: 600 }], now: status.loop });
   c["loadStoredEffect"] = async () => ok;
