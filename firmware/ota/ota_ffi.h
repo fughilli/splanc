@@ -202,6 +202,7 @@ const char *ota_epoch_apply(const OtaKeyStateC *st, const uint8_t *p, size_t len
 // -- The proven app writes a new loader (ldr_write.rs, #1989) ---------------------------
 #define OTA_FLAG_LOADER (1u << 0)
 #define OTA_FLAG_CHAIN (1u << 1)
+#define OTA_FLAG_PUBLISHED (1u << 2)  // a published loader (the return package): ldr_write.rs FLAG_PUBLISHED
 #define OTA_LDRW_BLOCK 4096
 #define OTA_LDRW_RECORD_LEN 77  // the stored write record
 #define OTA_LDRW_NOT_A_LOADER (-1)
@@ -229,7 +230,8 @@ typedef struct {
   uint8_t head[32];  // the record's chain head (zero with no record)
 } OtaLdrwState;
 
-int32_t ota_ldrw_begin(const OtaLdrIo *io, const uint8_t *manifest, size_t len, uint32_t floor);
+// state: the loader in place (OTA_LDRW_*), for whether FLAG_PUBLISHED counts.
+int32_t ota_ldrw_begin(const OtaLdrIo *io, const uint8_t *manifest, size_t len, uint32_t floor, uint8_t state);
 int32_t ota_ldrw_block(const OtaLdrIo *io, const uint8_t *block, size_t len, const uint8_t *next);
 int32_t ota_ldrw_proven(const OtaLdrIo *io);
 bool ota_ldrw_state(const OtaLdrIo *io, OtaLdrwState *out);
@@ -253,7 +255,8 @@ uint8_t ota_ldrw_reconcile(const OtaLdrIo *io, const uint8_t *own36, bool (*veri
 uint8_t ota_ldrw_after_block(int32_t rc, uint8_t was);
 // A loader offer: 0 take it, 1 loader_failed_here (the one that gave up here).
 uint8_t ota_ldrw_offer(uint8_t state, bool same_as_failed);
-// Its first block: 0 take it, 1 no_marker (not the lamp's own, and no marker that reports back).
+// Its first block: 0 take it, 1 no_marker (not the lamp's own, no marker that reports back, and
+// not a published loader over one that isn't proven).
 uint8_t ota_ldrw_first_block(bool own, bool reports_back);
 #define OTA_LDRW_WAY_GO 0
 #define OTA_LDRW_WAY_PROVE_FIRST 1

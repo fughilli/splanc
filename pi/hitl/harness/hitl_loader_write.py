@@ -13,6 +13,9 @@ new loader"). One C6 per hold, each phase its own hold, back on the release at t
   stay   a user's "restart into the updater" with a written loader not started here yet: the
          visit proves it and the lamp stays in the loader; idle, it gives the lamp back, and the
          app reports the stay proved the loader.
+  return a lamp whose loader came by cable with an older release: a new loader that fails, the
+         1.19.5 loader without the published flag refused, the return package (published) taken
+         with no visit, then an app update through it (the published 1.19.5 app).
   full   the settings store full (an NVS image built on the host, flashed over USB): the
          write does not begin (store_full), nothing is erased, the old loader still answers.
 
@@ -48,9 +51,11 @@ def _log(s: str) -> None:
     print(f"[loader-write] {s}", flush=True)
 
 
-def signed(ota_sign: str, key: str, image: str, version: str, out_dir: str) -> tuple[bytes, bytes]:
+def signed(
+    ota_sign: str, key: str, image: str, version: str, out_dir: str, extra: tuple[str, ...] = ()
+) -> tuple[bytes, bytes]:
     """The loader manifest (signed with `key`) and the stream the client sends."""
-    base = os.path.join(out_dir, os.path.basename(image))
+    base = os.path.join(out_dir, os.path.basename(image) + "".join(extra).replace("-", "_"))
     subprocess.run(
         [
             ota_sign,
@@ -64,6 +69,7 @@ def signed(ota_sign: str, key: str, image: str, version: str, out_dir: str) -> t
             base + ".manifest",
             "--key-file",
             key,
+            *extra,
         ],
         check=True,
         capture_output=True,
@@ -301,6 +307,91 @@ def phase_crash(h: Hold, a) -> None:
     h.update(a.app_ota, "an update through the loader written again")
 
 
+LOADER_OFF = 0x10000  # the factory (loader) partition, partitions_ota.csv
+
+
+def cable_loader(h: Hold, r, image: str, pad_to: int) -> None:
+    """Put a loader on by cable, as a web flasher install of an older release does: only the
+    factory partition, NVS and otadata kept. Padded with 0xFF over the old loader's length so
+    nothing of it is left behind."""
+    data = open(image, "rb").read()
+    blk = 4096
+    data += b"\xff" * (max(pad_to, len(data)) - len(data))
+    data += b"\xff" * (-len(data) % blk)
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "cable_loader.bin")
+        open(f, "wb").write(data)
+        (remote,) = r.scp_to([f])
+    h.con.close()
+    p = r.ssh_serialized(
+        f'esptool --chip esp32c6 -p "$HITL_TTY" --before {r.esptool_before} --after hard_reset '
+        f"write_flash {LOADER_OFF:#x} {remote} && rm -f {remote}",
+        capture=True,
+        timeout=180,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(f"cable loader write rc={p.returncode}")
+    h.con = Console(r, None)
+    h.ip = ""
+    Hold.restarts += 1
+
+
+def phase_return(h: Hold, a, r) -> None:
+    """The real case: a lamp whose loader came by cable with an older release (not 1.19.5's),
+    a new loader written over the air that fails here, then the return package (the published
+    1.19.5 loader, signed FLAG_PUBLISHED) over the air, then an app update through it."""
+    import ota_core as oc
+
+    crash_m, crash_s = a.signed_crash
+    plain_m, plain_s = a.signed_return_plain
+    ret_m, ret_s = a.signed_return
+    cable_loader(h, r, a.old_loader, os.path.getsize(a.loader))
+    h.check(
+        h.con.ask("SAFE", r"\[safe\] active=0", 90) is not None,
+        "the app starts over the older loader",
+    )
+    h.check(h.con.ask("", core.LEASE.pattern, 90, since=0) is not None, "and gets its address")
+    time.sleep(25)
+    # A new loader that fails here: written, visited while dark, gives up.
+    h.write(crash_m, crash_s)
+    h.power(False)
+    t0 = time.monotonic()
+    h.check(
+        h.con.ask("", r"\[ldrw\] loader v\d+ gave up after failed starts", 900, since=t0)
+        is not None,
+        "the new loader fails here and the lamp is back in the app",
+    )
+    h.power(True)
+    h.begin_expect(crash_m, "loader_failed_here", "the same failed loader is refused")
+    # The 1.19.5 loader without the flag: not this lamp's own, no marker: refused at block 0.
+    try:
+        h.write(plain_m, plain_s)
+        h.check(False, "the 1.19.5 loader without the published flag is refused")
+    except oc.OtaError as e:
+        h.check(
+            e.code == "no_marker",
+            f"the 1.19.5 loader without the published flag is refused ({e.code})",
+        )
+    # The return package: taken, read back whole, in place with no visit.
+    t0 = time.monotonic()
+    h.write(ret_m, ret_s, stop_at=[7])
+    h.check(
+        h.con.ask("", r"written back and read back whole: in place, no visit needed", 30, since=t0)
+        is not None,
+        "the return package is in place after a whole read-back, with no visit",
+    )
+    # An app update through the returned loader: the published 1.19.5 app (release-signed;
+    # the 1.19.5 loader trusts the release key), allow_downgrade over the test build.
+    h.update(a.app_1195_ota, "an app update through the returned 1.19.5 loader")
+    times = [
+        int(x)
+        for x in re.findall(
+            r"\[ldrw\] judged: [^\n]*? (\d+) ms", "\n".join(x for _, x in h.con.lines)
+        )
+    ]
+    _log(f"JUDGE ms: {times}")
+
+
 def phase_stay(h: Hold, a) -> None:
     """A user's "restart into the updater" with a written loader not started here yet: the visit
     proves it and the lamp stays in the loader; nothing going on, it comes back by itself."""
@@ -406,6 +497,11 @@ def run(a) -> int:
         a.signed_good = signed(a.ota_sign, a.key, a.loader, a.loader_version, d)
         a.signed_other = signed(a.ota_sign, a.key, a.loader_other, a.loader_version, d)
         a.signed_crash = signed(a.ota_sign, a.key, a.loader_crash, a.loader_version, d)
+        if getattr(a, "return_loader", None):
+            a.signed_return_plain = signed(a.ota_sign, a.key, a.return_loader, "1.19.5", d)
+            a.signed_return = signed(
+                a.ota_sign, a.key, a.return_loader, "1.19.5", d, ("--published",)
+            )
     fails: list[str] = []
     stopped = False
 
@@ -464,6 +560,7 @@ def run(a) -> int:
                     "crash": lambda: phase_crash(h, a),
                     "full": lambda: phase_full(h, a, r),
                     "stay": lambda: phase_stay(h, a),
+                    "return": lambda: phase_return(h, a, r),
                 }[phase]()
             except (
                 BaseException
@@ -540,10 +637,17 @@ def main() -> int:
         "restore-bundle",
     ):
         ap.add_argument(f"--{f}", required=True)
+    # The return phase: an older published loader (put on by cable), the published 1.19.5 loader
+    # (the return package, signed here with --published) and the published 1.19.5 app package.
+    ap.add_argument("--old-loader")
+    ap.add_argument("--return-loader")
+    ap.add_argument("--app-1195-ota")
     ap.add_argument("--loader-version", default="1020000")
     ap.add_argument("--restore-version", default="1.19.5")
     ap.add_argument("--restore-build", default="5cace5a7")  # firmware-v1.19.5
     a = ap.parse_args()
+    if "return" in a.phases and not (a.old_loader and a.return_loader and a.app_1195_ota):
+        ap.error("the return phase needs --old-loader, --return-loader and --app-1195-ota")
     for f in (
         "bundle",
         "app_ota",

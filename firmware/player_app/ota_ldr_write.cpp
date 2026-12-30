@@ -142,6 +142,7 @@ void forget_record() {
 // One read of the partition by chain head (the image check, ≈0.3 s, only when that doesn't
 // settle it).
 void judge() {
+  const uint32_t t0 = millis();
   refresh();
   bool verifies = true, failed = false;
   // The record against the partition, by chain head: a cable install keeps NVS, the store
@@ -179,6 +180,8 @@ void judge() {
     failed = f != 0 && f == written_marker_version();
   }
   g_loader = ota_ldrw_loader_state(&kIo, verifies, failed);
+  Log().printf("[ldrw] judged: state %u, stage %u, %lu ms\n", (unsigned)g_loader, (unsigned)g_state.stage,
+               (unsigned long)(millis() - t0));
 }
 
 // -- the signature (as the loader checks an app: ring key, key state, P-256) --------------
@@ -355,7 +358,12 @@ Answer begin(const uint8_t *manifest, size_t len, bool proven, bool ble) {
   judge();
   const bool same_head = g_state.stage != 0 && memcmp(g_state.head, mc.sha256, 32) == 0;
   // The loader that gave up here once won't start here now: another release, or an older one.
-  if (ota_ldrw_offer(g_loader, same_head) != 0) return answer(OTA_STATE_FAILED, "loader_failed_here");
+  if (ota_ldrw_offer(g_loader, same_head) != 0) {
+    // The same bytes started here and gave up: writing them again would only fail again.
+    Log().printf("[ldrw] loader v%lu failed here: put the lamp's previous loader back (the return "
+                 "package), or offer another release\n", (unsigned long)mc.version);
+    return answer(OTA_STATE_FAILED, "loader_failed_here");
+  }
   // With a loader in place: a proven app that has stayed up, and on 4 MB Wi-Fi only. Without
   // one (failed, half written): any link, so the lamp always gets a loader again.
   const bool in_place = g_loader == OTA_LDRW_USABLE || g_loader == OTA_LDRW_UNPROVEN;
@@ -370,7 +378,7 @@ Answer begin(const uint8_t *manifest, size_t len, bool proven, bool ble) {
   // usable and none is noted yet (the one it came with).
   if (g_loader == OTA_LDRW_USABLE && g_state.stage == 0 && !g_own_known) note_own();
   memcpy(g_head, mc.sha256, 32);
-  const int32_t r = ota_ldrw_begin(&kIo, manifest, len, 0);
+  const int32_t r = ota_ldrw_begin(&kIo, manifest, len, 0, g_loader);
   if (r < 0) return answer(OTA_STATE_FAILED, refusal(r));
   g_stay_why = nullptr;  // a new write: the last stay visit's reason is about another loader
   refresh();
@@ -443,11 +451,14 @@ Answer chunk(uint32_t offset, const uint8_t *data, size_t len) {
   if (r == 0) return answer(OTA_STATE_RECEIVING, nullptr);
   end_session();
   g_chance_at = millis();
-  if (is_own(g_head)) {
-    // The lamp's own loader, read back whole: its record goes (never proven by a write).
-    judge();
-    Log().printf("[ldrw] this lamp's own loader written back: %s\n",
-                 g_loader == OTA_LDRW_USABLE ? "in place again" : "not confirmed, judged again");
+  const uint32_t ver = g_state.version;
+  // Judged from the partition: the lamp's own loader, or a published one (the return
+  // package) over one that wasn't proven, read back whole, drops its record and is in place
+  // (never proven by a write); any other waits for its proving visit.
+  judge();
+  if (g_loader == OTA_LDRW_USABLE) {
+    Log().printf("[ldrw] loader v%lu written back and read back whole: in place, no visit needed\n",
+                 (unsigned long)ver);
     return answer(OTA_STATE_INSTALLED, nullptr);
   }
   Log().printf("[ldrw] loader v%lu written and verified; proving visit when the lamp is unused\n",

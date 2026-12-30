@@ -21,6 +21,12 @@ use crate::sha256::Sha256;
 
 /// The manifest's sha256 is the head of a block chain (this module), not the image's hash.
 pub const FLAG_CHAIN: u32 = 1 << 1;
+/// A loader published before, which has run in the field (the return package: the previous
+/// release's loader). Signed like every flag. It counts only while the loader in place is
+/// unproven, half written or failed ([`published_counts`]): then it needs no marker, and once
+/// it reads back whole its record is dropped (no visit could prove it: it has no marker). A
+/// proven loader ignores it. Unknown or absent: not set; no other check is skipped.
+pub const FLAG_PUBLISHED: u32 = 1 << 2;
 /// One block: one flash sector.
 pub const BLOCK: usize = 4096;
 /// After the last block.
@@ -207,6 +213,8 @@ pub struct Record {
     pub head: [u8; 32],
     pub chain: Chain,
     pub stage: Stage,
+    /// Begun as a published loader while the one in place was not proven ([`FLAG_PUBLISHED`]).
+    pub published: bool,
 }
 
 /// The record's store. `put` must be durable when it returns Ok (NVS: set + commit).
@@ -246,13 +254,20 @@ impl Session {
     /// caller). Same head as the stored record: resume where it stands. Any other: a new
     /// record from block 0, put and read back before any sector is touched.
     pub fn begin(m: &Manifest, store: &mut impl Store) -> Result<Session, Stop> {
+        Session::begin_as(m, false, store)
+    }
+
+    /// [`Session::begin`], `published`: [`published_counts`] for this offer. A record of the
+    /// same loader begun the other way starts again (its record would say the wrong thing).
+    pub fn begin_as(m: &Manifest, published: bool, store: &mut impl Store) -> Result<Session, Stop> {
         let chain = Chain::start(m).map_err(Stop::Refused)?;
         if let Some(r) = store.get() {
-            if r.head == m.sha256 && r.chain.size == m.size && r.chain.version == m.version {
+            if r.head == m.sha256 && r.chain.size == m.size && r.chain.version == m.version && r.published == published
+            {
                 return Ok(Session { rec: r });
             }
         }
-        let rec = Record { head: m.sha256, chain, stage: Stage::Writing };
+        let rec = Record { head: m.sha256, chain, stage: Stage::Writing, published };
         store.put(&rec).map_err(|_| Stop::NoRecord)?;
         if store.get() != Some(rec) {
             return Err(Stop::NoRecord);
@@ -289,6 +304,7 @@ impl Session {
                     head: r.head,
                     chain: Chain { next_block: 0, expect: r.head, ..r.chain },
                     stage: Stage::Writing,
+                    published: r.published,
                 };
                 let _ = store.put(&again);
                 self.rec = again;
@@ -401,13 +417,25 @@ pub fn reconcile(
         return if verify() { Fix::NoteOwn } else { Fix::Torn };
     };
     if r.stage == Stage::Writing && r.chain.next_block == 0 {
-        // A begun write whose first block may have been erased before the store failed.
-        return if own_in_place(head) || verify() { Fix::Keep } else { Fix::Torn };
+        // A begun write (its first block may have been erased before the store failed, or
+        // the offer was refused at block 0). The record no longer says what was in place, so
+        // only the lamp's own loader counts as usable: anything else (an unproven or failed
+        // written loader, or a torn first sector) is judged half written, never handed over to.
+        return match own {
+            Some(_) if own_in_place(head) => Fix::Keep,
+            Some(_) => Fix::Torn,
+            None if verify() => Fix::Keep,
+            None => Fix::Torn,
+        };
     }
     if head(r.chain.size) == Some(r.head) {
+        // Read back whole. The lamp's own loader, or a published one begun while the loader
+        // in place was not proven: its record goes (it has run before; no visit is needed,
+        // and the 1.19.5 loader has no marker to answer one). Any other: written.
+        let back = r.published || own.map(|o| o.0) == Some(r.head);
         return match r.stage {
+            Stage::Writing | Stage::Written if back => Fix::Forget,
             Stage::Writing => Fix::Written,
-            Stage::Written if own.map(|o| o.0) == Some(r.head) => Fix::Forget,
             _ => Fix::Keep,
         };
     }
@@ -429,13 +457,19 @@ pub fn loader_offer(state: Loader, same_as_failed: bool) -> Result<(), &'static 
     Ok(())
 }
 
+/// The offer's [`FLAG_PUBLISHED`] counts: set (and signed: the caller checked the signature
+/// over the flags), and the loader in place is not proven. A proven loader keeps refusing it.
+pub fn published_counts(flags: u32, state: Loader) -> bool {
+    flags & FLAG_PUBLISHED != 0 && state != Loader::Usable
+}
+
 /// The first block of an offered loader: the lamp's own (the one it came with, or the last
 /// proven; it has started here) needs no marker; any other must carry one that reports back,
 /// or no visit could ever prove it. So once a new loader is proven, it is the lamp's own and
 /// the 1.19.5 loader (no marker) is refused: the return package helps only while the new one
-/// is unproven, torn or failed.
-pub fn first_block(own: bool, reports_back: bool) -> Result<(), &'static str> {
-    if own || reports_back {
+/// is unproven, torn or failed (`published`: [`published_counts`], the return package).
+pub fn first_block(own: bool, reports_back: bool, published: bool) -> Result<(), &'static str> {
+    if own || reports_back || published {
         Ok(())
     } else {
         Err("no_marker")
@@ -599,7 +633,7 @@ impl Record {
             Stage::Writing => 1,
             Stage::Written => 2,
             Stage::Proven => 3,
-        };
+        } | if self.published { 0x80 } else { 0 };
         o
     }
 
@@ -608,7 +642,8 @@ impl Record {
             return None;
         }
         let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-        let stage = match b[76] {
+        let published = b[76] & 0x80 != 0;
+        let stage = match b[76] & 0x7f {
             1 => Stage::Writing,
             2 => Stage::Written,
             3 => Stage::Proven,
@@ -622,7 +657,7 @@ impl Record {
         if chain.size == 0 || chain.next_block > blocks(chain.size) {
             return None;
         }
-        Some(Record { head, chain, stage })
+        Some(Record { head, chain, stage, published })
     }
 }
 
@@ -733,7 +768,13 @@ pub struct OtaLdrwState {
 /// # Safety
 /// `io` valid; `manifest` points to `len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn ota_ldrw_begin(io: *const OtaLdrIo, manifest: *const u8, len: usize, floor: u32) -> i32 {
+pub unsafe extern "C" fn ota_ldrw_begin(
+    io: *const OtaLdrIo,
+    manifest: *const u8,
+    len: usize,
+    floor: u32,
+    state: u8,
+) -> i32 {
     let (Some(io), false) = (io.as_ref(), manifest.is_null()) else { return LDRW_NO_SESSION };
     let Some(m) = Manifest::decode(core::slice::from_raw_parts(manifest, len)) else { return LDRW_NOT_A_LOADER };
     if !loader_acceptable(&m, floor) {
@@ -741,7 +782,7 @@ pub unsafe extern "C" fn ota_ldrw_begin(io: *const OtaLdrIo, manifest: *const u8
     }
     let mut st = IoStore(io);
     let before = st.get();
-    match Session::begin(&m, &mut st) {
+    match Session::begin_as(&m, published_counts(m.flags, state_of(state)), &mut st) {
         Ok(s) => {
             let fresh = before != Some(s.rec);
             *core::ptr::addr_of_mut!(SESSION) = Some(s);
@@ -899,7 +940,8 @@ pub extern "C" fn ota_ldrw_offer(state: u8, same_as_failed: bool) -> u8 {
 /// [`first_block`]: 0 take it, 1 no_marker.
 #[no_mangle]
 pub extern "C" fn ota_ldrw_first_block(own: bool, reports_back: bool) -> u8 {
-    first_block(own, reports_back).is_err() as u8
+    let published = unsafe { (*core::ptr::addr_of!(SESSION)).as_ref().is_some_and(|s| s.rec.published) };
+    first_block(own, reports_back, published).is_err() as u8
 }
 
 /// [`ota_ldrw_after_block`]: judge the loader from the partition again.
