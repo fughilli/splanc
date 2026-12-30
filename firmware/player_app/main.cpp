@@ -1169,20 +1169,27 @@ __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t l
 static void gm_absent_clear(uint32_t hash);
 
 static uint32_t g_stage_apply_at = 0;  // the staged share's apply_at (the telemetry's load)
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   // A share the gateway's admin session sent (a visitor's never stages): never scratch.
   lm_kiosk_internal();
-  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
+  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), since_us, replaced);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_stage_apply_at = apply_at_ms;
   return r;
 }
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
+
+// mesh_blob.rs: did the user choose something for `deck` here after since_us (a share accepted
+// then must not load over it; ffi.rs lm_fx_user_chose_since)?
+extern "C" bool lm_mesh_user_chose_since(uint32_t deck, int64_t since_us) {
+  return lm_fx_user_chose_since(deck, since_us);
+}
 
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
@@ -3707,7 +3714,11 @@ static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   g_load_ctx = g_mesh_ctx;
   g_load_apply_at = g_mesh_apply_at;
+  // A share's or a catch-up's frames are the mesh's, not the user's choice (#1939); a relayed
+  // control (the app's, through the gateway) is.
+  lm_fx_loads_not_user(g_mesh_ctx != lm_tm::kLoadMeshControl);
   const int32_t r = lm_mesh_member_dispatch_(in, len, code);
+  lm_fx_loads_not_user(false);
   g_load_ctx = lm_tm::kLoadApp;
   g_load_apply_at = 0;
   g_mesh_ctx = lm_tm::kLoadMeshControl;
