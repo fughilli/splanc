@@ -170,7 +170,7 @@ fn glides_and_start_values_for_a_staged_load() {
     let new = submit("new", "uniform float v : 0.0 .. 1.0 = 0.0;\nvoid update() {}\nvec3 shade(Led led) { return vec3(v); }\n");
     let mut replaced: *const u8 = core::ptr::null();
     // The load at effect time 6_000 (device 16_000), and its start values for that time.
-    assert_eq!(unsafe { lm_fx_stage(new.as_ptr(), new.len(), 6_000, 15_020, &mut replaced) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(new.as_ptr(), new.len(), 6_000, 15_020, i64::MAX, &mut replaced) }, 1);
     raw_at(&values_for(0.7, "new", Some(6_000)), 15_030);
     assert_eq!(unsafe { lm_sched_len() }, 1);
     let bits = unsafe { lm_sched_apply(15_990) };
@@ -205,7 +205,7 @@ fn glides_and_start_values_for_a_staged_load() {
     // cue, one member of three, on CI): the queued values and the staged load move
     // together, so the values still wait for the load and land on the incoming effect.
     let slew = submit("slew", "uniform float v : 0.0 .. 1.0 = 0.0;\nvoid update() {}\nvec3 shade(Led led) { return vec3(v); }\n");
-    assert_eq!(unsafe { lm_fx_stage(slew.as_ptr(), slew.len(), 8_000, 17_300, &mut replaced) }, 1);
+    assert_eq!(unsafe { lm_fx_stage(slew.as_ptr(), slew.len(), 8_000, 17_300, i64::MAX, &mut replaced) }, 1);
     raw_at(&values_for(0.8, "slew", Some(8_000)), 17_310);
     assert_eq!(unsafe { lm_sched_len() }, 1);
     unsafe { lm_time_base_put(9_999, true, -1) }; // epoch 10_000 -> 9_999, same generation
