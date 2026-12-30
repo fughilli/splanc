@@ -433,13 +433,31 @@ def ft_window(h: Hold, t_from: float, t_to: float) -> list[tuple[int, int, int]]
 WALK = re.compile(r"\[ldrw\] head walk of (\d+) B (begins|done|failed)")
 
 
+def ft_timed(h: Hold, t_from: float, t_to: float) -> list[tuple[float, int, int, int]]:
+    """(time, frames, achieved fps, longest loop gap ms) of every 1 s [ft] line in the window."""
+    out = []
+    for at, x in h.con.lines:
+        m = FT.search(x) if t_from <= at <= t_to else None
+        if m:
+            out.append((at, int(m.group(1)), int(m.group(3)), int(m.group(4))))
+    return out
+
+
 def walk_window(
-    h: Hold, since: float, what: str, ref: tuple[float, float] | None = None, timeout: float = 60
+    h: Hold,
+    since: float,
+    what: str,
+    ref: tuple[float, float] | None = None,
+    ref_start: list[tuple[float, int, int, int]] | None = None,
+    timeout: float = 60,
 ) -> None:
     """The head walk that follows `since` (a start, or the end of a write): it ends, and the
-    effect keeps its frames and control its loop while it runs. `ref`: the window of the
-    frame reference (else 5 to 15 s after the walk). The longest loop gap of the same start
-    outside the walk is logged too, so a join or TLS stall can be told from the walk's."""
+    effect keeps its frames and control its loop while it runs. An [ft] line sums up the
+    second before it, so only lines a whole second after the walk began count as its own.
+    Frame reference: the window `ref` (a write: the seconds before it), or for a start the
+    lines of a start without a walk at the same time after the restart (`ref_start`, offsets
+    from that restart: a start's frames climb for its first seconds whatever runs). The
+    longest loop gap of the same window outside the walk is logged too."""
     end = time.monotonic() + timeout
     t_begin = t_done = None
     while time.monotonic() < end and t_done is None:
@@ -455,43 +473,55 @@ def walk_window(
     h.check(t_begin is not None and t_done is not None, f"the head walk after {what} ends")
     if t_begin is None or t_done is None:
         return
-    if ref is None:
-        ref = (t_done + 5, t_done + 15)
-    time.sleep(max(2.0, ref[1] - time.monotonic() + 1.5))
-    base = ft_window(h, ref[0], ref[1])
-    during = ft_window(h, t_begin, t_done + 1.5)
-    outside = [x for x in ft_window(h, since, t_done + 15) if x not in during]
+    w_from, w_to = t_begin + 1.0, max(t_done, t_begin + 1.0) + 1.0
+    time.sleep(max(2.0, w_to - time.monotonic() + 1.5))
+    if ref is not None:
+        time.sleep(max(0.0, ref[1] - time.monotonic() + 1.5))
+    during = ft_timed(h, w_from, w_to)
+    outside = [x for x in ft_timed(h, since, t_done + 15) if not w_from <= x[0] <= w_to]
+    pairs = []  # (frames during, reference frames)
+    if ref_start is not None:
+        for at, fr, _, _ in during:
+            near = min(ref_start, key=lambda y: abs(y[0] - (at - since)), default=None)
+            if near is not None and abs(near[0] - (at - since)) <= 0.6:
+                pairs.append((fr, near[1]))
+    elif ref is not None:
+        base = ft_timed(h, ref[0], ref[1])
+        if base:
+            rf = sorted(x[1] for x in base)[len(base) // 2]
+            pairs = [(x[1], rf) for x in during]
     _log(
-        f"WALK after {what}: {t_done - t_begin:.1f} s; [ft] reference {base}; during {during}; "
-        f"longest loop gap of the same window outside the walk {max((x[2] for x in outside), default=None)} ms"
+        f"WALK after {what}: {t_done - t_begin:.1f} s; [ft] during (s from begin, frames, ach, lp) "
+        f"{[(round(x[0] - t_begin, 1), *x[1:]) for x in during]}; frames vs reference {pairs}; "
+        f"longest loop gap of the same window outside the walk {max((x[3] for x in outside), default=None)} ms"
     )
-    gap = max((x[2] for x in during), default=None)
+    gap = max((x[3] for x in during), default=None)
     h.check(
         gap is not None and gap <= 500,
         f"control waits at most 500 ms during the walk after {what} ({gap} ms)",
     )
-    if base and during:
-        rf = sorted(x[0] for x in base)[len(base) // 2]
-        low = min(x[0] for x in during)
+    if pairs:
+        worst = min(pairs, key=lambda p: p[0] / max(p[1], 1))
         h.check(
-            low >= rf * 0.9,
-            f"the effect keeps its frame rate during the walk after {what} ({low} vs {rf})",
+            all(f >= rf * 0.9 for f, rf in pairs),
+            f"the effect keeps its frame rate during the walk after {what} ({worst[0]} vs {worst[1]})",
         )
     else:
         h.check(
             False,
-            f"frame rate during the walk after {what} measured "
-            f"([ft] lines: {len(base)} reference, {len(during)} during)",
+            f"frame rate during the walk after {what} measured ([ft] lines during: {len(during)})",
         )
 
 
-def start_gap(h: Hold, since: float, what: str) -> None:
-    """The longest loop gap in the first 30 s of a start (join, TLS), for comparison."""
+def start_gap(h: Hold, since: float, what: str) -> list[tuple[float, int, int, int]]:
+    """The longest loop gap in the first 30 s of a start (join, TLS), for comparison; its
+    [ft] lines, as offsets from `since`."""
     time.sleep(max(0.0, since + 31 - time.monotonic()))
-    w = ft_window(h, since, since + 30)
+    w = ft_timed(h, since, since + 30)
     _log(
-        f"START gaps {what}: longest {max((x[2] for x in w), default=None)} ms over {len(w)} [ft] lines"
+        f"START gaps {what}: longest {max((x[3] for x in w), default=None)} ms over {len(w)} [ft] lines"
     )
+    return [(at - since, fr, ach, lp) for at, fr, ach, lp in w]
 
 
 def phase_handover(h: Hold, a, r) -> None:
@@ -524,9 +554,10 @@ def phase_handover(h: Hold, a, r) -> None:
     tn = time.monotonic()
     h.restart()
     h.con.ask("", core.LEASE.pattern, 90, since=tn)
-    start_gap(h, tn, "with no record")
+    plain = start_gap(h, tn, "with no record")
     walks = [(at, x) for at, x in h.con.lines if at >= tn and WALK.search(x)]
     _log(f"START with no record: walk lines {[x for _, x in walks]}")
+    h.check(not walks, "the start with no record walks no head (the frame reference for a start)")
     time.sleep(5)
     t0 = time.monotonic()
     h.write(good_m, good_s)
@@ -550,7 +581,7 @@ def phase_handover(h: Hold, a, r) -> None:
         f"a start with a proven record reads no head ({ms} ms, no record {b} ms)",
     )
     h.con.ask("", core.LEASE.pattern, 90, since=t1)
-    walk_window(h, t1, "a start")
+    walk_window(h, t1, "a start", ref_start=plain)
     start_gap(h, t1, "with a proven record")
     # An offer (the proven loader again: checked, "written already"), the loop measured.
     t2 = time.monotonic()
