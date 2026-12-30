@@ -108,6 +108,10 @@ A request contains what you type, the effect code you are working on, a
 description of your fixture (such as LED count and layout), and sometimes a
 picture of the effect preview. Don't put personal information in it.
 
+Before the first Splanc AI credits request, the app asks you once per account
+and device whether your requests may go to Anthropic. If you say no, nothing is
+sent.
+
 | AI option                                                         | Where your request goes                                                          | Who can keep it                                                                                                                             |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Splanc AI credits**                                             | Through our server to **Anthropic** (Claude), with your random account id        | We store no content. Anthropic doesn't train on it and keeps it for up to 30 days, or up to 2 years if it is flagged for breaking its rules |
@@ -150,6 +154,9 @@ To stop floods we keep a hash made from the sender's IP address, or from the
 bridge, with each report. Reports are stored privately and deleted after 90 days.
 To delete one sooner, write to us and tell us roughly when you sent it and what
 it was about, so that we can find it.
+
+You can also delete a report yourself, on the device you sent it from: Settings
+▸ AI ▸ Sent reports.
 
 ## Bug reports
 
