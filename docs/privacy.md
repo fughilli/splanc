@@ -14,7 +14,7 @@ This notice covers:
 Splanc is made by Fug Studio, a trade name of **Fughilli Industries, LLC**,
 1475 Yosemite Ave, San Francisco, CA 94124, United States. Fughilli Industries,
 LLC is the controller of the data described here ("we", "us").
-Privacy contact: **privacy@fug.studio**.
+Privacy contact: **<privacy@fug.studio>**.
 
 ## The short version
 
@@ -51,16 +51,16 @@ to servers. We don't see it. The messaging app you send the link with does.
 
 ## What we receive, and when
 
-| Feature | When | What we receive | Kept |
-| --- | --- | --- | --- |
-| [AI credits account](#splanc-ai-credits) | You use Splanc AI credits | A random account id, balance, purchases, usage numbers, your 18+ confirmation | Until you delete the account; purchase and usage records: 7 years |
-| [Recovery email](#recovery-email) | You add one | A scrambled copy and a masked hint, not the address | Until you remove it or delete the account |
-| [AI requests](#ai-requests) | You ask the AI something | Depends on the AI option | We don't store prompts or replies |
-| [Problem reports](#problem-reports) | You send one, or turn on compile-error reports | The parts of the report you leave switched on | 90 days |
-| [Bug reports](#bug-reports) | You agree to file one | The text you approve; it becomes a **public** GitHub issue | As long as the issue exists |
-| [Remote control](#remote-control-through-a-bridge) | You connect a bridge to the cloud relay | Commands to your lights and the answers; the effects library | Commands: not stored. The rest: see [below](#remote-control-through-a-bridge) |
-| [Preorders](#preorders) | You fill in the preorder form | Your email address and what you want to order | At most 24 months after your last change; see [below](#preorders) |
-| [Running the services](#running-the-services) | You use any cloud feature | Your IP address and technical logs | IP counters: at most about a day; logs: at most 7 days |
+| Feature                                            | When                                           | What we receive                                                               | Kept                                                                          |
+| -------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [AI credits account](#splanc-ai-credits)           | You use Splanc AI credits                      | A random account id, balance, purchases, usage numbers, your 18+ confirmation | Until you delete the account; purchase and usage records: 7 years             |
+| [Recovery email](#recovery-email)                  | You add one                                    | A scrambled copy and a masked hint, not the address                           | Until you remove it or delete the account                                     |
+| [AI requests](#ai-requests)                        | You ask the AI something                       | Depends on the AI option                                                      | We don't store prompts or replies                                             |
+| [Problem reports](#problem-reports)                | You send one, or turn on compile-error reports | The parts of the report you leave switched on                                 | 90 days                                                                       |
+| [Bug reports](#bug-reports)                        | You agree to file one                          | The text you approve; it becomes a **public** GitHub issue                    | As long as the issue exists                                                   |
+| [Remote control](#remote-control-through-a-bridge) | You connect a bridge to the cloud relay        | Commands to your lights and the answers; the effects library                  | Commands: not stored. The rest: see [below](#remote-control-through-a-bridge) |
+| [Preorders](#preorders)                            | You fill in the preorder form                  | Your email address and what you want to order                                 | At most 24 months after your last change; see [below](#preorders)             |
+| [Running the services](#running-the-services)      | You use any cloud feature                      | Your IP address and technical logs                                            | IP counters: at most about a day; logs: at most 7 days                        |
 
 ## Splanc AI credits
 
@@ -108,13 +108,13 @@ A request contains what you type, the effect code you are working on, a
 description of your fixture (such as LED count and layout), and sometimes a
 picture of the effect preview. Don't put personal information in it.
 
-| AI option | Where your request goes | Who can keep it |
-| --- | --- | --- |
-| **Splanc AI credits** | Through our server to **Anthropic** (Claude), with your random account id | We store no content. Anthropic doesn't train on it and keeps it for up to 30 days, or up to 2 years if it is flagged for breaking its rules |
-| **Free** (OpenRouter) | Straight from your device to **OpenRouter**, under your own OpenRouter account | OpenRouter and the model's provider. Providers of free models may keep prompts and train on them |
-| **Your own key or endpoint** | Straight from your device to the provider you choose | That provider, under your agreement with it |
-| **On-device model** | Nowhere. The model file is downloaded from its public host, such as Hugging Face | Nobody |
-| **AI demo**: the website demo, and Acid Mode when no AI is set up | Through our server to free models at **OpenRouter**, under our account | We store no content. The models' providers may keep prompts and train on them |
+| AI option                                                         | Where your request goes                                                          | Who can keep it                                                                                                                             |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Splanc AI credits**                                             | Through our server to **Anthropic** (Claude), with your random account id        | We store no content. Anthropic doesn't train on it and keeps it for up to 30 days, or up to 2 years if it is flagged for breaking its rules |
+| **Free** (OpenRouter)                                             | Straight from your device to **OpenRouter**, under your own OpenRouter account   | OpenRouter and the model's provider. Providers of free models may keep prompts and train on them                                            |
+| **Your own key or endpoint**                                      | Straight from your device to the provider you choose                             | That provider, under your agreement with it                                                                                                 |
+| **On-device model**                                               | Nowhere. The model file is downloaded from its public host, such as Hugging Face | Nobody                                                                                                                                      |
+| **AI demo**: the website demo, and Acid Mode when no AI is set up | Through our server to free models at **OpenRouter**, under our account           | We store no content. The models' providers may keep prompts and train on them                                                               |
 
 **Voice input** in Acid Mode is turned into text by Apple's speech recognition on
 iPhone and iPad, or by your browser's (in Chrome, Google's). Your speech may be
@@ -242,16 +242,16 @@ These receive your IP address, as any web server does. We don't get their logs.
 
 ## Who processes data for us
 
-| Provider | What for | What it receives |
-| --- | --- | --- |
-| **Cloudflare** | Runs our servers and stores their data | Requests to our servers, including your IP address, and what this notice says we store |
-| **Anthropic** | Answers AI credits requests | Your request and your random account id |
-| **OpenRouter** and the providers of its free models | Answer AI demo requests | Your request |
-| **Stripe** | Payments and sales tax | What you enter at checkout, and your random account id |
-| **Resend** | Sends recovery codes and preorder mail; keeps the launch news list | Your email address and the message |
-| **Google** | Runs our mailbox | Mail you send us |
-| **Grafana Labs** | Counts and alerts | Numbers and short labels |
-| **GitHub** | Public bug reports | The text you approve |
+| Provider                                            | What for                                                           | What it receives                                                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| **Cloudflare**                                      | Runs our servers and stores their data                             | Requests to our servers, including your IP address, and what this notice says we store |
+| **Anthropic**                                       | Answers AI credits requests                                        | Your request and your random account id                                                |
+| **OpenRouter** and the providers of its free models | Answer AI demo requests                                            | Your request                                                                           |
+| **Stripe**                                          | Payments and sales tax                                             | What you enter at checkout, and your random account id                                 |
+| **Resend**                                          | Sends recovery codes and preorder mail; keeps the launch news list | Your email address and the message                                                     |
+| **Google**                                          | Runs our mailbox                                                   | Mail you send us                                                                       |
+| **Grafana Labs**                                    | Counts and alerts                                                  | Numbers and short labels                                                               |
+| **GitHub**                                          | Public bug reports                                                 | The text you approve                                                                   |
 
 These companies process data in the United States and other countries.
 
@@ -271,7 +271,7 @@ are ours:
 ## Your rights
 
 You can ask us for a copy of your data, to correct or delete it, or to stop using
-it. Write to **privacy@fug.studio**. Because accounts are anonymous, we may ask
+it. Write to **<privacy@fug.studio>**. Because accounts are anonymous, we may ask
 you to show that an account or bridge is yours. In the app you can delete your AI
 credits account and remove the recovery email (Settings ▸ AI).
 
