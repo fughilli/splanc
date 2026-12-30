@@ -120,9 +120,14 @@ class Check(unittest.TestCase):
         self.assertEqual(self.run_check(image_, image_, more, app), 1)
 
     def test_the_apps_own_options_may_be_missing(self):
-        app = self.APP + " -Wl,-u,ns_mesh_rx -Wl,--wrap=panicHandler"
+        app = self.APP + " -Wl,-u,ns_mesh_rx -Wl,--wrap=panicHandler -Wl,--wrap=lfs_rename"
         self.assertEqual(self.run_check(image(), image(), self.LOADER, app), 0)
-        for more in (" -Wl,--wrap=new_one", " -Wl,--defsym=x=1", " -Wl,-T,x.ld"):
+        for more in (
+            " -Wl,--wrap=new_one",
+            " -Wl,--wrap=lfs_new",
+            " -Wl,--defsym=x=1",
+            " -Wl,-T,x.ld",
+        ):
             with self.subTest(more):
                 self.assertEqual(self.run_check(image(), image(), self.LOADER, app + more), 1)
 

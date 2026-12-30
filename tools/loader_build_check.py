@@ -29,11 +29,25 @@ ALLOWED_LINK_DIFF = {
 ALLOWED_LINK_DIFF_LOADER_ONLY = {"-Wl,--allow-multiple-definition"}
 # What only the app has: functions it wraps for itself, each by name, so a new one is looked at.
 # The loader must not get the two panic wraps: they write the app's panic note into memory kept
-# over a restart, so a panic of the loader would be blamed on the app.
+# over a restart, so a panic of the loader would be blamed on the app. The two flash wraps only
+# time the app's saves (fs_flash_time.cpp), and the littlefs ones let it go on after a write that
+# a full storage refused (lfs_cache_guard.cpp); the loader does without both.
 ALLOWED_LINK_DIFF_APP_ONLY = {
     "-Wl,--wrap=esp_netif_create_default_wifi_ap",
+    "-Wl,--wrap=esp_partition_erase_range",
+    "-Wl,--wrap=esp_partition_write",
     "-Wl,--wrap=esp_wifi_set_config",
     "-Wl,--wrap=esp_wifi_set_mode",
+    "-Wl,--wrap=lfs_file_close",
+    "-Wl,--wrap=lfs_file_opencfg",
+    "-Wl,--wrap=lfs_file_seek",
+    "-Wl,--wrap=lfs_file_sync",
+    "-Wl,--wrap=lfs_file_truncate",
+    "-Wl,--wrap=lfs_file_write",
+    "-Wl,--wrap=lfs_mkdir",
+    "-Wl,--wrap=lfs_remove",
+    "-Wl,--wrap=lfs_rename",
+    "-Wl,--wrap=lfs_setattr",
     "-Wl,--wrap=panicHandler",
     "-Wl,--wrap=xTaskCreatePinnedToCore",
     "-Wl,--wrap=xt_unhandled_exception",
