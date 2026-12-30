@@ -18,7 +18,7 @@ use core::ffi::c_void;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_decode_upload_stream, lm_encode_chunk_ack, lm_encode_effect_too_large, lm_fx_clear, lm_fx_load, lm_fx_set_active,
+    lm_decode_upload_stream, lm_encode_chunk_ack, lm_encode_effect_too_large, lm_encode_upload_busy, lm_fx_clear, lm_fx_load, lm_fx_set_active,
     lm_fx_shade, lm_fx_update, lm_map_led, lm_map_len, lm_parse_upload_chunk,
     lm_player_handle, lm_player_init, LmUploadChunk, FEATURES, FX_TOPO_CAP,
 };
@@ -164,7 +164,7 @@ fn upload_sharded(frame: &[u8], kind: pb::UploadChunk_::Kind, arm: i32) -> SMsg 
     for (seq, payload) in windows.iter().enumerate() {
         let last = seq + 1 == windows.len();
         let wire = upload_chunk(9, seq as u32, last, kind, payload);
-        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0 };
+        let mut ch = LmUploadChunk { upload_id: 0, seq: 0, payload_off: 0, payload_len: 0, kind: 0, last: 0, total: 0 };
         assert_eq!(unsafe { lm_parse_upload_chunk(wire.as_ptr(), wire.len(), &mut ch) }, 1);
         assert_eq!((ch.upload_id, ch.seq, ch.last != 0), (9, seq as u32, last));
         let off = ch.payload_off as usize;
@@ -388,6 +388,25 @@ fn an_effect_past_the_buffer_is_refused_with_effect_too_large() {
     assert_eq!(unsafe { lm_encode_effect_too_large(tx.as_mut_ptr(), 4) }, -2, "too small a buffer");
     // The host tests build with the C6's 4 KiB (led_caps.bzl FX_MAX_BYTES).
     assert!(FEATURES.contains(&"fx_max=4096"), "{FEATURES:?}");
+}
+
+/// An effect upload the player has no room to reassemble right now (its buffer could not be
+/// allocated, e.g. at 540+540 with the mesh on over Bluetooth) is answered at once with
+/// upload_busy and a reason, never left without a reply (the app waited ~45 s for one).
+#[test]
+fn an_effect_upload_without_room_is_answered_upload_busy() {
+    lm_player_init(64);
+    let mut tx = [0u8; 160];
+    let n = unsafe { lm_encode_upload_busy(tx.as_mut_ptr(), tx.len()) };
+    assert!(n > 0, "the refusal fits a small reply buffer ({n})");
+    match decode_reply(&tx[..n as usize]) {
+        SMsg::Error(e) => {
+            assert_eq!(e.r#code.as_str(), "upload_busy");
+            assert!(e.r#message.as_str().contains("keeps the one it plays"), "{}", e.r#message.as_str());
+        }
+        other => panic!("error expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_encode_upload_busy(tx.as_mut_ptr(), 4) }, -2, "too small a buffer");
 }
 
 /// A map decoding off flash, as main.cpp's upload_refill_map reads it: on the third block

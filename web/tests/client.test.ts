@@ -1053,6 +1053,7 @@ test("submitEffect shards a large .fxb into EFFECT windows sized by uploadChunkB
     last: boolean;
     kind: string;
     payload: string;
+    total?: number;
   }>;
   assert.ok(windows.length >= 4, "large effect sharded into several small windows");
   windows.forEach((w, i) => {
@@ -1076,6 +1077,10 @@ test("submitEffect shards a large .fxb into EFFECT windows sized by uploadChunkB
       activate: true,
     } as unknown as Parameters<typeof encodeClient>[0]),
   );
+  // The first window names the whole frame's length (the player sizes one block to it),
+  // the others don't.
+  assert.equal(windows[0]!.total, acc.length);
+  windows.slice(1).forEach((w) => assert.ok(!w.total, `window ${w.seq} carries no total`));
 });
 
 /** A connected client on a logical clock: `run(ms)` runs what is due, `unsent` is what the
