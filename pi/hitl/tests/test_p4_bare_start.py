@@ -123,6 +123,9 @@ SESSION_MAX_CHUNK_P4 = 4 * WIFI_MAX_CHUNK
 SESSION_RS = runfile("_main/firmware/ota/src/session.rs")
 PERSIST_EVERY = b.persist_every(SESSION_RS)
 RESTART_AFTER_INSTALL_S = 0.4  # ota_p4.cpp on_finish: g_restart_at = millis() + 400
+# ota_p4.cpp: a fresh install boots pending verify and refuses every offer "busy" until its
+# health check marks it valid (last_result "installed" -> "ok"); on the board ~1-2.5 min.
+PENDING_S = 60.0  # lamp seconds; longer than the checks between the install and the Wi-Fi offer
 TEST_KEY = runfile("_main/firmware/ota/keys/test.key")
 LM_VERSION = "1.19.4-40-gabcdef0123"  # the fake images' LM_VERSION: bare floor BUILT
 # Big enough that half the update crosses PERSIST_EVERY (64 KB) twice: a resume is not at 0.
@@ -209,6 +212,7 @@ class Lamp:
         self.kiosk = {"enabled": False, "secret": ""}
         self.effect = False
         self.app_version = 0
+        self.last_result, self.pending_until = "", 0.0
         self.state = "off"  # running | looping | bare | down
         self.reach_at = 1e18
         self.i = 0  # starts since the last POWERON
@@ -439,6 +443,9 @@ class Lamp:
         elif self.job is not None:  # no session, a resume record: its version, size and offset
             st.version, st.size, st.offset = self.job[2], self.job[3], self.job[1]
         st.app_version = self.app_version
+        if self.last_result == "installed" and self.now() >= self.pending_until:
+            self.last_result = "ok"
+        st.last_result = self.last_result
         return oc.pb.ServerMessage(ota_status=st).SerializeToString()
 
     def handle(self, raw: bytes, sess: dict) -> list[bytes]:
@@ -484,6 +491,8 @@ class Lamp:
         arm = c.WhichOneof("msg")
         if arm == "ota_begin":
             bare = self.state == "bare"
+            if not bare and self.now() < self.pending_until:
+                return self.refuse("busy", ble)  # this image hasn't proved itself yet
             floor = b.bare_floor(self.app_version, LM_VERSION) if bare else self.app_version
             downgrade = c.ota_begin.allow_downgrade and not bare
             pkg = self.packages[
@@ -539,6 +548,8 @@ class Lamp:
                 None,
                 None,
             )
+            self.last_result = "installed"
+            self.pending_until = self.now() + RESTART_AFTER_INSTALL_S + BOOT_DELAY + PENDING_S
             self.at(RESTART_AFTER_INSTALL_S, lambda t: self.reset("SW"))
             return out
         return [err("unknown")]

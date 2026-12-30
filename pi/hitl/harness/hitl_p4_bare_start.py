@@ -74,6 +74,7 @@ CLEANUP_RESERVE_S = 6 * 60  # the clean-up flash and its read-back (hold 5: unde
 HOLD_S = 30 * 60
 WIFI_CHECK_S = 30.0  # part C: one welcome over wss, no retries
 CLEANUP_NET_S = 30.0  # the clean-up's kiosk unlock over Wi-Fi: one try, at most this long
+PROVE_WAIT_S = 180  # OTA_WATCHDOG_MS (150 s) and some
 SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this board for this run
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
 CRASH_RE = re.compile(r"\[safe\] test image: crashing on purpose")
@@ -1094,6 +1095,17 @@ class BareGate(Gate):
                 st.max_chunk == wifi_chunk,
                 f"max_chunk={st.max_chunk}, want {wifi_chunk} (ota_ffi.h)",
             )
+            if self.args.older_pkg and st.last_result == "installed":
+                # A fresh install refuses every offer "busy" until its health check marks it
+                # valid (ota_p4.cpp; OTA_WATCHDOG_MS at most): wait for that first.
+                t0, end = time.monotonic(), time.monotonic() + PROVE_WAIT_S
+                while st.last_result == "installed" and time.monotonic() < end:
+                    await asyncio.sleep(3)
+                    st = await oc.rpc(link, oc.client(get_ota_status=oc.pb.GetOtaStatus()))
+                out["wifi_new_image_proved"] = (
+                    st.last_result == "ok",
+                    f"last_result {st.last_result!r} after {time.monotonic() - t0:.0f} s",
+                )
             if self.args.older_pkg:
                 if not self.minimal:
                     # After the Bluetooth install the app runs with the kiosk still on, and an
