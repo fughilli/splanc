@@ -16,6 +16,12 @@ on, as far back as the list of trains goes. There the chain must have reached ma
 matched by tree, never by sha: a train is built on the runner's own copies of the commits ahead of
 it, which land on main as other (squash) commits.
 
+A train can land the trains ahead of it on its own run (mergetrain.py): when the one ahead failed on
+rig trouble only, and the later train's green run holds every test that both selected. The runner then
+names them in the later train's body, `Covers: #N`, and `Extra-run: #M` if a second train PR on the
+same tree ran the tests its own selection lacked. The covered trains need no passing run of their own
+here; the later train and the extra run do.
+
 Also skip when main has already moved past the commit and the newer push runs its own gate.
 
 Everything else runs the suite: no matching train, a failed, cancelled, running or missing
@@ -37,7 +43,20 @@ MAX_TRAINS = 30  # newest train PRs to compare; the one that just merged is at t
 MAX_CHAIN = 20  # trains to follow back; each landed right before the next
 MAIN_COMMITS = 200  # how far back a train's base may have landed
 BOT_DATA = re.compile(r"^pi/hitl/observability/[^/]+/data/")  # = mergetrain.py's BENIGN_PATH
+COVERS = re.compile(r"^Covers: (#\d+(?:, #\d+)*)[ \t\r]*$", re.M)
+EXTRA_RUN = re.compile(r"^Extra-run: #(\d+)[ \t\r]*$", re.M)
 SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]", re.I)
+
+
+def covered(body: str | None) -> frozenset[int]:
+    """The trains this one landed on its own run."""
+    found = COVERS.findall(body or "")
+    return frozenset(int(n) for x in found for n in re.findall(r"\d+", x))
+
+
+def extra_run(body: str | None) -> int | None:
+    found = EXTRA_RUN.findall(body or "")
+    return int(found[0]) if found else None
 
 
 def train_prs(pulls: list[dict], repo: str) -> list[dict]:
@@ -54,6 +73,8 @@ def train_prs(pulls: list[dict], repo: str) -> list[dict]:
                     "sha": head["sha"],
                     "ref": head["ref"],
                     "base": named_base(p.get("body")),
+                    "over": covered(p.get("body")),
+                    "extra": extra_run(p.get("body")),
                 }
             )
     return out[:MAX_TRAINS]
@@ -127,13 +148,30 @@ class Trains:
                 return t, data
         return None
 
-    def covers(self, t: dict, depth: int = 0) -> bool:
-        """t passed, and so did what it was built on."""
+    def extra_passed(self, t: dict) -> bool:
+        """The extra run t names, if any, passed on t's tree."""
+        if t["extra"] is None:
+            return True
+        x = next((x for x in self.trains if x["number"] == t["extra"]), None)
+        if x is None or not self.passed(x):
+            return False
+        self.git.fetch(x)
+        self.git.fetch(t)
+        return same_tree(self.git.changed(x["sha"], t["sha"]))
+
+    def covers(self, t: dict, depth: int = 0, over: frozenset[int] = frozenset()) -> bool:
+        """t passed, and so did what it was built on. `over`: trains a later one landed on its
+        own run, so theirs doesn't count."""
         name = f"#{t['number']} ({t['ref']})"
         try:
-            if not self.passed(t):
+            if t["number"] not in over and not self.passed(t):
                 self.note(f"{name} has no passing hitl_tests")
                 return False
+            if t["over"] and t["number"] not in over:
+                if not self.extra_passed(t):
+                    self.note(f"{name} names #{t['extra']}, which did not pass on its tree")
+                    return False
+                over |= t["over"]
             base = t["base"]
             if base is None:
                 return True  # it was compared with main, so with everything ahead of it
@@ -142,7 +180,7 @@ class Trains:
                 return False
             before = [x for x, _ in self.on_tree(base) if x is not t]
             if before and depth < MAX_CHAIN:
-                if any(self.covers(x, depth + 1) for x in before):
+                if any(self.covers(x, depth + 1, over) for x in before):
                     return True
             elif (before or depth) and self.git.landed(base):
                 return True  # the end of the list, on main: older pushes had their own gate
