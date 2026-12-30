@@ -161,6 +161,21 @@ class OtaRelease(unittest.TestCase):
         a, b = (manifest["ota"][k] for k in wanted)
         broken("not the loader", lambda ota, files: files.update({a: members[b]}))
 
+    def test_only_the_way_back_is_signed_as_published(self):
+        self.assertEqual(self.run_tool().returncode, 0)
+        path = self.path("out/esp32c6-ota-1.20.0.tar")
+        members, manifest = rel.read_bundle(path)
+        back = manifest["ota"]["loader_return_package"]
+        for name in (n for n in members if n.endswith(".ota")):
+            flagged = bool(rel.manifest_flags(members[name]) & rel.FLAG_PUBLISHED)
+            self.assertEqual(flagged, name == back, name)
+            # The check on the written bundle finds the flag turned round on any package.
+            data = bytearray(members[name])
+            data[40] ^= rel.FLAG_PUBLISHED
+            with self.subTest(name), self.assertRaises(SystemExit) as e:
+                rel.check_published_flag(path, {**members, name: bytes(data)}, manifest)
+            self.assertIn(f"{name} is", str(e.exception))
+
     def test_the_signer_verifies_a_loader_package(self):
         self.assertEqual(self.run_tool().returncode, 0)
         members, manifest = rel.read_bundle(self.path("out/esp32c6-ota-1.20.0.tar"))

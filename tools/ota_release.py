@@ -18,8 +18,8 @@ Writes, for release X.Y.Z:
                               `loader_return_package`, the one before it, the way back
                               while the new one hasn't proven itself.
 
-The way back must be byte for byte the published loader (a lamp takes its own old loader
-back only then), so it is never rebuilt: --loader-return-bundle is the published bundle,
+The way back must be byte for byte the published loader (what ran in the field; it alone is
+signed as such), so it is never rebuilt: --loader-return-bundle is the published bundle,
 and firmware/ota/loader_return.json pins its checksum. A C6 release without both packages,
 or with one that differs from its loader by a byte, fails here.
 
@@ -75,6 +75,7 @@ LOADER, LOADER_RETURN = "esp32c6-loader.ota", "esp32c6-loader-return.ota"
 MANIFEST_LEN = 108
 BLOCK = 4096  # firmware/ota/src/ldr_write.rs: each block travels with the next one's hash
 FLAG_LOADER_CHAIN = 0b11  # manifest.rs FLAG_LOADER, ldr_write.rs FLAG_CHAIN
+FLAG_PUBLISHED = 1 << 2  # ldr_write.rs: a published loader, taken without a marker or a visit
 MARKER_OFFSET, MARKER_MAGIC = 0x120, b"SPLD"  # firmware/loader/loader_marker.h
 FEATURE_PROBE = 1 << 1  # the loader reports that it started; a lamp takes no other
 
@@ -144,6 +145,22 @@ def unpack_loader(package):
     return man, version, image
 
 
+def manifest_flags(package):
+    return struct.unpack_from("<I", package, 40)[0]
+
+
+def check_published_flag(path, members, manifest):
+    """Only the way back is signed as a published loader. On any other package the flag would
+    let a loader in that no lamp has started; without it lamps refuse the way back."""
+    back = manifest.get("ota", {}).get("loader_return_package")
+    for name in sorted(n for n in members if n.endswith(".ota")):
+        flagged = bool(manifest_flags(members[name]) & FLAG_PUBLISHED)
+        if flagged and name != back:
+            sys.exit(f"ota_release: {path}: {name} is signed as a published loader")
+        if not flagged and name == back:
+            sys.exit(f"ota_release: {path}: {name} is not signed as a published loader")
+
+
 def check_bundle(path, wanted, verify):
     """The written bundle, read back: both loader packages named, there, signed, and byte for
     byte the loaders they stand for. `wanted`: flash.json's name -> (version, image)."""
@@ -161,6 +178,7 @@ def check_bundle(path, wanted, verify):
         if got_version != version_number(version):
             sys.exit(f"ota_release: {key} has version {got_version}, not {version}")
         verify(man, got_image)
+    check_published_flag(path, members, manifest)
 
 
 def main():
@@ -239,7 +257,7 @@ def main():
                     f.write(b)
             signer("verify", "--pubkey", want, "--manifest", paths[0], "--in", paths[1])
 
-    def sign(data, version, loader=False):
+    def sign(data, version, loader=False, published=False):
         """The package: the signed manifest, then the image (a loader: its block stream)."""
         with tempfile.TemporaryDirectory() as d:
             img, man, stream = (os.path.join(d, n) for n in ("image", "manifest", "stream"))
@@ -251,6 +269,7 @@ def main():
                 *("--version", version, "--security-version", a.security_version),
                 *("--board", str(target["board"])),
                 *(["--loader"] if loader else []),
+                *(["--published"] if published else []),
                 *("--in", img, "--out", man),
             )
             if loader:
@@ -282,7 +301,8 @@ def main():
         loaders = {"loader_package": (a.version, new), "loader_return_package": back}
         for key, name in (("loader_package", LOADER), ("loader_return_package", LOADER_RETURN)):
             version, data = loaders[key]
-            members[name] = sign(data, version, loader=True)
+            published = key == "loader_return_package"
+            members[name] = sign(data, version, loader=True, published=published)
             manifest["ota"][key] = name
             extra.append(name)
     if "ota" in manifest:
