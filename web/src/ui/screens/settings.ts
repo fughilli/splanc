@@ -54,6 +54,7 @@ import { adaptiveDiffuseSupported, legacyDiffuseKnobsApply } from "../../cv/adap
 import { savedNetworks } from "../../store/savedNetworks";
 import { backupGroup } from "./backupSection";
 import { diagnosticsGroup } from "./diagnosticsSection";
+import { privacyGroup } from "../privacyLink";
 
 export type SettingsTab = "appearance" | "behavior" | "ai" | "debugging";
 
@@ -169,6 +170,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
         diffuseGroup(),
         helpGroup(),
         backupGroup(group, row, segmented),
+        privacyGroup(group, row),
         developerGroup(),
         captureResetRow(),
       ];
