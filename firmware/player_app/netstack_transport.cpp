@@ -3613,11 +3613,15 @@ static uint32_t wpa3_poll(bool ended) {
     said = r == 1 ? 1 : 2;
   }
   // The tries go on regardless: nothing that joined before may stop trying.
-  if (const uint32_t u = v >> 24 & 15; u != 0 && g_psk_watch.on_unsupported()) {
+  static uint32_t said_kind = 0;
+  const uint32_t u = v >> 24 & 15;
+  if (u != said_kind && u != 0)
+    Console().printf("[t=%lu] [join] \"%s\": not a network we can join (kind %u)\n", (unsigned long)now,
+                     g_ssid, (unsigned)u);
+  said_kind = u;
+  if (u != 0 && g_psk_watch.on_unsupported()) {
     const uint8_t why = u == 1 ? IMPROV_JOIN_FAILURE_ENTERPRISE : IMPROV_JOIN_FAILURE_UNSUPPORTED;
     join_failed_for_good(now, why, why);
-    Console().printf("[t=%lu] [ble] \"%s\": not a network we can join (kind %u)\n", (unsigned long)now,
-                     g_ssid, (unsigned)u);
   }
   return r;
 }
