@@ -973,6 +973,8 @@ pub struct SimNode {
     /// The channel this device's radio is on when it does not camp (an AP's, set by a
     /// scenario; 0: every channel). A camped member (design §18) tunes itself.
     pub radio_ch: u8,
+    /// As a lamp of 1.19.5 or older for the search (§18.5): no contact told, never looks around.
+    pub old: bool,
     /// It announces the group's last change (firmware from "a lamp that missed a change").
     pub looks: bool,
     /// Its player can't show what it is sent (every scene fails): it stays behind.
@@ -1377,6 +1379,7 @@ impl World {
             groups_hash: 0,
             modules: Vec::new(),
             radio_ch: 0,
+            old: false,
             looks: false,
             stuck: false,
         });
@@ -1460,9 +1463,15 @@ impl World {
                 let local = self.local(i);
                 let now = self.now;
                 let n = &mut self.nodes[k];
+                if n.old {
+                    n.stack.camp.forget_contact();
+                    if let Some(s) = n.stack.membership.state.as_mut() {
+                        s.knows_router = false;
+                    }
+                }
                 // The radio's channel: a camped member's own choice (design §18), else the
                 // device's (its AP's).
-                let ch = n.stack.camp_step(local).map_or(n.radio_ch, |c| c.channel);
+                let ch = n.stack.camp_step(local, true).map_or(n.radio_ch, |c| c.channel);
                 {
                     let mut a = self.air.0.borrow_mut();
                     if a.st[i].chan != ch {

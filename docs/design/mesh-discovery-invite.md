@@ -1017,6 +1017,46 @@ Owner rule: a mesh member never needs the router. The backhaul is raw 802.11 fra
   - After a reboot it is back as a member with no association.
   - Its home is moved to ch 13 (`MESH CAMP ch 13`); it sweeps and finds the mesh again. (Moving the AP itself is off-limits: HITL changes DUTs only.)
 
+### 18.5 A lamp without a router
+
+A lamp the app added does not camp: it may join a router. Two such lamps used to lose the mesh for good, because only camped lamps swept (the others only logged the channel the mesh announced):
+
+- **It has no Wi-Fi details.** It stays on whatever channel it booted on. Reproduced on two C6: 90 s next to its gateway on another channel, nothing heard.
+- **Its router is gone**, and the rest of the mesh is on another channel.
+
+Such a lamp now uses the same search (§18.2), and stays a lamp that may join a router: the camp flag does not change.
+
+- **When it searches** (`mesh_search_wanted`, `wifi_scan.h`): it is in a mesh, not associated, and either has no Wi-Fi details, or its router has been unseen for `kMeshSearchAfterS` = 60 s and the last router sweep missed it too. Never while an Improv client waits for a join.
+- **The router keeps its place.** Its background sweeps go on as scheduled, and the first one that sees it ends the search; the lamp then joins as always. Time a router sweep takes the radio away does not count as time without the mesh.
+- **A lamp that hears its mesh is not lost**, but it may be out of touch: see "Lamps that hear each other" below.
+- **When every lamp searches.** Lamps that sweep in the same order at the same pace could miss each other for ever. Two rules prevent it:
+  - After a full round without the mesh, a lamp either sweeps again or stays on its home channel for one round (14.3 s), by a coin of its own. As soon as one stays while another sweeps, they meet.
+  - While it sweeps, its adverts announce the channel it is on, not the one it left. They say "no contact", so a group doesn't follow it to a channel where nobody stays.
+- **The first round always sweeps**, so a mesh on an AP's channel is found within the bound of §18.2.
+
+**Lamps that hear each other.** Two lamps next to each other never count as lost, even when the mesh has moved without them. That happens in two ways: a router changes its channel and the gateway follows it, or two searching lamps meet on a third channel. Camped lamps (§18.2) are affected as well. In a model without the rule below, lamps left behind stayed there in nearly every run.
+
+- **Contact.** Every advert says how old its sender's last contact with a lamp on a router is, direct or through others. It takes the top four bits of the advert's MTU field, which no firmware reads, in steps of 4.3 s: 1 is on a router now, 15 is a minute or more, or never. Ages are rounded up and lose another 0.5 s per hop, so stale lamps cannot keep each other's contact fresh. A gateway that loses its router ages like the rest.
+- **Looking around** (`Camp::scout`). A lamp that hears others but has had no contact for 60 s visits one other channel for 1.0 s, then goes home and sends its next beacon at once (a neighbour that streams stops sending to it after six misses, until it hears it again). The 1.0 s run on even if its radio is busy, so it is never still away in the next lamp's turn.
+  - Lamps take turns by node id on mesh time, and split the channels between them. One is away at a time, and each is home at least three quarters of the time.
+  - Two or more lamps cover all channels in about 40 s. They look for four minutes on end, from 60 s after the last contact, because a look can miss the mesh when adverts are lost. After that they look for 36 s every 10 minutes. Any new contact starts this over.
+  - Whose turn it is and which channel follow from mesh time alone, so missed turns never set two lamps on the same channels. One lamp still gets round all of them if its partner never looks (older firmware, or an app connected).
+- **Asking and answering.** A lamp on a look sends its advert every 0.2 s. A lamp in contact answers one from a lamp without contact with its own next advert, within 80 ms. Lamps of 1.19.5 or older are not answered.
+- **What counts as found.** Only a lamp with fresher contact, or another group without contact on a lower channel. So two stale groups gather on one channel and cannot swap.
+- **The finder tells the others.** It goes home first and announces the new channel for 4 s; the others follow, and then it goes too.
+- **When it never looks.** While an app is connected to this lamp, when a timed change is due within 2.5 s (`ns_mesh_set(33)`), or if no lamp of this mesh was ever known to be on a router (`knows_router`, saved with the next change of the mesh state). A mesh without Wi-Fi loses nothing.
+- **While someone drives the group** through another lamp (a control, an effect or a visitor's play came over the mesh in the last 20 s; topics don't count), the first search starts two minutes later. No longer than that, and the short searches after it don't wait: a program that sends for hours must not keep the group off the router.
+- **A control sent while a lamp looks** still reaches it. One that wants an answer is sent again anyway (`RESEND_US`). One without, such as a slider's move, is said again by the gateway 1.3 s after the last one and 1.3 s after that (`keep_again`), only while the group is out of touch with its router; right after the group moved, from 4.5 s after the move, when the finder has followed. Twice, because one copy can get lost on the air, and the lamp that could pass it on is often on its own look just then (the turns are 1.5 s apart). Up to four different controls are kept (192 bytes together; the oldest is said at once when a fifth comes), and a newer value of the same control takes the older one's place, also when the gateway hears it from another gateway. A copy has the sequence of the first, so a lamp that has it does not take it, and one that has something newer takes only what that did not change (`late.rs`). Not covered: a control that needs more than one packet (more than about eight lamps), and one older than the first control a lamp takes in a session.
+- **Back on a router**, a lamp sends an advert at once instead of at the next regular time.
+- **How long it takes** (model, 2 to 5 lamps, up to 30 % of adverts lost): lamps left behind are back within 131 s. If the router was away for more than about five minutes and returns on another channel, it takes up to 10 minutes, rarely 20.
+- **The price** with the router gone for an hour: each lamp misses 1.4 to 1.8 % of the messages, from its own looks. A sender without an app looks around too: its topics wait until it is back (at most 1.0 s), and then only the newest values go out.
+- **Older firmware** (up to 1.19.5) sends 0 there, which counts as no contact, so an old lamp never keeps a new one from looking. It reads nothing new itself, and follows the channel the finder announces. One case stays open: if the only lamps on the router's channel run 1.19.5 or older, and that channel is higher than the group's, a look doesn't recognise them as the mesh with the router, and the group stays where it is.
+
+**Wiring and tests**
+
+- **Firmware:** `ns_mesh_set(32)` says a search is wanted, `ns_mesh_get(20)` is the channel to be on. `g_chan` follows it, so a router sweep comes back there.
+- **Tests:** `two_lamps_that_both_sweep_meet` (crate), `a_lamp_without_a_router_finds_the_mesh_on_its_channel` and `lamps_that_all_lost_their_router_find_each_other`, `lamps_that_hear_each_other_still_find_the_mesh`, `looking_around_leaves_a_working_mesh_alone`, `a_group_that_is_driven_without_end_still_gets_back` and `a_lamp_that_sweeps_by_does_not_draw_the_others_away` (meshsim), `a_lamp_without_a_router_looks_for_the_mesh` (FFI), `mesh_search_waits_for_the_router` (Wi-Fi policy).
+
 ## 19. Member firmware updates over the mesh
 
 **The constraint.** The C6 has no staging partition: the loader writes the app slot in place, and recovery is the loader (`docs/design/ota.md`, flash layout). A member therefore takes its update the way any lamp does, in the loader. The only difference is the transport: a one-hop 802.11 tunnel from a proxy member, instead of wss from the phone. The member's own render stops while its loader runs, as in every OTA. Every other lamp keeps rendering.

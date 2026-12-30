@@ -744,6 +744,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
 }  // namespace
 
 NsRxStamps g_ns_rx_stamps;
+std::atomic<bool> g_lm_change_close{false};
 void (*g_ns_reply_hook)(int outcome) = nullptr;
 
 extern "C" size_t link_log_write(const uint8_t *data, size_t len) {
