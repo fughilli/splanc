@@ -7,6 +7,7 @@
  */
 
 import { fnv1a32 } from "./ledGroupsWire";
+import { looksCleanUp } from "./meshResend";
 
 /** proto SavedLookSet as decoded (proto3 leaves defaults out). */
 export interface SavedLookSetMessage {
@@ -44,6 +45,10 @@ export interface SavedLooksClient {
 
 /** The most effects one remove_saved_looks may name. */
 export const REMOVE_KEYS_MAX = 16;
+
+/** Between a lamp's answer and the next removal: time for the lamp to catch up on what
+ * else it was sent meanwhile. */
+export const REMOVE_PAUSE_MS = 1000;
 
 /** The save was refused because the lamp has no room for another look. */
 export const NO_ROOM_CODE = "keypoint_no_space";
@@ -98,30 +103,39 @@ export function lookSetText(s: SavedLookSet): string {
 
 /**
  * Removes the looks of these effects. The lamp removes a few per request, so each request is
- * repeated until none are left; repeating one whose reply got lost is safe. `left` > 0: the
- * lamp stopped getting anywhere. `onProgress` gets the number removed so far (a full lamp takes
- * about half a minute).
+ * repeated until none are left, with a pause in between; repeating one whose reply got lost is
+ * safe. `left` > 0: the lamp stopped getting anywhere. `onProgress` gets the number removed so
+ * far (a full lamp takes a few minutes).
  */
 export async function removeLooks(
   c: SavedLooksClient,
   keys: number[],
   onProgress?: (removed: number) => void,
+  pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<{ removed: number; left: number }> {
   let removed = 0;
   let left = 0;
-  for (let i = 0; i < keys.length; i += REMOVE_KEYS_MAX) {
-    const part = keys.slice(i, i + REMOVE_KEYS_MAX);
-    for (;;) {
-      const m = await c.removeSavedLooks(part);
-      removed += m.removed ?? 0;
-      onProgress?.(removed);
-      const remaining = m.remaining ?? 0;
-      if (remaining === 0) break;
-      if ((m.removed ?? 0) === 0) {
-        left += remaining;
-        break;
+  let first = true;
+  const over = looksCleanUp.begin();
+  try {
+    for (let i = 0; i < keys.length; i += REMOVE_KEYS_MAX) {
+      const part = keys.slice(i, i + REMOVE_KEYS_MAX);
+      for (;;) {
+        if (!first) await pause(REMOVE_PAUSE_MS);
+        first = false;
+        const m = await c.removeSavedLooks(part);
+        removed += m.removed ?? 0;
+        onProgress?.(removed);
+        const remaining = m.remaining ?? 0;
+        if (remaining === 0) break;
+        if ((m.removed ?? 0) === 0) {
+          left += remaining;
+          break;
+        }
       }
     }
+  } finally {
+    over();
   }
   return { removed, left };
 }

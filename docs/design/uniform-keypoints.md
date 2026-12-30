@@ -65,6 +65,9 @@ changed since the save. Uniforms the keypoint doesn't name keep their live value
   neither in its library nor in use on the lamp (`web/src/net/savedLooks.ts`). A lamp only
   keeps the FNV-1a of an effect's id, so they are listed as "Unknown effect" with the looks'
   names. The lamp's device information offers the same while there are any.
+  The app waits 1 s between two removals. Until 10 s after the last one it sends a let-go
+  slider value or a one-off change that a lamp of the mesh didn't confirm again, to that lamp
+  only and at most three times (`web/src/net/meshResend.ts`).
 
 **Storage.**
 - One small littlefs file per keypoint: `/lfs/kp/<fnv32(effect_id)>.<n>`, where

@@ -9,11 +9,13 @@ import {
   lookKey,
   lookSetText,
   readSavedLooks,
+  REMOVE_PAUSE_MS,
   removeLooks,
   unknownLooks,
   type SavedLooksMessage,
   type SavedLookSet,
 } from "../src/net/savedLooks";
+import { looksCleanUp } from "../src/net/meshResend";
 import type { ClientMessage, ServerMessage } from "@ledmapper/protocol";
 import { type FakeDomHandle, type FakeElement, asFake, fire, installFakeDom } from "./fakeDom";
 import { settle } from "./deviceFakes";
@@ -153,13 +155,36 @@ test("nothing is offered by older firmware, to a visitor, or when the library ca
 test("removal repeats until nothing is left, 16 effects at a time, and stops when stuck", async () => {
   const lamp = new Lamp(Array.from({ length: 18 }, (_, i) => set(i + 1, 1)));
   const seen: number[] = [];
-  assert.deepEqual(await removeLooks(lamp, lamp.sets.map((s) => s.key), (n) => seen.push(n)), { removed: 18, left: 0 });
+  assert.deepEqual(await removeLooks(lamp, lamp.sets.map((s) => s.key), (n) => seen.push(n), async () => undefined), { removed: 18, left: 0 });
   assert.deepEqual(seen, [2, 4, 6, 8, 10, 12, 14, 16, 18]);
   assert.ok(lamp.requests.every((r) => r.length <= 16));
   const stuck = new Lamp([set(1, 5)]);
   stuck.stuck = true;
   assert.deepEqual(await removeLooks(stuck, [1]), { removed: 0, left: 5 });
   assert.equal(stuck.requests.length, 1);
+});
+
+test("a pause between two removals, none before the first or after the last; the mesh resend is on meanwhile", async () => {
+  const lamp = new Lamp([set(1, 5)]);
+  const log: string[] = [];
+  const ask = lamp.removeSavedLooks.bind(lamp);
+  lamp.removeSavedLooks = async (keys) => {
+    log.push(`remove ${looksCleanUp.active}`);
+    const r = await ask(keys);
+    log.push("answer");
+    return r;
+  };
+  await removeLooks(lamp, [1], undefined, async (ms) => void log.push(`${ms} ms`));
+  const one = ["remove true", "answer"];
+  assert.deepEqual(log, [...one, `${REMOVE_PAUSE_MS} ms`, ...one, `${REMOVE_PAUSE_MS} ms`, ...one]);
+  assert.equal(REMOVE_PAUSE_MS, 1000);
+
+  // A failed removal ends it too: a lamp that no longer answers isn't "being cleaned".
+  const window = looksCleanUp as unknown as { open: number };
+  lamp.sets = [set(1, 5)];
+  lamp.failNext = true;
+  await assert.rejects(removeLooks(lamp, [1], undefined, async () => undefined));
+  assert.equal(window.open, 0);
 });
 
 test("the sheet: all selected, only what stays selected goes, a lost reply can be repeated", async () => {

@@ -205,6 +205,7 @@ copy_to_bin(
         # Member telemetry (#1424: get_mesh{telemetry}) and the device-log reader it rides on.
         "src/net/meshTelemetry.ts",
         "src/net/meshMember.ts",  # members' names, programs and topics (get_mesh, list_topics)
+        "src/net/meshResend.ts",  # a change some lamps missed, sent again (net/client.ts)
         "src/net/savedLooks.ts",  # saved looks no library knows (types used by net/client.ts)
         "src/net/scenes.ts",  # scenes (save_scene / list_scenes / cue_scene; the app's Scenes)
         "src/net/deviceLog.ts",
