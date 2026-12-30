@@ -147,6 +147,13 @@ fn topic_uniforms_follow_the_mesh_and_local_publishers() {
     let width = unsafe { lm_topic_local(0, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) };
     assert_eq!((width, &name[..nl as usize], vals[0], gen), (1, &b"rock/spin"[..], 0.5, 1));
     assert_eq!(unsafe { lm_topic_local(1, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) }, 0);
+    // Every poll publishes: the counter the mesh sends on moves with the value only.
+    let mut gen_after = |v: f32| {
+        assert!(publish("rock/spin", &[v]));
+        assert_eq!(unsafe { lm_topic_local(0, name.as_mut_ptr(), &mut nl, vals.as_mut_ptr(), &mut gen) }, 1);
+        gen
+    };
+    assert_eq!([gen_after(0.5), gen_after(0.75), gen_after(0.75), gen_after(0.5)], [1, 2, 2, 3]);
     // ...and holds the topic against the mesh's copy for a second.
     post("rock/spin", &[1.0], 0x4242, 10_800_000);
     assert!(near(&read(10_800_000)[8..], &[0.5]), "local first");
