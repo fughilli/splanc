@@ -23,6 +23,17 @@ constexpr uint32_t sleep_after(uint32_t delay_ms, uint32_t paused_us) {
   return delay_ms > paused_us / 1000 + kMinSleepMs ? delay_ms - paused_us / 1000 : kMinSleepMs;
 }
 
+// The sleep when the render task really goes to sleep. The pacing works `delay_ms` out while the
+// frame is still ending; what runs between that and the sleep (Bluetooth, the timer task, the LED
+// push, and all of it slower during a flash erase) used to come on top and made the next frame
+// late (#1058: 5-7 ms). `left_us` is what is left until the next frame's start. Never longer than
+// `delay_ms`, never shorter than `floor_ms`, the network's share of the frame's compute.
+constexpr uint32_t sleep_left(uint32_t delay_ms, uint32_t floor_ms, int64_t left_us) {
+  const uint32_t left_ms = left_us <= 0 ? 0 : left_us >= 1000 * (int64_t)delay_ms ? delay_ms : (uint32_t)((left_us + 500) / 1000);
+  const uint32_t ms = left_ms > floor_ms ? left_ms : floor_ms;
+  return ms < delay_ms ? ms : delay_ms;
+}
+
 // Cycle counters (32 bits, wrapping): cheap enough to ask after every LED.
 class Hold {
  public:
