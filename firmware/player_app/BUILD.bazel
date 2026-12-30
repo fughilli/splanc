@@ -1963,11 +1963,17 @@ rust_test(
         "mesh_ffi.rs",
         "mesh_gw.rs",
         "mesh_heap.rs",
+        "mesh_release_files.rs",
         "mesh_topic.rs",
     ],
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
+    data = [
+        "testdata/release_files/1.19.5/mesh.bin",
+        "testdata/release_files/1.19.5/mesh_look.bin",
+    ],
     edition = "2021",
+    env = {"RELEASE_MESH": "$(rootpath testdata/release_files/1.19.5/mesh.bin)"},
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
@@ -4439,3 +4445,42 @@ rust_test(
         "@crates//:micropb",
     ],
 )
+
+# The files the published 1.19.5 wrote (made-up values; how: tests/release_files.rs).
+filegroup(
+    name = "release_files_1_19_5",
+    srcs = glob(["testdata/release_files/1.19.5/*"]),
+)
+
+[
+    # A start on them keeps the map, effect, looks, schedule, loops, pose, power and kiosk;
+    # a start goes on whatever a damaged one holds. One process each: global FFI state.
+    rust_test(
+        name = name,
+        srcs = ["tests/release_files.rs"],
+        args = [
+            "--exact",
+            case,
+        ],
+        data = [
+            "testdata/release_files/1.19.5/map.pb",
+            ":release_files_1_19_5",
+        ],
+        edition = "2021",
+        env = {
+            "RELEASE_FILE": "$(rootpath testdata/release_files/1.19.5/map.pb)",
+            "RUST_MIN_STACK": "100663296",
+        },
+        deps = [
+            ":player_ffi_host",
+            "//fx_compiler",
+            "//shared/protocol/rust:ledmapper_pb",
+            "@crates//:micropb",
+        ],
+    )
+    for name, case in [
+        ("release_files_test", "a_start_on_the_files_keeps_everything"),
+        ("release_files_damaged_test", "a_start_goes_on_with_a_damaged_file"),
+        ("release_files_write_test", "write_the_files"),
+    ]
+]
