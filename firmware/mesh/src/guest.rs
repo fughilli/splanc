@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn follower_lifecycle() {
         let h = Header { mesh_id: 9, epoch: 0, src: 1, counter: 0, long: false };
-        let open = Advert { epoch: 1, mode: Mode::Open, nonce: 1, members: 3, mtu: 250, channel: 6, capacity: Default::default(), diameter: 1 };
+        let open = Advert { epoch: 1, mode: Mode::Open, nonce: 1, members: 3, mtu: 250, channel: 6, contact: 0, capacity: Default::default(), diameter: 1 };
         let mut f = Follower::new(Follow::Off, 50, [5; 8], 1);
         assert_eq!(f.on_advert(0, &h, &open), FollowEvent::None, "mesh_follow off");
         f.setting = Follow::Open;
