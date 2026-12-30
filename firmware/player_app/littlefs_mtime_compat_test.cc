@@ -102,6 +102,9 @@ struct File {
   int64_t t = 0;
 };
 
+// Syncs after an open for writing that failed (the full-storage case reaches them).
+int g_open_sync_failed = 0;
+
 // vfs_littlefs_open: lfs_file_opencfg, then a sync if it was opened for writing.
 int fw_open(lfs_t *fs, const Fw &fw, File *h, const char *path, int flags) {
   memset(&h->cfg, 0, sizeof h->cfg);
@@ -115,11 +118,9 @@ int fw_open(lfs_t *fs, const Fw &fw, File *h, const char *path, int flags) {
   if (r < 0) return r;
   if ((flags & LFS_O_WRONLY) == LFS_O_WRONLY) {
     if (fw.mtime) h->t = fw.now;
-    r = lfs_file_sync(fs, &h->f);
-    if (r < 0) {
-      lfs_file_close(fs, &h->f);
-      return r;
-    }
+    // A failed sync only sets errno there: the open still returns the fd, and the app then
+    // writes and closes it as usual. So the file stays open here too.
+    if (lfs_file_sync(fs, &h->f) < 0) g_open_sync_failed++;
   }
   return 0;
 }
@@ -296,8 +297,8 @@ void full_flash(const Fw &writer, const Fw &reader) {
   assert(lfs_unmount(&s.fs) == 0);
   assert(ok2);
   assert(kept > 0);  // stored while the flash was still holding looks
-  printf("full flash: %d fill files, %s saved the map: %s; stored after deleting %d\n", n,
-         reader.mtime ? "mtime on" : "mtime off", ok ? "stored" : "no space (old map kept)", n - kept);
+  printf("full flash: %d fill files, %s saved the map: %s; stored after deleting %d (failed syncs after an open, kept open: %d)\n",
+         n, reader.mtime ? "mtime on" : "mtime off", ok ? "stored" : "no space (old map kept)", n - kept, g_open_sync_failed);
 }
 
 // Flash operations an open for writing costs, sync after the open included (no data written).
