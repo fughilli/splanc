@@ -13,8 +13,9 @@
  */
 
 import { Button, toast } from "../kit";
-import type { LedMapperClient } from "../../net/client";
+import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import type { KeypointInfoFlat } from "../../net/proto";
+import { NO_ROOM_CODE } from "../../net/savedLooks";
 import {
   defaultKeypointName,
   morphWeights,
@@ -22,6 +23,7 @@ import {
   supportsKeypoints,
   validKeypointName,
 } from "../../effects/keypoints";
+import { looksToCleanUp, openSavedLooksSheet } from "./savedLooksSheet";
 
 export interface KeypointStripOpts {
   deck: 0 | 1;
@@ -55,6 +57,8 @@ export function KeypointStrip(opts: KeypointStripOpts): KeypointStrip {
   let fromKp: string | null = null;
   let toKp: string | null = null;
   let morphPos = 0;
+  /** Why the last save didn't work, under the pads until the next one (null = it did). */
+  let refused: { text: string; cleanUp?: () => void } | null = null;
 
   const deck = opts.deck;
   const live = (): LedMapperClient | null => {
@@ -90,10 +94,37 @@ export function KeypointStrip(opts: KeypointStripOpts): KeypointStrip {
       list = r.keypoints;
       effectId = r.effectId;
       current = name;
+      refused = null;
       toast(`Saved keypoint "${name}"`);
     } catch (e) {
+      if (e instanceof ServerErrorReply && e.code === NO_ROOM_CODE) {
+        await noRoom(c);
+        return;
+      }
+      refused = null;
       toast(`Save failed: ${String(e)}`, { error: true });
     }
+    render();
+  }
+
+  /** The lamp has no room for another look: say what helps, and offer the looks nothing
+   * here uses if it has any. */
+  async function noRoom(c: LedMapperClient): Promise<void> {
+    const own = { text: "Not saved: the lamp has no room for more looks. Delete looks or effects you no longer use, then save again." };
+    refused = own;
+    render();
+    // The strip may be folded away (a save from a MIDI button).
+    toast("The look wasn't saved: no room on the lamp", { error: true });
+    const sets = await looksToCleanUp(c);
+    if (refused !== own || live() !== c || sets.length === 0) return;
+    refused = {
+      text: "Not saved: the lamp has no room for more looks. Clean up old ones, then save again.",
+      cleanUp: () =>
+        openSavedLooksSheet(c, sets, () => {
+          refused = { text: "There should be room again. Save your look now." };
+          render();
+        }),
+    };
     render();
   }
 
@@ -207,6 +238,17 @@ export function KeypointStrip(opts: KeypointStripOpts): KeypointStrip {
       pads.append(hint);
     }
     el.append(pads);
+
+    if (refused) {
+      const note = document.createElement("div");
+      note.className = "kp-refused";
+      note.setAttribute("role", "status");
+      const text = document.createElement("span");
+      text.textContent = refused.text;
+      note.append(text);
+      if (refused.cleanUp) note.append(Button({ label: "Clean up saved looks", onClick: refused.cleanUp }));
+      el.append(note);
+    }
 
     if (list.length >= 2) {
       const row = document.createElement("div");
