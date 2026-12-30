@@ -51,6 +51,12 @@ bool poll(uint32_t now, bool stable, const Situation &sit);
 // loader_unproven, a loader has to be written first).
 uint8_t update_way();
 
+// Right before an app update hands over (for the update or a proving visit within it): the
+// whole check of the loader in place (≈1 s; the lamp is about to go dark anyway). nullptr:
+// go by update_way(); else the reason for the client (loader_changed: changed since the
+// record or the own note, e.g. by cable; loader_unproven: none that verifies).
+const char *handover_check();
+
 // The app may hand over to the loader in place: the one the lamp came with, a written one
 // that started here and reported back, or one a write hasn't touched yet.
 bool loader_ok();

@@ -234,8 +234,15 @@ previous field release's loader), so this works without internet.
   loader written over the air (rare, and that write is always allowed, over any link).
 
 **The record against the partition.** A cable install (web flasher) keeps NVS, so the write
-record can outlive the loader it describes. Each start, and before each loader write, the
-record is checked against the partition by chain head (`reconcile`): a verifying loader that
+record can outlive the loader it describes. The record is checked against the whole
+partition by chain head (`reconcile`, about 1 s for a whole loader on a C6) before each
+loader write, at a start after a write (a Writing or Written record), and right before every
+app update hands over to the loader (the lamp is about to go dark anyway). A start with no
+record or a proven one reads nothing (`start_reads_head`): nothing over the air changed the
+partition since, and a cable install is caught before the next hand-over, where a loader that
+changed since the record or the own note answers `loader_changed` (no hand-over, the app keeps
+running; it is noted as the lamp's own, so the next offer goes) and one that doesn't verify
+answers `loader_unproven`. The check itself: a verifying loader that
 isn't the record's drops the record (it came by cable); every block in but the last store
 failed marks it written; no record with the lamp's own loader noted needs the partition to
 be that loader (else, if it verifies, it came by cable and is noted as the lamp's own; if
@@ -247,7 +254,7 @@ touched the partition since the loader the lamp came with.
 | State | What happens | The way back |
 |---|---|---|
 | Write begun, partition not touched yet | the old loader is in place: updates, crash loops and "restart into the loader" as always | none needed; the write resumes later |
-| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); the app keeps running ("forget Wi-Fi" is to wait here, about 12 min over Bluetooth: not wired yet, `ota_app_forget_wifi_wait_ms` has no caller at this version) | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
+| **Half written** (power cut, link lost), or the partition doesn't verify | no hand-over to the loader; an app update is refused (`loader_unproven`); the app keeps running. A "forget Wi-Fi" wait is not wired at this version (`ota_app_forget_wifi_wait_ms` has no caller): the lamp has no command that forgets its Wi-Fi; Wi-Fi details change only by setting the lamp up again over Bluetooth, which stays reachable, and a half-written loader may be finished over Bluetooth (any flash size, no good starts needed) or over the new Wi-Fi; a power cut on the way keeps the record, and the same package resumes (host test `new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi`) | finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB) |
 | Written, not yet started here | no hand-over yet. A visit (`probe`, seconds dark, back by itself) proves it: (a) when the lamp is off or dark and nobody uses it (no app, nothing timed within 2 min, not a mesh member playing the group's look), at most 3 automatic visits; (b) within an update the user starts (`proving_loader`), every time; (c) after 24 h without a chance, one lamp of a mesh at a time — off until the dark time is measured | by itself at the next dark moment, or the next update |
 | ... the visit gets no answer (power cut during it) | as above; automatic visits stop after 3 | the next update visits again; or write a loader |
 | **Written, started and gave up** (`ldr_fail` = its marker version) | never handed over to; app updates refused (`loader_unproven`); the same loader again is refused (`loader_failed_here`) | write the lamp's own loader back (the one it ran before the first write, noted then: it needs no marker and no visit; once it reads back whole its record is dropped and it is in place), or another release, over Wi-Fi or Bluetooth; then the update |

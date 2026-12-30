@@ -139,36 +139,41 @@ void forget_record() {
 }
 
 // The loader in place, from the record, the partition and the written loader's own note.
-// One read of the partition by chain head (the image check, ≈0.3 s, only when that doesn't
-// settle it).
-void judge() {
+// The record is checked against the partition by chain head (≈1 s for a whole loader; the
+// image check only when that doesn't settle it), except at a start with no record or a
+// proven one (`at_start`): nothing over the air changed the partition since, and a cable
+// install is caught right before the next hand-over (handover_check). Returns the first
+// change the check made (OTA_LDRW_FIX_*; KEEP when none or not checked).
+uint8_t judge(bool at_start = false) {
   const uint32_t t0 = millis();
   refresh();
   bool verifies = true, failed = false;
-  // The record against the partition, by chain head: a cable install keeps NVS, the store
-  // can fail after a block, and the own loader written back drops its record only here,
-  // after a whole read-back. No record and no own loader noted (as shipped): nothing over
-  // the air has touched the partition, so it is the loader the lamp came with.
-  switch (ota_ldrw_reconcile(&kIo, g_own_known ? g_own : nullptr, verify_cb)) {
-    case OTA_LDRW_FIX_FORGET:
+  uint8_t first = OTA_LDRW_FIX_KEEP;
+  const bool read = !at_start || ota_ldrw_start_reads_head(&kIo);
+  // A dropped record can leave one more step (the loader in place noted as own): at most
+  // three rounds, each a change, then settled.
+  for (int round = 0; read && round < 3; round++) {
+    const uint8_t fix = ota_ldrw_reconcile(&kIo, g_own_known ? g_own : nullptr, verify_cb);
+    if (first == OTA_LDRW_FIX_KEEP) first = fix;
+    if (fix == OTA_LDRW_FIX_KEEP) break;
+    if (fix == OTA_LDRW_FIX_FORGET) {
       Log().printf("[ldrw] record v%lu dropped: the partition holds %s\n", (unsigned long)g_state.version,
-                   g_state.stage == 2 ? "a whole loader not proven by a visit (own, or by cable)" : "another loader");
+                   is_own(g_state.head) ? "the lamp's own loader, whole"
+                   : g_state.stage == 2 ? "a whole loader not proven by a visit (published, or by cable)"
+                                        : "another loader");
       forget_record();
       refresh();
-      break;
-    case OTA_LDRW_FIX_WRITTEN:
+    } else if (fix == OTA_LDRW_FIX_WRITTEN) {
       Log().printf("[ldrw] loader v%lu was written whole; only the last store had failed\n",
                    (unsigned long)g_state.version);
       refresh();
-      break;
-    case OTA_LDRW_FIX_NOTE_OWN:
+    } else if (fix == OTA_LDRW_FIX_NOTE_OWN) {
       note_own();
       break;
-    case OTA_LDRW_FIX_TORN:
+    } else {  // torn
       verifies = false;
       break;
-    default:
-      break;
+    }
   }
   if (g_state.stage == 2) {
     Preferences o;
@@ -180,8 +185,9 @@ void judge() {
     failed = f != 0 && f == written_marker_version();
   }
   g_loader = ota_ldrw_loader_state(&kIo, verifies, failed);
-  Log().printf("[ldrw] judged: state %u, stage %u, %lu ms\n", (unsigned)g_loader, (unsigned)g_state.stage,
-               (unsigned long)(millis() - t0));
+  Log().printf("[ldrw] judged%s: state %u, stage %u, %lu ms\n", at_start ? " at start" : "", (unsigned)g_loader,
+               (unsigned)g_state.stage, (unsigned long)(millis() - t0));
+  return first;
 }
 
 // -- the signature (as the loader checks an app: ring key, key state, P-256) --------------
@@ -324,7 +330,7 @@ void boot(const esp_partition_t *factory, const esp_partition_t *app) {
                    (unsigned long)failed);
     }
   }
-  judge();
+  judge(true);
   if (p.begin(kNs, false)) {
     if (p.getUChar("stayv", 0) != 0) {
       p.remove("stayv");
@@ -528,6 +534,13 @@ uint8_t update_way() {
 }
 
 bool loader_ok() { return g_loader == OTA_LDRW_USABLE; }
+
+const char *handover_check() {
+  const uint8_t fix = judge();
+  const char *why = ota_ldrw_handover(fix);
+  if (why != nullptr) Log().printf("[ldrw] no hand-over for the update: %s\n", why);
+  return why;
+}
 
 uint8_t recovery_way() {
   judge();

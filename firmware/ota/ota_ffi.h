@@ -253,6 +253,12 @@ uint8_t ota_ldrw_reconcile(const OtaLdrIo *io, const uint8_t *own36, bool (*veri
 // After a block (ota_ldrw_block's result): the loader in place, or OTA_LDRW_JUDGE.
 #define OTA_LDRW_JUDGE 0xFF
 uint8_t ota_ldrw_after_block(int32_t rc, uint8_t was);
+// A start reads the partition's chain head: after a write (Writing, Written), not with no
+// record or a proven one.
+bool ota_ldrw_start_reads_head(const OtaLdrIo *io);
+// Right before an app update hands over: NULL to hand over, else the reason (loader_changed,
+// loader_unproven). fix: the first OTA_LDRW_FIX_* of the check just made.
+const char *ota_ldrw_handover(uint8_t fix);
 // A loader offer: 0 take it, 1 loader_failed_here (the one that gave up here).
 uint8_t ota_ldrw_offer(uint8_t state, bool same_as_failed);
 // Its first block: 0 take it, 1 no_marker (not the lamp's own, no marker that reports back, and
