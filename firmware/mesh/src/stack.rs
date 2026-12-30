@@ -214,15 +214,24 @@ impl Again {
     fn remove(&mut self, i: usize) {
         let (at, n) = (self.at(i), self.n as usize);
         self.buf.copy_within(at + self.len[i] as usize.., at);
-        self.due_us[i..n].rotate_left(1);
-        self.seq[i..n].rotate_left(1);
-        self.left[i..n].rotate_left(1);
-        self.len[i..n].rotate_left(1);
+        // (`rotate_left` would bring 1.2 kB of code along.)
+        for k in i + 1..n {
+            (self.due_us[k - 1], self.seq[k - 1], self.left[k - 1], self.len[k - 1]) = (self.due_us[k], self.seq[k], self.left[k], self.len[k]);
+        }
         self.n -= 1;
     }
 
     fn room(&self, len: usize) -> bool {
         (self.n as usize) < AGAIN_KEPT && self.at(self.n as usize) + len <= AGAIN_BYTES
+    }
+
+    /// A newer value of kept controls (this gateway's or another's): they are not said again.
+    fn replaced_by(&mut self, body: &[u8]) {
+        for i in (0..self.n as usize).rev() {
+            if same_control(self.body(i), body) {
+                self.remove(i);
+            }
+        }
     }
 
     fn push(&mut self, due_us: i64, seq: u64, body: &[u8]) {
@@ -234,10 +243,10 @@ impl Again {
     }
 }
 
-/// `new` is the same control as `old` for the same lamps, with a newer value.
+/// `new` is the same control as `old` for the same lamps (or all), with a newer value.
 fn same_control(old: &[u8], new: &[u8]) -> bool {
     match (ControlHeader::decode(old), ControlHeader::decode(new)) {
-        (Some((a, old)), Some((b, new))) => a.targets == b.targets && crate::late::replaces(old, new),
+        (Some((a, old)), Some((b, new))) => (a.targets == b.targets || b.targets == Targets::All) && crate::late::replaces(old, new),
         _ => false,
     }
 }
@@ -2629,6 +2638,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.fanout.touch(now_us, origin);
                     // VISITOR is the receiver's verdict on the port, never the sender's flag.
                     header.flags &= !ControlHeader::VISITOR;
+                    if cmd.is_none_or(|c| !c.late) {
+                        // Another gateway's: a copy of this one's older value must not undo it.
+                        self.again.replaced_by(body);
+                    }
                     // A control older than one already applied (flooded, it came the long way
                     // round): only what nothing newer superseded (ctrldrop C12).
                     let inner = match cmd {
@@ -2971,11 +2984,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if self.again.session != session {
             (self.again.session, self.again.n) = (session, 0);
         }
-        for i in (0..self.again.n as usize).rev() {
-            if same_control(self.again.body(i), body) {
-                self.again.remove(i);
-            }
-        }
+        self.again.replaced_by(body);
         while !self.again.room(body.len()) {
             // The oldest makes room: its copy goes now.
             self.say(0);

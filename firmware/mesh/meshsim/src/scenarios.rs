@@ -5712,6 +5712,39 @@ fn a_control_sent_into_a_look_arrives_all_the_same() {
     }
 }
 
+/// Two gateways set the same slider. The lamp was on a look for the first value and gets the second
+/// one: the first gateway heard that too and does not say its older value again.
+#[test]
+fn a_repeat_does_not_undo_another_gateways_newer_value() {
+    for seed in 0..3u64 {
+        let mut w = room(4, 7_600 + seed);
+        let c = creds(&w);
+        w.nodes[3].stack.on_router = true;
+        form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("synced");
+        w.unlock_and_sync(2, SESSION + 1, &[0, 1, 3], 10_000).expect("the second gateway's");
+        let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+        for (i, n) in w.nodes.iter_mut().enumerate() {
+            n.radio_ch = ch;
+            n.stack.search = i != 3;
+        }
+        w.nodes[GW].stack.stay = true;
+        w.nodes[2].stack.stay = true;
+        w.run_ms(3_000);
+        w.set_online(3, false);
+        w.run_until(100_000, |w| w.nodes[1].stack.camp.looking()).expect("a look");
+        w.run_ms(300);
+        for (g, op, wait) in [(GW, 1u32, 900), (2, 2, 5_000)] {
+            let t = w.local(g);
+            w.nodes[g].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, op as f32)], true, 0)).expect("control");
+            w.run_ms(wait);
+        }
+        let ops: Vec<u32> = w.nodes[1].controls().iter().map(|x| x.2).collect();
+        assert_eq!(ops, [2], "seed {seed}: only the newer value, once");
+        assert_eq!(w.nodes[GW].stack.said_again, 0, "seed {seed}");
+    }
+}
+
 /// Lamps wait on their router's channel for it to come back, and a lone lamp that was in touch
 /// more lately sweeps by. It joins them; they must not all go where it just happened to be.
 #[test]
