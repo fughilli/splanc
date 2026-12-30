@@ -2,10 +2,10 @@
 // file calls passed in (fs_write_core_test.cc drives every way out of it on the host).
 //
 // It also owns the flash-op timing of fs_flash_time.cpp for the length of the save: the
-// timing follows the task named in `*owner`, and every flash read, program or erase of that
-// task costs a vTaskGetInfo. The owner is set at the start and cleared on EVERY way out
-// (#2181: a failed save, at any of its four early returns, left it set, so the fs writer's
-// later flash reads, the loop's own effect loads among them, stayed timed).
+// timing follows the task named in `*owner`, and every flash erase or program of that task
+// costs a clock read and a vTaskGetInfo each side. The owner is set at the start and cleared
+// on EVERY way out (#2181: a failed save, at any of its four early returns, left it set, so the
+// fs writer's later flash operations stayed timed).
 #ifndef FIRMWARE_PLAYER_APP_FS_WRITE_CORE_H_
 #define FIRMWARE_PLAYER_APP_FS_WRITE_CORE_H_
 
