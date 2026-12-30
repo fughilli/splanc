@@ -823,7 +823,6 @@ pub unsafe extern "C" fn ns_mesh_restore(m: *mut Mesh, state: *const u8, len: u3
         m.log(format_args!("[mesh] stored state unusable ({len} B): not restored"));
         return 0;
     };
-    m.stack.node.backhaul.cfg.mesh_id = Some(s.mesh_id);
     // A mesh key: the counter starts at the mark in flash (KeptCounter).
     m.stack.node.guard.counter().restart();
     m.stack.restore(now_us, s);
@@ -1660,14 +1659,12 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     if let Some(id) = lost {
         // Not admitted in time: listen to every mesh again.
-        m.stack.node.backhaul.cfg.mesh_id = None;
         m.provisioned_us = None;
         m.log(format_args!("[mesh] discovery: not admitted to open mesh {id:08x}; listening again"));
     }
     if let Some(id) = discovered {
         // Asking to join an open mesh: its frames only from now on, and its membership is
         // persisted once admitted, as an app-provisioned one is.
-        m.stack.node.backhaul.cfg.mesh_id = Some(id);
         m.provisioned_us = Some(now_us);
         m.persist = true;
         m.log(format_args!("[mesh] discovery: heard open mesh {id:08x}; asking to join"));
@@ -1817,7 +1814,6 @@ pub unsafe extern "C" fn ns_mesh_dev_provision(m: *mut Mesh, mesh_id: u32, secre
     let m = &mut *m;
     let s = *(secret as *const [u8; 32]);
     let c = Credentials { mesh_id, channel, mode: Mode::Closed, site_secret: Some(s), ..Default::default() };
-    m.stack.node.backhaul.cfg.mesh_id = Some(mesh_id);
     m.stack.provision(now_us, &c, ProvisionSource::App);
     m.provisioned_us = Some(now_us);
     m.member_us = None;
@@ -3532,6 +3528,110 @@ mod tests {
             let s = (*m2).stack.membership.state.unwrap();
             assert_eq!((s.mesh_id, s.admin_key, s.site_secret), (MESH, Some(pk), Some([0x51; 32])));
             ns_mesh_destroy(m2);
+        }
+    }
+
+    /// Every way into a mesh limits the neighbour list to it, clears it of the lamps of other
+    /// meshes heard before, and opens the IP leg, without a restart (#2518: an invited lamp kept
+    /// all of them); a key change keeps the list; every way out lets the lamp hear anyone again.
+    #[test]
+    fn the_neighbour_list_follows_the_mesh_on_every_route() {
+        use splanc_mesh::envelope::{seal, Header, MicLen};
+        use ledmapper_netstack::p2p;
+        const OURS: u32 = 0x5350_4c39;
+        const OTHER: u32 = 0x0b0b_0b0b;
+        fn frame(mesh_id: u32, i: u16, seq: u16) -> std::vec::Vec<u8> {
+            let (mut env, mut f) = ([0u8; 64], [0u8; 300]);
+            let h = Header { mesh_id, epoch: 1, src: 0x7000 + i, counter: 7, long: true };
+            let n = seal(&[9; 16], MicLen::M8, &h, b"hello", &mut env).unwrap();
+            let sa = [2, 0x77, 0, 0, 0, i as u8];
+            let n = p2p::encode(&p2p::BROADCAST, &sa, seq, p2p::KIND_MESH_V1, &env[..n], &mut f).unwrap();
+            f[..n].to_vec()
+        }
+        fn hear(m: &mut Mesh, t: i64, mesh_id: u32, from: core::ops::Range<u16>) {
+            for i in from {
+                m.stack.node.backhaul.on_frame(t, &frame(mesh_id, i, (t / 1_000) as u16 & 0xfff), None);
+            }
+        }
+        fn list(m: &Mesh) -> std::vec::Vec<u16> {
+            let mut v: std::vec::Vec<u16> = m.stack.node.backhaul.neighbours.iter().flatten().map(|n| n.id - 0x7000).collect();
+            v.sort();
+            v
+        }
+        fn ip(m: &mut Mesh, t: i64, mesh_id: u32) -> bool {
+            let f = frame(mesh_id, 30, 1);
+            unsafe { ns_mesh_ip_rx(m, [192u8, 168, 1, 9].as_ptr(), 4210, core::ptr::null(), f.as_ptr(), f.len() as u32, t) == 1 }
+        }
+        let cred = |source: ProvisionSource| {
+            move |m: &mut Mesh, t: i64| {
+                let c = Credentials { mesh_id: OURS, channel: 6, mode: Mode::Closed, admin_key: Some([3; 65]), ..Default::default() };
+                m.stack.provision(t, &c, source);
+            }
+        };
+        let app = |m: &mut Mesh, t: i64| {
+            let mut b = [0u8; 200];
+            let n = {
+                let mut w = mesh_gw::Pb::new(&mut b);
+                w.msg(101, |a| {
+                    a.msg(mesh_gw::op::PROVISION, |p| {
+                        p.u(1, OURS.into());
+                        p.bytes(2, &[0x51; 32]);
+                    })
+                });
+                w.n
+            };
+            let mut out = [0u8; 1024];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            assert!(unsafe { mesh_gw::ns_mesh_app(m, 1, b.as_ptr(), n as u32, t, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) } > 0);
+        };
+        let restart = |m: &mut Mesh, t: i64| {
+            let c = Credentials { mesh_id: OURS, channel: 6, mode: Mode::Closed, mesh_key: Some((1, [4; 16])), ..Default::default() };
+            m.stack.provision(t, &c, ProvisionSource::App);
+            let s = m.stack.membership.state.unwrap().encode();
+            m.stack.leave();
+            assert_eq!(unsafe { ns_mesh_restore(m, s.as_ptr(), s.len() as u32, t) }, 1);
+        };
+        let dev = |m: &mut Mesh, t: i64| unsafe { ns_mesh_dev_provision(m, OURS, [7u8; 32].as_ptr(), 6, t) };
+        let (invited, open) = (cred(ProvisionSource::Invited), cred(ProvisionSource::Discovered));
+        let routes: [(&str, &dyn Fn(&mut Mesh, i64)); 5] = [("start-up", &restart), ("app", &app), ("open mesh", &open), ("invitation", &invited), ("dev key", &dev)];
+        for (name, join) in routes {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x73];
+            let m = unsafe { &mut *ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 6, 0, 0) };
+            let mut t = 1_000_000;
+            let mut tick = |m: &mut Mesh| {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 6, 0) };
+                t
+            };
+            let t = tick(m);
+            // Twice: the second time the lamp has left a mesh.
+            for round in 0..2 {
+                hear(m, t, OTHER, 0..9);
+                assert_eq!(list(m).len(), 8, "{name} {round}: in no mesh it hears everyone, and the list is full");
+                assert!(!ip(m, t, OURS), "{name} {round}: no mesh, no IP leg");
+                join(m, t);
+                let t = tick(m);
+                assert_eq!(list(m), [], "{name} {round}: cleared at once");
+                hear(m, t, OTHER, 0..9);
+                hear(m, t, OURS, 20..22);
+                hear(m, t, OTHER, 0..9);
+                assert_eq!(list(m), [20, 21], "{name} {round}: its own only");
+                assert!(!ip(m, t, OTHER) && ip(m, t, OURS), "{name} {round}: the IP leg is open to its mesh");
+                // A new key of the same mesh: nobody is forgotten.
+                let e = m.stack.membership.state.as_mut().unwrap();
+                (e.epoch, e.mesh_key) = (e.epoch + 1, [8; 16]);
+                let t = tick(m);
+                assert_eq!(list(m), [20, 21], "{name} {round}: a key change");
+                unsafe { ns_mesh_leave(m) };
+                let t = tick(m);
+                assert_eq!(list(m), [], "{name} {round}: left");
+                hear(m, t, OURS, 20..22);
+                hear(m, t, OTHER, 0..3);
+                assert_eq!(list(m), [0, 1, 2, 20, 21], "{name} {round}: it hears anyone again");
+                assert!(!ip(m, t, OURS));
+            }
+            unsafe { ns_mesh_destroy(m) };
         }
     }
 

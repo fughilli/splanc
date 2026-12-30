@@ -1569,6 +1569,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // again after the tick, for a key installed meanwhile).
         let readable = self.node.guard.readable();
         self.node.backhaul.set_readable(readable);
+        self.node.backhaul.set_mesh(self.membership.mesh_id());
         // A new BLE link: long headers for a while, so its peer opens the first frame it
         // gets from this lamp (MeshSecurity::long_until).
         if let Some(up) = self.node.backhaul.ble_leg().and_then(|b| b.link.map(|l| l.up_us)) {
@@ -1970,6 +1971,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // A key this tick installed (a join, a rotation): its frames are queued from now on.
         let readable = self.node.guard.readable();
         self.node.backhaul.set_readable(readable);
+        self.node.backhaul.set_mesh(self.membership.mesh_id());
     }
 
     /// Hand the queued application packets over, in order of arrival.
