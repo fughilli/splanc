@@ -152,6 +152,7 @@ py_test(
         "test_reservation_queue_priority.py",
         "test_reservation_readiness.py",
         "test_reservation_scratch.py",
+        "test_reserve_timeout.py",
         "test_rig_ap_routing.py",
         "test_rig_isolation_core.py",
         "test_rig_lost.py",
