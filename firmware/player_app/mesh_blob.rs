@@ -1065,18 +1065,25 @@ fn drop_held(m: &mut Mesh) {
     }
 }
 
-/// Between two tries of a catch-up that could not go out whole.
+/// Between two tries of a catch-up that could not go out whole; from the [`CATCH_UP_TRIES`]th on
+/// (an effect file that can't be read, say) the longer one.
 const CATCH_UP_AGAIN_US: i64 = 1_000_000;
+const CATCH_UP_SLOW_US: i64 = 30_000_000;
+const CATCH_UP_TRIES: u8 = 30;
 
 /// A member synced with the session after the look changed: send it the current scene. Whole or
 /// not at all: without the effect the member would keep its old one and still count as up to date.
 fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
-    let waited = core::mem::replace(&mut m.stack.catchup_after, OptUs::NONE).get().is_some();
-    if !try_catch_up(m, node, now_us) {
-        m.stack.catch_up_later(node, now_us + CATCH_UP_AGAIN_US);
-        if !waited {
-            m.log(format_args!("[mesh] gw catch-up node={node:04x} waits: no memory for it now"));
-        }
+    if try_catch_up(m, node, now_us) {
+        m.stack.catchup_after = OptUs::NONE;
+        m.stack.catchup_fails = 0;
+        return;
+    }
+    let slow = m.stack.catchup_fails >= CATCH_UP_TRIES - 1;
+    m.stack.catch_up_later(node, now_us + if slow { CATCH_UP_SLOW_US } else { CATCH_UP_AGAIN_US });
+    let fails = m.stack.catchup_fails;
+    if fails == 1 || fails == CATCH_UP_TRIES {
+        m.log(format_args!("[mesh] gw catch-up node={node:04x} waits: can't go out whole (tries={fails})"));
     }
 }
 
@@ -2175,7 +2182,7 @@ mod tests {
         // Two tries fail, one log line; nothing has been sent.
         crate::tests::heap::fail_next(1);
         catch_up(g.m(), 0x1234, 8_100_000);
-        assert_eq!((g.m().bs.catchups_sent, said(&mut g)), (0, std::vec!["waits: no memory for it now".into()]));
+        assert_eq!((g.m().bs.catchups_sent, said(&mut g)), (0, std::vec!["waits: can't go out whole (tries=1)".into()]));
         run(&mut g, 8_105_000, 9_095_000);
         assert_eq!(g.m().bs.catchups_sent, 0, "not before its time");
         crate::tests::heap::fail_next(1);
@@ -2190,6 +2197,55 @@ mod tests {
         let i = g.m().blobs.load_fxpb().expect("held");
         assert_eq!(g.m().blobs.s[i].bytes(), &e2[..]);
         assert_eq!(g.m().bs.group.id, GroupLook::id_of(&e2), "sent with the group's newest change");
+    }
+
+    /// The effect can't be copied for a long time: every member owed a catch-up gets its turn
+    /// (more of them than the list holds), the tries become rare, and all get it in the end.
+    #[test]
+    fn a_catch_up_that_fails_for_long_holds_up_no_other_member() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let mut g = Member::gateway();
+        test_fx::MESH_S.with(|c| c.set(Some(101)));
+        g.send(&e1, &[], 7_000_000);
+        test_fx::write(&e1, true);
+        g.tick(8_000_000);
+        g.m().blobs.free_all();
+        g.m().blobs.fxpb_gen = None;
+        let run = |g: &mut Member, from: i64, to: i64| {
+            let mut log = std::string::String::new();
+            for t in (from..to).step_by(5_000) {
+                unsafe { crate::ns_mesh_tick(g.m, t, 1, 1) };
+                g.tick(t);
+                let mut b = [0u8; crate::LOG];
+                let n = unsafe { crate::ns_mesh_take_log(g.m, b.as_mut_ptr(), b.len() as u32) } as usize;
+                log.push_str(core::str::from_utf8(&b[..n]).unwrap());
+            }
+            log.lines().filter_map(|l| l.split("gw catch-up node=").nth(1).map(std::string::String::from)).collect::<Vec<_>>()
+        };
+        run(&mut g, 8_000_000, 8_005_000);
+        // 0x1234 is a member of this mesh; the others are listed (their sends are refused as
+        // "no member", which ends their turn like a sent one).
+        for k in 0..6u16 {
+            assert!(g.m().stack.fanout.touch(8_005_000, 0x2000 + k).is_some());
+            g.m().stack.queue_catch_up(0x2000 + k);
+        }
+        assert!(g.m().stack.fanout.touch(8_005_000, 0x1234).is_some());
+        g.m().stack.queue_catch_up(0x1234);
+        crate::tests::heap::fail_next(1_000);
+        let log = run(&mut g, 8_005_000, 100_000_000);
+        assert_eq!(log.len(), 2, "one line at the start, one when the tries become rare: {log:?}");
+        assert!(log[0].ends_with("whole (tries=1)") && log[1].ends_with("whole (tries=30)"), "{log:?}");
+        // 30 tries at 1 s, then every 30 s: 37 s, 67 s, 97 s.
+        assert_eq!((g.m().stack.catchup_fails, g.m().bs.catchups_sent), (32, 0));
+        crate::tests::heap::fail_next(0);
+        let log = run(&mut g, 100_000_000, 128_000_000);
+        assert_eq!(log.len(), 7, "{log:?}");
+        assert!(log.iter().any(|l| l.starts_with("1234 blobs=1")), "{log:?}");
+        for k in 0..6 {
+            assert!(log.iter().any(|l| l.starts_with(&std::format!("{:04x} ", 0x2000 + k))), "{k}: {log:?}");
+        }
+        assert_eq!(g.m().stack.catchup_fails, 0);
     }
 
     impl Member {

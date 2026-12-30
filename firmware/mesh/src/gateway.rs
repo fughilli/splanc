@@ -542,11 +542,13 @@ pub struct Member {
     pub away_us: i64,
     /// Awaited operations it let time out unheard, in a row.
     pub misses: u8,
+    /// Owed a catch-up the short list had no room for ([`crate::stack::MeshStack::queue_catch_up`]).
+    pub owed: bool,
 }
 
 impl Member {
     fn new(node: NodeId, now_us: i64) -> Member {
-        Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None, away: Away::Here, away_us: 0, misses: 0 }
+        Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None, away: Away::Here, away_us: 0, misses: 0, owed: false }
     }
 }
 
