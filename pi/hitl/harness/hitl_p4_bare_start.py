@@ -1095,6 +1095,24 @@ class BareGate(Gate):
                 f"max_chunk={st.max_chunk}, want {wifi_chunk} (ota_ffi.h)",
             )
             if self.args.older_pkg:
+                if not self.minimal:
+                    # After the Bluetooth install the app runs with the kiosk still on, and an
+                    # update offer on a locked connection is refused kiosk_locked (as checked
+                    # there). The owner unlocks this connection, so the version rule answers.
+                    # In the bare start (part B) there is no lock to open: it answers bare_start.
+                    try:
+                        ks = await oc.rpc(
+                            link,
+                            oc.client(kiosk_unlock=oc.pb.KioskUnlock(secret=SECRET)),
+                            want="kiosk_status",
+                        )
+                        out["wifi_owner_unlocked"] = (
+                            bool(ks.enabled),
+                            f"kiosk_status enabled={ks.enabled}",
+                        )
+                    except oc.OtaError as e:
+                        if e.code != "bare_start":
+                            raise
                 old_manifest, _i, _m = oc.split_package(open(self.args.older_pkg, "rb").read())
                 try:
                     st = await oc.rpc(

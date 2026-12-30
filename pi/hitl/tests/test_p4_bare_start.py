@@ -459,6 +459,10 @@ class Lamp:
                     self.ota_status(oc.RECEIVING if self.ota else oc.IDLE, sess.get("ble", False))
                 ]
             if t in ("ota_begin", "ota_chunk", "ota_finish", "ota_abort"):
+                # The app (not the bare start, which never reads the lock) refuses an update
+                # on a connection the kiosk owner hasn't unlocked.
+                if self.state != "bare" and self.kiosk["enabled"] and not sess.get("unlocked"):
+                    return [err("kiosk_locked")]
                 return self.handle_ota(raw, sess.get("ble", False))
             if self.state == "bare":
                 return [err("bare_start")]
