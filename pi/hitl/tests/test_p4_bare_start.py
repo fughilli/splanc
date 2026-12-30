@@ -853,6 +853,69 @@ class BareStartDryRun(unittest.TestCase):
         self.assertEqual(got["offer_older_wifi"], "want downgrade, got downgrade (begin)")
         self.assertEqual(got["offer_update_ble"], "want ok, got ok")
 
+    def test_hold6_part_c_only_what_no_board_has_shown(self):
+        """Hold 6, the smaller run after 6A: setup (no kiosk), the crash flash, the bare start,
+        ONE welcome over wss, then the Bluetooth install with a drop and a resume, up to the new
+        version answering over Bluetooth; clean-up by USB. None of what 6A showed is sent
+        again (refusals, max_chunk, the older package, the too-long frame)."""
+        rc, gate, lamp, res = self.run_script(crash_logged=True, extra=("--part", "C"))
+        failed = [(p.name, w, d) for p in gate.phases for w, ok, d in p.checks if not ok]
+        self.assertEqual(failed, [])
+        self.assertEqual(rc, 0)
+        self.assertEqual([p.name for p in gate.phases], ["setup", "usb", "bare", "ble", "cleanup"])
+        checks = {p.name: {w: (ok, d) for w, ok, d in p.checks} for p in gate.phases}
+        self.assertTrue(checks["bare"]["bare_start_over_wifi"][0], checks["bare"])
+        self.assertNotIn("kiosk_on", checks["setup"])
+        ble = checks["ble"]
+        for k in ("frames_fit", "hello", "begin_accepted", "first_half_taken", "resume_offset",
+                  "resume_begin_same_offset", "installed", "new_version_runs", "ble_install_time"):  # fmt: skip
+            self.assertTrue(ble[k][0], (k, ble[k]))
+        for k in ("refuse_brightness", "ble_max_chunk", "frame_too_large_answered", "older_refused",
+                  "kiosk_still_on", "kiosk_still_locks"):  # fmt: skip
+            self.assertNotIn(k, ble)
+        # The first connection carried hello, begin and the chunks only.
+        first = open(os.path.join(gate.args.log_dir, "ble-exchange-frames.txt")).read().split()
+        arms = [
+            oc.pb.ClientMessage.FromString(base64.b64decode(f)).WhichOneof("msg") for f in first
+        ]
+        self.assertEqual(arms[:2], ["hello", "ota_begin"])
+        self.assertEqual(set(arms[2:]), {"ota_chunk"})
+
+    def test_a_rig_run_refuses_the_fakes_scheme(self):
+        """Hold 6A: --scheme ws (the fake board's plain ws) went into a rig run and sent plain
+        HTTP to the lamp's TLS port. A rig run with it stops before anything is reserved."""
+        self.assertEqual(b.real_run_problems(b.parse_args(self.args_for("ws")), real=False), [])
+        self.assertEqual(b.real_run_problems(b.parse_args(self.args_for("wss")), real=True), [])
+        why = b.real_run_problems(b.parse_args(self.args_for("ws")), real=True)
+        self.assertEqual(len(why), 1)
+        self.assertIn("--scheme ws", why[0])
+        acquired = []
+
+        class Rig:
+            def __init__(self, **kw):
+                self.kw = kw
+
+            def acquire(self):
+                acquired.append(self.kw)
+
+            def release(self):
+                pass
+
+        with mock.patch("hitl_p4_release_gate.Reservation", Rig):
+            gate = b.BareGate(b.parse_args(self.args_for("ws")))
+            self.assertTrue(gate.real)
+            self.assertEqual(gate.run(), 1)
+        self.assertEqual(acquired, [])
+
+    def args_for(self, scheme: str) -> list[str]:
+        d = tempfile.mkdtemp()
+        return [
+            "--normal-tar", os.path.join(d, "n.tar"), "--crash-tar", os.path.join(d, "c.tar"),
+            "--update-pkg", os.path.join(d, "u.ota"), "--cleanup-tar", os.path.join(d, "k.tar"),
+            "--log-dir", os.path.join(d, "logs"), "--fx-compile", "unused", "--ota-sign", OTA_SIGN,
+            "--scheme", scheme,
+        ]  # fmt: skip
+
     def test_hold6_part_b_usb_in_full_and_wifi_checks(self):
         """Hold 6, booking B: the usb phase in full (the pulse and the second flash), the bare
         start, then over Wi-Fi max_chunk (OTA_MAX_CHUNK) and the older package refused as a
