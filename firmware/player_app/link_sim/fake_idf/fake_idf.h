@@ -31,8 +31,9 @@ int64_t esp_timer_get_time(void);
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_SPIRAM (1 << 10)
 extern bool g_no_dma_heap;  // sim.cc: internal DMA allocations fail
+bool no_big_psram(size_t n, uint32_t caps);  // sim.cc: this PSRAM block isn't to be had now
 inline void *heap_caps_malloc(size_t n, uint32_t caps) {
-  return (caps & MALLOC_CAP_DMA) && g_no_dma_heap ? nullptr : malloc(n);
+  return ((caps & MALLOC_CAP_DMA) && g_no_dma_heap) || no_big_psram(n, caps) ? nullptr : malloc(n);
 }
 void heap_caps_free(void *p);  // sim.cc: counts the card's aligned buffers
 inline size_t heap_caps_get_free_size(uint32_t) { return 0; }

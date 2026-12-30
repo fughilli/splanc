@@ -824,6 +824,97 @@ RR_CASE(no_wire_cut_after_the_confirmation_the_same_image_gets_the_radio_back) {
   }
 }
 
+// -- the memory a front end is unpacked into ------------------------------------------------
+
+namespace {
+constexpr linksim::C6Board kWired = {.io9_wire = true, .huge_app = true};
+int unpack_events() {
+  int n = 0;
+  for (const linksim::Incident &i : linksim::incidents()) n += i.tag == "c6_unpack";
+  return n;
+}
+void start_kept(const linksim::C6Board &board) {
+  if (board.flasher_layout) frontend_link_set_features(LK_FE_DFU);
+  linksim::set_c6_board(board);
+}
+// A life that ends with the power going while the C6 is written (`at`).
+bool cut_while_writing(const linksim::C6Board &board, Cut at) {
+  return linksim::until_power_cut([&] {
+    linksim::set_c6_runs_other_image(true);
+    start_kept(board);
+    linksim::cut_power_at(at);
+    linksim::boot();
+    linksim::run_ms(120 * 1000);
+  });
+}
+}  // namespace
+
+// After a cut write the lamp has no radio. Its memory is taken at the start, before maps,
+// effects and textures: with no big block left afterwards, the front end still comes back.
+RR_CASE(a_cut_write_takes_its_memory_before_anything_else_loads) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    for (const Cut at : {Cut::kErase, Cut::kWrite}) {
+      RR_CHECK(linksim::until_power_cut([&] {
+        RR_CHECK(cut_while_writing(board, at));
+        uint32_t need = 0;
+        RR_CHECK(linksim::nvs_has("cut", &need) && need > 1024 * 1024);
+        start_kept(board);
+        linksim::set_psram_full_once_started(true);
+        linksim::boot();
+        linksim::run_ms(60 * 1000);
+        RR_CHECK(radio_works() && link_c6_current());
+        RR_CHECK(unpack_events() == 0);
+        RR_CHECK(linksim::nvs_has("cut", &need) && need == 0);  // and given back
+        linksim::cut_power();
+      }));
+    }
+  }
+}
+
+// If it can't be had even then: one event, a new try every 30 s, and the lamp's loop runs on.
+RR_CASE(a_cut_write_without_memory_is_tried_again_every_30_s) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      RR_CHECK(cut_while_writing(board, Cut::kWrite));
+      start_kept(board);
+      linksim::fail_big_psram(3);  // at the start, then twice from the loop
+      const int before = linksim::c6_updates().rom_writes + linksim::c6_updates().app_writes;
+      linksim::boot();
+      linksim::run_ms(55 * 1000);
+      RR_CHECK(!radio_works());
+      RR_CHECK(linksim::c6_updates().rom_writes + linksim::c6_updates().app_writes == before);
+      linksim::run_ms(50 * 1000);
+      RR_CHECK(radio_works() && link_c6_current());
+      RR_CHECK(unpack_events() == 1);
+      linksim::cut_power();
+    }));
+  }
+}
+
+// An ordinary update without the memory: the front end that runs keeps the radio, untouched,
+// until there is room.
+RR_CASE(an_update_without_memory_leaves_the_running_front_end_alone) {
+  for (const linksim::C6Board &board : {kWired, kNoWire}) {
+    RR_CHECK(linksim::until_power_cut([&] {
+      linksim::set_c6_runs_other_image(true);
+      start_kept(board);
+      linksim::fail_big_psram(2);
+      RR_CHECK(linksim::boot());
+      for (int s = 0; s < 45; s++) {
+        linksim::run_ms(1000);
+        RR_CHECK(radio_works());
+      }
+      RR_CHECK(!link_c6_current());
+      uint32_t cut = 0;  // the last board left the key, cleared
+      RR_CHECK(!linksim::nvs_has("cut", &cut) || cut == 0);
+      linksim::run_ms(120 * 1000);
+      RR_CHECK(radio_works() && link_c6_current());
+      RR_CHECK(unpack_events() == 1);
+      linksim::cut_power();
+    }));
+  }
+}
+
 // Cut again in the write that repairs the first cut, and once more: still the radio back.
 RR_CASE(no_wire_cut_three_times_in_a_row) {
   RR_CHECK(linksim::until_power_cut([&] {
