@@ -17,6 +17,7 @@ from fx_bench_core import (
     frame_gate_rule,
     golden_report_lines,
     intended_led_count,
+    lock_by_program,
     lock_summary,
     lock_summary_line,
     run_health_failure,
@@ -452,3 +453,33 @@ def test_lock_summary_counts_final_verdicts_and_bad_tries():
 
 def test_lock_summary_without_verdicts():
     assert lock_summary_line(lock_summary("")) == "[cachelock] no verdicts in the serial log"
+
+
+def test_lock_by_program_takes_the_last_programs_in_order():
+    log = "\n".join(
+        [
+            "[cachelock] gen=1 keep u=9 l=8 best=8 r=9 try=2",  # the effect before the bench
+            "[cachelock] gen=2 retry u=621542 l=573979 best=573979 r=648462 try=1",
+            "[cachelock] gen=2 keep u=621542 l=573390 best=573390 r=647634 try=2",
+            "[cachelock] gen=3 keep-last u=436348 l=406805 best=406138 r=446894 try=5",
+            "[cachelock] gen=4 reject u=589554 l=661136 best=557960 r=628776 try=4",
+        ]
+    )
+    frames = [573394, 406495, 614304]
+    assert lock_by_program(log, frames) == [
+        {"gen": 2, "kept": True, "unlocked": 621542, "locked": 573390},
+        {"gen": 3, "kept": True, "unlocked": 436348, "locked": 406138},
+        {"gen": 4, "kept": False, "unlocked": 589554, "locked": 557960},
+    ]
+    # Fewer programs in the log than were loaded, or one without a line: no pairing.
+    assert lock_by_program(log, [8, 8, *frames]) is None
+    assert lock_by_program(log.replace("gen=3", "gen=9"), frames) is None
+    assert lock_by_program("", []) is None
+    # A program loaded twice shifts the rest: the frames no longer fit.
+    again = log + "\n[cachelock] gen=5 keep u=589554 l=557960 best=557960 r=628776 try=2"
+    assert lock_by_program(again, frames) is None
+    # A lock that never beat the unlocked frame has no locked one.
+    bad = "[cachelock] gen=4 cut u=597144 l=1189887 best=1189887 r=654269 try=1"
+    assert lock_by_program(bad, [612000]) == [
+        {"gen": 4, "kept": False, "unlocked": 597144, "locked": 0}
+    ]
