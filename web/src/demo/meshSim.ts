@@ -43,6 +43,10 @@ interface SimFixture {
   memberSince: number;
   session: number;
   blocked: boolean;
+  /** Its provisioner token: with it, or on an unlocked connection, it can be taken out. */
+  token?: Uint8Array;
+  /** `mesholdkey`: it was off while the mesh changed its key, and hears nobody with its own. */
+  oldKey?: number;
   /** A Splanc bridge (BRIDGE_FIRMWARE); fixtures leave it out. */
   firmware?: number;
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
@@ -91,7 +95,7 @@ function syncOf(f: SimFixture): number {
 function stateOf(f: SimFixture): MeshStateInfo {
   if (!f.on) return { on: false, phase: 0, deviceKey: f.deviceKey };
   const member = f.phase === 3;
-  const peers = sims.filter((o) => o !== f && o.on && o.phase === 3 && o.meshId === f.meshId);
+  const peers = sims.filter((o) => o !== f && o.on && o.phase === 3 && o.meshId === f.meshId && o.oldKey === f.oldKey);
   return {
     on: true,
     member,
@@ -101,9 +105,9 @@ function stateOf(f: SimFixture): MeshStateInfo {
     gateway: member,
     phase: f.phase,
     adminKey: true,
-    siteSecret: member,
+    siteSecret: member || !!f.token,
     deviceKey: f.deviceKey,
-    keyEpoch,
+    keyEpoch: f.oldKey ?? keyEpoch,
     mode: meshMode,
     session: f.session,
     meshS: Math.floor(Date.now() / 1000),
@@ -159,8 +163,10 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
     f.meshId = op.provision.meshId >>> 0;
     f.phase = op.provision.siteSecret ? 3 : 2;
     f.memberSince = Date.now();
+    delete f.oldKey;
     const tok = new Uint8Array(16);
     crypto.getRandomValues(tok);
+    if (op.provision.siteSecret) f.token = tok.slice();
     return { provisionerToken: tok };
   }
   if ("unlock" in op) {
@@ -216,6 +222,10 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
     return {};
   }
   if ("leave" in op) {
+    const tok = op.leave.provisionerToken;
+    if (!f.session && !(tok && f.token && toHex(tok) === toHex(f.token))) return { error: "MESH_ADMIN_LOCKED" };
+    delete f.token;
+    delete f.oldKey;
     f.on = false;
     f.session = 0;
     return {};
@@ -252,8 +262,10 @@ function simClient(f: SimFixture): MeshFlowClient {
  * all on mesh firmware and in no mesh. `meshadmin`: Living Room, Kitchen and Porch Arch are
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
- * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean }): Promise<void> {
+ * report every member's answer. Both answer the mesh map's topology read. `away`: the
+ * connected fixture was off while the mesh changed its key ("oldkey": alone on the old one;
+ * "joining": still asking to be let in again). */
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | null }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -330,7 +342,7 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
   const rec = await meshStore.create("Home mesh");
   // With whole-mesh control on (`meshall`), a bridge to add or fixtures nearby to invite
   // (`meshnearby`), nobody is waiting to join.
-  for (let i = 0; i < (opts.all || opts.bridge || opts.nearby ? 3 : 4); i++) {
+  for (let i = 0; i < (opts.all || opts.bridge || opts.nearby || opts.away ? 3 : 4); i++) {
     const f = sims[i]!;
     const conn = i === 0 ? (client as unknown as MeshFlowClient) : simClient(f);
     // Stair Rail gets only the admin key: it asks to join and the gateway lists it.
@@ -342,6 +354,15 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
       site?.fill(0);
     }
     f.memberSince -= 5000;
+  }
+  if (opts.away) {
+    const site = await meshStore.siteSecret(rec.meshId);
+    if (site) await meshStore.rotated(rec.meshId, { keyEpoch: 2, revVersion: 1, siteSecret: site, revoked: [], nodes: [] });
+    site?.fill(0);
+    keyEpoch = 2;
+    gw.session = 0;
+    if (opts.away === "oldkey") gw.oldKey = 1;
+    else gw.phase = 2;
   }
   if (opts.all) {
     client.setMeshAll(true);

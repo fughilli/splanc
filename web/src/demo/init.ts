@@ -44,6 +44,9 @@
  *                (docs/design/mesh-discovery-invite.md; one can't join until power-cycled).
  *   meshrecheck — (with `meshnearby`) one of them was not heard lately enough to invite it,
  *                and the first invite to Stair Rail comes too late: it is checked again.
+ *   mesholdkey — `meshadmin` without the joiner: the connected lamp was off while the mesh
+ *                changed its key and is alone on the old one; after a minute the Mesh section
+ *                says so and offers to remove it. `meshrejoin`: it is still asking to get in.
  *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
  *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
  *                offering "Control the whole mesh".
@@ -192,10 +195,11 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || joinBridge) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!joinBridge;
+  const away = scenarios.has("mesholdkey") ? "oldkey" : scenarios.has("meshrejoin") ? "joining" : null;
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || away || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!away || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), away, bridge, p4: scenarios.has("meshp4"), nearby: scenarios.has("meshnearby"), recheck: scenarios.has("meshrecheck"), lowMemory: scenarios.has("meshjoinlow") }));
   }
 }
 
