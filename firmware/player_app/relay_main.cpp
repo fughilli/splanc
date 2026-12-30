@@ -53,6 +53,7 @@
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
+#include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
 #include "firmware/player_app/telemetry_record.h"  // the member telemetry record (#1424)
@@ -1256,9 +1257,7 @@ int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
 // Credentials a provisioned network leased on (wifi_creds.h): the player's NVS keys, so a
 // reboot rejoins on its own.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
-  size_t sn = g_prefs.putString("ssid", ssid);
-  size_t pn = g_prefs.putString("pass", pass);
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return lm_wifi::store_pair(g_prefs, ssid, pass);
 }
 
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
@@ -1343,6 +1342,7 @@ void setup() {
   g_prefs.begin("ledmapper");
   identity_begin();
   Log().printf("[relay] identity %s / \"%s\"\n", g_mac, g_name);
+  lm_wifi::finish_pair(g_prefs);
   String ssid = g_prefs.getString("ssid", "");
   // BLE Improv before the netstack: the BT controller has to init before the netstack
   // takes over the MAC, so our radio config wins.
