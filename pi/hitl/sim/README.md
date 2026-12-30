@@ -124,3 +124,24 @@ delete its mark.
   goodbyes or announcements).
 
 See `RESULTS.md` for what passes.
+
+## Reading the simulator report
+
+The headline counts selected tests, including any missing shard results. A first-attempt pass
+needs one recorded passing attempt. The second count includes passes recovered by retries.
+A named run counts only the requested tests. The comparison artifact records both commit
+SHAs, the first attempt status and the number of attempts for each test.
+
+The agreement column compares every test with a verdict on both sides. The headline says
+whether the rig ran the same revision or a different one, and the comparison artifact records
+it as `same_revision`. A disagreement across revisions is a weaker signal. A rig outage does
+not establish a firmware failure. If the matching rig run finishes later, rerun just the
+report job on the same commit to pick up its verdict.
+
+The lane is informational by default. Before enforcing a check, look for three consecutive
+full runs where every selected test passes on the first attempt. To require first-attempt
+passes for `clock_sntp_netstack`, `map_upload_netstack` and `schedule_fire_netstack`, set
+the Actions repository variable `HITL_SIM_REQUIRE_SMOKE` to `true`. Missing evidence also
+fails this check. These tests already run in the full suite, so this adds no jobs or retries.
+Named runs stay informational. This setting only affects the report job on runs with
+simulator credentials. The existing path filters, fork exclusions and branch rules still apply.
