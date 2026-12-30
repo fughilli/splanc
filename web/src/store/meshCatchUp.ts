@@ -10,7 +10,7 @@ import { catchUp, ruleSum } from "../net/catchUp";
 import type { DeviceLogClient } from "../net/deviceLog";
 import type { GroupClient } from "../net/groupWrite";
 import { meshPeers, meshResultError, type MeshResultInfo, type MeshStateInfo } from "../net/mesh";
-import { getMeshMember } from "../net/meshMember";
+import { getMemberRules } from "../net/meshMember";
 import { readSchedule, ruleToWire, type ScheduleClient } from "../net/schedule";
 import { deviceEvents, type MissedEvent } from "./deviceEvents";
 import { meshStore } from "./meshStore";
@@ -95,8 +95,9 @@ export class MeshCatchUp {
 
   /** Bring one lamp up to date; whether everything has reached it. */
   private async lamp(c: CatchUpClient, node: number, events: MissedEvent[], tapped: boolean): Promise<boolean> {
-    const now = (await getMeshMember(c, 0)).rules;
-    const there = (await getMeshMember(c, node)).rules;
+    const now = await getMemberRules(c, 0);
+    // Without the connected lamp's there is nothing to compare: the user is asked anyway.
+    const there = now && (await getMemberRules(c, node));
     let all = true;
     let rules: Awaited<ReturnType<typeof readSchedule>>["rules"] | null = null;
     for (const e of events) {
