@@ -342,6 +342,7 @@ typedef struct {
   uint32_t payload_len;
   uint32_t kind;  // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
   uint8_t last;
+  uint32_t total;  // the whole frame's length (first window; 0 = an older app didn't send it)
 } LmUploadChunk;
 
 // Parse a ClientMessage{upload_chunk} frame into *out. Returns: 1 = parsed an
@@ -362,6 +363,8 @@ int32_t lm_encode_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out,
 // length (-2 if it doesn't fit): the answer to an effect upload that outgrew the
 // player's buffer mid-way, so the client never waits on a dropped window.
 int32_t lm_encode_effect_too_large(uint8_t *out, size_t out_cap);
+// An effect upload the player has no room to take in right now (upload_busy).
+int32_t lm_encode_upload_busy(uint8_t *out, size_t out_cap);
 
 // Refill callback for lm_decode_upload_stream: write up to `cap` bytes at `buf`
 // from the caller's source (a LittleFS read of the reassembled upload) and
