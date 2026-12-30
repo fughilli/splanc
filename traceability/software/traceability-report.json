@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6462,
+    "test_cases": 6463,
     "test_cases_owned": 1102,
-    "test_cases_unowned": 5360,
+    "test_cases_unowned": 5361,
     "test_cases_quarantined": 0,
     "gaps": 161
   },
@@ -4555,7 +4555,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1888,
+        "cases": 1889,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -32784,6 +32784,16 @@
       "status": "passed",
       "declared": [],
       "file": "pi/hitl/tests/test_log_time.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_a_boundary_left_behind_by_the_clock_fails",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_loop_core::test_a_boundary_left_behind_by_the_clock_fails",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_loop_core.py"
     },
     {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_loop_core::test_crossfade_is_held_to_a_frame",
