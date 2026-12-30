@@ -186,3 +186,35 @@ py_test(
         requirement("websockets"),
     ],
 )
+
+py_binary(
+    name = "power",
+    srcs = [
+        "minilab.py",
+        "power.py",
+        "triangles.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)
+
+py_test(
+    name = "power_test",
+    size = "small",
+    srcs = [
+        "minilab.py",
+        "power.py",
+        "power_test.py",
+        "triangles.py",
+        "update.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//pi/hitl/harness",
+        requirement("websockets"),
+    ],
+)
