@@ -158,7 +158,7 @@ fn encode_record(l: &LocalLook, g: &GroupLook) -> [u8; RECORD_LEN] {
     b
 }
 
-fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
+pub(crate) fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
     let look = b.get(..LocalLook::LEN).and_then(LocalLook::decode);
     let mut g = GroupLook::default();
     if let (Some(_), RECORD_LEN) = (look, b.len()) {

@@ -10,11 +10,13 @@
 # part and layout records, fab outputs, the design tool's own scripts), kept byte-identical
 # to their snapshot, and
 # third_party/ptc_touch's sources are vendored unmodified (LGPL).
+# testdata/release_files/ are lamps' files as a release wrote them (binary).
 exclude: |
   (?x)^(
     \.claude-container-overlay/skills/.*|
     shared/protocol/python/ledmapper_protocol/_generated\.py|
     shared/protocol/ts/generated/.*|
+    firmware/player_app/testdata/release_files/.*|
     shared/brand/splash/frames\.json|
     web/src/gen/ledmapper_pb\.ts|
     docs/design/.*\.md|
