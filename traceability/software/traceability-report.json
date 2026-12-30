@@ -20,11 +20,11 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6487,
-    "test_cases_owned": 1102,
-    "test_cases_unowned": 5385,
+    "test_cases": 6492,
+    "test_cases_owned": 1103,
+    "test_cases_unowned": 5389,
     "test_cases_quarantined": 0,
-    "gaps": 161
+    "gaps": 166
   },
   "attribution": {
     "mode": "model",
@@ -921,6 +921,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/loader:idle_return_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/loader:layout_test": {
         "cases": 1,
         "owned": 1,
@@ -928,6 +937,15 @@
         "owners": [
           "PR-39"
         ],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/loader:start_guard_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": true,
         "ran": true,
         "in_lane": true
@@ -1059,8 +1077,8 @@
         "in_lane": true
       },
       "//firmware/ota:ota_test": {
-        "cases": 27,
-        "owned": 27,
+        "cases": 28,
+        "owned": 28,
         "quarantined": 0,
         "owners": [
           "PR-39"
@@ -1704,6 +1722,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/player_app:fs_queued_paths_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/player_app:fs_write_core_test": {
         "cases": 8,
         "owned": 0,
@@ -1916,6 +1943,15 @@
         "in_lane": true
       },
       "//firmware/player_app:long_frame_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
+      "//firmware/player_app:look_storage_test": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -8628,6 +8664,33 @@
       {
         "code": "unlocked-member",
         "severity": "warning",
+        "message": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
+        "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+        "case": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there",
+        "entities": [
+          "PR-39"
+        ]
+      },
+      {
+        "code": "unlocked-member",
+        "severity": "warning",
         "message": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy is a member of PR-21's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
         "case": "//firmware/player_app:memory_workloads_test#memory_workloads_test::an_effect_upload_without_room_is_answered_upload_busy",
         "entities": [
@@ -9366,7 +9429,7 @@
     ],
     "granularity": {
       "owned_by_literal": 251,
-      "owned_by_pattern": 844,
+      "owned_by_pattern": 845,
       "owned_by_whole": 7,
       "owned_by_tag": 0,
       "coarse_claims": 0
@@ -10447,6 +10510,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/loader:idle_return_test#[target]",
+      "target": "//firmware/loader:idle_return_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/loader:layout_test#[target]",
       "target": "//firmware/loader:layout_test",
       "path": "[target]",
@@ -10454,6 +10527,16 @@
       "via": "model",
       "status": "passed",
       "level": "simulation",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/loader:start_guard_test#[target]",
+      "target": "//firmware/loader:start_guard_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
       "declared": [],
       "synthetic": true
     },
@@ -10668,6 +10751,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it",
+      "target": "//firmware/ota:ota_test",
+      "path": "ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
+    },
+    {
       "case": "//firmware/ota:ota_test#ota_test::chunks_are_capped_per_chip",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::chunks_are_capped_per_chip",
@@ -10738,6 +10831,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them",
+      "target": "//firmware/ota:ota_test",
+      "path": "ota_test::new_wifi_details_only_while_the_app_would_not_take_them",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
+    },
+    {
       "case": "//firmware/ota:ota_test#ota_test::odd_chunk_sizes_still_erase_every_sector_exactly_once_before_writing",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::odd_chunk_sizes_still_erase_every_sector_exactly_once_before_writing",
@@ -10758,16 +10861,6 @@
       "declared": []
     },
     {
-      "case": "//firmware/ota:ota_test#ota_test::only_an_unanswered_handoff_times_out_back_to_the_app",
-      "target": "//firmware/ota:ota_test",
-      "path": "ota_test::only_an_unanswered_handoff_times_out_back_to_the_app",
-      "owner": "PR-39",
-      "via": "model",
-      "status": "passed",
-      "level": "simulation",
-      "declared": []
-    },
-    {
       "case": "//firmware/ota:ota_test#ota_test::p4_erases_a_block_ahead",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::p4_erases_a_block_ahead",
@@ -10781,6 +10874,16 @@
       "case": "//firmware/ota:ota_test#ota_test::progress_persists_every_64k_not_every_chunk",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::progress_persists_every_64k_not_every_chunk",
+      "owner": "PR-39",
+      "via": "model",
+      "status": "passed",
+      "level": "simulation",
+      "declared": []
+    },
+    {
+      "case": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there",
+      "target": "//firmware/ota:ota_test",
+      "path": "ota_test::recovery_returns_by_itself_whatever_brought_it_there",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -10811,16 +10914,6 @@
       "case": "//firmware/ota:ota_test#ota_test::resume_restarts_at_the_persisted_sector_and_only_for_the_same_manifest",
       "target": "//firmware/ota:ota_test",
       "path": "ota_test::resume_restarts_at_the_persisted_sector_and_only_for_the_same_manifest",
-      "owner": "PR-39",
-      "via": "model",
-      "status": "passed",
-      "level": "simulation",
-      "declared": []
-    },
-    {
-      "case": "//firmware/ota:ota_test#ota_test::rolled_back_apps_stay_down_unless_the_power_did_it",
-      "target": "//firmware/ota:ota_test",
-      "path": "ota_test::rolled_back_apps_stay_down_unless_the_power_did_it",
       "owner": "PR-39",
       "via": "model",
       "status": "passed",
@@ -12459,6 +12552,16 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:fs_queued_paths_test#[target]",
+      "target": "//firmware/player_app:fs_queued_paths_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/player_app:fs_write_core_test#fs_write_core::failed_then_saved",
       "target": "//firmware/player_app:fs_write_core_test",
       "path": "fs_write_core::failed_then_saved",
@@ -13425,6 +13528,16 @@
     {
       "case": "//firmware/player_app:long_frame_test#[target]",
       "target": "//firmware/player_app:long_frame_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:look_storage_test#[target]",
+      "target": "//firmware/player_app:look_storage_test",
       "path": "[target]",
       "owner": null,
       "via": null,
@@ -90425,12 +90538,12 @@
       "basis": "own",
       "set": {
         "complete": false,
-        "members": 84,
-        "passed": 79,
+        "members": 87,
+        "passed": 80,
         "failed": 0,
         "error": 0,
         "skipped": 0,
-        "missing": 3,
+        "missing": 5,
         "not_run": 2,
         "moved": 0,
         "quarantined": 0
@@ -90518,6 +90631,15 @@
           "level": "simulation"
         },
         {
+          "case": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it",
+          "target": "//firmware/ota:ota_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//firmware/ota:ota_test#ota_test::chunks_are_capped_per_chip",
           "target": "//firmware/ota:ota_test",
           "selector": "*",
@@ -90591,6 +90713,15 @@
           "level": "simulation"
         },
         {
+          "case": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them",
+          "target": "//firmware/ota:ota_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
           "case": "//firmware/ota:ota_test#ota_test::odd_chunk_sizes_still_erase_every_sector_exactly_once_before_writing",
           "target": "//firmware/ota:ota_test",
           "selector": "*",
@@ -90611,11 +90742,12 @@
         {
           "case": "//firmware/ota:ota_test#ota_test::only_an_unanswered_handoff_times_out_back_to_the_app",
           "target": "//firmware/ota:ota_test",
-          "selector": "*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//firmware/ota:ota_test ran without it"
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::p4_erases_a_block_ahead",
@@ -90628,6 +90760,15 @@
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::progress_persists_every_64k_not_every_chunk",
+          "target": "//firmware/ota:ota_test",
+          "selector": "*",
+          "via": "model",
+          "state": "passed",
+          "owned": true,
+          "level": "simulation"
+        },
+        {
+          "case": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there",
           "target": "//firmware/ota:ota_test",
           "selector": "*",
           "via": "model",
@@ -90665,11 +90806,12 @@
         {
           "case": "//firmware/ota:ota_test#ota_test::rolled_back_apps_stay_down_unless_the_power_did_it",
           "target": "//firmware/ota:ota_test",
-          "selector": "*",
-          "via": "model",
-          "state": "passed",
-          "owned": true,
-          "level": "simulation"
+          "selector": "lock",
+          "via": "lock",
+          "state": "missing",
+          "owned": false,
+          "level": "simulation",
+          "reason": "//firmware/ota:ota_test ran without it"
         },
         {
           "case": "//firmware/ota:ota_test#ota_test::sha256_known_answers",
@@ -93731,7 +93873,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "79/84 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "80/87 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -93740,6 +93882,18 @@
       "kind": "missing-case",
       "entity": "PR-39",
       "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::only_an_unanswered_handoff_times_out_back_to_the_app' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::a_clean_transfer_writes_the_image'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::rolled_back_apps_stay_down_unless_the_power_did_it' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
       "route": "autonomous"
     },
     {
@@ -94022,6 +94176,24 @@
       "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {

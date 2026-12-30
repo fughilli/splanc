@@ -89,7 +89,7 @@
     {
       "kind": "incomplete",
       "entity": "PR-39",
-      "message": "79/84 passed; 3 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
+      "message": "80/87 passed; 5 missing (//firmware/ota:ota_test, //web:partitionTable_test); 2 not run (//pi/hitl/harness:ota_gate)",
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
@@ -98,6 +98,18 @@
       "kind": "missing-case",
       "entity": "PR-39",
       "message": "lock entry 'ota_test::crash_loop_counts_consecutive_crash_resets' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::only_an_unanswered_handoff_times_out_back_to_the_app' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::a_clean_transfer_writes_the_image'",
+      "route": "autonomous"
+    },
+    {
+      "kind": "missing-case",
+      "entity": "PR-39",
+      "message": "lock entry 'ota_test::rolled_back_apps_stay_down_unless_the_power_did_it' of //firmware/ota:ota_test matched no case (//firmware/ota:ota_test ran without it); nearest existing case: 'ota_test::the_network_only_counts_when_the_loader_had_it'",
       "route": "autonomous"
     },
     {
@@ -312,6 +324,24 @@
       "kind": "unclaimed-tag",
       "entity": "PR-5",
       "message": "//web:informationalUi_test#informationalUi::reduced motion shows the finished mark instead of playing it declares PR-5, but no claim selects it (attribution: model); add a selector for it to PR-5, or drop the tag",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::new_wifi_details_only_while_the_app_would_not_take_them is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
+      "route": "autonomous"
+    },
+    {
+      "kind": "unlocked-member",
+      "entity": "PR-39",
+      "message": "//firmware/ota:ota_test#ota_test::recovery_returns_by_itself_whatever_brought_it_there is a member of PR-39's verification set but not in the lock requirements/verification.rrlock; re-lock (`rr sets lock --write`) and review the addition",
       "route": "autonomous"
     },
     {
