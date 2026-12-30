@@ -755,6 +755,11 @@ pub(crate) unsafe fn take_loading_scratch() -> bool {
     core::mem::take(&mut *addr_of_mut!(LOADING_SCRATCH))
 }
 
+/// Whether deck `d` holds a kiosk visitor's own effect (unloaded on the return to the show).
+pub(crate) unsafe fn deck_scratch(d: usize) -> bool {
+    (*addr_of!(SCRATCH)).get(d).copied().unwrap_or(false)
+}
+
 /// A deck load succeeded (ffi.rs fx_load): deck `d` holds a visitor's own effect or not.
 pub(crate) unsafe fn note_load(d: usize, scratch: bool) {
     if let Some(f) = (*addr_of_mut!(SCRATCH)).get_mut(d) {

@@ -1454,6 +1454,45 @@ py_test(
     ],
 )
 
+# A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
+# Wi-Fi: never the loader, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
+# usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:
+# loader visits without end, answering over Wi-Fi once the network is there. Two holds of
+# under 30 minutes: --phases a b, then --phases c.
+py_test(
+    name = "crash_guard_check",
+    timeout = "eternal",
+    srcs = [
+        "hitl_crash_guard.py",
+        "hitl_ota.py",
+        "hitl_safe_start.py",
+    ],
+    data = [
+        "hitl_ble_player.py",
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_serial_bridge.py",
+        "//firmware/player_app:esp32c6_ota_testkey_meshdev_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_ota_testkey_meshdev_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_crash_guard.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # A console BOARD change on a fresh install must not cost it its verify window (rig-4's XIAO
 # C6s, 2026-12-24: firmware that restarted to apply BOARD, followed by the port reset of
 # hitl-flash's next console step, left them in the loader's recovery after every full-erase
@@ -1686,24 +1725,59 @@ py_test(
     ],
 )
 
-# The ESP32-C3 image boots and advertises over Bluetooth on a real board (hitl_c3_boot.py): it
-# was build-only and crash-looped unnoticed. Needs a free esp32c3 unit (rig-1 has two). Pure
+genrule(
+    name = "c3_effect_fxbs",
+    srcs = [
+        "ab_demo/kpSolid.fx",
+        "//agent:skill/examples/noise_field.fx",
+        "//agent:skill/examples/rainbow_spin.fx",
+    ],
+    outs = [
+        "c3/kpSolid.fxb",
+        "c3/noise_field.fxb",
+        "c3/rainbow_spin.fxb",
+    ],
+    cmd = " && ".join([
+        "$(execpath //fx_compiler:fx_compile) $(location %s) $(location c3/%s.fxb)" % (src, n)
+        for src, n in [
+            ("ab_demo/kpSolid.fx", "kpSolid"),
+            ("//agent:skill/examples/noise_field.fx", "noise_field"),
+            ("//agent:skill/examples/rainbow_spin.fx", "rainbow_spin"),
+        ]
+    ]),
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# The ESP32-C3 image boots, advertises over Bluetooth and plays three effects on a real board
+# (hitl_c3_boot.py): it was build-only and crash-looped unnoticed. Needs a free esp32c3 unit (rig-1 has two). Pure
 # verdict in c3_boot_core.py.
 py_test(
     name = "c3_boot",
     timeout = "eternal",
     srcs = [
         "hitl_c3_boot.py",
+        "hitl_fx_keypoints.py",
+        "hitl_led_capture.py",
         "hitl_p4_eth_runtime.py",
     ],
     data = [
         "ble_name_watch.py",
+        "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
+        ":c3_effect_fxbs",
         "//firmware/player_app:esp32c3_netstack_flashbundle",
         "@hitl_reserve//cmd/hitl",
     ],
     env = {
+        "C3_EFFECTS": " ".join([
+            "_main/pi/hitl/harness/c3/%s.fxb" % n
+            for n in [
+                "kpSolid",
+                "rainbow_spin",
+                "noise_field",
+            ]
+        ]),
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c3_netstack_flashbundle.tar",
         "HITL_SKU": "esp32c3",
     },

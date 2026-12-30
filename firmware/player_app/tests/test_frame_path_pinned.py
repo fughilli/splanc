@@ -92,6 +92,8 @@ COLD = [
     r"IntoIter",  # Vm::each_shared_word: the mesh shared-state writer
     r"^esp_log$",  # driver error logs (parlio_tx_unit_transmit)
     r"dbg15led_elem_ranges",  # the FX debugger
+    r"^lm_power_target$",  # after a pause only: a frame of over 100 ms (long_frame.h)
+    r"^lm_incident_capture$",  # an effect that leaves LEDs without a colour, once per load
 ]
 
 

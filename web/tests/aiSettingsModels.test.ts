@@ -283,3 +283,16 @@ test("API key fields get the show-password eye toggle, hidden by default", () =>
   assert.equal(key.value, "sk-local");
   assert.equal(toggle.getAttribute("aria-pressed"), "true");
 });
+
+test("sent problem reports: shown here as soon as one was sent from this device, gone when none is left", () => {
+  const KEY = "splanc.feedback.receipts.v1";
+  localStorage.removeItem(KEY);
+  assert.doesNotMatch(textOf(mount()), /Reports you sent/);
+  localStorage.setItem(KEY, JSON.stringify([{ id: "fb_1", receipt: "rc", relay: "https://r", sentAt: "2026-12-01T10:00:00Z", reasons: [], surface: "web-editor", status: "received" }]));
+  const el = mount();
+  assert.match(textOf(el), /1 sent from this device/);
+  button(el, "Sent reports…").click();
+  assert.match(textOf(document.body), /Received/);
+  localStorage.removeItem(KEY);
+  assert.doesNotMatch(textOf(mount()), /Reports you sent/);
+});

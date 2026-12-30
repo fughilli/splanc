@@ -17,10 +17,10 @@
 
 import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
 import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
+import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, leaveMeshAsAdmin, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -29,7 +29,7 @@ import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
 import { subscribeMeshTelemetry } from "../../net/meshTelemetry";
 import { deviceEvents } from "../../store/deviceEvents";
 import { memberRestartEvent } from "../../store/meshTelemetryEvents";
-import { frontEndOf } from "../../net/frontEnd";
+import { frontEndOf, type FrontEndInfo } from "../../net/frontEnd";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
@@ -66,6 +66,9 @@ export interface MeshSectionOpts {
 const POLL_MS = 3000;
 /** How often the open section renews the gateway's Nearby watch (it lapses after 60 s). */
 const WATCH_MS = 30_000;
+
+/** Per connection: how long its fixture has had an older key. */
+const olderKeyWaits = new WeakMap<object, OlderKeyWait>();
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -131,10 +134,19 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       el.append(actions);
       return;
     }
-    if (m.kind === "joining") return;
+    if (m.kind === "joining") {
+      // Its mesh may never answer (it is off, or out of reach): the way out is here too.
+      if (rec) el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec, "quiet"));
+      else if (held) el.append(leaveWithTokenRow(held));
+      return;
+    }
+    if (m.olderKey && rec) {
+      el.append(meshListenNoteEl({ tone: "warn", title: "This lamp has an older mesh key.", body: "Remove it and add it again." }));
+      el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec));
+    }
     if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
-    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(!!frontEndOf(client.welcome)?.stale));
+    if (m.canControl) el.append(deviceCanGateway(client.welcome) ? controlRow(m.members.length - 1) : noGatewayRow(frontEndOf(client.welcome)));
 
     el.append(h("div", "mesh-sub", "Fixtures in this mesh"));
     const list = h("ul", "mesh-members");
@@ -193,8 +205,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (held) {
         // A fixture shared on its own (a "fixture" share link): its token lets this phone
         // take it out of the mesh, though another phone administers the mesh.
-        const out = Button({ label: "Take it out of this mesh", variant: "danger", onClick: () => void leaveWithToken(out, held) });
-        actions.append(out);
+        el.append(leaveWithTokenRow(held));
       }
       actions.append(Button({ label: "Use a mesh from another phone", variant: "quiet", onClick: () => openImportSheet() }));
       el.append(actions);
@@ -211,7 +222,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           Button({ label: "Add bridge to mesh", icon: "wifi", onClick: () => go(`#/mesh/bridge/${rec.meshId}?from=${encodeURIComponent(opts.deviceId)}`) }),
         );
       }
-      actions.append(Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }));
+      // (With an older key the button is above, next to why.)
+      if (!m.olderKey) actions.append(Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }));
       if (rec.role === "delegate") {
         // Revocable access someone shared (docs/design/share-links.md): no blocking, backups
         // or sharing on; the owner can take it back.
@@ -349,6 +361,45 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       }
       await meshStore.markDelegateRevoked(rec.meshId, keyHash);
       toast(`${label}'s access revoked; the mesh has new keys`);
+    });
+  };
+
+  const leaveWithTokenRow = (held: { meshId: number; node: number }): HTMLElement => {
+    const row = h("div", "mesh-actions");
+    const out = Button({ label: "Take it out of this mesh", variant: "danger", onClick: () => void leaveWithToken(out, held) });
+    row.append(out);
+    return row;
+  };
+
+  /** "Remove from mesh" for the connected fixture, on a row of its own. */
+  const removeSelfRow = (self: { name: string; node: number; meshName: string }, rec: MeshRecord, variant: "danger" | "quiet" = "danger"): HTMLElement => {
+    const row = h("div", "mesh-actions");
+    const out = Button({ label: "Remove from mesh", variant, onClick: () => void removeSelf(out, self, rec) });
+    row.append(out);
+    return row;
+  };
+
+  /** Take the connected fixture out of its mesh, over its own connection, once confirmed. */
+  const removeSelf = async (btn: HTMLButtonElement, self: { name: string; node: number; meshName: string }, rec: MeshRecord, done?: () => void): Promise<void> => {
+    const ok = await confirmDialog({
+      title: `Remove ${self.name}?`,
+      message: `It leaves “${self.meshName}” and turns its mesh off. You can add it again later.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+    await act(btn, async () => {
+      const tok = await meshStore.provisionerToken(rec.meshId, self.node).catch(() => null);
+      try {
+        await leaveMeshAsAdmin(client, rec.meshId, tok, meshSignerLookup);
+      } finally {
+        tok?.fill(0);
+      }
+      const device = rec.members.find((x) => x.node === self.node)?.deviceId ?? "";
+      await meshStore.dropMember(rec.meshId, self.node);
+      void deviceEvents.dropMissed(device);
+      toast(`${self.name} removed from the mesh`);
+      done?.();
     });
   };
 
@@ -543,9 +594,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   // A lamp that can't pass changes on (an ESP32-P4 lamp on firmware before "mesh_gw"): no
   // switch that would do nothing; say why, and which lamps can.
-  // `stale`: the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts)
-  // still runs older firmware the lamp couldn't update: say that, not "update the firmware".
-  const noGatewayRow = (stale: boolean): HTMLElement => {
+  // When the lamp's firmware can, but its Wi-Fi chip (the C6 front end, net/frontEnd.ts) still
+  // runs older firmware: say that, and how the chip gets updated, not "update the firmware".
+  const noGatewayRow = (fe: FrontEndInfo | null): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
     text.append(
@@ -553,8 +604,13 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       h(
         "span",
         "mesh-row-hint",
-        stale
-          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures, and the lamp couldn't update it over the air. Effects, sliders, brightness and crossfades change this lamp only until the chip is updated once over USB."
+        fe?.stale || fe?.updateDue
+          ? "Not from this lamp yet: its Wi-Fi chip runs older firmware that can't pass changes on to the other fixtures. Effects, sliders, brightness and crossfades change this lamp only" +
+            (fe.updateDue
+              ? " until the chip is updated; the lamp tries that by itself once no phone is connected."
+              : fe.usbOnly
+                ? ". The chip can only be updated over USB."
+                : " until the chip is updated; the lamp tries that again by itself with the next firmware update.")
           : `Not from this lamp: its firmware can't pass changes on to the other fixtures, so effects, sliders, brightness and crossfades change this lamp only. ${MESH_GATEWAY_LAMPS}`,
       ),
     );
@@ -661,25 +717,16 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       disabled: !canEject,
       onClick: () =>
         void (async () => {
+          if (row.self) return removeSelf(remove, { name: row.name, node: row.node, meshName: m.meshName }, rec, () => sheet.close());
           const ok = await confirmDialog({
             title: `Remove ${row.name}?`,
-            message: row.self
-              ? `It leaves “${m.meshName}” and turns its mesh off. You can add it again later.`
-              : `It leaves “${m.meshName}” and turns its mesh off. The other fixtures keep playing. You can add it again later.`,
+            message: `It leaves “${m.meshName}” and turns its mesh off. The other fixtures keep playing. You can add it again later.`,
             confirmLabel: "Remove",
             danger: true,
           });
           if (!ok) return;
           await act(remove, async () => {
-            if (row.self) {
-              const tok = await meshStore.provisionerToken(rec.meshId, row.node).catch(() => null);
-              try {
-                await leaveMesh(client, tok);
-              } finally {
-                tok?.fill(0);
-              }
-            }
-            else await ejectMember(client, row.node, row.keyHash!);
+            await ejectMember(client, row.node, row.keyHash!);
             await meshStore.dropMember(rec.meshId, row.node);
             void deviceEvents.dropMissed(memberDevice);
             toast(`${row.name} removed from the mesh`);
@@ -788,7 +835,10 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
   };
 
   const refresh = async (): Promise<void> => {
-    let s = await client.getMesh();
+    let s = await client.getMesh().catch((e: unknown) => {
+      olderKeyWaits.delete(client); // it may have restarted: give it the time again
+      throw e;
+    });
     const meshes = await meshStore.list().catch(() => [] as MeshRecord[]);
     const rec = s.on ? meshes.find((x) => x.meshId === (s.meshId ?? 0) >>> 0) : undefined;
     // Unlock this connection with the stored key (once per connection; renewed near expiry).
@@ -813,6 +863,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     }
     if (rec?.role === "admin") await renew(s, rec);
     const model = meshSectionModel(s, rec, opts.deviceName);
+    let wait = olderKeyWaits.get(client);
+    if (!wait) olderKeyWaits.set(client, (wait = new OlderKeyWait()));
+    model.olderKey = wait.due(model.olderKey, Date.now());
     if (model.kind === "admin" && rec?.role === "admin") model.nearby = withInvites(model.nearby, tries.values(), s, Date.now());
     render(model, rec, s.on ? [] : meshes, last, held);
     watchMembers(model);

@@ -479,6 +479,10 @@ export interface EffectUniformsMessage {
   manifest: Uint8Array;
   current: UniformValueFlat[];
   deck?: number;
+  /** Set by the client, never by the device: the effect has too many controls for this
+   * firmware to send, so `manifest` and `current` are empty (net/uniformsGate.ts). `fxbBytes`: the size of
+   * the running effect, 0 if the lamp didn't say. */
+  unavailable?: { fxbBytes: number };
 }
 
 /** Set the global FX crossfade (proto SetCrossfade, FUG-110). `position` is
@@ -1281,6 +1285,9 @@ export interface UploadChunkMessage {
   last: boolean;
   kind: UploadKind; // proto enum rides the JSON boundary as its name
   payload: Uint8Array;
+  /** The whole frame's length, on the first window: the player takes one block of
+   * exactly that size (or refuses at once) instead of its largest-frame buffer. */
+  total?: number;
 }
 
 /** Reply to a non-final UploadChunk (proto ChunkAck): the player has the
@@ -1678,6 +1685,12 @@ export function decodeMappingBundle(data: Uint8Array): MappingBundle {
   const msg = fromBinary(MappingBundleSchema, data);
   const json = toJson(MappingBundleSchema, msg, { alwaysEmitImplicit: true }) as Json;
   const flat = trajectoryFromProto(json) as Json;
+  // The lamp hands back the map as it was sent. Firmware up to 1.19.5 always filled these in.
+  const map = flat["map"] as Json | undefined;
+  if (map) {
+    map["units"] ||= "meters";
+    map["frame"] ||= "gravity_leveled";
+  }
   const out: MappingBundle = {
     map: (flat["map"] ?? null) as unknown as OutputMap,
     topology: (flat["topology"] ?? null) as unknown as Topology,

@@ -39,12 +39,17 @@
 // provision overwrites them once it leases.
 //
 // Storage: NVS namespace "ledmapper", keys "ssid"/"pass" — the vendor build's keys, so
-// the two builds read each other's credentials. A full chip erase (hitl-flash --erase-fs,
+// the two builds read each other's credentials. Two keys are two flash writes, and a power
+// cut between them would leave the new network's name with the old one's password: neither
+// network joins. So a record goes first ("wifi_new", store_pair below) that lets the next
+// boot recognise exactly that state and finish the write. A full chip erase (hitl-flash --erase-fs,
 // esptool erase_flash) clears them; a normal update (the four images written at their
 // offsets, no erase: the web flasher, hitl-flash) keeps them.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace lm_wifi {
 
@@ -193,5 +198,69 @@ class Persist {
   uint32_t proven_ms_ = 0;
   uint32_t retry_ms_ = 0;
 };
+
+// While a pair is being stored: 8 hex digits, pair_hash(new SSID, OLD passphrase), then the
+// new passphrase. The hash names the one state that needs repair.
+constexpr const char *kPairKey = "wifi_new";
+
+inline uint32_t pair_hash(const char *ssid, const char *pass) {
+  uint32_t h = 2166136261u;  // FNV-1a, with a separator no string holds
+  for (; *ssid; ssid++) h = (h ^ (uint8_t)*ssid) * 16777619u;
+  h = (h ^ 0) * 16777619u;
+  for (; *pass; pass++) h = (h ^ (uint8_t)*pass) * 16777619u;
+  return h;
+}
+
+// On the heap: the main task's stack has no room for it.
+struct PairWork {
+  char ssid[kMaxSsid + 1] = {};
+  char pass[kMaxPass + 1] = {};
+  char rec[8 + kMaxPass + 1] = {};
+  static char digit(uint32_t h, int i) { return "0123456789abcdef"[h >> (28 - 4 * i) & 15]; }
+  void name(uint32_t h) {
+    for (int i = 0; i < 8; i++) rec[i] = digit(h, i);
+  }
+  bool named(uint32_t h) const {
+    for (int i = 0; i < 8; i++)
+      if (rec[i] != digit(h, i)) return false;
+    return true;
+  }
+};
+
+// Store a proven pair. A power cut at any point leaves the old pair or the new one, once
+// finish_pair has run at the next boot. `P` is Arduino's Preferences (each call one atomic
+// NVS write), or the test's.
+template <class P>
+bool store_pair(P &p, const char *ssid, const char *pass) {
+  if (!valid(ssid, pass)) return false;
+  bool recorded = false;
+  if (std::unique_ptr<PairWork> w{new (std::nothrow) PairWork}) {
+    if (p.isKey("pass")) p.getString("pass", w->pass, sizeof w->pass);
+    w->name(pair_hash(ssid, w->pass));
+    strcpy(w->rec + 8, pass);
+    recorded = p.putString(kPairKey, w->rec) == strlen(w->rec);
+  }
+  // (No room for the record: store the pair all the same, as before there was one.)
+  // On a failure the record stays, and the caller tries again.
+  if (p.putString("ssid", ssid) != strlen(ssid) || p.putString("pass", pass) != strlen(pass)) return false;
+  if (recorded || p.isKey(kPairKey)) p.remove(kPairKey);
+  return true;
+}
+
+// At boot, before "ssid"/"pass" are read: if the power went between the two writes, write the
+// second. In any other state the stored pair stands: firmware that doesn't know the record
+// may have stored another network since, or the network may have been forgotten.
+template <class P>
+void finish_pair(P &p) {
+  if (!p.isKey(kPairKey)) return;
+  std::unique_ptr<PairWork> w{new (std::nothrow) PairWork};
+  if (!w) return;
+  p.getString(kPairKey, w->rec, sizeof w->rec);
+  if (p.isKey("ssid")) p.getString("ssid", w->ssid, sizeof w->ssid);
+  if (p.isKey("pass")) p.getString("pass", w->pass, sizeof w->pass);
+  const char *pass = w->rec + 8;
+  const bool torn = strlen(w->rec) >= 8 && valid(w->ssid, pass) && w->named(pair_hash(w->ssid, w->pass));
+  if (!torn || p.putString("pass", pass) == strlen(pass)) p.remove(kPairKey);
+}
 
 }  // namespace lm_wifi

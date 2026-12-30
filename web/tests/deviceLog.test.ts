@@ -345,6 +345,8 @@ test("incident line: readable, the owner's example shape", () => {
   assert.match(line({ kind: 11, tag: "storage-c6" }), /^Lamp: the Wi-Fi chip's storage could not be read/);
   assert.match(line({ kind: 11, tag: "map.pb" }), /^Lamp: couldn't load its stored map\. Send the map to it again/);
   assert.match(line({ kind: 11, tag: "fx.pb" }), /^Lamp: couldn't load its stored effect\. Load an effect again/);
+  assert.match(line({ kind: 11, tag: "driver.pb", code: 2 }), /^Lamp: couldn't start its sensor\. Restart the lamp\. If that doesn't help/);
+  assert.match(line({ kind: 11, tag: "driver.pb" }), /^Lamp: couldn't load its stored sensor setup\. Set the sensor up again/);
   assert.match(line({ kind: 11, tag: "tls_id.bin" }), /^Lamp: couldn't read its stored certificate and made a new one/);
   const unsaved = "Lamp: couldn't save the running effect";
   const after = ". After a restart, it may show the previous one";

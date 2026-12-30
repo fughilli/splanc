@@ -25,6 +25,7 @@ import { bridgeHub } from "../../net/bridgeHub";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { summarizeEnv } from "../../flash/env";
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { connectOverBle, openAddDevice } from "./addDevice";
 import { openPairBridge } from "./bridgeSheet";
 import { installConnectStyles } from "./connectPicker.css";
@@ -282,7 +283,7 @@ function isAppleMobile(): boolean {
 /** "Flash a new device": the flasher where USB works, else how to do it elsewhere. */
 export function openFlashEntry(): void {
   if (usbFlashAvailable()) {
-    void import("./flashSheet").then((m) => m.openFlashSheet());
+    void openScreen(() => import("./flashSheet"), (m) => m.openFlashSheet());
     return;
   }
   openFlashElsewhere();

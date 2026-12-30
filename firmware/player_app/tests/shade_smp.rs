@@ -131,6 +131,9 @@ enum Split<'a> {
     /// the scheduler, so only what holds for every split is asserted: the same
     /// colours as one core, and every chunk shaded exactly once.
     Dynamic(&'a AtomicUsize, &'a [AtomicU8]),
+    /// The dynamic split of a frame that goes on LED by LED after 64 LEDs (long_frame.h
+    /// BatchHold::batch: a loop in the effect).
+    ByLed(&'a AtomicUsize, &'a [AtomicU8]),
     /// A fixed share: core 1 the even chunks (from LED 0), core 0 the odd ones.
     /// The test's one diverging batch (LEDs 0-15 of the first two-deck frame) is
     /// then core 1's in every run, so "core 1 ran scalar fallbacks" is asserted on
@@ -143,29 +146,45 @@ enum Split<'a> {
 fn share(core: u32, split: Split, out: Out) {
     let mut fixed = if core == 1 { 0 } else { 16 };
     loop {
-        let i0 = match split {
-            Split::Dynamic(next, _) => next.fetch_add(16, Ordering::Relaxed),
+        let by_led = |n: usize| if n < 64 { 16 } else { 1 };
+        let (i0, chunk) = match split {
+            Split::Dynamic(next, _) => (next.fetch_add(16, Ordering::Relaxed), 16),
+            Split::ByLed(next, _) => {
+                let n = next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(n + by_led(n))).unwrap();
+                (n, by_led(n))
+            }
             Split::Fixed => {
                 fixed += 32;
-                fixed - 32
+                (fixed - 32, 16)
             }
         };
         if i0 >= N {
             break;
         }
-        let m = 16.min(N - i0);
-        if let Split::Dynamic(_, seen) = split {
+        let m = chunk.min(N - i0);
+        if let Split::Dynamic(_, seen) | Split::ByLed(_, seen) = split {
             for s in &seen[i0..i0 + m] {
                 s.fetch_add(1, Ordering::Relaxed);
             }
         }
-        let xyz: Vec<f32> = (i0..i0 + m).flat_map(pos).collect();
-        let mut rgb = vec![0u8; 3 * m];
-        let ok = unsafe { lm_fx_smp_batch(core, i0 as u32, m as u32, xyz.as_ptr(), rgb.as_mut_ptr()) };
-        for j in 0..m {
-            let c = (ok & (1 << j) != 0).then(|| [rgb[3 * j], rgb[3 * j + 1], rgb[3 * j + 2]]);
-            // SAFETY: chunk i0..i0+m is this thread's alone.
-            unsafe { *out.0.add(i0 + j) = c };
+        let (mut i, end) = (i0, i0 + m);
+        while i < end {
+            let m = end - i;
+            let xyz: Vec<f32> = (i..end).flat_map(pos).collect();
+            let mut rgb = vec![0u8; 3 * m];
+            let ok = unsafe { lm_fx_smp_batch(core, i as u32, m as u32, xyz.as_ptr(), rgb.as_mut_ptr()) };
+            // The call ends after the first LED the step limit stopped: one at most, the last.
+            let done = m - ((ok >> 16) & 31) as usize;
+            assert!(done >= 1, "a call shades at least one LED");
+            let cut = (0..done).filter(|j| ok & (1 << j) == 0).count();
+            assert!(cut == 0 || (cut == 1 && ok & (1 << (done - 1)) == 0), "LEDs {i}..: {cut} cut in one call");
+            assert!(ok >> 31 == 1 || (cut == 0 && done == m), "ended early or cut without saying so");
+            for j in 0..done {
+                let c = (ok & (1 << j) != 0).then(|| [rgb[3 * j], rgb[3 * j + 1], rgb[3 * j + 2]]);
+                // SAFETY: chunk i0..i0+m is this thread's alone.
+                unsafe { *out.0.add(i + j) = c };
+            }
+            i += done;
         }
     }
 }
@@ -203,12 +222,15 @@ fn check_frame(f: u32, split: bool, what: &str) {
     for i in 0..N {
         assert_eq!(got[i], want[i], "{what}: frame {f} LED {i} (fixed share)");
     }
-    let next = AtomicUsize::new(0);
-    let seen: Vec<AtomicU8> = (0..N).map(|_| AtomicU8::new(0)).collect();
-    let got = run_split(Split::Dynamic(&next, &seen));
-    for i in 0..N {
-        assert_eq!(seen[i].load(Ordering::Relaxed), 1, "{what}: frame {f} LED {i}: shaded once (dynamic split)");
-        assert_eq!(got[i], want[i], "{what}: frame {f} LED {i} (dynamic split)");
+    for by_led in [false, true] {
+        let next = AtomicUsize::new(0);
+        let seen: Vec<AtomicU8> = (0..N).map(|_| AtomicU8::new(0)).collect();
+        let split = if by_led { Split::ByLed(&next, &seen) } else { Split::Dynamic(&next, &seen) };
+        let got = run_split(split);
+        for i in 0..N {
+            assert_eq!(seen[i].load(Ordering::Relaxed), 1, "{what}: frame {f} LED {i}: shaded once (by_led={by_led})");
+            assert_eq!(got[i], want[i], "{what}: frame {f} LED {i} (dynamic split, by_led={by_led})");
+        }
     }
 }
 
@@ -239,6 +261,18 @@ vec3 shade(Led led) {
     return vec3(h, 0.2, 1.0 - h);
   }
   return vec3(0.0, fract(h * 3.0 + time), 0.1);
+}
+"#;
+
+/// A loop that never ends on some LEDs: they get no colour, the others theirs.
+const LOOPY: &str = r#"
+vec3 shade(Led led) {
+  if (led.idx > 55 && led.idx < 90) {
+    float a = led.pos.x;
+    for (int i = 0; i < 2; i = i * 1) { a = a * 0.5 + sin(a); }
+    return vec3(a, 0.2, 0.0);
+  }
+  return vec3(fract(float(led.idx) * 0.13 + time), 0.4, 0.2);
 }
 "#;
 
@@ -286,6 +320,11 @@ fn split_frames_match_per_led_shade() {
     }
     for _ in 0..35 {
         check_frame(f, true, "rainy alone");
+        f += 1;
+    }
+    submit(1, "loopy", LOOPY);
+    for _ in 0..2 {
+        check_frame(f, true, "a loop on some LEDs");
         f += 1;
     }
     let s = smp_status();

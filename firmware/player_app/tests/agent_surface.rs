@@ -4,7 +4,7 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_agent_manifest, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
+    lm_agent_manifest, lm_effect_uniforms_need, lm_encode_reply_too_large, lm_mdns_announce, lm_mdns_respond, lm_player_handle, lm_player_init,
     lm_player_set_build_info, lm_player_set_identity, lm_set_fs_usage, lm_set_storage_lost, lm_set_tls_info,
     lm_take_storage_reset,
     lm_set_uniforms_commit, FEATURES,
@@ -49,6 +49,9 @@ fn set_uniform(slot: u32, vals: &[f32], commit: Option<bool>) {
     let _ = handle(CMsg::SetUniforms(m));
 }
 
+/// The player is one per process and Rust runs a binary's tests in parallel: each test holds this.
+static PLAYER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn boot_with_effect() -> Vec<u8> {
     lm_player_init(64);
     unsafe {
@@ -57,7 +60,11 @@ fn boot_with_effect() -> Vec<u8> {
         let (commit, version) = ("0123456789abcdef0123456789abcdef01234567", "1.2.0");
         lm_player_set_build_info(commit.as_ptr(), commit.len(), false, version.as_ptr(), version.len());
     }
-    let fxb = ledmapper_fx_compiler::compile(SRC).expect("compiles").fxb;
+    submit(SRC)
+}
+
+fn submit(src: &str) -> Vec<u8> {
+    let fxb = ledmapper_fx_compiler::compile(src).expect("compiles").fxb;
     // SubmitEffect{effect_id=1, fxb=2, activate=3}, hand-encoded: the generated
     // SubmitEffect.fxb keeps the 64 B default cap (the firmware walks it zero-copy).
     let field = |f: u8, b: &[u8]| -> Vec<u8> {
@@ -92,6 +99,7 @@ fn boot_with_effect() -> Vec<u8> {
 
 #[test]
 fn the_agent_surface() {
+    let _player = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
     let fxb = boot_with_effect();
 
     // welcome: the explicit feature list + the .fxb format.
@@ -218,4 +226,91 @@ fn the_agent_surface() {
     assert!(has(b"path=/.well-known/splanc.json") && has(b"fw=1.2.0") && has(&ip));
     assert!(has(b"\x09tls=ready"), "TXT carries the TLS identity state");
     assert!(unsafe { lm_mdns_announce(ip.as_ptr(), out.as_mut_ptr(), out.len()) } > n);
+}
+
+/// get_effect_uniforms into a reply buffer of `cap` bytes: the length, and the reply.
+fn uniforms_in(cap: usize) -> (i32, Option<pb::EffectUniforms>) {
+    let f = encode(CMsg::GetEffectUniforms(pb::GetEffectUniforms::default()));
+    let mut out = vec![0u8; cap + 16];
+    out[cap..].fill(0xa5);
+    let n = unsafe { lm_player_handle(f.as_ptr(), f.len(), 0, 0, out.as_mut_ptr(), cap) };
+    assert!(out[cap..].iter().all(|&b| b == 0xa5), "wrote past the {cap} B buffer");
+    if n < 0 {
+        return (n, None);
+    }
+    let mut reply = pb::ServerMessage::default();
+    reply.decode_from_bytes(&out[..n as usize]).expect("reply decodes");
+    let Some(SMsg::EffectUniforms(eu)) = reply.r#msg else { panic!("effect_uniforms") };
+    (n, Some(eu))
+}
+
+fn need() -> usize {
+    let f = encode(CMsg::GetEffectUniforms(pb::GetEffectUniforms::default()));
+    unsafe { lm_effect_uniforms_need(f.as_ptr(), f.len()) }
+}
+
+/// An effect of `n` sliders, each with the description `doc(i)`.
+fn sliders(n: usize, doc: impl Fn(usize) -> String) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        s += &format!("uniform float knob_{i:02} : 0..1 = 0.5; // {}\n", doc(i));
+    }
+    let sum: Vec<String> = (0..n).map(|i| format!("knob_{i:02}")).collect();
+    s + &format!("vec3 shade(Led led) {{ return vec3({}); }}\n", sum.join(" + "))
+}
+
+/// The uniforms reply at the edge of the reply buffer: whole when it fits to the byte, one
+/// byte over without the descriptions (every control still there), and past that refused.
+#[test]
+fn an_effect_uniforms_reply_that_outgrows_the_buffer() {
+    let _player = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+    boot_with_effect();
+    // Descriptions with everything the manifest's JSON escapes, and one that looks like a key.
+    let texts = ["plain words", "say \"hi\"", "a \\ in it", "x\",\"doc\":\"y", "ends in \\", "{}[],:", "caf\u{e9}"];
+    submit(&sliders(12, |i| texts[i % texts.len()].to_string()));
+    let (full, eu) = uniforms_in(16384);
+    let whole: serde_json::Value = serde_json::from_slice(&eu.as_ref().unwrap().r#manifest).unwrap();
+    assert_eq!(whole[1]["doc"], "say \"hi\"");
+    let current = eu.unwrap().r#current;
+    assert_eq!(current.len(), 12);
+
+    let (n, eu) = uniforms_in(full as usize);
+    assert_eq!(n, full, "it fits to the byte");
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&eu.unwrap().r#manifest).unwrap(), whole);
+
+    let mut bare = whole.clone();
+    for u in bare.as_array_mut().unwrap() {
+        assert!(u.as_object_mut().unwrap().remove("doc").is_some());
+    }
+    let need = need();
+    assert!(need < full as usize);
+    for cap in [full as usize - 1, need] {
+        let (n, eu) = uniforms_in(cap);
+        let eu = eu.expect("without the descriptions it fits");
+        assert_eq!(n as usize, need);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&eu.r#manifest).unwrap(), bare);
+        assert_eq!(eu.r#current, current);
+        assert_eq!(eu.r#effect_id.as_str(), "rainforest");
+    }
+    assert_eq!(uniforms_in(need - 1).0, -2);
+
+    // Far over the C6's 2,048 B (about the most controls its 4 KiB effect holds): refused
+    // there, whole in a buffer of the size asked for.
+    submit(&sliders(26, |_| String::new()));
+    let need = self::need();
+    assert!(need > 3000, "{need}");
+    assert_eq!(uniforms_in(2048).0, -2);
+    let (n, eu) = uniforms_in(need);
+    let eu = eu.expect("fits");
+    assert_eq!(n as usize, need);
+    let m: serde_json::Value = serde_json::from_slice(&eu.r#manifest).unwrap();
+    assert_eq!((m.as_array().unwrap().len(), eu.r#current.len()), (26, 26));
+
+    // The refusal the transport sends then.
+    let mut out = [0u8; 2048];
+    let n = unsafe { lm_encode_reply_too_large(out.as_mut_ptr(), out.len()) };
+    let mut reply = pb::ServerMessage::default();
+    reply.decode_from_bytes(&out[..n as usize]).unwrap();
+    let Some(SMsg::Error(e)) = reply.r#msg else { panic!("error") };
+    assert_eq!(e.r#code.as_str(), "too_large");
 }
