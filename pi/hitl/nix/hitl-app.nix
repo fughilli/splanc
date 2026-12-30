@@ -116,8 +116,8 @@ let
   # rig-4 moved off 6 to 11 (2026-12-15, owner test D-766): on 6 it ran
   # video_latency_netstack at ~23 fps, p50 ~800 ms; on 11 it went 10/10 PASS across
   # both DUTs (30 fps, p50 15-17 ms). It shares 11 with rig-2.
-  # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
-  # doesn't run the netstack suite, so its overlap with rig-1 is benign.
+  # amd-rig's provisioning AP is pinned to 6 in hitl-amd-ap.nix: off the rigs' channels,
+  # because it answers every device that searches on its channel (#2164).
   # D-887 (owner-approved, live via nmcli 2026-12-19): rig-4 11->1 at 18:20Z, rig-5
   # 1->6 at 18:27Z then ->11 at 19:03Z (ch6, next to the house mesh on 7, was much
   # worse). Each dongle rig (rig-4/5) now shares with a brcmfmac rig, never with the
