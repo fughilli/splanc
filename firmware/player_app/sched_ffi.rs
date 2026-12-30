@@ -937,6 +937,30 @@ pub(crate) unsafe fn queue_loop_step(
     push_internal(due_ms, &b);
 }
 
+/// Whether an internal frame is the glide to `entry` of loop `loop_id`.
+fn is_loop_step(f: &[u8], loop_id: u8, entry: u8) -> bool {
+    f.len() == HDR + 12 && f[0] == INTERNAL && f[1] == K_LOOP && f[2] == loop_id && f[HDR + 7] == entry
+}
+
+/// When a queued loop boundary is due (device ms); None once it has been applied.
+pub(crate) unsafe fn loop_step_due(loop_id: u8, entry: u8) -> Option<i64> {
+    (*addr_of!(SCHED)).due_of(|f| is_loop_step(f, loop_id, entry))
+}
+
+/// Move a queued loop boundary from `from_ms` to `due_ms` (None: take it out, nothing shows of it).
+pub(crate) unsafe fn move_loop_step(loop_id: u8, entry: u8, from_ms: i64, due_ms: Option<i64>) {
+    (*addr_of_mut!(SCHED)).retime(due_ms, |f| {
+        let hit = is_loop_step(f, loop_id, entry);
+        if let (true, Some(d)) = (hit, due_ms) {
+            f[3..HDR].copy_from_slice(&d.to_le_bytes());
+        }
+        hit
+    });
+    if super::XF_GLIDE_DUE == from_ms {
+        super::XF_GLIDE_DUE = due_ms.unwrap_or(i64::MAX);
+    }
+}
+
 // -- applying (render task) -------------------------------------------------------
 
 /// The device ms of the frame being applied (lm_sched_apply sets it first).

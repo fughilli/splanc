@@ -17,6 +17,8 @@ LOG = """\
 10:00:41.020Z [loop] xf_done id=1 idx=2 ms=1012 lag_ms=4
 10:00:50.000Z [loop] play id=1 anchor_ms=1700042400000 uptime=0
 10:00:52.000Z [ft] r84:11970/12000/12040 w84:1/1/1 dt12 fps=80 sl=11-11
+10:00:58.900Z [loop] stage id=1 idx=0 in_ms=2000 deck=0
+10:00:59.510Z [loop] move id=1 idx=0 by_ms=-893 in_ms=497
 10:01:00.010Z [loop] boundary id=1 idx=0 late_ms=0 unix_ms=1700042460010
 10:01:01.020Z [loop] xf_done id=1 idx=0 ms=1004 lag_ms=180
 """
@@ -31,6 +33,7 @@ def good() -> core.Report:
     rep.boundary_lines = core.boundaries(LOG)
     rep.xf_lines = core.xf_done(LOG)
     rep.play_lines = core.plays(LOG)
+    rep.moves = core.moves(LOG)
     rep.after_reset_entry = rep.after_reset_expected = 2
     rep.effect_ids = ["a", "b", "c"]
     rep.after_reset_effect = "c"
@@ -43,6 +46,7 @@ def test_parsers():
     assert [(x.idx, x.late_ms) for x in b] == [(1, 0), (2, 0), (0, 0)]
     assert b[0].unix_ms == 1_700_042_420_012
     assert core.xf_done(LOG) == [(1, 1, 3008), (1, 2, 1012), (1, 0, 1004)]
+    assert core.moves(LOG) == [(1, 0, -893)]
     assert core.plays(LOG) == [(1, 1_700_042_400_000, 0)] * 2
 
 
@@ -87,6 +91,20 @@ def test_missing_boundary_fails():
     rep.boundary_lines = rep.boundary_lines[:1]
     v, why = core.verdict(rep)
     assert v == "FAIL" and any("no boundary to entry 2" in w for w in why)
+
+
+def test_a_boundary_left_behind_by_the_clock_fails():
+    # #2470: planned on the slow clock, it came 0.9 s late.
+    rep = good()
+    rep.moves = []
+    rep.boundary_lines[2].unix_ms += 888
+    v, why = core.verdict(rep)
+    assert v == "FAIL" and len(why) == 2, why
+    assert "+898 ms from its instant" in why[0] and "did not move" in why[1]
+    # On time, but not planned before the clock was put right: that proves nothing.
+    rep = good()
+    rep.moves = []
+    assert core.verdict(rep)[0] == "FAIL"
 
 
 def test_wrong_crossfade_fails():
