@@ -429,6 +429,8 @@ form.
    The way back is the published loader named in `firmware/ota/loader_return.json`, pinned
    by its bundle's checksum. It is **never rebuilt**: a build of the same commit differs in
    its build time and hashes, and a lamp takes its own old loader back only byte for byte.
+   It helps only while the new loader is unproven, half written or failed: a proven one is
+   the lamp's own, and the 1.19.5 loader is then refused (`no_marker`).
    The written bundle is read back, and the job fails if either package is missing, not
    signed, or differs from its loader by a byte.
 5. Publishes `esp32c6-netstack-<ver>.ota`, `esp32c6-ota-<ver>.tar` and, when
