@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6532,
+    "test_cases": 6575,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5429,
+    "test_cases_unowned": 5472,
     "test_cases_quarantined": 0,
     "gaps": 175
   },
@@ -1118,6 +1118,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//firmware/p4/c6flash:c6_bundle_test": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true,
+        "in_lane": true
+      },
       "//firmware/p4/c6flash:c6_wipe_test": {
         "cases": 8,
         "owned": 0,
@@ -1916,7 +1925,7 @@
         "in_lane": true
       },
       "//firmware/player_app:link_sim_test": {
-        "cases": 51,
+        "cases": 54,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7332,6 +7341,15 @@
         "ran": true,
         "in_lane": true
       },
+      "//web:meshResend_test": {
+        "cases": 27,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
       "//web:meshSectionRecovery_test": {
         "cases": 2,
         "owned": 0,
@@ -7956,6 +7974,15 @@
       },
       "//web:sampleNames_test": {
         "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:savedLooks_test": {
+        "cases": 12,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11159,6 +11186,16 @@
       "declared": []
     },
     {
+      "case": "//firmware/p4/c6flash:c6_bundle_test#[target]",
+      "target": "//firmware/p4/c6flash:c6_bundle_test",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
       "case": "//firmware/p4/c6flash:c6_wipe_test#c6_wipe::a_byte_that_stays_is_reported",
       "target": "//firmware/p4/c6flash:c6_wipe_test",
       "path": "c6_wipe::a_byte_that_stays_is_reported",
@@ -13312,6 +13349,26 @@
       "file": "firmware/player_app/link_sim/link_sim_test.cc"
     },
     {
+      "case": "//firmware/player_app:link_sim_test#link_sim::a_cut_write_takes_its_memory_before_anything_else_loads",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::a_cut_write_takes_its_memory_before_anything_else_loads",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::a_cut_write_without_memory_is_tried_again_every_30_s",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::a_cut_write_without_memory_is_tried_again_every_30_s",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
       "case": "//firmware/player_app:link_sim_test#link_sim::a_known_bodged_board_goes_straight_to_the_rom",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::a_known_bodged_board_goes_straight_to_the_rom",
@@ -13345,6 +13402,16 @@
       "case": "//firmware/player_app:link_sim_test#link_sim::an_update_the_user_installs_tries_the_front_end_again",
       "target": "//firmware/player_app:link_sim_test",
       "path": "link_sim::an_update_the_user_installs_tries_the_front_end_again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "firmware/player_app/link_sim/link_sim_test.cc"
+    },
+    {
+      "case": "//firmware/player_app:link_sim_test#link_sim::an_update_without_memory_leaves_the_running_front_end_alone",
+      "target": "//firmware/player_app:link_sim_test",
+      "path": "link_sim::an_update_without_memory_leaves_the_running_front_end_alone",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -66981,6 +67048,276 @@
       "file": "web/dist-test/tests/meshOlderKey.test.js"
     },
     {
+      "case": "//web:meshResend_test#meshResend::a busy gateway: that try is used up, the next comes 2 s later, and no error shows",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a busy gateway: that try is used up, the next comes 2 s later, and no error shows",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a command of its own (a schedule, a scene) isn't sent again either",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a command of its own (a schedule, a scene) isn't sent again either",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a lamp that refused it isn't asked again",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a lamp that refused it isn't asked again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a let-go value a lamp missed goes again, to that lamp alone, as if just made",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a let-go value a lamp missed goes again, to that lamp alone, as if just made",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a loop goes on, or a kiosk goes back to its show, in between: the same",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a loop goes on, or a kiosk goes back to its show, in between: the same",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a newer value of the same slider replaces the waiting one; the other sliders still go",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a newer value of the same slider replaces the waiting one; the other sliders still go",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a newer value that went to another lamp doesn't replace the one this lamp missed",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a newer value that went to another lamp doesn't replace the one this lamp missed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a question asked before the change, answered after it, is no change by someone else",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a question asked before the change, answered after it, is no change by someone else",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a report that came early for lack of room at the gateway is no lamp that left",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a report that came early for lack of room at the gateway is no lamp that left",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a scene starts in between: nothing from before it goes out",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a scene starts in between: nothing from before it goes out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a scheduled change goes again for now, not for its old time",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a scheduled change goes again for now, not for its old time",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a slider being moved again counts as newer; moves themselves are never sent again",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a slider being moved again counts as newer; moves themselves are never sent again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a slider of an effect that was replaced since stays out",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a slider of an effect that was replaced since stays out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::a value replaced on the way is dropped, and nobody is told it was missed",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::a value replaced on the way is dropped, and nobody is told it was missed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::about 6 s after the change it is over, also when tries were held up",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::about 6 s after the change it is over, also when tries were held up",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::an effect with more controls than the lamp can send: asked by the small list, and a slider isn't repeated unseen",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::an effect with more controls than the lamp can send: asked by the small list, and a slider isn't repeated unseen",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::another effect in between: an old slider never lands on it, even with the same value there",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::another effect in between: an old slider never lands on it, even with the same value there",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::another phone changes another control: the repeat still goes",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::another phone changes another control: the repeat still goes",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::another phone changes the same control between two tries: theirs stays",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::another phone changes the same control between two tries: theirs stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::it stops when the connection changes or whole-mesh control goes off",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::it stops when the connection changes or whole-mesh control goes off",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::it stops when the lamp has left",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::it stops when the lamp has left",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::no report on a repeat: the first one is shown after all",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::no report on a repeat: the first one is shown after all",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::of several sliders only the one someone else moved stays out",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::of several sliders only the one someone else moved stays out",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::the lamp doesn't say what it has: no repeat, and the change counts as missed",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::the lamp doesn't say what it has: no repeat, and the change counts as missed",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::three times at most, 2 s apart; then the report says who missed it",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::three times at most, 2 s apart; then the report says who missed it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::what would act twice, or adds or deletes something, is never sent again",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::what would act twice, or adds or deletes something, is never sent again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
+      "case": "//web:meshResend_test#meshResend::with every lamp answering nothing is asked and nothing sent again",
+      "target": "//web:meshResend_test",
+      "path": "meshResend::with every lamp answering nothing is asked and nothing sent again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshResend.test.js"
+    },
+    {
       "case": "//web:meshSectionRecovery_test#meshSectionRecovery::a failed first read hides the Mesh section, and the next poll brings it back",
       "target": "//web:meshSectionRecovery_test",
       "path": "meshSectionRecovery::a failed first read hides the Mesh section, and the next poll brings it back",
@@ -71948,6 +72285,126 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/sampleNames.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::a lamp locked in the meantime says so, and the looks stay selected",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::a lamp locked in the meantime says so, and the looks stay selected",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::a lamp remembers an effect by the FNV-1a of its id",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::a lamp remembers an effect by the FNV-1a of its id",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::a pause between two removals, none before the first or after the last",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::a pause between two removals, none before the first or after the last",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::a save refused for lack of room offers the clean-up, and saving works afterwards",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::a save refused for lack of room offers the clean-up, and saving works afterwards",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::all pages are read; a list that doesn't move on ends in an error",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::all pages are read; a list that doesn't move on ends in an error",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::nothing is offered by older firmware, to a visitor, or when the library can't be read",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::nothing is offered by older firmware, to a visitor, or when the library can't be read",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::nothing selected: nothing to press",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::nothing selected: nothing to press",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::only looks of effects neither known here nor in use are offered",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::only looks of effects neither known here nor in use are offered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::removal repeats until nothing is left, 16 effects at a time, and stops when stuck",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::removal repeats until nothing is left, 16 effects at a time, and stops when stuck",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::the messages survive the wire, keys above 2^31 included",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::the messages survive the wire, keys above 2^31 included",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::the sheet: all selected, only what stays selected goes, a lost reply can be repeated",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::the sheet: all selected, only what stays selected goes, a lost reply can be repeated",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
+    },
+    {
+      "case": "//web:savedLooks_test#savedLooks::with nothing to clean up, or on a visitor's phone, it only says what helps",
+      "target": "//web:savedLooks_test",
+      "path": "savedLooks::with nothing to clean up, or on a visitor's phone, it only says what helps",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/savedLooks.test.js"
     },
     {
       "case": "//web:savedNetworks_test#savedNetworks::edit renames in place; renaming onto another saved SSID merges",
