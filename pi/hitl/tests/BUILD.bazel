@@ -300,6 +300,9 @@ py_test(
 py_test(
     name = "p4_bare_start_test",
     size = "medium",
+    # 12 dry runs against a fake that keeps lamp time 5x wall time: ~270 s unloaded, so the
+    # medium default (300 s) is too close.
+    timeout = "long",
     srcs = ["test_p4_bare_start.py"],
     data = [
         "//firmware/blehost:ble_frame.h",
