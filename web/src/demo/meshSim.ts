@@ -47,6 +47,8 @@ interface SimFixture {
   token?: Uint8Array;
   /** `mesholdkey`: it was off while the mesh changed its key, and hears nobody with its own. */
   oldKey?: number;
+  /** `meshrejoin`: it has no site secret, so someone has to let it in. */
+  asks?: boolean;
   /** A Splanc bridge (BRIDGE_FIRMWARE); fixtures leave it out. */
   firmware?: number;
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
@@ -105,7 +107,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
     gateway: member,
     phase: f.phase,
     adminKey: true,
-    siteSecret: member || !!f.token,
+    siteSecret: member || (!!f.token && !f.asks),
     deviceKey: f.deviceKey,
     keyEpoch: f.oldKey ?? keyEpoch,
     mode: meshMode,
@@ -164,6 +166,7 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
     f.phase = op.provision.siteSecret ? 3 : 2;
     f.memberSince = Date.now();
     delete f.oldKey;
+    delete f.asks;
     const tok = new Uint8Array(16);
     crypto.getRandomValues(tok);
     if (op.provision.siteSecret) f.token = tok.slice();
@@ -264,8 +267,9 @@ function simClient(f: SimFixture): MeshFlowClient {
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
  * report every member's answer. Both answer the mesh map's topology read. `away`: the
  * connected fixture was off while the mesh changed its key ("oldkey": alone on the old one;
- * "joining": still asking to be let in again). */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | null }): Promise<void> {
+ * "joining": still asking to be let in again; "cantjoin": it doesn't get in, and nobody has to
+ * let it in). */
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean; nearby?: boolean; recheck?: boolean; lowMemory?: boolean; away?: "oldkey" | "joining" | "cantjoin" | null }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -362,7 +366,10 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     keyEpoch = 2;
     gw.session = 0;
     if (opts.away === "oldkey") gw.oldKey = 1;
-    else gw.phase = 2;
+    else {
+      gw.phase = 2;
+      gw.asks = opts.away === "joining";
+    }
   }
   if (opts.all) {
     client.setMeshAll(true);

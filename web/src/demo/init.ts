@@ -47,6 +47,7 @@
  *   mesholdkey — `meshadmin` without the joiner: the connected lamp was off while the mesh
  *                changed its key and is alone on the old one; after a minute the Mesh section
  *                says so and offers to remove it. `meshrejoin`: it is still asking to get in.
+ *                `meshcantjoin`: it doesn't get in; after a minute the section says so.
  *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
  *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
  *                offering "Control the whole mesh".
@@ -200,7 +201,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
-  const away = scenarios.has("mesholdkey") ? "oldkey" : scenarios.has("meshrejoin") ? "joining" : null;
+  const away = scenarios.has("mesholdkey") ? "oldkey" : scenarios.has("meshrejoin") ? "joining" : scenarios.has("meshcantjoin") ? "cantjoin" : null;
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || away || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || scenarios.has("meshnearby") || !!away || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;

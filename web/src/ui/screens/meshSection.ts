@@ -20,7 +20,7 @@ import { deviceCanGateway, deviceHasWayOut, isBridgeFirmware, MESH_GATEWAY_LAMPS
 import { admitPending, canInvite, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, leaveMeshAsAdmin, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { cantJoinLine, meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, checkAgain, CHECK_FOR_MS, inviteExpired, withInvites, OlderKeyWait, type InviteTry, type MeshListenNote, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -67,8 +67,8 @@ const POLL_MS = 3000;
 /** How often the open section renews the gateway's Nearby watch (it lapses after 60 s). */
 const WATCH_MS = 30_000;
 
-/** Per connection: how long its fixture has had an older key. */
-const olderKeyWaits = new WeakMap<object, OlderKeyWait>();
+/** Per connection: how long its fixture has had an older key, or has not got into its mesh. */
+const waits = new WeakMap<object, { olderKey: OlderKeyWait; cantJoin: OlderKeyWait }>();
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -136,7 +136,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     }
     if (m.kind === "joining") {
       // Its mesh may never answer (it is off, or out of reach): the way out is here too.
-      if (rec) el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec, "quiet"));
+      if (rec) el.append(removeSelfRow({ name: opts.deviceName, node: m.node, meshName: m.meshName }, rec, m.cantJoin ? "danger" : "quiet"));
       else if (held) el.append(leaveWithTokenRow(held));
       else if (m.wayOut) el.append(...wayOutBox(m.wayOut));
       return;
@@ -861,7 +861,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   const refresh = async (): Promise<void> => {
     let s = await client.getMesh().catch((e: unknown) => {
-      olderKeyWaits.delete(client); // it may have restarted: give it the time again
+      waits.delete(client); // it may have restarted: give it the time again
       throw e;
     });
     const meshes = await meshStore.list().catch(() => [] as MeshRecord[]);
@@ -888,9 +888,12 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     }
     if (rec?.role === "admin") await renew(s, rec);
     const model = meshSectionModel(s, rec, opts.deviceName, deviceHasWayOut(client.welcome));
-    let wait = olderKeyWaits.get(client);
-    if (!wait) olderKeyWaits.set(client, (wait = new OlderKeyWait()));
-    model.olderKey = wait.due(model.olderKey, Date.now());
+    let wait = waits.get(client);
+    if (!wait) waits.set(client, (wait = { olderKey: new OlderKeyWait(), cantJoin: new OlderKeyWait() }));
+    model.olderKey = wait.olderKey.due(model.olderKey, Date.now());
+    // Only where this app can take it out of the mesh; otherwise the way out below says how.
+    model.cantJoin = wait.cantJoin.due(model.cantJoin && !!(rec || held), Date.now());
+    if (model.cantJoin) model.status = cantJoinLine(model.meshName);
     if (model.kind === "admin" && rec?.role === "admin") model.nearby = withInvites(model.nearby, tries.values(), s, Date.now());
     render(model, rec, s.on ? [] : meshes, last, held);
     watchMembers(model);
