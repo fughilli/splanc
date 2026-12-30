@@ -61,6 +61,10 @@ export interface AddDeviceOpts {
   error?: unknown;
   /** The device is a lamp the user already has: a failure adds that it can still be reached. */
   known?: boolean;
+  /** Another network for a lamp the user already has: no name to give. */
+  move?: boolean;
+  /** The lamp waits in its updater (bluetoothRescue.ts), where a kiosk takes no new Wi-Fi. */
+  inUpdater?: boolean;
 }
 
 /** After a failed join of a lamp the user already has: the join didn't cost them the lamp. */
@@ -68,6 +72,11 @@ export const STILL_BY_BLUETOOTH = "While the lamp is on and near you, you can st
 
 /** Lamps can't join an open network; the larger Pi player can, so this warns and doesn't block (#2124). */
 const NEEDS_PASSWORD = "Most lamps can't join a network without a password yet.";
+
+/** The updater refused new Wi-Fi details (Improv "not authorized"). */
+export const IN_UPDATER_REFUSED =
+  "The lamp doesn't take a new network right now: it is set up as a kiosk, or its firmware can still start. " +
+  "Finish the update over Bluetooth instead; that works without Wi-Fi.";
 
 /** Open the Wi-Fi dialog, then the chosen method.
  *
@@ -87,7 +96,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   // it after a failure drops the link a retry would have re-used.
   let inflight: AbortController | null = null;
   let provisioned = false;
-  const sheet = Sheet("Set up a new fixture", {
+  const sheet = Sheet(opts.move ? "Set up another Wi-Fi network" : "Set up a new fixture", {
     onClose: () => {
       if (inflight) inflight.abort();
       else if (picked && !provisioned) dropLink(picked);
@@ -105,6 +114,9 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   lead.textContent =
     "Choose the Wi-Fi network the fixture should join, then pick the fixture in the Bluetooth list. " +
     "The network is saved for next time.";
+  if (opts.move) {
+    lead.textContent = "Choose the Wi-Fi network the lamp should join. It keeps its current one until it has joined this one.";
+  }
 
   // Its name (D-259), optional: applied when the app first connects to it. A name
   // typed in the flasher is carried over (pinned to that board's MAC).
@@ -202,7 +214,9 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
       checkPassword();
       // The name waits for the fixture (keeps the flasher's MAC pin if it had one).
       const name = normalizeFixtureName(nameInput.value);
-      if (name) pendingName.set(name, pendingBefore?.mac);
+      if (opts.move) {
+        // The name typed for another fixture stays that one's.
+      } else if (name) pendingName.set(name, pendingBefore?.mac);
       else if (pendingBefore) pendingName.clear();
       // Whatever is entered when Connect is pressed is saved (D-72), upserted by
       // SSID; the join's outcome is recorded on it below. Synchronous, so the
@@ -291,6 +305,8 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
       );
     } else if (kind === "wrong-password" || kind === "not-found") {
       setStatus(msg(e), "error");
+    } else if (opts.inUpdater && e instanceof ImprovError && e.code === 0x04) {
+      setStatus(IN_UPDATER_REFUSED, "error");
     } else if (kind === "timeout") {
       setStatus(
         "The device didn't join the network in time. Check the Wi-Fi details, then try again.",
@@ -360,7 +376,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     cap.textContent = "Saved networks";
     sheet.body.append(cap, picks);
   }
-  sheet.body.append(ssidInput, pass.el, openHint, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
+  sheet.body.append(ssidInput, pass.el, openHint, ...(opts.move ? [] : [nameInput]), status, go, stopBtn, ...(opts.inUpdater ? [] : [blinkBtn]), otherBtn);
   sheet.setPrimaryAction(go);
   if (opts.error !== undefined) showFailure(opts.error);
 }
@@ -528,7 +544,7 @@ export function connectOverBle(onDone?: () => void): void {
 
 /** Native scan-and-pick for the player transport (the Web Bluetooth chooser's
  * stand-in inside the Capacitor app). */
-async function pickPlayerDeviceNative(): Promise<BleDevice> {
+export async function pickPlayerDeviceNative(): Promise<BleDevice> {
   const [{ loadNativeBle, nativeBleDevice }, { pickNativeBleDevice }] = await Promise.all([
     import("../../net/nativeBlePlayer"),
     import("./blePicker"),
