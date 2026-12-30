@@ -136,6 +136,26 @@ impl FxEngine {
         })
     }
 
+    /// The brightness stored before this start (0: none), before the first frame.
+    pub fn restore_brightness(&self, stored: u8) {
+        let _g = self.inner.lock().expect("fx engine mutex poisoned");
+        // SAFETY: under the engine lock (the firmware's player_mutex).
+        unsafe { ffi::lm_brightness_restore(stored) };
+    }
+
+    /// The brightness to store now, if a user's level has settled (then marked as stored).
+    pub fn take_kept_brightness(&self, now_ms: i64) -> Option<u8> {
+        let _g = self.inner.lock().expect("fx engine mutex poisoned");
+        // SAFETY: as above.
+        unsafe {
+            let v = ffi::lm_brightness_due(now_ms);
+            (v != 0).then(|| {
+                ffi::lm_brightness_stored(v);
+                v
+            })
+        }
+    }
+
     /// Store a map (positions in metres, LED `i` at `positions[i]`) as if the
     /// app had uploaded it: the same submit_map decode path, so get_stored_map,
     /// `led.uv`, the room frame etc. all see it.

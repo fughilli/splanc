@@ -1,9 +1,10 @@
 /**
  * Per-device global-brightness setpoint (0..1), persisted in localStorage.
  *
- * The device holds its output brightness only at RUNTIME (a reboot returns it to
- * full, so it can never get stuck dark), which makes the app the source of truth
- * for the user's "master dimmer" level. Two readers share this store:
+ * A device with the feature "brightness_kept" keeps its level itself, so what it
+ * reports is right and the app never pushes this one at it ({@link deviceBrightness}).
+ * Older firmware returns to full brightness on a reboot: there this store is the
+ * source of truth. Two readers share it:
  *   - the device settings screen edits it (and pushes set_brightness live), and
  *   - the calibration/performance-measurement driver reads it to restore the
  *     user's level after blanking the strip (set_brightness 0) for a run.
@@ -17,6 +18,13 @@ function storeKey(deviceId: string): string {
 }
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+
+/** The level a device that keeps its own reports (its last welcome), else null: it is
+ * this phone's to assert ({@link loadBrightness}). */
+export function deviceBrightness(welcome: { features?: readonly string[]; brightness?: number } | null): number | null {
+  if (!welcome?.features?.includes("brightness_kept")) return null;
+  return typeof welcome.brightness === "number" ? clamp01(welcome.brightness) : null;
+}
 
 /** The saved setpoint for a device (0..1), or the default (1.0) when unset. */
 export function loadBrightness(deviceId: string | null): number {

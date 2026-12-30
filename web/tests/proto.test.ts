@@ -16,6 +16,7 @@ import {
   encodeServer,
   flatFpsState,
 } from "../src/net/proto";
+import { LedMapperClient } from "../src/net/client";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import golden from "./golden_proto_frames.json";
 
@@ -136,6 +137,21 @@ test("get_stored_map / stored_map_chunk round-trip (incl. bytes as base64)", () 
   assert.equal(back.offset, 40);
   assert.equal(back.data, data);
   assert.equal(back.hasTopology, true);
+});
+
+test("set_brightness: a level only for now says so, a user's says nothing (older firmware reads both)", async () => {
+  const sent: unknown[] = [];
+  const c = Object.create(LedMapperClient.prototype) as LedMapperClient;
+  (c as unknown as { request: unknown }).request = async (m: unknown) => {
+    sent.push(decodeClient(encodeClient(m as never)));
+    return {};
+  };
+  await c.setBrightness(0.5);
+  await c.setBrightness(0, undefined, false);
+  assert.deepEqual(sent, [
+    { type: "set_brightness", brightness: 0.5 },
+    { type: "set_brightness", brightness: 0, commit: false },
+  ]);
 });
 
 test("set_brightness round-trips + welcome carries the brightness echo", () => {

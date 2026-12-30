@@ -132,7 +132,10 @@ class CcClient {
     });
     return {};
   }
-  async setBrightness(): Promise<unknown> {
+  welcome: { features: string[]; brightness: number } | null = null;
+  readonly levels: number[] = [];
+  async setBrightness(b: number): Promise<unknown> {
+    this.levels.push(b);
     return {};
   }
   setUniforms(values: { slot: number; value: number[] }[]): boolean {
@@ -451,4 +454,26 @@ test("the colour-test gradient loads onto the strip with live endpoint, start an
     .find((r) => textOf(r.querySelector(".upanel-name")) === "span")!;
   typeInto(span.querySelector("input[type=range]")!, "100");
   assert.deepEqual(client.uniforms.at(-1), [{ slot: 7, value: [100] }]);
+});
+
+// -- the output level (#2256) ----------------------------------------------------
+
+test("opening the screen leaves the level to a lamp that keeps its own, and shows it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { saveBrightness } = await import("../src/store/brightnessSetpoint");
+  const { deviceStore } = await import("../src/store/deviceStore");
+  for (const [features, sent, shown] of [
+    [["brightness_kept"], [], "0.3"],
+    [[], [0.8], "0.8"], // older firmware: this phone's level, as before
+  ] as const) {
+    const url = `wss://10.0.8.${features.length + 1}/ws`;
+    saveBrightness(deviceStore.upsert(url, "Porch").id, 0.8);
+    const c = new CcClient();
+    c.welcome = { features: [...features], brightness: 0.3 };
+    const { el } = await openScreen(t, c, url);
+    await flush();
+    assert.deepEqual(c.levels, sent);
+    const wrap = el.querySelectorAll(".k-slider").find((w) => w.querySelector(".k-slider-head > span")?.textContent === "Output level");
+    assert.equal(String(wrap!.querySelector("input")!.value), shown);
+  }
 });

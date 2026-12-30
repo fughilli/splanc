@@ -1882,14 +1882,15 @@ export class LedMapperClient {
 
   /** Set the global output brightness — a single scale (0..1) applied to every
    * rendered LED just before the strip write (1.0 = the effect's own output).
-   * Runtime-only on the device (a reboot returns to full brightness). Used as a
-   * master dimmer and by the performance-measurement driver, which sets it to 0
-   * while it runs the calibration effects (so a fixture on a low-ampacity supply
-   * doesn't brown out and drop its link) and restores the user setpoint after.
-   * Reply: welcome (echoes the applied brightness). */
-  async setBrightness(brightness: number, applyAtMs?: number): Promise<WelcomeMessage> {
+   * The device comes back with it after a restart (feature "brightness_kept"; older
+   * firmware: at full brightness). `commit` false is only for now and never kept: a
+   * blink, or the performance measurement, which sets 0 while it runs the calibration
+   * effects (so a fixture on a low-ampacity supply doesn't brown out and drop its
+   * link) and restores the level after. Reply: welcome (echoes the applied brightness). */
+  async setBrightness(brightness: number, applyAtMs?: number, commit = true): Promise<WelcomeMessage> {
     const b = Math.min(1, Math.max(0, brightness));
     const msg: Record<string, unknown> = { type: "set_brightness", brightness: b, ...applyAt(applyAtMs) };
+    if (!commit) msg.commit = false;
     return (await this.request(
       msg as unknown as ClientMessage,
       "welcome",

@@ -876,7 +876,7 @@ export class LiveMux {
     for (const h of kept((x) => x.control.kind === "bri")) pend.bri = going(h);
     if (pend.bri) {
       const v = pend.bri;
-      await s.asLive(key(v.by), () => s.setBrightness(v.value as number));
+      await s.asLive(key(v.by), () => s.setBrightness(v.value as number, undefined, false));
       delete pend.bri;
       this.ended(p, v, "sent");
     }
