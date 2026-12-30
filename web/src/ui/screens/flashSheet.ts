@@ -57,6 +57,7 @@ import { openScreen } from "../app/openScreen";
 import { deviceStore } from "../../store/deviceStore";
 import { pendingName } from "../../store/newFixture";
 import type { LedMapperClient } from "../../net/client";
+import { rescueIntro } from "../../net/bleRescue";
 import {
   boardLabel,
   canStartInstalled,
@@ -64,6 +65,7 @@ import {
   deviceBoard,
   IMPROVE_WIFI_TEXT,
   inLoader,
+  loaderReason,
   keepPoweredText,
   maxManifestAsset,
   OtaError,
@@ -358,7 +360,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         sheet.body.append(note(`${selected.label} isn't for ${name}'s board; Wi-Fi updates use ${otaEntry.label}.`));
       }
       if (inLoader(w)) {
-        sheet.body.append(note(updaterText(name, w)));
+        sheet.body.append(note(target.url.startsWith("ble:") ? rescueIntro(name, loaderReason(w)) : updaterText(name, w)));
       }
       // The app advertises "ota" even on the legacy (pre-OTA) partition layout, where
       // an update over Wi-Fi can only be refused: ask the device up front and, if it
@@ -366,6 +368,22 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       const slot = document.createElement("div");
       sheet.body.append(slot);
       const offer = (): void => {
+        const id = deviceStore.activeId();
+        if (id && inLoader(w) && target.url.startsWith("ble:")) {
+          slot.replaceChildren(
+            Button({
+              label: `Update ${name} over Bluetooth`,
+              icon: "bluetooth",
+              variant: "primary",
+              block: true,
+              onClick: () => {
+                sheet.close();
+                void openScreen(() => import("./bluetoothRescue"), (m) => m.continueOverBluetooth(id, target));
+              },
+            }),
+          );
+          return;
+        }
         slot.replaceChildren(
           note(keepPoweredText(board)),
           Button({
@@ -965,7 +983,7 @@ async function p4Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array; keyEp
 }
 
 /** A C6's `.ota` (manifest ‖ image) from the selected bundle. */
-async function c6Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array; keyEpoch?: Uint8Array }> {
+export async function c6Package(entry: FirmwareEntry): Promise<{ pkg: Uint8Array; keyEpoch?: Uint8Array }> {
   if (isP4Entry(entry)) {
     throw new OtaError("no_package", "This firmware is for the ESP32-P4 player; the connected device is not one. Pick an ESP32-C6 firmware.");
   }
