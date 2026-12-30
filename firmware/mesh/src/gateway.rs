@@ -540,15 +540,32 @@ pub struct Member {
     /// Away (ctrldrop C11): operations do not wait for it. Since `away_us`.
     pub away: Away,
     pub away_us: i64,
-    /// Awaited operations it let time out unheard, in a row.
-    pub misses: u8,
-    /// Owed a catch-up the short list had no room for ([`crate::stack::MeshStack::queue_catch_up`]).
-    pub owed: bool,
+    /// Awaited operations it let time out unheard, in a row; the top bit is [`Member::owed`] (a
+    /// field of its own would make each entry 8 bytes larger).
+    misses: u8,
 }
 
 impl Member {
+    const OWED: u8 = 0x80;
+
+    /// Owed a catch-up the short list had no room for ([`crate::stack::MeshStack::queue_catch_up`]).
+    pub fn owed(&self) -> bool {
+        self.misses & Self::OWED != 0
+    }
+
+    pub fn set_owed(&mut self, owed: bool) {
+        self.misses = self.misses & !Self::OWED | if owed { Self::OWED } else { 0 };
+    }
+
+    /// One more operation it let time out; how many in a row.
+    fn missed(&mut self) -> u8 {
+        let n = (self.misses & !Self::OWED).saturating_add(1).min(!Self::OWED);
+        self.misses = self.misses & Self::OWED | n;
+        n
+    }
+
     fn new(node: NodeId, now_us: i64) -> Member {
-        Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None, away: Away::Here, away_us: 0, misses: 0, owed: false }
+        Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None, caps: None, away: Away::Here, away_us: 0, misses: 0 }
     }
 }
 
@@ -658,7 +675,7 @@ impl<const N: usize> Fanout<N> {
         // Heard: it is back (but not on what was still on its way when it said it was leaving).
         if m.away != Away::Leaving || now_us - m.away_us >= LEAVING_GUARD_US {
             m.away = Away::Here;
-            m.misses = 0;
+            m.misses &= Member::OWED;
         }
         Some(m)
     }
@@ -921,8 +938,7 @@ impl<const N: usize> Fanout<N> {
                     }
                     if let Some(m) = self.members.iter_mut().flatten().find(|m| m.node == o.nodes[k]) {
                         if m.away == Away::Here && m.seen_us < o.started_us {
-                            m.misses = m.misses.saturating_add(1);
-                            if m.misses >= SILENT_MISSES {
+                            if m.missed() >= SILENT_MISSES {
                                 m.away = Away::Silent;
                                 m.away_us = now_us;
                                 self.stats.silent += 1;
@@ -979,6 +995,25 @@ mod tests {
     /// The `STATUS` port's message tags are distinct: a reused tag sends one feature's
     /// messages to the other's handler (the leaving note shared 0x26 with nearby reports
     /// once both had landed, and the gateway never heard a member leave).
+    /// The mark and the count share a byte: neither changes the other.
+    #[test]
+    fn a_member_owed_a_catch_up_still_counts_its_misses() {
+        let mut m = Member::new(5, 0);
+        m.set_owed(true);
+        assert_eq!((m.missed(), m.missed(), m.owed()), (1, 2, true));
+        m.set_owed(false);
+        assert_eq!((m.missed(), m.owed()), (3, false));
+        for _ in 0..300 {
+            m.missed();
+        }
+        assert_eq!((m.missed(), m.owed()), (127, false));
+        let mut f = Fanout::<4>::new();
+        f.touch(0, 5).unwrap();
+        f.members.iter_mut().flatten().for_each(|m| m.set_owed(true));
+        f.touch(1_000_000, 5).unwrap();
+        assert!(f.member(1_000_000, 5).unwrap().owed(), "being heard doesn't clear it");
+    }
+
     #[test]
     fn status_port_tags_are_distinct() {
         let tags = [

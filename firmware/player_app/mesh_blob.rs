@@ -2246,6 +2246,16 @@ mod tests {
             assert!(log.iter().any(|l| l.starts_with(&std::format!("{:04x} ", 0x2000 + k))), "{k}: {log:?}");
         }
         assert_eq!(g.m().stack.catchup_fails, 0);
+        // In turn: after three failed tries, for three members, the fourth one is next.
+        g.m().blobs.free_all();
+        g.m().blobs.fxpb_gen = None;
+        for k in 0..6u16 {
+            g.m().stack.queue_catch_up(0x2000 + k);
+        }
+        crate::tests::heap::fail_next(3);
+        let log = run(&mut g, 128_000_000, 160_000_000);
+        assert!(log[0].starts_with("2000 waits") && log[1].starts_with("2003 "), "{log:?}");
+        assert_eq!(log.len(), 7, "{log:?}");
     }
 
     impl Member {

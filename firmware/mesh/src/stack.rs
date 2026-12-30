@@ -868,7 +868,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.catchup = [None; CATCHUPS];
         self.catchup_after = OptUs::NONE;
         self.catchup_fails = 0;
-        self.fanout.members.iter_mut().flatten().for_each(|m| m.owed = false);
+        self.fanout.members.iter_mut().flatten().for_each(|m| m.set_owed(false));
         self.catchup_last = (0, 0, OptUs::NONE);
     }
 
@@ -1791,8 +1791,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             // (The list has no gaps: they are taken from the front and put at the back.)
             if let Some(node) = self.catchup[0].take() {
                 self.catchup.rotate_left(1);
-                if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.owed) {
-                    m.owed = false;
+                if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.owed()) {
+                    m.set_owed(false);
                     let next = m.node;
                     self.queue_catch_up(next);
                 }
@@ -2079,7 +2079,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if let Some(slot) = self.catchup.iter_mut().find(|c| c.is_none()) {
             *slot = Some(node);
         } else if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.node == node) {
-            m.owed = true;
+            m.set_owed(true);
         }
     }
 
