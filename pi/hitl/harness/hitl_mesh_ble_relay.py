@@ -226,3 +226,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+# selection base only: this line is not in the tree under test
