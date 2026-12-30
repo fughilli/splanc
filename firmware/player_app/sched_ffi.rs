@@ -1157,6 +1157,22 @@ pub extern "C" fn lm_sched_ramping() -> bool {
     unsafe { (*addr_of!(RAMP_BRIGHT)).is_some() }
 }
 
+/// No ramp is running and no rule fires within `ms` (the P4 loop is about to stand still).
+/// Without a valid clock no rule can fire.
+///
+/// # Safety
+/// Under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_sched_quiet(ms: u32) -> bool {
+    if (*addr_of!(RAMP_BRIGHT)).is_some() || xf_ramping() {
+        return false;
+    }
+    match (clock_ffi::wall_now(), engine().next_fire()) {
+        (Some((us, _)), Some((t, _))) => t * 1000 > us.div_euclid(1000) + ms as i64,
+        _ => true,
+    }
+}
+
 /// A crossfade glide is running (the crossfade hold, D-692).
 pub(crate) unsafe fn xf_ramping() -> bool {
     (*addr_of!(RAMP_XF)).is_some()
