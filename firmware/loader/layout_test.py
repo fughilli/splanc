@@ -41,7 +41,11 @@ class LayoutTest(unittest.TestCase):
         _, size = self.slot("loader")
         for var in ("LOADER_BIN", "LOADER_TESTKEY_BIN"):
             n = os.path.getsize(rf(var))
-            self.assertLessEqual(n, size - 16 * 1024, "%s is %d B in a %d B slot" % (var, n, size))
+            # The loader is written once and then has to do for years: 60 KiB stay free for
+            # what a later one needs.
+            self.assertLessEqual(n, size - 60 * 1024, "%s is %d B in a %d B slot" % (var, n, size))
+            with open(rf(var), "rb") as f:
+                self.assertEqual(f.read()[0x120:0x126], b"SPLD\x01\x00", var)  # loader_marker.h
 
     def test_app_fits_with_headroom(self):
         _, size = self.slot("app")
