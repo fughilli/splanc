@@ -1,0 +1,1 @@
+var e=`https://splanc.io/privacy`;function t(t=`splanc.io/privacy`){let n=document.createElement(`a`);return n.href=e,n.textContent=t,n.target=`_blank`,n.rel=`noopener noreferrer`,n}function n(e,n){let r=e(`Privacy`);return r.append(n(`Privacy notice`,`What Splanc stores and sends, who receives it, and how to delete it.`,t())),r}export{t as n,n as t};
