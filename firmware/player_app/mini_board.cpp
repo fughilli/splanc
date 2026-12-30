@@ -131,6 +131,11 @@ bool bus_up() {
     Log().printf("[mini] LP I2C bus create failed: %d\n", e);
     return false;
   }
+#if defined(LM_MINI_BUS_TEST)
+  // A rig board has no pull-ups on these lines, and a start that is simulated needs them free.
+  rtc_gpio_pullup_en(GPIO_NUM_6);
+  rtc_gpio_pullup_en(GPIO_NUM_7);
+#endif
   return true;
 }
 
