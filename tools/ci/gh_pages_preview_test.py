@@ -214,6 +214,36 @@ class PreviewTest(unittest.TestCase):
                 self.opts(before_push=always_race, attempts=3),
             )
 
+    def broken_fetches(self, n):
+        """The first n fetches break off, like "fatal: early EOF" in CI."""
+        real, seen = P._git, []
+
+        def fake(cwd, *args, check=True):
+            if args[0] == "fetch":
+                seen.append(args)
+                if len(seen) <= n:
+                    return subprocess.CompletedProcess(args, 128, "", "fatal: early EOF")
+            return real(cwd, *args, check=check)
+
+        self.addCleanup(setattr, P, "_git", real)
+        P._git = fake
+        return seen
+
+    def test_a_broken_fetch_is_retried(self):
+        seen, logs = self.broken_fetches(2), []
+        site = self.site("a", {"index.html": "two\n"})
+        P.publish(self.clone("run"), 2, site, self.opts(logs=logs))
+        self.assertEqual(self.pages()["pr-preview/pr-2/index.html"], "two\n")
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(sum("early EOF" in x for x in logs), 2)
+
+    def test_a_fetch_that_never_works_fails(self):
+        seen = self.broken_fetches(99)
+        site = self.site("a", {"index.html": "two\n"})
+        with self.assertRaisesRegex(P.PublishError, "failed 4 times: fatal: early EOF"):
+            P.publish(self.clone("run"), 2, site, self.opts())
+        self.assertEqual(len(seen), 4)
+
     def test_backoff_grows_and_caps(self):
         o = P.Options(base_delay=2, max_delay=30)
         self.assertLess(P.backoff(0, o), 4.01)
