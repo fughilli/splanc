@@ -8527,7 +8527,29 @@ static void modules_publish() {
 }
 
 
+// loop() keeps only the netstack call in its own frame: everything else is in the out-of-line
+// loop_pre / loop_mid_frame / loop_post, whose locals (the status line's buffers, the inlined
+// pollers') then sit on the stack only while they run. Inlined, they made loop() a 1,136 B
+// frame under netstack_loop, loopTask's deepest path (stack_bound_test).
+__attribute__((noinline)) static void loop_pre();
+#if defined(LM_NETSTACK)
+__attribute__((noinline)) static void loop_mid_frame();
+#endif
+__attribute__((noinline)) static void loop_post();
 void loop() {
+  loop_pre();
+#if defined(LM_NETSTACK)
+  if (g_render_in_frame) {
+    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+    loop_mid_frame();
+    return;
+  }
+  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+#endif
+  loop_post();
+}
+
+static void loop_pre() {
   boot_mark_poll();
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
@@ -8595,8 +8617,12 @@ void loop() {
   // mailbox, ack — or data in the TCP send window, whose pump and RTO resend a lost ack);
   // everything else waits for the frame to end, as before the try-locks, when the loop sat
   // on the mutex for the rest of the frame.
-  if (g_render_in_frame) {
-    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+#endif
+}
+
+#if defined(LM_NETSTACK)
+static void loop_mid_frame() {
+  {
     // Modules' poll() needs no mutex and keeps its own schedule (the tracker's poses
     // out, 30 Hz): a frame fills nearly all of a 60 fps period, so waiting for the gap
     // between frames starved it for seconds at a time.
@@ -8610,9 +8636,12 @@ void loop() {
     // waits at most that long in the RX ring.
     if (xSemaphoreTake(player_mutex, pdMS_TO_TICKS(kMidFramePollMs)) == pdTRUE)
       xSemaphoreGive(player_mutex);
-    return;
   }
-  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+}
+#endif
+
+static void loop_post() {
+#if defined(LM_NETSTACK)
   LOOP_TIMED("modules_publish", modules_publish());
   for (int i = 0; i < g_n_modules; i++) {
     if (g_modules[i]->poll) g_modules[i]->poll();
