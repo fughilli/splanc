@@ -3789,6 +3789,11 @@ static int dispatch_effect_frame(uint8_t *buf, size_t n) {
 // The kiosk lock gate (kiosk_ffi.rs), ahead of EVERY handler (OTA and sharded uploads
 // included): 0 = handle the message, >0 = a kiosk_locked error reply is in tx.
 static int kiosk_gate(const uint8_t *msg, size_t len) {
+  // The P4's bare start (#2435) answers status and an update only, whoever asks.
+  if (safe_start_bare()) {
+    const int32_t b = lm_bare_start_gate(msg, len, tx, sizeof tx);
+    if (b != 0) return b > 0 ? (int)b : 0;
+  }
   int32_t g = lm_kiosk_gate(g_kiosk_src, msg, len, (uint32_t)millis(), tx, sizeof tx);
   return g > 0 ? (int)g : 0;
 }
@@ -4060,6 +4065,10 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
 }
 static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_t *code) {
   *code = 0;
+  if (safe_start_bare()) {  // nothing over the mesh in a bare start (#2435)
+    *code = 0xfffd;
+    return 1;
+  }
   const uint8_t *reply = nullptr;
   int n;
   if (lm_kiosk_take_mesh_visitor()) {
@@ -8388,6 +8397,50 @@ static void render_task_launch(uint32_t wait_ms) {
 }
 #endif
 
+#if defined(LM_LINK)
+// The P4's bare start (#2435; safe_start_core.h): what a confirmed image does when it crashed
+// in normal and in safe starts. It reads no settings: littlefs is never mounted (kiosk.cfg,
+// the map, the effect, the hardware config stay untouched and apply again at the next normal
+// start), and of NVS only the OTA and safe-start namespaces (ota_app_boot, safe_start_boot).
+// No brightness, tracker, render task or player state from storage: one black frame on the
+// default LED pin, then the C6 link (its own update check included) and the OTA arms.
+static void bare_start_setup() {
+  heap_caps_register_failed_alloc_callback(on_heap_alloc_failed);
+  boot_step(lm_bootmark::kLedStore);
+  led_store_begin();
+  boot_step(lm_bootmark::kLedInit);
+  if (ws2812_init(g_hw_gpio0, g_hw_gpio1, g_led_dma)) {
+    fill_rgb(leds, g_led_cap, Rgb::Black);
+    ws2812_show(reinterpret_cast<const uint8_t *>(leds), g_led_cap, 0);  // black, and stays so
+  }
+  boot_step(lm_bootmark::kPlayerInit);
+  player_mutex = xSemaphoreCreateMutex();
+  tex_mutex = xSemaphoreCreateMutex();
+  lm_player_init(g_led_cap);  // empty: hello answers without any player state from storage
+  safe_start_publish();       // Welcome.safe_start: waiting_for_update
+  boot_step(lm_bootmark::kNetwork);
+  netstack_setup();  // the C6 link, and the C6's own update when it runs an older front end
+  boot_step(lm_bootmark::kTasks);
+  g_render_parked = true;  // no render task: a planned restart has none to wait for
+}
+
+// loop() in a bare start: the link, the OTA arms (a reply's planned restart included) and the
+// way back (a trial normal start once nothing has gone on for a while).
+static void bare_start_loop() {
+  netstack_loop();
+  static uint32_t s_conns = 0;
+  const uint32_t conns = link_kiosk_conns();
+  const bool receiving = ota_app_receiving();
+  // A client that connects (a new session) or an update that begins or moves on starts the
+  // pause again; one that only stays connected holds it off for kBareHoldMs at most.
+  const bool active = (conns & ~s_conns) != 0 || receiving;
+  s_conns = conns;
+  safe_start_poll(link_front_end_up(), false, false, conns != 0 || receiving, active);
+  ota_app_poll(false, true, true);
+  vTaskDelay(pdMS_TO_TICKS(5));
+}
+#endif
+
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
@@ -8490,7 +8543,19 @@ void setup() {
   // Safe start (docs/design/safe-start.md): after failed starts in a row, one without the
   // saved settings that can cause them.
   // A P4's way out is its C6, once that has run our front end. No loader to hand over to.
-  safe_start_boot(link_had_front_end(), /*has_loader=*/false);
+  // bare_ok: a confirmed image only; a fresh one's health check decides (rollback wins).
+  safe_start_boot(link_had_front_end(), /*has_loader=*/false, /*bare_ok=*/!ota_app_pending());
+  if (safe_start_bare()) {
+    bare_start_setup();
+    return;
+  }
+#if defined(LM_P4_CRASH_UNLESS_BARE)
+  // TEST IMAGE (#2435 board proof): every normal and safe start crashes here, as a
+  // confirmed image that crashes early would. Never shipped.
+  Serial.printf("[safe] test image: crashing on purpose (start=%s)\n", safe_start_active() ? "safe" : "normal");
+  Serial.flush();
+  abort();
+#endif
   if (safe_start_active() && g_n_modules > 0) {
     g_n_modules = 0;
     safe_start_left_off("tracker");
@@ -9094,6 +9159,13 @@ __attribute__((noinline)) static void loop_mid_frame();
 #endif
 __attribute__((noinline)) static void loop_post();
 void loop() {
+#if defined(LM_LINK)
+  if (safe_start_bare()) {
+    boot_mark_poll();
+    bare_start_loop();
+    return;
+  }
+#endif
   loop_pre();
 #if defined(LM_NETSTACK)
   if (g_render_in_frame) {

@@ -10,7 +10,7 @@ use ledmapper_player_ffi::kiosk_ffi::{
     self as k, apply, classify, decode, encode, lm_kiosk_apply_runtime, lm_kiosk_build_push, lm_kiosk_console,
     lm_kiosk_enabled, lm_kiosk_encode_attract, lm_kiosk_gate, lm_kiosk_gen, lm_kiosk_msg_locked,
     lm_kiosk_push_done, lm_kiosk_record, lm_kiosk_reverted, lm_kiosk_seed, lm_kiosk_take_capture, lm_kiosk_tick,
-    lm_kiosk_drop, lm_kiosk_power_unlock, lm_kiosk_power_unlock_on, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, revert_after_ms, Class, Request, DEFAULT_CONFIG,
+    lm_bare_start_gate, lm_kiosk_drop, lm_kiosk_power_unlock, lm_kiosk_power_unlock_on, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, revert_after_ms, Class, Request, DEFAULT_CONFIG,
     RECORD_LEN, RECORD_LEN_V1, SRC_BLE, SRC_LINK2, SRC_LINK3, SRC_WSS, TICK_DROP_BLE, TICK_PUSH, TICK_REVERT,
 };
 use ledmapper_player_ffi::{lm_fx_shade, lm_fx_update, lm_player_handle, lm_player_init, lm_player_replay, FEATURES};
@@ -507,4 +507,39 @@ fn kiosk_flow() {
     // The USB console still turns it off.
     assert!(unsafe { lm_kiosk_console(line.as_ptr(), line.len(), reply.as_mut_ptr(), reply.len()) } > 0);
     assert!(!unsafe { lm_kiosk_enabled() });
+}
+
+/// The P4's bare start (#2435): status (hello, get_ota_status) and the update arms pass, from
+/// anyone; everything else, ota_reboot and every setting included, is refused "bare_start".
+#[test]
+fn bare_start_gate() {
+    let frame = |arm: u32| {
+        let mut f = Vec::new();
+        let mut tag = arm << 3 | 2;
+        while tag >= 0x80 {
+            f.push((tag as u8) | 0x80);
+            tag >>= 7;
+        }
+        f.push(tag as u8);
+        f.push(0);
+        f
+    };
+    let gate = |arm: u32| {
+        let f = frame(arm);
+        let mut out = vec![0u8; 512];
+        let g = unsafe { lm_bare_start_gate(f.as_ptr(), f.len(), out.as_mut_ptr(), out.len()) };
+        assert!(g >= 0);
+        (g, out)
+    };
+    for arm in [1, 70, 71, 72, 73, 74] {
+        assert_eq!(gate(arm).0, 0, "arm {arm} passes");
+    }
+    for arm in (2..400).filter(|a| ![70, 71, 72, 73, 74].contains(a)) {
+        let (g, out) = gate(arm);
+        assert!(g > 0, "arm {arm} refused");
+        assert_eq!(err_code(decode_reply(&out[..g as usize])), "bare_start", "arm {arm}");
+    }
+    // Not an envelope at all: refused too.
+    let mut out = vec![0u8; 512];
+    assert!(unsafe { lm_bare_start_gate([0xffu8; 3].as_ptr(), 3, out.as_mut_ptr(), out.len()) } > 0);
 }

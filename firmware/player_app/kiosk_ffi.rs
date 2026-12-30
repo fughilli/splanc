@@ -626,6 +626,30 @@ unsafe fn write_status(src: u8, now_ms: u32, event: u8, reply: bool, out: *mut u
     write_status_for(src, now_ms, event, reply, false, out, cap)
 }
 
+/// The P4's bare start (#2435): what it answers. Status (hello, get_ota_status) and an update
+/// (ota_begin / chunk / finish / abort; ota_p4.cpp takes only the same version or newer then),
+/// whoever asks: the kiosk lock isn't read in a bare start, and none of these change a setting.
+pub fn bare_start_allows(arm: u32) -> bool {
+    matches!(arm, 1 | 70 | 71 | 72 | 73 | 74)
+}
+
+/// The bare start's gate (main.cpp, ahead of the kiosk gate): 0 to let it through, or the
+/// length of the `bare_start` refusal written to `out`.
+///
+/// # Safety
+/// `data` readable for `len`; `out` writable for `cap`. Loop task.
+#[no_mangle]
+pub unsafe extern "C" fn lm_bare_start_gate(data: *const u8, len: usize, out: *mut u8, cap: usize) -> i32 {
+    if data.is_null() || out.is_null() {
+        return -1;
+    }
+    let frame = core::slice::from_raw_parts(data, len);
+    if envelope_arm(frame).is_some_and(|a| bare_start_allows(a as u32)) {
+        return 0;
+    }
+    write_error(out, cap, "bare_start", "this lamp couldn't start normally and only takes an update now")
+}
+
 /// The gate: every network message, before ANY handler (OTA and sharded uploads
 /// included). `src` is the connection it came in on (SRC_WSS / SRC_BLE, or
 /// [`SRC_MESH_VISITOR`] for a visitor's play relayed over the mesh). Returns 0 to let it

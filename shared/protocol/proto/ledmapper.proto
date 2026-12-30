@@ -2578,6 +2578,11 @@ message SafeStart {
   repeated string off = 2;
   // Failed starts in a row before this one (0 = not known, after a power cut).
   uint32 failed_starts = 3;
+  // It couldn't start normally even without its settings and waits for an update (the P4's
+  // bare start): it answers only hello, get_ota_status and an update (same version or newer);
+  // anything else is refused with error code "bare_start". It tries a normal start again by
+  // itself now and then while nothing is going on.
+  bool waiting_for_update = 4;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.
