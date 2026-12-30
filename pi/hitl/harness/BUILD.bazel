@@ -1455,7 +1455,7 @@ py_test(
 )
 
 # A crash loop that safe settings don't cure leaves the lamp reachable (#1974): (a) no stored
-# Wi-Fi: never the loader, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
+# Wi-Fi: one loader visit, ended over Bluetooth, then the app, rescued over Bluetooth; (b) stored Wi-Fi out of reach, Bluetooth
 # usable: one loader visit, then the app, rescued over Bluetooth; (c) a crash before Bluetooth:
 # loader visits without end, answering over Wi-Fi once the network is there. Two holds of
 # under 30 minutes: --phases a b, then --phases c.

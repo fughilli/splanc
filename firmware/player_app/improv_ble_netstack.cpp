@@ -67,6 +67,7 @@ uint32_t ns_ble_take_wifi(uint8_t *ssid, uint32_t ssid_cap, uint8_t *pass, uint3
 uint32_t ns_ble_take_identify();
 uint32_t ns_ble_improv_used();
 void ns_ble_provision_result(uint32_t ok, const uint8_t *url, uint32_t url_len);
+void ns_ble_provision_refuse(void);
 void ns_ble_provision_fail(uint32_t reason);
 void ns_ble_report_delivered();
 void ns_ble_set_name(const uint8_t *name, uint32_t len);
@@ -764,6 +765,10 @@ void player_ble_push(const uint8_t *data, size_t len) {
 }
 
 extern "C" bool lm_kiosk_enabled(void);  // kiosk_ffi.rs
+// Only the loader has it: it answers a refusal as Improv's "not authorized" (0x04), which
+// the app tells apart from a failed join. The player keeps its answer: apps up to 1.23 show
+// 0x04 as "press the device's authorize button".
+extern "C" void lm_is_loader(void) __attribute__((weak));
 
 bool improv_ble_take_identify() { return ns_ble_take_identify() != 0; }
 
@@ -776,7 +781,11 @@ bool improv_ble_take_credentials(char *ssid, size_t ssid_cap, char *pass, size_t
     // kiosk first, or uses the console "kiosk off").
     memset(pass, 0, pass_cap);
     memset(ssid, 0, ssid_cap);
-    ns_ble_provision_result(0, nullptr, 0);
+    if (lm_is_loader) {
+      ns_ble_provision_refuse();
+    } else {
+      ns_ble_provision_result(0, nullptr, 0);
+    }
     Log().printf("[kiosk] Improv provisioning refused (kiosk enabled)\n");
     return false;
   }

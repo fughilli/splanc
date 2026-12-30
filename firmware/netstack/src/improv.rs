@@ -260,6 +260,12 @@ impl Improv {
         self.provisioning_result_detail(ok, join_failure::NONE, redirect_urls);
     }
 
+    /// Not taken at all, whatever the network: back to Authorized with `NotAuthorized`.
+    pub fn refuse(&mut self) {
+        self.provisioning_result(false, &[]);
+        self.error = ErrorState::NotAuthorized;
+    }
+
     /// [`Self::provisioning_result`] with a [`join_failure`] reason for a failed join.
     pub fn provisioning_result_detail(&mut self, ok: bool, detail: u8, redirect_urls: &[&str]) {
         self.result.clear();
@@ -509,6 +515,12 @@ impl ImprovService {
         self.sync();
     }
 
+    /// The device won't take these Wi-Fi details at all: `NotAuthorized`, not a failed join.
+    pub fn refuse_provisioning(&mut self) {
+        self.improv.refuse();
+        self.sync();
+    }
+
     /// Value handle of the RPC-command characteristic (Improv provisioning writes).
     pub fn rpc_command_handle(&self) -> u16 {
         self.h_rpc_cmd
@@ -693,6 +705,8 @@ mod tests {
         assert!(matches!(im.on_rpc(pkt.as_slice()), Action::Provision(_)));
         assert_eq!(im.error_state().as_slice(), &[0x00]);
         // Success never carries a reason.
+        im.refuse();
+        assert_eq!(im.error_state().as_slice(), &[0x04]);
         im.provisioning_result_detail(true, join_failure::PASSWORD_REJECTED, &["http://x/"]);
         assert_eq!(im.error_state().as_slice(), &[0x00]);
     }

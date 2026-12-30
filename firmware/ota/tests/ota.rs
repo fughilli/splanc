@@ -393,7 +393,7 @@ fn refusal_codes_are_the_documented_ones() {
 // -- the loader's boot decision -------------------------------------------------------
 
 fn inputs(app: AppState) -> LoaderInputs {
-    LoaderInputs { app, update_incomplete: false, handoff: Handoff::None, reset: Reset::Software, retry_spent: false }
+    LoaderInputs { app, update_incomplete: false, handoff: Handoff::None, reset: Reset::Software, retries: 0 }
 }
 
 #[test]
@@ -406,7 +406,7 @@ fn half_written_slots_and_handoffs_stay_in_recovery() {
     let mut i = inputs(AppState::Bootable);
     i.update_incomplete = true;
     assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::Incomplete));
-    for (h, r) in [(Handoff::Update, Reason::Update), (Handoff::Stay, Reason::Requested), (Handoff::CrashLoop, Reason::CrashLoop)] {
+    for (h, r) in [(Handoff::Update, Reason::Update), (Handoff::Stay, Reason::Requested), (Handoff::CrashLoop, Reason::CrashLoop), (Handoff::Probe, Reason::Probe)] {
         let mut i = inputs(AppState::Bootable);
         i.handoff = h;
         assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(r));
@@ -419,30 +419,55 @@ fn half_written_slots_and_handoffs_stay_in_recovery() {
 }
 
 #[test]
-fn rolled_back_apps_stay_down_unless_the_power_did_it() {
+fn an_aborted_app_gets_three_more_goes_whatever_reset_aborted_it() {
     assert_eq!(boot::loader_decide(&inputs(AppState::Missing)), LoaderAction::Recover(Reason::NoApp));
     assert_eq!(boot::loader_decide(&inputs(AppState::Invalid)), LoaderAction::Recover(Reason::RolledBack));
-    for reset in [Reset::Panic, Reset::Watchdog, Reset::Software, Reset::Other] {
+    // A USB reset, a crash of the old loader (panic), a watchdog: none of them proves the app broken.
+    for reset in [Reset::PowerOn, Reset::Brownout, Reset::Software, Reset::Panic, Reset::Watchdog, Reset::Other] {
         let mut i = inputs(AppState::Aborted);
         i.reset = reset;
-        assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::RolledBack), "{reset:?}");
+        for n in 0..boot::MAX_APP_RETRIES {
+            i.retries = n;
+            assert_eq!(boot::loader_decide(&i), LoaderAction::RetryApp, "{reset:?}: try {}", n + 1);
+        }
+        i.retries = boot::MAX_APP_RETRIES;
+        assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::RolledBack), "{reset:?}: after the cap");
+        i.retries = u8::MAX;
+        assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::RolledBack), "{reset:?}: saturated");
     }
-    for reset in [Reset::PowerOn, Reset::Brownout] {
-        let mut i = inputs(AppState::Aborted);
-        i.reset = reset;
-        assert_eq!(boot::loader_decide(&i), LoaderAction::RetryApp, "{reset:?}: one retry");
-        i.retry_spent = true;
-        assert_eq!(boot::loader_decide(&i), LoaderAction::Recover(Reason::RolledBack), "{reset:?}: only one");
+    assert_eq!(boot::MAX_APP_RETRIES, 3);
+}
+
+const ALL_REASONS: [Reason; 7] = [
+    Reason::Update,
+    Reason::Requested,
+    Reason::Incomplete,
+    Reason::NoApp,
+    Reason::RolledBack,
+    Reason::CrashLoop,
+    Reason::Probe,
+];
+
+#[test]
+fn new_wifi_details_only_while_the_app_would_not_take_them() {
+    // The app starts: a visit for an update must not open what the app keeps shut.
+    for r in ALL_REASONS {
+        let want = !matches!(r, Reason::Update | Reason::Requested | Reason::Probe);
+        assert_eq!(r.takes_wifi(true), want, "{r:?}");
+        // No app that starts. Above all: here for an update, the transfer has begun (the old
+        // image is gone) and then the network goes away for good. The reason is still "update".
+        assert!(r.takes_wifi(false), "{r:?}");
     }
 }
 
 #[test]
-fn only_an_unanswered_handoff_times_out_back_to_the_app() {
-    assert_eq!(Reason::Update.idle_timeout_ms(), Some(300_000));
-    for r in [Reason::Requested, Reason::Incomplete, Reason::NoApp, Reason::RolledBack, Reason::CrashLoop] {
-        assert_eq!(r.idle_timeout_ms(), None, "{r:?}");
+fn recovery_returns_by_itself_whatever_brought_it_there() {
+    // The loader also checks that the image verifies, and waits while something goes on.
+    assert_eq!(boot::RETURN_AFTER_MS, 300_000);
+    for r in ALL_REASONS {
+        assert_eq!(r.idle_timeout_ms(), if r == Reason::Probe { 0 } else { 300_000 }, "{r:?}");
     }
-    for h in [Handoff::None, Handoff::Update, Handoff::Stay, Handoff::CrashLoop] {
+    for h in [Handoff::None, Handoff::Update, Handoff::Stay, Handoff::CrashLoop, Handoff::Probe] {
         assert_eq!(Handoff::from_u8(h.to_u8()), h);
     }
     assert_eq!(Handoff::from_u8(200), Handoff::None);
