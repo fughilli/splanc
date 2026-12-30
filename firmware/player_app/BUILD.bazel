@@ -2427,6 +2427,7 @@ cc_library(
         "devlog_wire.h",
         "ota_app.cpp",
         "serial_log.h",
+        "trial.h",
         ":build_info_h",
     ],
     hdrs = ["ota_app.h"],
@@ -3533,6 +3534,21 @@ cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
     deps = [":safe_start_core"],
+)
+
+cc_library(
+    name = "trial",
+    hdrs = ["trial.h"],
+)
+
+cc_test(
+    name = "trial_test",
+    srcs = ["trial_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":safe_start_core",
+        ":trial",
+    ],
 )
 
 cc_library(
