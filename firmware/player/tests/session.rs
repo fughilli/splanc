@@ -836,6 +836,73 @@ fn per_channel_led_cap() {
     assert_eq!((b.r#max_leds, b.r#max_leds_per_channel), (2048, 600));
 }
 
+/// Every pin a board recommends can be set on both hardware channels, left and set again,
+/// and is still the pin after a restart. GPIO 0 is one of them on the C6 boards, and the
+/// encoded catalog leaves its zero out. A pin the board doesn't list is refused.
+#[test]
+fn every_recommended_pin_can_be_set_and_left() {
+    let boards = std::env::var("BOARD_CAPS").expect("BOARD_CAPS");
+    let boards: Vec<&str> = boards.split_whitespace().collect();
+    assert_eq!(boards.len(), 3, "C6, XIAO C6, P4");
+    let mut with_zero = 0;
+    for path in boards {
+        let caps: &'static [u8] = Vec::leak(std::fs::read(path).expect(path));
+        let start = |pins: [i32; 2]| {
+            let mut p = Player::new("esp32-0001", 64);
+            for (ch, gpio) in pins.into_iter().enumerate() {
+                p.set_hw_defaults(ch, gpio, ledmapper_player::DEFAULT_COLOR_ORDER);
+            }
+            assert!(p.set_board_caps(caps), "{path}");
+            p
+        };
+        let set = |p: &mut Player, ch: usize, gpio: i32| {
+            let mut cfg = pb::SetHardwareConfig::default();
+            cfg.set_channel(ch as i32);
+            cfg.set_gpio(gpio);
+            cfg.set_commit(true);
+            // Not through the wire: the P4 lists more pins than this decoder holds.
+            let req = encode(&pb::ClientMessage { r#msg: Some(CMsg::SetHardwareConfig(cfg)) });
+            p.handle_frame(&req, 1, 1).and_then(|r| r.r#msg)
+        };
+        let shown = |p: &mut Player, ch: usize| p.hw_gpio(ch).expect("a pin");
+
+        // `gpio_pins { gpio: 0 safety: PIN_SAFETY_RECOMMENDED ... }`, one per line.
+        let text = std::fs::read_to_string(path.replace(".binaryproto", ".textproto")).expect(path);
+        let pin = |l: &str| l.split_whitespace().nth(3).and_then(|g| g.parse::<i32>().ok());
+        let rows = || text.lines().filter(|l| l.starts_with("gpio_pins {"));
+        let listed: Vec<i32> = rows().map(|l| pin(l).expect(l)).collect();
+        let good: Vec<i32> =
+            rows().filter(|l| l.contains("PIN_SAFETY_RECOMMENDED")).filter_map(pin).collect();
+        assert!(good.len() > 2, "{path}");
+        with_zero += usize::from(good.contains(&0));
+        for ch in 0..2 {
+            for &gpio in &good {
+                let away = *good.iter().find(|&&g| g != gpio).unwrap();
+                let mut p = start([gpio, gpio]);
+                for want in [away, gpio] {
+                    let reply = set(&mut p, ch, want);
+                    assert!(
+                        matches!(reply, Some(SMsg::HardwareConfigState(_))),
+                        "{path}: channel {ch} to GPIO {want}: {reply:?}"
+                    );
+                    assert_eq!(shown(&mut p, ch), want, "{path}: channel {ch}");
+                    // The firmware stores hw_gpio() and starts from it.
+                    let mut pins = [away; 2];
+                    pins[ch] = p.hw_gpio(ch).expect("a pin to store");
+                    let mut again = start(pins);
+                    assert_eq!(shown(&mut again, ch), want, "{path}: channel {ch}, restarted");
+                }
+            }
+            for gpio in (0..64).filter(|g| !listed.contains(g)) {
+                let mut p = start([good[1], good[1]]);
+                expect_error(set(&mut p, ch, gpio), "bad_message");
+                assert_eq!(shown(&mut p, ch), good[1], "{path}: channel {ch}");
+            }
+        }
+    }
+    assert_eq!(with_zero, 2, "both C6 boards recommend GPIO 0");
+}
+
 /// A pin the board lists but the lamp's radio, USB or flash hangs on is refused with a
 /// reason, on either channel, and changes nothing.
 #[test]
