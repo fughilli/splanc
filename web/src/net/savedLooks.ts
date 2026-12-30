@@ -7,7 +7,6 @@
  */
 
 import { fnv1a32 } from "./ledGroupsWire";
-import { looksCleanUp } from "./meshResend";
 
 /** proto SavedLookSet as decoded (proto3 leaves defaults out). */
 export interface SavedLookSetMessage {
@@ -116,26 +115,21 @@ export async function removeLooks(
   let removed = 0;
   let left = 0;
   let first = true;
-  const over = looksCleanUp.begin();
-  try {
-    for (let i = 0; i < keys.length; i += REMOVE_KEYS_MAX) {
-      const part = keys.slice(i, i + REMOVE_KEYS_MAX);
-      for (;;) {
-        if (!first) await pause(REMOVE_PAUSE_MS);
-        first = false;
-        const m = await c.removeSavedLooks(part);
-        removed += m.removed ?? 0;
-        onProgress?.(removed);
-        const remaining = m.remaining ?? 0;
-        if (remaining === 0) break;
-        if ((m.removed ?? 0) === 0) {
-          left += remaining;
-          break;
-        }
+  for (let i = 0; i < keys.length; i += REMOVE_KEYS_MAX) {
+    const part = keys.slice(i, i + REMOVE_KEYS_MAX);
+    for (;;) {
+      if (!first) await pause(REMOVE_PAUSE_MS);
+      first = false;
+      const m = await c.removeSavedLooks(part);
+      removed += m.removed ?? 0;
+      onProgress?.(removed);
+      const remaining = m.remaining ?? 0;
+      if (remaining === 0) break;
+      if ((m.removed ?? 0) === 0) {
+        left += remaining;
+        break;
       }
     }
-  } finally {
-    over();
   }
   return { removed, left };
 }

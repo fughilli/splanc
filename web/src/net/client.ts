@@ -41,6 +41,7 @@ import type {
   WelcomeMessage,
 } from "@ledmapper/protocol";
 import {
+  FX_DEBUG_ACTION,
   type ChunkAckMessage,
   type DeviceLogMessage,
   type GetDeviceLogMessage,
@@ -765,7 +766,7 @@ export class LedMapperClient {
    * answers that one. */
   private directMeshAwaits: string | null = null;
   private meshOp = 0;
-  /** Sends a change again to the lamps that missed it while looks are being removed. */
+  /** Sends a change again to the lamps that missed it. */
   private readonly resend: MeshResend;
   /** After such a refusal, live control goes to this fixture alone until then (this.now()),
    * then tries the mesh again (a member may be back). */
@@ -860,6 +861,7 @@ export class LedMapperClient {
     this.resend = new MeshResend({
       now: this.now,
       schedule: this.schedule,
+      ask: (m) => this.askWhatItHas(m),
       repeat: (m, nodes) => this.repeatOnMesh(m, nodes),
       report: (r) => {
         for (const fn of this.meshSubs) fn(r);
@@ -1538,7 +1540,10 @@ export class LedMapperClient {
     }
     this.checkFxbFormat(fxb);
     // A held load changes nothing yet: its set_effect resets the deck.
-    if (!hold) this.live.resetDeck(deck);
+    if (!hold) {
+      this.live.resetDeck(deck);
+      this.resend.sent({ type: "submit_effect", effectId, deck, durationMs: 12_000 } as unknown as ClientMessage, []);
+    }
     // A sharded upload goes out as upload_chunk frames: count it as activity here.
     for (const fn of this.activitySubs) fn();
     return this.sendChunked("EFFECT", {
@@ -1564,7 +1569,7 @@ export class LedMapperClient {
     const why = meshMemberSizeProblem(fxb, this.meshState_?.members ?? [], opts);
     if (why !== null) throw new ServerErrorReply("effect_too_large", why);
     this.live.resetDeck(opts.deck ?? 0);
-    this.resend.sent({ type: "submit_effect", deck: opts.deck ?? 0 } as unknown as ClientMessage, opts.nodes?.length ? opts.nodes : "all");
+    this.resend.sent({ type: "submit_effect", effectId, deck: opts.deck ?? 0, durationMs: 12_000 } as unknown as ClientMessage, opts.nodes?.length ? opts.nodes : "all", !opts.skipGateway);
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
     // Its own error{unsupported} (a fixture that can't be the gateway) goes to its waiter.
@@ -2300,7 +2305,7 @@ export class LedMapperClient {
     if (this.gatewayless()) throw this.noGatewayRefusal();
     const bytes = encodeClient(inner);
     const opId = this.nextMeshOp();
-    this.resend.sent(inner, opts.nodes?.length ? opts.nodes : "all");
+    this.resend.sent(inner, opts.nodes?.length ? opts.nodes : "all", !opts.skipGateway);
     this.resend.collect(opId, opts.timeoutMs ?? MESH_REPLY_MS);
     const wait = (opts.timeoutMs ?? 2000) + 3000;
     const wire = {
@@ -3219,6 +3224,10 @@ export class LedMapperClient {
       if (route.kind === "direct" && this.controlsMesh() && (MESH_RELAY_TYPES.has(msg.type as string) || !!extra?.has(msg.type as string))) {
         this.noteNoGateway();
       }
+      if (route.kind !== "wrap") {
+        this.resend.sent(msg, route.kind === "direct" ? [] : this.meshTargetNodes.length > 0 ? this.meshTargetNodes : "all");
+      }
+      if (this.sendingFor !== null) this.resend.asks(this.sendingFor, (msg as unknown as { effectId?: string }).effectId !== undefined && this.sendingFor === "effect_uniforms");
       if (route.kind !== "direct") this.noteRecent(msg);
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       const bytes = encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg);
@@ -3264,6 +3273,21 @@ export class LedMapperClient {
     return { ...(wire as unknown as Record<string, unknown>), opId: this.meshOp } as unknown as ClientMessage;
   }
 
+  /** Read what this lamp has now for what `msg` sets (net/meshResend.ts sees the answer). */
+  private async askWhatItHas(msg: ClientMessage): Promise<void> {
+    const { type, deck } = msg as unknown as { type: string; deck?: number };
+    if (type === "set_brightness" || type === "set_crossfade") {
+      await this.fxDebugControl({ action: FX_DEBUG_ACTION.status }, MESH_REPLY_MS);
+      return;
+    }
+    try {
+      await this.getEffectUniforms(undefined, deck ?? 0, MESH_REPLY_MS);
+    } catch (e) {
+      if (!(e instanceof ServerErrorReply) || e.code !== "no_effect") throw e;
+      this.resend.saw({ type: "effect_uniforms", deck: deck ?? 0 } as { type: string });
+    }
+  }
+
   /** Send `msg` once more, to these other lamps only (net/meshResend.ts). */
   private repeatOnMesh(msg: ClientMessage, nodes: number[]): number | null {
     if (this.sock?.readyState !== SOCKET_OPEN || this.gatewayless()) return null;
@@ -3294,6 +3318,7 @@ export class LedMapperClient {
   private dispatch(msg: ServerMessage): void {
     // The live-control channel paces on acks + legacy replies (consumes only acks).
     if (this.live.onServerMessage(msg as unknown as { type: string } & Record<string, unknown>)) return;
+    this.resend.saw(msg);
     if (msg.type === "time_sync_pong") {
       const w = this.pingWaiters.get(msg.t0);
       if (w) {
