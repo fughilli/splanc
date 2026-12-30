@@ -491,7 +491,12 @@ def walk_window(
     if ref is not None:
         time.sleep(max(0.0, ref[1] - time.monotonic() + 1.5))
     during = ft_timed(h, w_from, w_to)
-    outside = [x for x in ft_timed(h, since, t_done + 15) if not w_from <= x[0] <= w_to]
+    # A gap longer than the time from the walk's begin line to the line that reports it began
+    # before the walk: the write's last step (the whole-partition check) ends just before the
+    # walk begins, and its gap is reported in the walk's first line. It counts as outside.
+    before = [x for x in during if x[3] / 1000.0 > x[0] - t_begin]
+    during = [x for x in during if x not in before]
+    outside = [x for x in ft_timed(h, since, t_done + 15) if not w_from <= x[0] <= w_to] + before
     pairs = []  # (frames during, reference frames)
     if ref_start is not None:
         for at, fr, _, _ in during:
@@ -507,6 +512,7 @@ def walk_window(
         f"WALK after {what}: {t_done - t_begin:.1f} s; [ft] during (s from begin, frames, ach, lp) "
         f"{[(round(x[0] - t_begin, 1), *x[1:]) for x in during]}; frames vs reference {pairs}; "
         f"longest loop gap of the same window outside the walk {max((x[3] for x in outside), default=None)} ms"
+        f" (begun before the walk and reported in its lines: {[x[3] for x in before]})"
     )
     gap = max((x[3] for x in during), default=None)
     h.check(
