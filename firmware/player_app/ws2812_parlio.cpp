@@ -71,9 +71,11 @@ constexpr size_t padded(size_t bytes, int lanes) {
 }
 // Room for `max_leds` on one lane, plus the sequential layout's two padded
 // blocks (each with its own latch tail). The parallel layout (half the LEDs on
-// two lanes, a two-lane tail) fits in less.
+// two lanes, a two-lane tail) fits in less. Two blocks round up to a word one more time
+// than this sum does, so there is one more: without it a full buffer ended up to 4 bytes
+// past its end, in the next heap block's header.
 constexpr size_t buf_bytes(uint32_t max_leds) {
-  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane, 1) + padded(0, 1);
+  return padded(static_cast<size_t>(max_leds) * kBytesPerLedLane, 1) + padded(0, 1) + 4;
 }
 
 // One wire byte -> its 24 samples, first-transmitted sample in bit 0 (the unit
