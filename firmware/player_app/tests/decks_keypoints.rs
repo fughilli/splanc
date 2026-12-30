@@ -6,12 +6,13 @@
 //! set_uniforms cancels the morph. One test: the FFI state is process-global.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     encode_control_ack, lm_fx_a_is_black, lm_fx_last_deck, lm_fx_shade, lm_fx_update, lm_kp_commit, lm_kp_commit_frame,
-    lm_kp_set_store, lm_last_was_live_control, lm_player_handle, lm_player_init, lm_set_uniforms_commit,
+    lm_kp_set_store, lm_last_was_live_control, lm_looks_in_use, lm_player_handle, lm_player_init, lm_set_uniforms_commit,
     lm_take_control_ack, FEATURES, FX_TOPO_CAP,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
@@ -35,10 +36,16 @@ unsafe extern "C" fn st_read(name: *const u8, nl: usize, buf: *mut u8, cap: usiz
     }
 }
 
-unsafe extern "C" fn st_write(name: *const u8, nl: usize, buf: *const u8, len: usize) -> bool {
+/// The store refuses a new look (main.cpp kp_fs_write, below the reserve).
+static NO_ROOM: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn st_write(name: *const u8, nl: usize, buf: *const u8, len: usize) -> i32 {
+    if NO_ROOM.load(Ordering::Relaxed) {
+        return -2;
+    }
     let v = std::slice::from_raw_parts(buf, len).to_vec();
     STORE.lock().unwrap().as_mut().unwrap().insert(file_name(name, nl), v);
-    true
+    0
 }
 
 unsafe extern "C" fn st_remove(name: *const u8, nl: usize) {
@@ -222,6 +229,15 @@ fn decks_crossfade_and_keypoints() {
     set_uniforms(0, &[uv(3, &[1.0])], Some(false));
     assert_eq!(names(&list(0)), vec![(0, "red".into(), false), (1, "blue".into(), false)]);
     assert_eq!(err_code(save(0, "")), "bad_keypoint");
+    // No room for a new look: its own error, and nothing is stored.
+    NO_ROOM.store(true, Ordering::Relaxed);
+    assert_eq!(err_code(save(0, "green")), "keypoint_no_space");
+    NO_ROOM.store(false, Ordering::Relaxed);
+    assert_eq!(names(&list(0)).len(), 2);
+    // Of these effects, the lamp holds the one on the deck.
+    let key = ledmapper_keypoint::fnv1a(b"solid");
+    let keys = [1, key, 2, key];
+    assert_eq!(unsafe { lm_looks_in_use(keys.as_ptr(), keys.len()) }, 0b1010);
 
     // get_keypoint: by name + resolved to slots.
     let mut g = pb::GetKeypoint::default();
