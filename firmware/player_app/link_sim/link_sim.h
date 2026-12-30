@@ -45,6 +45,11 @@ void set_p4_out_of_dma(bool out);
 // boot(), with the P4 out of internal DMA memory from its first allocation on.
 bool boot_p4_out_of_dma();
 
+// The next `n` tries to get a big PSRAM block (1 MB up) fail.
+void fail_big_psram(int n);
+// From the end of the P4's start on (maps, effects and textures loaded), no big block is left.
+void set_psram_full_once_started(bool full);
+
 // The C6 runs a front-end image other than the one the P4 carries, and the P4's reflash
 // of it fails (a board whose C6 can't be put into its downloader, an older front end).
 // Set it before boot().

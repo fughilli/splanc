@@ -1002,6 +1002,60 @@ static void front_end_proven(int64_t now) {
   if (c6dfu_nvs_get_u8("inst")) c6dfu_nvs_set_u8("inst", 0);
 }
 
+// -- The block a front end is unpacked into (about 1.8 MB of PSRAM), held while the C6 is
+// written. Taken before anything is done to the C6: without it the C6 keeps what it runs.
+//
+// From the first moment a C6 may be left without a front end until one is in place, NVS
+// "cut" holds the block's size. A start that finds it (the power went in between: this lamp
+// has no radio) takes the block first of all, before maps, effects and textures
+// (link_reserve_buffers), and keeps it until the front end is back.
+static uint8_t *g_unpack = nullptr;
+static size_t g_unpack_cap = 0;
+constexpr size_t kUnpackSpare = 64 * 1024;  // for the bundle of another P4 image, at the next start
+constexpr int64_t kUnpackRetryUs = 30LL * 1000 * 1000;
+constexpr int C6_UPDATE_NO_ROOM = -32;  // no such block right now: nothing touched
+
+static bool unpack_block_take(size_t need) {
+  static bool told = false;
+  if (g_unpack && g_unpack_cap >= need) return true;
+  c6_unpack_lend(nullptr, 0);
+  heap_caps_free(g_unpack);
+  g_unpack = nullptr;
+  g_unpack_cap = 0;
+  const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  uint8_t *p = static_cast<uint8_t *>(heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  printf("[link] %u B of PSRAM to unpack the C6's front end: %s (largest free block %u B)\n", (unsigned)need,
+         p ? "taken" : "NOT there, trying again in 30 s", (unsigned)largest);
+  if (!p) {
+    // Once until it works: the event list is short.
+    if (!told && lm_incident_capture) lm_incident_capture(lm_incident::kAllocFail, "c6_unpack", (int32_t)need, 0);
+    told = true;
+    return false;
+  }
+  told = false;
+  g_unpack = p;
+  g_unpack_cap = need;
+  c6_unpack_lend(p, need);
+  return true;
+}
+static void unpack_block_drop() {
+  c6_unpack_lend(nullptr, 0);
+  heap_caps_free(g_unpack);
+  g_unpack = nullptr;
+  g_unpack_cap = 0;
+}
+// The C6 may be without a front end from here on.
+static void c6_write_begins() { c6dfu_nvs_set_u32("cut", (uint32_t)g_unpack_cap); }
+static void c6_rom_write_begins() {
+  c6_mark_bodged();
+  c6_write_begins();
+}
+// Its HELLO: it has one. Not at the end of the write: one that doesn't start is written again.
+static void c6_has_front_end() {
+  c6dfu_nvs_set_u32("cut", 0);
+  unpack_block_drop();
+}
+
 // Bring a C6 of ours onto the front end this P4 carries, through its flasher app (§2):
 //   C6_VIA_FLASHER   the flasher already runs (its HELLO);
 //   C6_VIA_COMMAND   the front end (LK_FE_DFU) is told to restart into it, on the open link;
@@ -1012,7 +1066,13 @@ static void front_end_proven(int64_t now) {
 // The link is closed on return; 0 once the new front end has been booted.
 constexpr int kRomEntries = 4;
 enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
+static int c6_update_with_block(C6Via via);
 static int c6_update(C6Via via) {
+  const int rc = c6_update_with_block(via);
+  if (c6dfu_nvs_get_u32("cut") == 0) unpack_block_drop();  // the C6 was left as it was
+  return rc;
+}
+static int c6_update_with_block(C6Via via) {
   if (!c6_bundle_app_sha(carried_bundle())) {
     printf("[link] no C6 front end on this P4: not updating the C6\n");
     return C6DFU_R_BUNDLE;
@@ -1021,6 +1081,7 @@ static int c6_update(C6Via via) {
   bool previous = false;
   const C6Bundle bundle = bundle_to_install(&previous);
   if (!bundle.data) return C6_UPDATE_LATER;
+  if (!unpack_block_take(c6_unpack_need(bundle) + kUnpackSpare)) return C6_UPDATE_NO_ROOM;
   if (via == C6_VIA_ROM) {
     g_up = false;
     sdio_close();
@@ -1033,13 +1094,15 @@ static int c6_update(C6Via via) {
     int rc = C6_FLASH_NO_CARD;
     g_rom_entries = 0;
     for (int entry = 1; entry <= kRomEntries && c6_flash_no_downloader(rc); entry++) {
-      rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap, c6_mark_bodged);
+      rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap,
+                             c6_rom_write_begins);
       const uint32_t what = !c6_flash_no_downloader(rc) ? (rc == -1 || rc == -2 ? 6 : 1) : (uint32_t)(C6_FLASH_NO_CARD - rc) + 2;
       g_rom_entries = g_rom_entries << 4 | what;
       printf("[link] C6 ROM through IO9, entry %d of %d: %s (%d)\n", entry, kRomEntries,
              what == 1 ? "it answered" : "no answer", rc);
     }
     rom_entries_keep();
+    if (rc == C6_FLASH_WRONG_LAYOUT) c6dfu_nvs_set_u32("cut", 0);  // nothing was written
     // Nothing was written before the ROM answered: a miss isn't a failed install.
     if (!c6_flash_no_downloader(rc) && rc != C6_FLASH_WRONG_LAYOUT) note_install(rc, previous);
     g_stream_len = 0;
@@ -1048,6 +1111,9 @@ static int c6_update(C6Via via) {
            (unsigned)free0, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     return rc;
   }
+  // Told to restart into its flasher, or strapped into it, the C6 stays there until a front end
+  // is written: a cut from here on leaves the lamp without its radio.
+  c6_write_begins();
   if (via == C6_VIA_COMMAND && g_essl) {
     // send_msg sends nothing on a link that isn't up, and a front end about to be replaced
     // never got that far (rig-5 board B: the command was silently dropped).
@@ -1177,6 +1243,14 @@ bool link_reserve_buffers(void) {
   };
   if (!g_tx_mux) g_tx_mux = xSemaphoreCreateMutex();
   const bool msg = take(g_msg, kMsgCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  static bool looked = false;
+  if (!looked) {
+    looked = true;
+    if (const uint32_t need = c6dfu_nvs_get_u32("cut")) {
+      printf("[link] the last C6 update was cut off: its memory first\n");
+      unpack_block_take(need);
+    }
+  }
   return g_tx_mux && msg;
 }
 
@@ -1215,6 +1289,7 @@ void netstack_setup(void) {
   if (flasher || dfu_capable) c6_mark_ours();
   if (g_c6_sha_valid && !flasher) {
     g_up = true;
+    c6_has_front_end();
     if (!want) {
       // No front end to install (carried_bundle logged why): use whatever answers.
       printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x; this P4 holds no front end to compare\n",
@@ -1255,6 +1330,14 @@ static void sdio_retry() {
   next = now + backoff_us;
   g_c6_sha_valid = false;
   ++misses;
+  // No room to unpack the front end: the same again in 30 s, whatever the backoff has grown to.
+  // The lights run on meanwhile (the render task).
+  const auto no_room = [&](int rc) {
+    if (rc != C6_UPDATE_NO_ROOM) return false;
+    g_recover_now = true;
+    next = esp_timer_get_time() + kUnpackRetryUs;
+    return true;
+  };
   const bool in_a_row = installs_in_a_row();
   const int recover_every = in_a_row ? 3 : 6;
   if (g_recover_now) {
@@ -1263,13 +1346,18 @@ static void sdio_retry() {
     printf("[link] %s: bringing the front end back\n",
            g_in_flasher_at_start ? "the C6 is in its flasher" : "no front end on SDIO");
     const int rc = c6_update(g_in_flasher_at_start ? C6_VIA_FLASHER : c6_is_ours() ? C6_VIA_STRAP : C6_VIA_ROM);
+    if (no_room(rc)) return;
     g_after_update |= rc == 0;
   } else if (c6_is_ours() && misses % recover_every == 0) {
     printf("[link] front end still not answering: recovering the C6 through its flasher\n");
-    g_after_update |= c6_update(C6_VIA_STRAP) == 0;
+    const int rc = c6_update(C6_VIA_STRAP);
+    if (no_room(rc)) return;
+    g_after_update |= rc == 0;
   } else if (!c6_is_ours() && c6_is_bodged() && misses % recover_every == 0) {
     printf("[link] front end still not answering: writing it again through the ROM (IO9)\n");
-    g_after_update |= c6_update(C6_VIA_ROM) == 0;
+    const int rc = c6_update(C6_VIA_ROM);
+    if (no_room(rc)) return;
+    g_after_update |= rc == 0;
   } else if ((c6_is_ours() || c6_is_bodged()) && misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
@@ -1289,14 +1377,17 @@ static void sdio_retry() {
     c6_mark_ours();
     // rollback_knows_flasher() (carried_bundle.cpp) looks for this line's text in an app slot.
     printf("[link] the C6 is in its flasher: installing the front end\n");
-    if (c6_update(C6_VIA_FLASHER) == 0) {
+    const int rc = c6_update(C6_VIA_FLASHER);
+    if (rc == 0) {
       g_after_update = true;
       next = esp_timer_get_time();  // look for the new front end's HELLO right away
     } else {
+      if (no_room(rc)) g_in_flasher_at_start = true;
       sdio_close();
     }
   } else if (g_c6_sha_valid) {
     g_up = true;
+    c6_has_front_end();
     misses = 0;
     backoff_us = 5 * 1000 * 1000;
     printf("[link] C6 front end up over SDIO (image %02x%02x%02x%02x)\n", g_c6_sha[0], g_c6_sha[1], g_c6_sha[2],
@@ -1390,12 +1481,19 @@ static bool front_end_update_poll(int64_t now) {
     if (!lm_link_schedule_quiet(kOlderQuietMs)) return false;
   }
   if (!g_c6_sha_valid) return false;  // the link is being opened again: what runs now?
+  if (!unpack_block_take(c6_unpack_need(carried_bundle()) + kUnpackSpare)) {
+    g_fe_due_us = now + kUnpackRetryUs;  // the front end that runs keeps the link
+    return false;
+  }
   g_fe_due_us = 0;
   lm_link_frontend_update_due(false);
   if (c6dfu_nvs_get_u8("older_w")) c6dfu_nvs_set_u8("older_w", 0);
   uint8_t want[32];
   const uint8_t *sha = c6_bundle_app_sha(carried_bundle());
-  if (!sha) return false;
+  if (!sha) {
+    unpack_block_drop();
+    return false;
+  }
   memcpy(want, sha, sizeof want);
   const int64_t t0 = esp_timer_get_time();
   const bool command = (g_c6_features & LK_FE_DFU) != 0;
@@ -1409,6 +1507,7 @@ static bool front_end_update_poll(int64_t now) {
     c6_update_older(want);
     g_after_update = true;
   }
+  if (c6dfu_nvs_get_u32("cut") == 0) unpack_block_drop();
   g_host_seen_us = 0;
   g_session = 0;
   drop_all_srcs();

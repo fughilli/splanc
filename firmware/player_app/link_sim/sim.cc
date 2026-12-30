@@ -392,6 +392,19 @@ const uint8_t *c6_bundle_app_sha(const C6Bundle &b) {
   const bool other = b.data == kPreviousBundle ? !g_p4_is_other : g_p4_is_other;
   return other ? kOtherSha : kSha;
 }
+// Unpacking takes one block, as the real one does; the stand-in only checks it was lent.
+static size_t g_lent_block = 0;
+size_t c6_unpack_need(const C6Bundle &) { return 1800 * 1024; }
+void c6_unpack_lend(uint8_t *block, size_t cap) { g_lent_block = block ? cap : 0; }
+void c6_unpack_free(uint8_t *) {}
+static int g_big_fails = 0;
+static bool g_full_once_started = false;
+bool no_big_psram(size_t n, uint32_t caps) {
+  if (!(caps & MALLOC_CAP_SPIRAM) || n < 1024 * 1024) return false;
+  if (g_full_once_started && g_p4_up) return true;
+  if (g_big_fails > 0) return g_big_fails-- > 0;
+  return false;
+}
 // carried_bundle.h: on the lamp, found in flash; here, the stand-in above.
 void carried_bundle_init() {}
 C6Bundle carried_bundle() { return {c6_bundle_bin, c6_bundle_bin_len}; }
@@ -429,12 +442,16 @@ int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &b, int (*)(const char 
   }
   if (rom_answered) rom_answered();
   if (!g_board.huge_app) return C6_FLASH_WRONG_LAYOUT;
+  if (g_lent_block < c6_unpack_need(b)) return -2;
   if (g_cut_next_rom_write) {
     // The power goes in the middle of writing app0: the C6 has no front end left.
     g_cut_next_rom_write = false;
     g_c6_torn = true;
     return -120;
   }
+  g_c6_torn = true;
+  cut_here(linksim::Cut::kErase);
+  cut_here(linksim::Cut::kWrite);
   g_updates.rom_writes++;
   g_c6_other = is_other(b);
   g_c6_torn = false;
@@ -465,6 +482,7 @@ void c6dfu_lend_buffers(uint8_t *, size_t, uint8_t *, size_t) {}
 // bench's writes took 8 to 11 s in all.
 int c6dfu_install(const C6Bundle &b, C6Log) {
   if (!g_in_flasher) return C6DFU_R_NO_FLASHER;
+  if (g_lent_block < c6_unpack_need(b)) return C6DFU_R_BUNDLE;
   g_updates.flasher_installs++;
   if (g_c6_torn || g_c6_other != is_other(b)) {
     g_updates.app_writes++;
@@ -613,6 +631,9 @@ bool boot() {
   run_ms(50);
   return up && frontend_p4_up();
 }
+
+void fail_big_psram(int n) { g_big_fails = n; }
+void set_psram_full_once_started(bool full) { g_full_once_started = full; }
 
 bool boot_p4_out_of_dma() {
   if (!frontend_link_begin()) return false;

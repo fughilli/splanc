@@ -176,7 +176,7 @@ bool unpacks_whole(const C6Bundle &b) {
   esp_rom_md5_init(&c);
   esp_rom_md5_update(&c, img, size);
   esp_rom_md5_final(got, &c);
-  heap_caps_free(img);
+  c6_unpack_free(img);
   return memcmp(got, want, 16) == 0;
 }
 
