@@ -58,7 +58,8 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
 // main.cpp (mesh_blob.rs's contract on a C6 player; here the front end's mesh asks over the
 // link, LK_MESH_REQ): stage a shared effect for the render task, its outcome, forget it, the
 // persisted deck-A frame, and the time base (op 0: get, try-lock).
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced);
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced);
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame);
 extern "C" void lm_mesh_staged_cancel();
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap);
@@ -550,7 +551,7 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
         } else {
           memcpy(copy, msg + LK_STAGE_HDR, n);
           const uint8_t *replaced = nullptr;
-          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, &replaced);
+          r = (int8_t)lm_mesh_stage(copy, (uint32_t)n, at, esp_timer_get_time(), &replaced);
           if (r == 1) {
             for (int i = 0; i < g_n_staged; i++) {
               if (replaced && g_staged[i].copy == replaced) {
