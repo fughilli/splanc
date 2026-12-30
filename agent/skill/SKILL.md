@@ -191,8 +191,11 @@ effect:
      (`export float spin : topic "rock/spin";`); `deploy_effect` with `nodes:
 [<lamp nodes>]` for the subscriber effect. No `players` needed.
   3. `publish_topic` with `nodes: [<rock node>]`: `scope: "mesh"` when a lamp is
-     more than one hop away, `hz` (≤ 50; 0 stops it), `prefix` (≤ 4 bytes keeps
-     all seven IMU topics in one packet; subscribers then name `"rock/imu/..."`).
+     more than one hop away, `hz` (≤ 50; 0 stops it), `prefix` (subscribers then
+     name `"rock/imu/..."`). A packet holds the seven IMU topics with a prefix of
+     ≤ 4 bytes, ≤ 2 with a tap counter next to them. Past that the topics take
+     turns, so each comes less often than `hz` (`list_topics` shows the rate).
+     Firmware before 1.20.0 never sends those that don't fit: keep to the limit.
      Settings not given go back to the defaults (20 Hz, one hop, no prefix).
      `publish_topic` with `name` and `values` sets a topic on every lamp by hand
      (a cue for effects that follow it; a real publisher overwrites it).

@@ -517,6 +517,8 @@ unsafe fn publish_new(name: &[u8], width: u8) -> Option<usize> {
 unsafe fn out_publish(name: &[u8], vals: &[f32]) {
     let out = &mut *addr_of_mut!(OUT);
     let k = match out[..OUT_LEN].iter().position(|o| &o.name[..o.name_len as usize] == name) {
+        // Every poll publishes; the counter counts changes (the mesh sends on them).
+        Some(k) if out[k].width as usize == vals.len() && out[k].vals[..vals.len()] == *vals => return,
         Some(k) => k,
         None if OUT_LEN < OUT_CAP => {
             OUT_LEN += 1;
@@ -748,8 +750,8 @@ pub extern "C" fn lm_topic_forget_mesh() {
 }
 
 /// Locally published topic `k` (a driver export named `a/b`) for the mesh to send: its name
-/// into `name` (`NAME_MAX` bytes), its values into `vals` (`VALS_MAX` floats), and its
-/// publication counter into `gen` (the mesh sends on change). Returns the width, 0 past the
+/// into `name` (`NAME_MAX` bytes), its values into `vals` (`VALS_MAX` floats), and the count
+/// of its changes into `gen` (the mesh sends on change). Returns the width, 0 past the
 /// last (or when a publish raced the read: the caller tries again at its next tick).
 ///
 /// # Safety

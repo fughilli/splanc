@@ -739,3 +739,38 @@ void poll() { t = t + 1.0; spin = vec3(t, 0.0, 0.0); raw = t; }
     assert_eq!(c.exports[0].name, "spin", "the program still writes it by its identifier");
     assert!(compile("export float x : 0..1;\nvoid poll() { x = 1.0; }\n").is_err(), "only `: topic` on an export");
 }
+
+/// The pool and the mesh's topics carry floats: an `export int` is published as its number,
+/// not as the int's raw bits (which read as ~0), on every way out of poll().
+#[test]
+fn int_export_is_published_as_a_float() {
+    let _one = POLL.lock().unwrap_or_else(|e| e.into_inner());
+    let c = compile(
+        "export int taps : topic \"pad/taps\";
+         export float after;
+         void poll() {
+           int n = i2c_read8(49, 4);
+           if (n >= 0) { taps = n; }
+           if (n == 7) { return; }
+           after = float(taps) + 0.5;
+         }",
+    )
+    .unwrap();
+    let ex = &c.exports[0];
+    assert_eq!((ex.topic.as_deref(), ex.width()), (Some("pad/taps"), 1));
+    let mut vm = Vm::new();
+    let mut bus = RegBus { present: vec![0x31], ..Default::default() };
+    let mut value = |bus: &mut RegBus, n: u8| {
+        bus.regs.insert((0x31, 4), n);
+        assert_eq!(poll(&mut vm, &c.fxb, bus), Outcome::Ok);
+        let (mut a, mut b) = ([0.0f32], [0.0f32]);
+        vm.export(c.exports[0].slot as usize, &mut a);
+        vm.export(c.exports[1].slot as usize, &mut b);
+        (a[0], b[0])
+    };
+    assert_eq!(value(&mut bus, 5), (5.0, 5.5));
+    assert_eq!(value(&mut bus, 7), (7.0, 5.5)); // the early return
+    assert_eq!(value(&mut bus, 255), (255.0, 255.5));
+    bus.present.clear(); // no answer: the last count stays
+    assert_eq!(value(&mut bus, 9), (255.0, 255.5));
+}
