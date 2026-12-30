@@ -22,6 +22,7 @@ py_library(
         "dut_ble_name.py",  # the reserved C6's BLE name from its (port-resolved) serial
         "ensure_phone_on_ap.py",
         "fixture_restore.py",
+        "ios_native_check.py",  # is the native part from the commit under test?
         "ios_serial_diag.py",  # mac_dut.py's app reset
         "ios_ui.py",
         "journey_runner.py",
@@ -104,6 +105,7 @@ py_binary(
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "//solver:solver_web",
         "//web:dist",
+        "//web:ios_native_src",
     ],
     imports = ["."],
     main = "ios_reservation.py",
@@ -140,6 +142,7 @@ py_test(
         "//firmware/player_app:esp32c6_netstack_flashbundle",
         "//solver:solver_web",
         "//web:dist",
+        "//web:ios_native_src",
     ],
     imports = ["."],
     main = "ios_journeys.py",
@@ -375,6 +378,20 @@ py_binary(
         "manual",
     ],
     deps = ["//pi/hitl/harness"],
+)
+
+# The iPhone lane's check that both parts of the app come from the same source.
+py_test(
+    name = "ios_native_check_test",
+    srcs = [
+        "ios_native_check.py",
+        "ios_native_check_test.py",
+        "ios_reservation.py",
+    ],
+    data = ["//web:ios_native_src"],
+    imports = ["."],
+    main = "ios_native_check_test.py",
+    deps = ["@rules_python//python/runfiles"],
 )
 
 py_test(
