@@ -368,7 +368,7 @@ void ota_app_restore_version() {
 }
 
 bool ota_app_pending() { return g_pending != kNotPending; }
-bool ota_app_receiving() { return false; }  // the loader receives it, not the app
+uint32_t ota_app_progress() { return 0; }  // the loader receives it, not the app
 
 bool ota_app_proven() {
   return ota_layout() && !ota_app_pending() && strcmp(g_last, "ok") == 0;

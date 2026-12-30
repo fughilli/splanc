@@ -509,7 +509,7 @@ fn kiosk_flow() {
     assert!(!unsafe { lm_kiosk_enabled() });
 }
 
-/// The P4's bare start (#2435): status (hello, get_ota_status) and the update arms pass, from
+/// The P4's bare start (#2435): status (hello, time_sync_ping, get_ota_status) and the update arms pass, from
 /// anyone; everything else, ota_reboot and every setting included, is refused "bare_start".
 #[test]
 fn bare_start_gate() {
@@ -531,10 +531,10 @@ fn bare_start_gate() {
         assert!(g >= 0);
         (g, out)
     };
-    for arm in [1, 70, 71, 72, 73, 74] {
+    for arm in [1, 2, 70, 71, 72, 73, 74] {
         assert_eq!(gate(arm).0, 0, "arm {arm} passes");
     }
-    for arm in (2..400).filter(|a| ![70, 71, 72, 73, 74].contains(a)) {
+    for arm in (3..400).filter(|a| ![70, 71, 72, 73, 74].contains(a)) {
         let (g, out) = gate(arm);
         assert!(g > 0, "arm {arm} refused");
         assert_eq!(err_code(decode_reply(&out[..g as usize])), "bare_start", "arm {arm}");

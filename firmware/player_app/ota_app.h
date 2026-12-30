@@ -25,8 +25,10 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased, bool reachable
 // This boot is a freshly installed update still awaiting confirmation (pending verify, or on
 // the app's own trial).
 bool ota_app_pending();
-// An update is being received (the P4: ota_begin taken, the image arriving).
-bool ota_app_receiving();
+// Counts each step of an update being received (the P4: an ota_begin taken, a chunk written):
+// a change since the last look means an update moved on. 0 for ever on the C6 (its loader
+// receives updates).
+uint32_t ota_app_progress();
 
 // This image passed its trial start: no trial is running and the last result is "ok" (not
 // "unconfirmed", which was kept with something missing). "ok" is written at once for a lamp

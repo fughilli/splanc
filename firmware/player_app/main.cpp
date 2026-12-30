@@ -8428,14 +8428,13 @@ static void bare_start_setup() {
 // way back (a trial normal start once nothing has gone on for a while).
 static void bare_start_loop() {
   netstack_loop();
-  static uint32_t s_conns = 0;
-  const uint32_t conns = link_kiosk_conns();
-  const bool receiving = ota_app_receiving();
-  // A client that connects (a new session) or an update that begins or moves on starts the
-  // pause again; one that only stays connected holds it off for kBareHoldMs at most.
-  const bool active = (conns & ~s_conns) != 0 || receiving;
-  s_conns = conns;
-  safe_start_poll(link_front_end_up(), false, false, conns != 0 || receiving, active);
+  // After the pause, an update reaching new offsets holds the trial off for kBareUpdateHoldMs at
+  // most, connected clients for kBareHoldMs, all of them together (safe_start_core.h).
+  static uint32_t s_progress = 0;
+  const uint32_t progress = ota_app_progress();
+  const bool active = progress != s_progress;
+  s_progress = progress;
+  safe_start_poll(link_front_end_up(), false, false, link_kiosk_conns() != 0, active);
   ota_app_poll(false, true, true);
   vTaskDelay(pdMS_TO_TICKS(5));
 }
@@ -8550,11 +8549,26 @@ void setup() {
     return;
   }
 #if defined(LM_P4_CRASH_UNLESS_BARE)
-  // TEST IMAGE (#2435 board proof): every normal and safe start crashes here, as a
-  // confirmed image that crashes early would. Never shipped.
-  Serial.printf("[safe] test image: crashing on purpose (start=%s)\n", safe_start_active() ? "safe" : "normal");
-  Serial.flush();
-  abort();
+  // TEST IMAGE (#2435 board proof): every normal and safe start crashes here, 4 s in, as a
+  // confirmed image that crashes early would. Never shipped. The loop ends by itself even
+  // if the bare start never came: after 16 crashes in a row (an RTC count of its own,
+  // cleared by a power cut) it stops crashing and runs on.
+  {
+    static RTC_NOINIT_ATTR uint32_t crash_magic, crash_n;
+    if (crash_magic != 0xC4A5B00Fu) {
+      crash_magic = 0xC4A5B00Fu;
+      crash_n = 0;
+    }
+    if (crash_n < 16) {
+      crash_n++;
+      Serial.printf("[safe] test image: crashing on purpose in 4 s (start=%s, crash %u of 16)\n",
+                    safe_start_active() ? "safe" : "normal", (unsigned)crash_n);
+      Serial.flush();
+      vTaskDelay(pdMS_TO_TICKS(4000));
+      abort();
+    }
+    Serial.printf("[safe] test image: 16 crashes, no bare start: running on\n");
+  }
 #endif
   if (safe_start_active() && g_n_modules > 0) {
     g_n_modules = 0;
