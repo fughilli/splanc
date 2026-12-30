@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6671,
+    "test_cases": 6674,
     "test_cases_owned": 1162,
-    "test_cases_unowned": 5509,
+    "test_cases_unowned": 5512,
     "test_cases_quarantined": 0,
     "gaps": 231
   },
@@ -4529,7 +4529,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1889,
+        "cases": 1892,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -43577,6 +43577,16 @@
       "file": "pi/hitl/tests/test_sim_lane.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_first_attempts_and_hardware_revision",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_lane::test_first_attempts_and_hardware_revision",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_main_always_exits_zero",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_sim_lane::test_main_always_exits_zero",
@@ -43590,6 +43600,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_named_tests_run_once_whatever_their_mark",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_sim_lane::test_named_tests_run_once_whatever_their_mark",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_opt_in_smoke_requires_complete_first_attempts",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_lane::test_opt_in_smoke_requires_complete_first_attempts",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -43650,6 +43670,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_shards_are_balanced_by_time_and_lose_nothing_but_not_run",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_sim_lane::test_shards_are_balanced_by_time_and_lose_nothing_but_not_run",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_sim_lane.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_sim_lane::test_simulated_board_selects_the_supermini_descriptor_without_a_rig",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_sim_lane::test_simulated_board_selects_the_supermini_descriptor_without_a_rig",
       "owner": null,
       "via": null,
       "status": "passed",
