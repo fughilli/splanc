@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Firmware updates over the air (split loader + app) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -536,7 +536,10 @@ is the same mechanism the swarm loader uses.</p>
      <span class="n">own</span> <span class="n">TLS</span> <span class="n">identity</span> <span class="p">(</span><span class="n">littlefs</span> <span class="o">/</span><span class="n">lfs</span><span class="o">/</span><span class="n">tls_id</span><span class="o">.</span><span class="n">bin</span><span class="p">),</span> <span class="n">answer</span> <span class="n">mDNS</span> <span class="p">(</span><span class="n">_splanc</span><span class="o">.</span><span class="n">_tcp</span><span class="p">,</span> <span class="n">TXT</span>
      <span class="n">mode</span><span class="o">=</span><span class="n">loader</span><span class="p">),</span> <span class="n">take</span> <span class="n">an</span> <span class="n">image</span> <span class="p">(</span><span class="n">ota_begin</span><span class="o">/</span><span class="n">ota_chunk</span><span class="o">/</span><span class="n">ota_finish</span><span class="p">)</span><span class="o">.</span>
      <span class="n">Back</span> <span class="n">to</span> <span class="n">the</span> <span class="n">app</span> <span class="n">after</span> <span class="mi">5</span> <span class="nb">min</span> <span class="k">with</span> <span class="n">nothing</span> <span class="n">going</span> <span class="n">on</span><span class="p">,</span> <span class="n">whatever</span> <span class="n">the</span> <span class="n">reason</span><span class="p">,</span> <span class="k">if</span> <span class="n">it</span> <span class="n">verifies</span><span class="p">;</span>
-     <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span> <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span> <span class="n">Without</span> <span class="n">an</span> <span class="n">intact</span> <span class="n">app</span> <span class="n">it</span> <span class="n">stays</span><span class="p">,</span> <span class="n">without</span> <span class="n">a</span> <span class="n">limit</span><span class="o">.</span>
+     <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span> <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span> <span class="n">Clients</span> <span class="n">that</span> <span class="n">connect</span> <span class="ow">or</span> <span class="n">offer</span> <span class="n">again</span> <span class="n">put</span> <span class="n">this</span> <span class="n">off</span> <span class="n">to</span> <span class="mi">15</span> <span class="nb">min</span>
+     <span class="n">after</span> <span class="n">the</span> <span class="n">loader</span><span class="s1">&#39;s start at most (after a refusal not at all); only an image that really</span>
+     <span class="n">comes</span> <span class="ow">in</span> <span class="n">puts</span> <span class="n">it</span> <span class="n">off</span> <span class="n">further</span> <span class="p">(</span><span class="n">idle_return</span><span class="o">.</span><span class="n">h</span><span class="p">)</span><span class="o">.</span> <span class="n">Without</span> <span class="n">an</span> <span class="n">intact</span> <span class="n">app</span> <span class="n">it</span> <span class="n">stays</span><span class="p">,</span> <span class="n">without</span> <span class="n">a</span>
+     <span class="n">limit</span><span class="o">.</span>
 
 <span class="n">app</span> <span class="p">(</span><span class="n">firmware</span><span class="o">/</span><span class="n">player_app</span><span class="o">/</span><span class="n">ota_app</span><span class="o">.</span><span class="n">cpp</span><span class="p">):</span>
   <span class="n">boot</span><span class="p">,</span> <span class="n">first</span> <span class="n">thing</span> <span class="ow">in</span> <span class="n">setup</span><span class="p">():</span> <span class="n">the</span> <span class="n">trial</span> <span class="p">(</span><span class="n">trial</span><span class="o">.</span><span class="n">h</span><span class="p">,</span> <span class="s2">&quot;The app&#39;s own trial&quot;</span> <span class="n">below</span><span class="p">):</span> <span class="n">clear</span> <span class="n">the</span>
@@ -726,8 +729,20 @@ visited) until a loader is written. The same holds for a write begun but not sta
 loader written over the air (rare, and that write is always allowed, over any link).</p></li>
 </ul>
 <p><strong>The record against the partition.</strong> A cable install (web flasher) keeps NVS, so the write
-record can outlive the loader it describes. Each start, and before each loader write, the
-record is checked against the partition by chain head (<code class="docutils literal notranslate"><span class="pre">reconcile</span></code>): a verifying loader that
+record can outlive the loader it describes. The record is checked against the whole
+partition by chain head (<code class="docutils literal notranslate"><span class="pre">reconcile</span></code>, about 1 s for a whole loader on a C6) before each
+loader write, at a start after a write (a Writing or Written record), and right before every
+app update hands over to the loader (the lamp is about to go dark anyway). A start with no
+record or a proven one reads nothing (<code class="docutils literal notranslate"><span class="pre">start_reads_head</span></code>): nothing over the air changed the
+partition since, and a cable install is caught before the next hand-over, where a loader that
+changed since the record or the own note answers <code class="docutils literal notranslate"><span class="pre">loader_changed</span></code> (no hand-over, the app keeps
+running; it is noted as the lamp’s own, so the next offer goes) and one that doesn’t verify
+answers <code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code>. So that no check stops the app’s loop for a second (control and
+status answers wait on it), the heads for the sizes the record and the own note name are read
+a block per loop pass after each start and after each write (<code class="docutils literal notranslate"><span class="pre">HeadWalk</span></code>); a check finds them
+there, and reads the partition itself only when they aren’t ready yet. Any write to the
+partition drops them; a cable install restarts the lamp, so it can’t leave a stale one. The
+check itself: a verifying loader that
 isn’t the record’s drops the record (it came by cable); every block in but the last store
 failed marks it written; no record with the lamp’s own loader noted needs the partition to
 be that loader (else, if it verifies, it came by cable and is noted as the lamp’s own; if
@@ -749,7 +764,7 @@ touched the partition since the loader the lamp came with.</p>
 <td><p>none needed; the write resumes later</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>Half written</strong> (power cut, link lost), or the partition doesn’t verify</p></td>
-<td><p>no hand-over to the loader; an app update is refused (<code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code>); the app keeps running (“forget Wi-Fi” is to wait here, about 12 min over Bluetooth: not wired yet, <code class="docutils literal notranslate"><span class="pre">ota_app_forget_wifi_wait_ms</span></code> has no caller at this version)</p></td>
+<td><p>no hand-over to the loader; an app update is refused (<code class="docutils literal notranslate"><span class="pre">loader_unproven</span></code>); the app keeps running. A “forget Wi-Fi” wait is not wired at this version (<code class="docutils literal notranslate"><span class="pre">ota_app_forget_wifi_wait_ms</span></code> has no caller): the lamp has no command that forgets its Wi-Fi; Wi-Fi details change only by setting the lamp up again over Bluetooth, which stays reachable, and a half-written loader may be finished over Bluetooth (any flash size, no good starts needed) or over the new Wi-Fi; a power cut on the way keeps the record, and the same package resumes (host test <code class="docutils literal notranslate"><span class="pre">new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi</span></code>)</p></td>
 <td><p>finish the write, or write another loader, over Wi-Fi or Bluetooth (Bluetooth allowed here even on 4 MB)</p></td>
 </tr>
 <tr class="row-even"><td><p>Written, not yet started here</p></td>
