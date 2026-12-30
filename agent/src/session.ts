@@ -887,6 +887,22 @@ export class DeviceSession {
     };
   }
 
+  /** Why the running effect's controls aren't known: it has more than this firmware can list
+   * (web/src/net/uniformsGate.ts, which also stops asking a lamp that hangs up on it). */
+  get controlsUnavailable(): string {
+    return (
+      `the player's firmware (${this.fwVersion}) can't list this effect's controls (it has too many), so they can't be ` +
+      `read or changed here. Everything else works. An effect with fewer uniforms avoids this`
+    );
+  }
+
+  /** {@link activeEffect} for a caller that needs its controls. */
+  private async activeControls(deck?: Deck): Promise<Awaited<ReturnType<DeviceSession["activeEffect"]>>> {
+    const a = await this.activeEffect(deck);
+    if (a.raw.unavailable) throw new ToolError(this.controlsUnavailable);
+    return a;
+  }
+
   /** The stored map + topology (+ LED groups and the device's groups_hash, firmware
    * "led_groups"), pulled once in chunks and cached by map id. */
   async mappingBundle(refresh = false): Promise<PulledMappingBundle> {
@@ -943,6 +959,7 @@ export class DeviceSession {
       effect_id: a.effectId || null,
       ...(this.decksUsable() ? { deck: this.liveDeck() === 1 ? "B" : "A", crossfade: this.crossfadePosition() } : {}),
       uniforms: a.uniforms.map((u) => describe(u, a.current.get(u.name))),
+      ...(a.raw.unavailable ? { note: this.controlsUnavailable } : {}),
       textures: a.textures,
       keypoints,
       stored_effects: stored,
@@ -2140,7 +2157,7 @@ export class DeviceSession {
     }
     const msg: Record<string, unknown> & { type: string } = { type: "save_keypoint", name, deck };
     if (values && Object.keys(values).length) {
-      const a = await this.activeEffect(deck as Deck);
+      const a = await this.activeControls(deck as Deck);
       if (!a.effectId) throw new ToolError("no effect is loaded; deploy one first");
       msg["values"] = resolve(a.uniforms, values);
     }
@@ -2248,6 +2265,7 @@ export class DeviceSession {
   async listUniforms(): Promise<Record<string, unknown>> {
     const a = await this.activeEffect();
     if (!a.effectId) return { effect_id: null, uniforms: [], note: "no effect is loaded" };
+    if (a.raw.unavailable) return { effect_id: a.effectId, uniforms: [], note: this.controlsUnavailable };
     return { effect_id: a.effectId, uniforms: a.uniforms.map((u) => describe(u, a.current.get(u.name))) };
   }
 
@@ -2258,7 +2276,7 @@ export class DeviceSession {
    * values twice is harmless), then reported: the values may not have applied. */
   async setUniforms(values: Record<string, UniformInput>, commit = false, at?: Scheduled): Promise<UniformValueFlat[]> {
     this.assertUnlocked();
-    const a = await this.activeEffect();
+    const a = await this.activeControls();
     if (!a.effectId) throw new ToolError("no effect is loaded; deploy one first");
     const wire = resolve(a.uniforms, values);
     await this.run(async () => this.sendUniformsConfirmed(wire, commit, this.liveDeck(), this.applyAtMs(at)));
@@ -2380,7 +2398,7 @@ export class DeviceSession {
   ): Promise<{ steps: number; final: UniformValueFlat[]; scheduled?: boolean }> {
     this.assertUnlocked();
     if (!(seconds >= 0 && seconds <= 600)) throw new ToolError("seconds must be within 0..600");
-    const a = await this.activeEffect();
+    const a = await this.activeControls();
     if (!a.effectId) throw new ToolError("no effect is loaded; deploy one first");
     // One full-width value per named uniform (the interpolation is per uniform;
     // the wire chunks mat3/mat4 itself).
@@ -3290,7 +3308,7 @@ export class DeviceSession {
         (await this.deviceHeld(to)) ?? { effectId, fxb: undefined, deck: to, uniforms: [], values: new Map() };
     }
     if (uniforms && Object.keys(uniforms).length) {
-      const a = await this.activeEffect(to);
+      const a = await this.activeControls(to);
       const wire = resolve(a.uniforms, uniforms);
       await this.meshSendValues(wire, to, targets);
       noteChunks(incoming.values, wire);
@@ -3627,7 +3645,7 @@ export class DeviceSession {
         (await this.deviceHeld(to)) ?? { effectId, fxb: undefined, deck: to, uniforms: [], values: new Map() };
     }
     if (uniforms && Object.keys(uniforms).length) {
-      const a = await this.activeEffect(to);
+      const a = await this.activeControls(to);
       const wire = resolve(a.uniforms, uniforms);
       await this.run(async () => this.sendUniforms(wire, false, to));
       noteChunks(incoming.values, wire);
@@ -4191,7 +4209,7 @@ export class DeviceSession {
   // -- textures ------------------------------------------------------------------
 
   async listTextures() {
-    const a = await this.activeEffect();
+    const a = await this.activeControls();
     return a.textures;
   }
 
