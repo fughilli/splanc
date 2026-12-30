@@ -156,16 +156,16 @@ def main() -> int:
     if rc:
         return 0
     con = Console(a.port)
-    # The fresh install's first boot, on probation (loader -> app).
+    # The fresh install's first boot (loader -> app).
     con.pump(25.0, until="[sched] boot:")
     out("\n=== BOARD SENT\n")
     con.pump(15.0, until=f"[board] {a.board}", send=f"BOARD {a.board}")
     con.pump(3.0)  # what follows the answer: a restart here is the bug
     out("\n=== PORT RESET\n")
     con.hard_reset()
-    # Loader retry -> app -> healthy after 20 s (or the loader's recovery).
-    con.pump(60.0, until="marked valid")
-    con.pump(2.0)
+    # The app again, for board_apply_core.UP_MS and its 5 s status line (or the loader's
+    # recovery).
+    con.pump(35.0)
     out("\n=== WATCH END\n")
     want = unit_board()
     con.pump(10.0, until="[board] ", send=f"BOARD {want}")
