@@ -57,6 +57,14 @@ TO_QR = TO_REVIEW + [
 ]
 
 
+HELP = ".k-sheet:has(.ks-help)"
+FORGOT = OPEN[:4] + [
+    ("wait_for", btn("Forgot the password?"), 15000),
+    ("click", btn("Forgot the password?")),
+    ("wait_for", f"{HELP} .ks-help", 5000),
+]
+
+
 def sc(id_: str, steps: list, expect: str, search: str = GROUP) -> Scenario:
     return Scenario(id_, "#/devices", search=search, steps=steps, root=SHEET, expect=expect)
 
@@ -92,6 +100,38 @@ SCENARIOS = [
         TO_QR + [("hover", f'{SHEET} button:has-text("Try those lamps again")')],
         btn("Try those lamps again"),
         search=DOWN,
+    ),
+    # The way back in by the power switch: its switch, and the warning once it is off...
+    sc(
+        "kiosk-10-way-back",
+        ON + [("hover", f'{SHEET} .ks-switch:has-text("Way back in")')],
+        f'{SHEET} .ks-switch:has-text("Way back in")',
+    ),
+    sc(
+        "kiosk-11-way-back-off",
+        ON
+        + [
+            ("click", f'{SHEET} .ks-switch:has-text("Way back in") .k-switch'),
+            ("hover", f"{SHEET} .pw-footer"),
+        ],
+        f'{SHEET} .sc-status:has-text("USB cable")',
+    ),
+    # ...and the help on a lamp another phone locked: with the rhythm, and without it.
+    Scenario(
+        "kiosk-12-forgot",
+        "#/devices",
+        search="?demo=device,loops,kiosk,kiosk-locked",
+        steps=FORGOT,
+        root=HELP,
+        expect=f"{HELP} .ks-help ol",
+    ),
+    Scenario(
+        "kiosk-13-forgot-usb",
+        "#/devices",
+        search="?demo=device,loops,kiosk,kiosk-old",
+        steps=FORGOT,
+        root=HELP,
+        expect=f'{HELP} .ks-help p:has-text("USB cable")',
     ),
 ]
 

@@ -76,7 +76,9 @@ void ns_ble_set_addr(const uint8_t *mac);
 // advert, controller-duty-cycled scanning, and the beacon of an advertising report.
 void ns_ble_set_beacon(const uint8_t *b);
 void ns_ble_scan(uint32_t permille);
-void ns_ble_scan_tick(uint32_t now_ms, uint32_t rnd);
+void ns_ble_scan_tick(uint32_t now_ms, uint32_t rnd, uint32_t beacon_ms, uint32_t beacon_tu);
+// Our access point's last beacon (millis) and the interval it states (0: none heard).
+uint32_t netstack_ap_beacon(uint32_t *tu) __attribute__((weak));
 uint32_t ns_ble_scanning();
 uint32_t ns_ble_beacon_of_report(const uint8_t *params, uint32_t len, uint8_t *out);
 
@@ -606,7 +608,9 @@ void improv_ble_poll() {
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
   // otherwise — it never emits mid-bring-up or while a central is connected).
-  ns_ble_scan_tick(millis(), esp_random());
+  uint32_t beacon_tu = 0;
+  const uint32_t beacon_ms = netstack_ap_beacon ? netstack_ap_beacon(&beacon_tu) : 0;
+  ns_ble_scan_tick(millis(), esp_random(), beacon_ms, beacon_tu);
   uint32_t c = ns_ble_poll_cmd(out, sizeof out);
   if (c) hci_send(out, c);
   // Flush queued characteristic notifications on EVERY poll, not only when an HCI packet

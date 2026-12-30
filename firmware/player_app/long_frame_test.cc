@@ -229,6 +229,16 @@ int main() {
   CHECK(sleep_after(78, 0) == 78 && sleep_after(1, 0) == 1);
   CHECK(sleep_after(78, 60000) == 18);
   CHECK(sleep_after(78, 77000) == 4 && sleep_after(78, 90000000) == 4);
+
+  // The sleep counts from when it begins (#1058). Nothing ran in between: as paced.
+  using lm_longframe::sleep_left;
+  CHECK(sleep_left(8, 2, 8000) == 8 && sleep_left(8, 2, 7600) == 8);
+  // 5.9 ms of other tasks after the pacing: they come off, so the start stays where it was.
+  CHECK(sleep_left(8, 2, 2100) == 2 && sleep_left(8, 1, 2600) == 3);
+  // The network's share stays, also when the next start is already past.
+  CHECK(sleep_left(8, 2, 400) == 2 && sleep_left(8, 2, -5000) == 2 && sleep_left(1, 1, -1) == 1);
+  // A clock step back never makes it longer; a shorter sleep asked for (blink, dither) stays.
+  CHECK(sleep_left(8, 2, 4000000000LL) == 8 && sleep_left(1, 3, 9000) == 1);
   // The timer's time counts, not the cycles (an idle CPU's counter comes out short), also past
   // the counter's wrap (27 s at 160 MHz).
   Hold h(0, 160000000);

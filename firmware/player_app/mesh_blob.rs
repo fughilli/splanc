@@ -34,7 +34,7 @@
 use splanc_mesh::blob::{self, id_of, sha256, BlobId, BlobStore, Hash, SceneMsg};
 use splanc_mesh::gateway::{arm, client_arm, relay_arm, ReplyMsg, Status};
 use splanc_mesh::ports::Targets;
-use splanc_mesh::stack::SendError;
+use splanc_mesh::stack::{OptUs, SendError};
 use splanc_mesh::NodeId;
 
 use crate::Mesh;
@@ -352,7 +352,11 @@ impl Slots {
                 i
             }
         };
-        let p = unsafe { malloc(len.max(1)) };
+        #[cfg(test)]
+        let refused = crate::tests::heap::take_failure();
+        #[cfg(not(test))]
+        let refused = false;
+        let p = if refused { core::ptr::null_mut() } else { unsafe { malloc(len.max(1)) } };
         if p.is_null() {
             self.stats.alloc_fail += 1;
             return None;
@@ -1157,11 +1161,33 @@ fn drop_held(m: &mut Mesh) {
     }
 }
 
-/// A member synced with the session after the look changed: send it the current scene.
+/// Between two tries of a catch-up that could not go out whole; from the [`CATCH_UP_TRIES`]th on
+/// (an effect file that can't be read, say) the longer one.
+const CATCH_UP_AGAIN_US: i64 = 1_000_000;
+const CATCH_UP_SLOW_US: i64 = 30_000_000;
+const CATCH_UP_TRIES: u8 = 30;
+
+/// A member synced with the session after the look changed: send it the current scene. Whole or
+/// not at all: without the effect the member would keep its old one and still count as up to date.
+fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
+    if try_catch_up(m, node, now_us) {
+        m.stack.catchup_after = OptUs::NONE;
+        m.stack.catchup_fails = 0;
+        return;
+    }
+    let slow = m.stack.catchup_fails >= CATCH_UP_TRIES - 1;
+    m.stack.catch_up_later(node, now_us + if slow { CATCH_UP_SLOW_US } else { CATCH_UP_AGAIN_US });
+    let fails = m.stack.catchup_fails;
+    if fails == 1 || fails == CATCH_UP_TRIES {
+        m.log(format_args!("[mesh] gw catch-up node={node:04x} waits: can't go out whole (tries={fails})"));
+    }
+}
+
+/// False: not now (no memory for a copy, or no room in the outbox).
 // Out of line: its frame is not on the dispatch path's stack (loopTask's bound).
 #[inline(never)]
-fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
-    let Some(conn) = m.stack.signing_conn() else { return };
+fn try_catch_up(m: &mut Mesh, node: NodeId, now_us: i64) -> bool {
+    let Some(conn) = m.stack.signing_conn() else { return true };
     m.blobs.now_us = now_us;
     let mut blobs: [(Hash, u16); blob::SCENE_BLOBS] = [([0; 32], 0); blob::SCENE_BLOBS];
     let mut n = 0;
@@ -1172,25 +1198,29 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     if cued > 0 {
         if m.bs.group.known() && scene_id(&st[..cued]) != m.bs.group.id {
             own_look(m, node);
-            return;
+            return true;
         }
-        if let Some(i) = m.blobs.put(&st[..cued], false) {
-            blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
-            n += 1;
-        }
-        send_catch_up(m, conn, node, &blobs[..n], now_us);
-        return;
+        let Some(i) = m.blobs.put(&st[..cued], false) else { return false };
+        blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
+        n += 1;
+        return send_catch_up(m, conn, node, &blobs[..n], now_us);
     }
-    let effect = m.blobs.load_fxpb();
-    if let Some(i) = effect {
+    if let Some(i) = m.blobs.load_fxpb() {
         if m.bs.group.known() && GroupLook::id_of(m.blobs.s[i].bytes()) != m.bs.group.id {
             // This fixture was given its own effect since: it can't hand out the group's, and
             // must not pass its own off as that.
             own_look(m, node);
-            return;
+            return true;
         }
         blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
         n += 1;
+    } else {
+        // There is one, and only the memory for it is missing (one too big for the mesh, or none
+        // at all, stays out).
+        let len = unsafe { lm_mesh_effect_file(core::ptr::null_mut(), 0) } as usize;
+        if (1..=blob::BLOB_MAX).contains(&len) || unsafe { lm_mesh_effect_unread() } != 0 {
+            return false;
+        }
     }
     // Deck B's effect (D-465), before the state blob that sets its uniforms and the crossfade.
     let mut bl = 0u32;
@@ -1198,20 +1228,17 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     if !b.is_null() && bl > 0 {
         // SAFETY: main.cpp's copy, valid until the next handled message (this is loopTask).
         let frame = unsafe { core::slice::from_raw_parts(b, bl as usize) };
-        if let Some(i) = m.blobs.put(frame, false) {
-            blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
-            n += 1;
-        }
+        let Some(i) = m.blobs.put(frame, false) else { return false };
+        blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
+        n += 1;
     }
     let k = unsafe { lm_mesh_scene_frames(st.as_mut_ptr(), STATE_MAX as u32) };
     if k > 0 {
-        if let Some(i) = m.blobs.put(&st[..k as usize], false) {
-            blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
-            n += 1;
-        }
+        let Some(i) = m.blobs.put(&st[..k as usize], false) else { return false };
+        blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
+        n += 1;
     }
-    let _ = effect;
-    send_catch_up(m, conn, node, &blobs[..n], now_us);
+    send_catch_up(m, conn, node, &blobs[..n], now_us)
 }
 
 /// No catch-up for `node`: this gateway shows its own look, not the group's.
@@ -1225,10 +1252,11 @@ fn catch_up_flags(g: &GroupLook) -> u8 {
     SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY | if g.known() { SceneMsg::GROUP } else { 0 }
 }
 
-/// Send `node` the catch-up of `blobs` (the gateway's look, or the cued scene).
-fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)], now_us: i64) {
+/// Send `node` the catch-up of `blobs` (the gateway's look, or the cued scene). False: the outbox
+/// is full.
+fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)], now_us: i64) -> bool {
     let n = blobs.len();
-    let Some(t) = Targets::nodes(&[node]) else { return };
+    let Some(t) = Targets::nodes(&[node]) else { return true };
     // The show epoch first: a member that just rebooted has none yet, and the scene's
     // `shared state` restore measures its lag on the show clock.
     m.stack.announce_epoch_to(now_us, node);
@@ -1239,11 +1267,14 @@ fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)],
     // (The effect's: a brightness move for everyone since doesn't make the group's effect
     // newer than one the member was given in between.)
     let change_s = if m.bs.group.known() { m.bs.group.at_s } else { m.stack.scene_s };
-    let Some(msg) = SceneMsg::new(op, flags, change_s, t, blobs) else { return };
-    let r = m.stack.share(now_us, conn, &msg, 20_000_000);
+    let Some(msg) = SceneMsg::new(op, flags, change_s, t, blobs) else { return true };
+    // (Any other refusal: the member or the session is gone; it gets one when it is back.)
+    if m.stack.share(now_us, conn, &msg, 20_000_000) == Err(SendError::QueueFull) {
+        return false;
+    }
     m.bs.catchups_sent += 1;
-    let _ = r;
     m.log(format_args!("[mesh] gw catch-up node={node:04x} blobs={n}"));
+    true
 }
 
 /// Catch-up ops (their results are not pushed to the app). Outside the 28 bits apps and agents
@@ -2264,6 +2295,109 @@ mod tests {
         g.tick(9_000_000);
         catch_up(g.m(), node, 9_100_000);
         assert_eq!(g.m().bs.catchups_sent, 1, "the gateway's own effect went out as the group's");
+    }
+
+    /// No memory for the effect's copy just when a member syncs: the catch-up is owed, not sent
+    /// without the effect, and it is the newest look that goes out once there is room.
+    #[test]
+    fn a_catch_up_without_memory_for_the_effect_comes_again() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        let mut g = Member::gateway();
+        let said = |g: &mut Member| {
+            let mut b = [0u8; crate::LOG];
+            let n = unsafe { crate::ns_mesh_take_log(g.m, b.as_mut_ptr(), b.len() as u32) } as usize;
+            let s = core::str::from_utf8(&b[..n]).unwrap();
+            s.lines().filter_map(|l| l.split("catch-up node=1234 ").nth(1).map(std::string::String::from)).collect::<Vec<_>>()
+        };
+        let run = |g: &mut Member, from: i64, to: i64| (from..to).step_by(5_000).for_each(|t| {
+            unsafe { crate::ns_mesh_tick(g.m, t, 1, 1) };
+            g.tick(t);
+        });
+        test_fx::MESH_S.with(|c| c.set(Some(101)));
+        g.send(&e1, &[], 7_000_000);
+        test_fx::write(&e1, true);
+        g.tick(8_000_000);
+        g.m().blobs.free_all(); // (its own copy went after IDLE_US)
+        g.m().blobs.fxpb_gen = None;
+        said(&mut g);
+        // Two tries fail, one log line; nothing has been sent.
+        crate::tests::heap::fail_next(1);
+        catch_up(g.m(), 0x1234, 8_100_000);
+        assert_eq!((g.m().bs.catchups_sent, said(&mut g)), (0, std::vec!["waits: can't go out whole (tries=1)".into()]));
+        run(&mut g, 8_105_000, 9_095_000);
+        assert_eq!(g.m().bs.catchups_sent, 0, "not before its time");
+        crate::tests::heap::fail_next(1);
+        run(&mut g, 9_095_000, 9_200_000);
+        assert_eq!((g.m().bs.catchups_sent, said(&mut g).len()), (0, 0));
+        // The group's effect changes before there is room: that one is sent, once.
+        test_fx::MESH_S.with(|c| c.set(Some(103)));
+        g.send(&e2, &[], 9_200_000);
+        test_fx::write(&e2, true);
+        run(&mut g, 9_205_000, 14_000_000);
+        assert_eq!((g.m().bs.catchups_sent, said(&mut g)), (1, std::vec!["blobs=1".into()]));
+        let i = g.m().blobs.load_fxpb().expect("held");
+        assert_eq!(g.m().blobs.s[i].bytes(), &e2[..]);
+        assert_eq!(g.m().bs.group.id, GroupLook::id_of(&e2), "sent with the group's newest change");
+    }
+
+    /// The effect can't be copied for a long time: every member owed a catch-up gets its turn
+    /// (more of them than the list holds), the tries become rare, and all get it in the end.
+    #[test]
+    fn a_catch_up_that_fails_for_long_holds_up_no_other_member() {
+        reset_fx();
+        let e1 = fx_pb(b'1', 0x10);
+        let mut g = Member::gateway();
+        test_fx::MESH_S.with(|c| c.set(Some(101)));
+        g.send(&e1, &[], 7_000_000);
+        test_fx::write(&e1, true);
+        g.tick(8_000_000);
+        g.m().blobs.free_all();
+        g.m().blobs.fxpb_gen = None;
+        let run = |g: &mut Member, from: i64, to: i64| {
+            let mut log = std::string::String::new();
+            for t in (from..to).step_by(5_000) {
+                unsafe { crate::ns_mesh_tick(g.m, t, 1, 1) };
+                g.tick(t);
+                let mut b = [0u8; crate::LOG];
+                let n = unsafe { crate::ns_mesh_take_log(g.m, b.as_mut_ptr(), b.len() as u32) } as usize;
+                log.push_str(core::str::from_utf8(&b[..n]).unwrap());
+            }
+            log.lines().filter_map(|l| l.split("gw catch-up node=").nth(1).map(std::string::String::from)).collect::<Vec<_>>()
+        };
+        run(&mut g, 8_000_000, 8_005_000);
+        // 0x1234 is a member of this mesh; the others are listed (their sends are refused as
+        // "no member", which ends their turn like a sent one).
+        for k in 0..6u16 {
+            assert!(g.m().stack.fanout.touch(8_005_000, 0x2000 + k).is_some());
+            g.m().stack.queue_catch_up(0x2000 + k);
+        }
+        assert!(g.m().stack.fanout.touch(8_005_000, 0x1234).is_some());
+        g.m().stack.queue_catch_up(0x1234);
+        crate::tests::heap::fail_next(1_000);
+        let log = run(&mut g, 8_005_000, 100_000_000);
+        assert_eq!(log.len(), 2, "one line at the start, one when the tries become rare: {log:?}");
+        assert!(log[0].ends_with("whole (tries=1)") && log[1].ends_with("whole (tries=30)"), "{log:?}");
+        // 30 tries at 1 s, then every 30 s: 37 s, 67 s, 97 s.
+        assert_eq!((g.m().stack.catchup_fails, g.m().bs.catchups_sent), (32, 0));
+        crate::tests::heap::fail_next(0);
+        let log = run(&mut g, 100_000_000, 128_000_000);
+        assert_eq!(log.len(), 7, "{log:?}");
+        assert!(log.iter().any(|l| l.starts_with("1234 blobs=1")), "{log:?}");
+        for k in 0..6 {
+            assert!(log.iter().any(|l| l.starts_with(&std::format!("{:04x} ", 0x2000 + k))), "{k}: {log:?}");
+        }
+        assert_eq!(g.m().stack.catchup_fails, 0);
+        // In turn: after three failed tries, for three members, the fourth one is next.
+        g.m().blobs.free_all();
+        g.m().blobs.fxpb_gen = None;
+        for k in 0..6u16 {
+            g.m().stack.queue_catch_up(0x2000 + k);
+        }
+        crate::tests::heap::fail_next(3);
+        let log = run(&mut g, 128_000_000, 160_000_000);
+        assert!(log[0].starts_with("2000 waits") && log[1].starts_with("2003 "), "{log:?}");
+        assert_eq!(log.len(), 7, "{log:?}");
     }
 
     impl Member {

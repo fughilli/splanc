@@ -1212,8 +1212,8 @@ pub extern "C" fn ns_ble_scan(permille: u32) {
 /// Open the next scan window when it is due (hci.rs `scan_tick`): before `ns_ble_poll_cmd`,
 /// every BLE poll.
 #[no_mangle]
-pub extern "C" fn ns_ble_scan_tick(now_ms: u32, rnd: u32) {
-    unsafe { HOST.scan_tick(now_ms, rnd) };
+pub extern "C" fn ns_ble_scan_tick(now_ms: u32, rnd: u32, beacon_ms: u32, beacon_tu: u32) {
+    unsafe { HOST.scan_tick(now_ms, rnd, (beacon_ms, beacon_tu as u16)) };
 }
 
 /// Whether the controller is scanning (as last commanded).

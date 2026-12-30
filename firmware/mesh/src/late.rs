@@ -150,6 +150,22 @@ fn each_key(a: u32, body: &[u8], deck: u8, mut f: impl FnMut(Key)) -> Option<()>
     Some(())
 }
 
+/// `new` writes all that `old` does, so `old` need not be said again. (A live move is no
+/// stand-in for a commit.)
+pub fn replaces(old: &[u8], new: &[u8]) -> bool {
+    let (Some((a, ob, od, old_live)), Some((b, nb, nd, new_live))) = (shape(old), shape(new)) else { return false };
+    if a != b || od != nd || new_live && !old_live {
+        return false;
+    }
+    let mut all = true;
+    let known = each_key(a, &old[ob], od, |k| {
+        let mut there = false;
+        let _ = each_key(b, &new[nb.clone()], nd, |j| there |= j == k);
+        all &= there;
+    });
+    known.is_some() && all
+}
+
 /// A member's recent control writes, for judging late controls (module docs).
 pub struct LateTable {
     /// The admin session the writes belong to (sequences of two gateways don't compare).
@@ -354,6 +370,21 @@ mod tests {
         m.push(body.len() as u8);
         m.extend_from_slice(body);
         m
+    }
+
+    #[test]
+    fn only_a_newer_value_of_the_same_control_replaces_it() {
+        let both = su_msg(&[(3, 0.1), (4, 0.2)], Some(true), 0, 0, None, "");
+        let bright = arm_msg(arm::SET_BRIGHTNESS, &[0x0d, 0, 0, 0, 0]);
+        assert!(replaces(&commit(3, 0.1), &commit(3, 0.2)) && replaces(&commit(3, 0.1), &both));
+        assert!(!replaces(&both, &commit(3, 0.2)), "slot 4 would be lost");
+        assert!(!replaces(&commit(3, 0.1), &commit(4, 0.2)) && !replaces(&bright, &commit(3, 0.2)));
+        assert!(replaces(&bright, &bright));
+        // A live move is not kept over a restart, so it does not stand in for a commit.
+        assert!(replaces(&live(3, 0.1, 1), &live(3, 0.2, 2)) && replaces(&live(3, 0.1, 1), &commit(3, 0.2)));
+        assert!(!replaces(&commit(3, 0.1), &live(3, 0.2, 2)));
+        let deck1 = su_msg(&[(3, 0.2)], Some(true), 1, 0, None, "");
+        assert!(!replaces(&commit(3, 0.1), &deck1), "another deck");
     }
 
     #[test]

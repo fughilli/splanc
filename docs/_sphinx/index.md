@@ -237,6 +237,7 @@ subsystems/index
 docs/runbook
 The constitution <docs/CONSTITUTION>
 Feature-preview clips <docs/release-clips>
+Firmware releases <docs/firmware-release>
 Roadmap <next_steps>
 ```
 

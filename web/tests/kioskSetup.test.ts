@@ -95,6 +95,29 @@ test("set_kiosk_config fields go through the real codec; a first code is made", 
   assert.equal(kioskSetupFields(d, { ownerSecret: "s", hasPass: true, inMesh: false })["visitorMesh"], undefined);
 });
 
+test("the power rhythm's switch: kept as the lamp has it, sent only to lamps that know it", () => {
+  const opts = { replyOrder: STORED, hasLoop: true, inMesh: false, label: "" };
+  const on = { enabled: true, idleTimeoutS: 120, hasAttract: true };
+  const sent = (d: ReturnType<typeof draftFrom>) => kioskSetupFields(d, { ownerSecret: "s", hasPass: true, inMesh: false });
+  const rows = (d: ReturnType<typeof draftFrom>) =>
+    draftSummary(d, { effectName: (id) => id, storedCount: 3, meshSize: 0 }).find((r) => r.label === "Way back in")?.value;
+  // Older firmware doesn't report it: no switch, nothing sent, nothing promised.
+  const old = draftFrom(on, kioskV2From({}), opts);
+  assert.equal(old.powerUnlock, undefined);
+  assert.equal("powerUnlock" in sent(old), false);
+  assert.equal(rows(old), undefined);
+  for (const v of [true, false]) {
+    for (const v1 of [on, null]) {
+      const d = draftFrom(v1, kioskV2From({ powerUnlock: v }), opts);
+      d.enabled = true;
+      assert.equal(d.powerUnlock, v);
+      const f = { type: "set_kiosk_config", ...sent(d) } as unknown as ClientMessage;
+      assert.equal((decodeClient(encodeClient(f)) as unknown as Record<string, unknown>)["powerUnlock"], v);
+      assert.match(rows(d) ?? "", v ? /off and on/ : /USB/);
+    }
+  }
+});
+
 test("validation and the summary say what visitors get", () => {
   const d = draftFrom(null, kioskV2From({}), { replyOrder: STORED, hasLoop: false, inMesh: true, label: "" });
   d.enabled = true;

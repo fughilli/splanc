@@ -513,6 +513,16 @@ impl Run {
         self.last = position(&self.info, anchor_us, now_us);
     }
 
+    /// The same instants on a time line that reads `by_us` less (UTC -> uptime): nothing
+    /// moves, the next boundary comes when it would have.
+    pub fn shift(&mut self, by_us: i64) {
+        self.anchor_us -= by_us;
+        if let Some(l) = self.last.as_mut() {
+            l.start_us -= by_us;
+            l.end_us -= by_us;
+        }
+    }
+
     /// The entry showing per the last step (None before the first).
     pub fn showing(&self) -> Option<Pos> {
         self.last

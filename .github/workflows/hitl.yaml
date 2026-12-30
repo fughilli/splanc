@@ -221,6 +221,8 @@ jobs:
       #     inside HITL_QUEUE_BUDGET_MIN. A dev hold the pool rigs release for waiting
       #     CI (--dev-hold-limit 30m; mean holds are 3-11 min) ends as rig-lost, which
       #     the verdict re-runs and excuses, not as a failure.
+      #     Exception while hitl-rig-5 is out: one full run a day is pr-ci
+      #     (pi/hitl/ci/full_run_class.py; ends by itself when the rig is back).
       # Humans/agents outside CI default to dev too. Older rig daemons ignore it (FIFO).
       HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || (startsWith(github.head_ref, 'mergetrain/') && !contains(github.event.pull_request.labels.*.name, 'hitl-speculative'))) && 'merge-queue' || github.event_name == 'pull_request' && 'pr-ci' || 'dev' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
@@ -228,8 +230,10 @@ jobs:
       # the Bazel timeout is raised to let tests wait in a progressing queue.
       HITL_HOLD_MAX: '3600'
       # Minutes after the suite starts by which a test must have gotten its unit
-      # (HITL_DEADLINE below); leaves the rest of the 360 min job for the body.
-      HITL_QUEUE_BUDGET_MIN: '240'
+      # (HITL_DEADLINE below). The rest of the 360 min job is for the longest hold (60)
+      # and for the steps before and after the suite (up to 8 min measured). At 240 a merge
+      # train failed on a retry whose board was due right at the deadline (2026-12-30, #2447).
+      HITL_QUEUE_BUDGET_MIN: '280'
       # Optional Grafana Cloud Loki push of the run's pass/fail (FUG-117). Unset
       # in the HITL environment = the push step no-ops; see
       # pi/hitl/observability/README.md ("Reporting from GitHub").
@@ -658,7 +662,7 @@ jobs:
             # Queue waits are progress-driven, not fixed: hitl_client waits while the
             # rig queue drains and gives up only on a stall / unhealthy rig / the
             # HITL_DEADLINE ceiling. So the per-test (eternal) Bazel timeout is raised
-            # from 3600 s to 5 h — the queue wait counts against it — while
+            # from 3600 s to 5 h 40 min — the queue wait counts against it — while
             # HITL_HOLD_MAX keeps a hung test from holding a board past an hour.
             # --flaky_test_attempts=3: reservations QUEUE (never preempt) — a test holds
             # its DUT until it releases — but a DUT's own bring-up can still flake per
@@ -678,7 +682,7 @@ jobs:
               --jobs="$n" \
               --local_test_jobs="$n" \
               --flaky_test_attempts=3 \
-              --test_timeout=-1,-1,-1,18000 \
+              --test_timeout=-1,-1,-1,20400 \
               --test_env=HITL_PRIORITY \
               --test_env=HITL_PRIORITY_FILE \
               --test_env=HITL_DEADLINE \
@@ -713,6 +717,14 @@ jobs:
           # gives up queueing at this epoch, so a burst can't run the job into its
           # 360 min timeout with nothing reported.
           export HITL_DEADLINE=$(( $(date +%s) + HITL_QUEUE_BUDGET_MIN * 60 ))
+          # While hitl-rig-5 is out, one scheduled full run a day books as pr-ci (it ends by
+          # itself when that rig serves boards again: pi/hitl/ci/full_run_class.py).
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] &&
+            t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at) &&
+            c=$(python3 pi/hitl/ci/full_run_class.py --default "$HITL_PRIORITY" \
+              --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --created "$t"); then
+            export HITL_PRIORITY="$c"
+          fi
           echo "HITL class=$HITL_PRIORITY; reservation deadline $(date -u -d @"$HITL_DEADLINE" +%H:%MZ)"
           rc=0
           # The verdict (pi/hitl/ci/hitl_verdict.py) reads the run's build events and
@@ -787,7 +799,7 @@ jobs:
               # by every train and main push, so a test can queue behind others. Like the pool
               # lane, the wait is progress-driven (hitl_client gives up when its queue
               # position stops dropping, or at HITL_DEADLINE), so the eternal Bazel
-              # timeout is raised to 5 h and HITL_HOLD_MAX bounds the hold instead.
+              # timeout is raised to 5 h 40 min and HITL_HOLD_MAX bounds the hold instead.
               bazel ${phone_ob:+--output_base=$phone_ob} test $android \
                 -c opt \
                 ${phone_ob:+--experimental_convenience_symlinks=ignore} \
@@ -798,7 +810,7 @@ jobs:
                 --jobs="$na" \
                 --local_test_jobs="$na" \
                 --flaky_test_attempts=2 \
-                --test_timeout=-1,-1,-1,18000 \
+                --test_timeout=-1,-1,-1,20400 \
                 --test_env=HITL_DEADLINE \
                 --test_env=HITL_HOLD_MAX \
                 --test_env=HITL_EXTRA_SERVERS \

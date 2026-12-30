@@ -143,6 +143,15 @@ impl<const P: usize> NetOf<P> {
         c
     }
 
+    /// Splanc: whether the next received frame's app packet has a place. If not, take some
+    /// ([`NetOf::next_app`]) before feeding a frame: the packet would be dropped after the
+    /// mesh confirmed it, and its sender would not send it again.
+    /// One free place is enough: a received frame carries one mesh packet, so it brings at most
+    /// one app packet. Frames with several packets would need as many places.
+    pub fn app_room(&self) -> bool {
+        self.app.iter().any(|a| a.is_none())
+    }
+
     pub fn next_app(&mut self) -> Option<AppPacketOf<P>> {
         let i = self.app.iter().position(|a| a.is_some())?;
         let a = self.app[i].take();
@@ -337,8 +346,10 @@ impl<const P: usize> NetOf<P> {
                         payload: [0; P],
                     };
                     a.payload[..p.len()].copy_from_slice(p);
-                    if let Some(slot) = self.app.iter().position(|x| x.is_none()) {
-                        self.app[slot] = Some(a);
+                    match self.app.iter().position(|x| x.is_none()) {
+                        Some(slot) => self.app[slot] = Some(a),
+                        // Splanc: lost for good, its receipt is on its way ([`NetOf::app_room`]).
+                        None => self.mesh.stats.dropped_full += 1,
                     }
                 }
                 _ => {}

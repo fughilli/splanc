@@ -2353,6 +2353,7 @@ cc_library(
         ":color_correction",
         ":coredump_off",  # no IDF core-dump writer: nothing reads one
         ":identify_blink",
+        ":power_rhythm_core",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
@@ -2506,6 +2507,7 @@ cc_binary(
         ":flash_suspend",  # the SPI1 lock (flash auto-suspend, D-459): littlefs writes never stall
         ":panic_nest",  # a panic with the flash unreadable: a clean reset (#2109)
         ":identify_blink",
+        ":power_rhythm_core",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":mesh_grid",
         ":improv_ble_netstack",
@@ -2567,6 +2569,7 @@ cc_library(
         "devlog_wire.h",
         "ota_app.cpp",
         "serial_log.h",
+        "trial.h",
         ":build_info_h",
     ],
     hdrs = ["ota_app.h"],
@@ -3082,6 +3085,7 @@ P4_PLAYER_MODULES = select({
         ":mesh_grid",
         ":net_arena",
         ":player_ffi",
+        ":power_rhythm_core",
         ":restart_eth_p4",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":wifi_creds",
@@ -3309,6 +3313,7 @@ cc_binary(
         ":osc_bench_fxb_res",
         ":ota_app",
         ":player_ffi",
+        ":power_rhythm_core",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":wifi_creds",
         ":ws_codec",
@@ -3418,6 +3423,7 @@ cc_binary(
         ":mesh_grid",
         ":ota_app",
         ":player_ffi",
+        ":power_rhythm_core",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":wifi_creds",
         ":ws_codec",
@@ -3688,6 +3694,38 @@ cc_test(
     name = "safe_start_core_test",
     srcs = ["safe_start_core_test.cc"],
     deps = [":safe_start_core"],
+)
+
+# The power rhythm (docs/design/kiosk-mode.md "Recovery"): a lamp switched off and on in a set
+# way, and that safe start doesn't take it for failed starts. The pure half of main.cpp's
+# poll_power_rhythm.
+cc_library(
+    name = "power_rhythm_core",
+    hdrs = ["power_rhythm_core.h"],
+)
+
+cc_test(
+    name = "power_rhythm_core_test",
+    srcs = ["power_rhythm_core_test.cc"],
+    deps = [
+        ":power_rhythm_core",
+        ":safe_start_core",
+    ],
+)
+
+cc_library(
+    name = "trial",
+    hdrs = ["trial.h"],
+)
+
+cc_test(
+    name = "trial_test",
+    srcs = ["trial_test.cc"],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":safe_start_core",
+        ":trial",
+    ],
 )
 
 cc_library(

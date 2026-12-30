@@ -1322,3 +1322,34 @@ def test_fast_rejoin_real_problem_next_to_a_lost_command_stays_a_test_failure():
         "DUT console lost a command: deaf: the DUT console lost deaf even after a re-send\n"
     )
     assert vc.classify_attempt(log)[0] == "test"
+
+
+def test_a_run_out_of_boards_says_so_and_stays_red():
+    def res(name, *whys):
+        rows = [{"attempt": i + 1, "status": "FAILED", "why": w} for i, w in enumerate(whys)]
+        return vc.Result(f"//x:{name}", vc.RIG_DOWN, "FAILED", "rig", "", rows)
+
+    starved = [res("a", *["ci_deadline on hitl-rig-2"] * 3), res("b", "killed_while_queued")]
+    ran = res("c", "ci_deadline on hitl-rig-2", "test failure marker")
+    broke = res("d", "rig_ssh on hitl-rig-1")
+    fail = vc.Result("//x:e", vc.FAIL, "FAILED", "bazel FAILED")
+    md = vc.summary_markdown([*starved, ran, broke, fail], {}, dt.date(2026, 12, 30))
+    assert "**2 tests never got a board and tested nothing: too few boards, not a firmware" in md
+    assert "Failed for another reason: 3." in md
+    assert len(vc.gating_failures([*starved, ran, broke, fail])) == 5
+    assert "never got a board" not in vc.summary_markdown([ran], {}, dt.date(2026, 12, 30))
+
+
+def test_a_mesh_drivers_summary_before_the_deadline_line_is_no_test_failure():
+    """Full run on main, 2026-12-30: four mesh tests never got a board and read as real failures."""
+    summary = "[mesh_topics] RESULT mesh_neighbour verdict=FAIL peers=None nearest_m=None\n"
+    deadline = (
+        "[mesh_topics] RESULT FAIL ['bench: no DUT pair: reservation 140218655d5bd612 did not "
+        "activate before the CI deadline (HITL_DEADLINE; waited 10888s) (rig http://hitl-rig-2:8087)']\n"
+    )
+    queued = "queued: position 20 class=dev eta~18m58s\nreleased\n"
+    log = queued + summary + deadline
+    assert vc.classify_attempt(log) == ("rig", "ci_deadline on hitl-rig-2")
+    # It had a board and failed on it before the next reservation ran out: its own failure.
+    had = "reserved: id=ab12 on http://hitl-rig-2:8087 unit=c6-1 class=dev waited=5s\n"
+    assert vc.classify_attempt(had + summary + deadline) == ("test", "test failure marker")

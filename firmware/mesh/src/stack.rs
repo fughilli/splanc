@@ -170,6 +170,87 @@ impl OptUs {
     }
 }
 
+/// A control nobody answers goes out once more after this, while lamps may be looking around: a
+/// look ([`crate::camp::LOOK_US`]) that began just before it is over by then.
+pub const AGAIN_AFTER_US: i64 = 1_300_000;
+
+/// So often: one copy can get lost on the air, and no other lamp passes it on to the one that
+/// missed it if its own look comes next (their turns are 1.5 s apart). By the second, those are
+/// both back.
+pub const AGAIN_TIMES: u8 = 2;
+/// Different controls kept to say again, and the room for their bodies together.
+const AGAIN_KEPT: usize = 4;
+const AGAIN_BYTES: usize = 192;
+
+/// The controls to say again, oldest first: sequence and body, which seal to the same packet
+/// again, so a lamp that has it refuses the copy.
+struct Again {
+    /// This lamp has just moved with the group: not before the last one followed (the finder,
+    /// [`crate::camp::TELL_US`]).
+    after_us: i64,
+    due_us: [i64; AGAIN_KEPT],
+    seq: [u64; AGAIN_KEPT],
+    session: u32,
+    n: u8,
+    left: [u8; AGAIN_KEPT],
+    len: [u8; AGAIN_KEPT],
+    /// The bodies, one after the other.
+    buf: [u8; AGAIN_BYTES],
+}
+
+impl Again {
+    const NONE: Again = Again { after_us: i64::MIN, due_us: [0; AGAIN_KEPT], seq: [0; AGAIN_KEPT], session: 0, n: 0, left: [0; AGAIN_KEPT], len: [0; AGAIN_KEPT], buf: [0; AGAIN_BYTES] };
+
+    /// Where body `i` begins (`n`: where the free room does).
+    fn at(&self, i: usize) -> usize {
+        self.len[..i].iter().map(|&l| l as usize).sum()
+    }
+
+    fn body(&self, i: usize) -> &[u8] {
+        let at = self.at(i);
+        &self.buf[at..at + self.len[i] as usize]
+    }
+
+    fn remove(&mut self, i: usize) {
+        let (at, n) = (self.at(i), self.n as usize);
+        self.buf.copy_within(at + self.len[i] as usize.., at);
+        // (`rotate_left` would bring 1.2 kB of code along.)
+        for k in i + 1..n {
+            (self.due_us[k - 1], self.seq[k - 1], self.left[k - 1], self.len[k - 1]) = (self.due_us[k], self.seq[k], self.left[k], self.len[k]);
+        }
+        self.n -= 1;
+    }
+
+    fn room(&self, len: usize) -> bool {
+        (self.n as usize) < AGAIN_KEPT && self.at(self.n as usize) + len <= AGAIN_BYTES
+    }
+
+    /// A newer value of kept controls (this gateway's or another's): they are not said again.
+    fn replaced_by(&mut self, body: &[u8]) {
+        for i in (0..self.n as usize).rev() {
+            if same_control(self.body(i), body) {
+                self.remove(i);
+            }
+        }
+    }
+
+    fn push(&mut self, due_us: i64, seq: u64, body: &[u8]) {
+        let i = self.n as usize;
+        let at = self.at(i);
+        self.buf[at..at + body.len()].copy_from_slice(body);
+        (self.due_us[i], self.seq[i], self.left[i], self.len[i]) = (due_us, seq, AGAIN_TIMES, body.len() as u8);
+        self.n += 1;
+    }
+}
+
+/// `new` is the same control as `old` for the same lamps (or all), with a newer value.
+fn same_control(old: &[u8], new: &[u8]) -> bool {
+    match (ControlHeader::decode(old), ControlHeader::decode(new)) {
+        (Some((a, old)), Some((b, new))) => (a.targets == b.targets || b.targets == Targets::All) && crate::late::replaces(old, new),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Resend {
     conn: usize,
@@ -380,6 +461,8 @@ pub struct Neighbour {
     pub diameter: u8,
     /// The channel its advert announces (§4.2: where the mesh is).
     pub channel: u8,
+    /// How old its contact with a router is ([`crate::camp::NO_CONTACT`]).
+    pub contact: u8,
     pub last_us: i64,
 }
 
@@ -608,6 +691,10 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// can keep a look it loaded itself after that change ([`MeshStack::scene_changed`]).
     pub scene_s: u32,
     catchup: [Option<NodeId>; CATCHUPS],
+    /// None goes out before this: the last one could not be sent whole ([`MeshStack::catch_up_later`]).
+    pub catchup_after: OptUs,
+    /// Tries in a row that could not go out whole (up to 255).
+    pub catchup_fails: u8,
     /// The last catch-up started: (member, scene generation, when; none: no catch-up yet).
     catchup_last: (NodeId, u32, OptUs),
     pub scenes_in: u32,
@@ -632,6 +719,19 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub gw_nearby: GatewayNearby<GATEWAY_NEARBY>,
     /// Mesh-only members (design §18): where a camped member's radio belongs.
     pub camp: crate::camp::Camp,
+    /// This lamp has no AP to be on now, though it may join one (the transport's: no Wi-Fi
+    /// credentials, or its router has been away): it looks for the mesh's channel as a
+    /// camped member does. Not stored, and it never keeps the lamp from its router.
+    pub search: bool,
+    /// This lamp is on a router now (the transport's): the contact the others look for.
+    pub on_router: bool,
+    /// Don't look around now (the firmware's: an app is connected, a timed change is close).
+    pub stay: bool,
+    /// The last control, effect or visitor's play heard over the mesh ([`crate::camp::DRIVEN_US`]).
+    driven_us: OptUs,
+    /// Gateway: the controls nobody answers, to say again ([`MeshStack::keep_again`]).
+    again: Again,
+    pub said_again: u32,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -778,6 +878,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scene_gen, 0);
         w!(scene_s, 0);
         w!(catchup, [None; CATCHUPS]);
+        w!(catchup_after, OptUs::NONE);
+        w!(catchup_fails, 0);
         w!(catchup_last, (0, 0, OptUs::NONE));
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
@@ -793,6 +895,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(reporter, Reporter::new());
         w!(gw_nearby, GatewayNearby::new());
         w!(camp, crate::camp::Camp::default());
+        w!(on_router, false);
+        w!(stay, false);
+        w!(driven_us, OptUs::NONE);
+        w!(again, Again::NONE);
+        w!(said_again, 0);
+        w!(search, false);
         Ok(())
     }
 
@@ -827,6 +935,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Provision (either path, §7.9) and start looking for the mesh.
     pub fn provision(&mut self, now_us: i64, c: &Credentials, source: ProvisionSource) {
         self.membership.provision(c, source, now_us);
+        // A look (or sweep) begun in the mesh before is over: nothing would end it in this one, which
+        // knows no router yet, and what waits for its end would wait for good.
+        self.camp.reset();
         self.sync_keys(now_us);
     }
 
@@ -860,6 +971,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.scene = None;
         self.dist = None;
         self.catchup = [None; CATCHUPS];
+        self.catchup_after = OptUs::NONE;
+        self.catchup_fails = 0;
+        self.fanout.members.iter_mut().flatten().for_each(|m| m.set_owed(false));
         self.catchup_last = (0, 0, OptUs::NONE);
     }
 
@@ -1296,7 +1410,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
-    fn note_neighbour(&mut self, now_us: i64, id: NodeId, capacity: Capacity, diameter: u8, channel: u8) {
+    fn note_neighbour(&mut self, now_us: i64, id: NodeId, capacity: Capacity, diameter: u8, channel: u8, contact: u8) {
         self.fanout.touch(now_us, id);
         let i = self
             .neighbours
@@ -1304,7 +1418,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             .position(|n| n.is_some_and(|n| n.id == id))
             .or_else(|| self.neighbours.iter().position(|n| n.is_none()))
             .unwrap_or_else(|| (0..NEIGHBOURS).min_by_key(|&i| self.neighbours[i].map_or(i64::MIN, |n| n.last_us)).unwrap_or(0));
-        self.neighbours[i] = Some(Neighbour { id, capacity, diameter, channel, last_us: now_us });
+        self.neighbours[i] = Some(Neighbour { id, capacity, diameter, channel, contact, last_us: now_us });
         if self.cfg.capacity_aware {
             let mut pref = [0xFFFFu16; swarm_net::update::PREFERRED];
             for (p, n) in pref.iter_mut().zip(self.neighbours.iter().flatten().filter(|n| n.capacity.class.custodian() && now_us - n.last_us < 5_000_000)) {
@@ -1336,27 +1450,84 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// The channel the freshest advert of our mesh announces (§4.2), if any in 10 s.
     pub fn heard_channel(&self, now_us: i64) -> Option<u8> {
-        self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000).max_by_key(|n| n.last_us).map(|n| n.channel)
+        self.newest(now_us).map(|n| n.channel)
     }
 
-    /// Mesh-only members (design §18): the channel a camped member's radio belongs on now
-    /// (home, the channel our mesh's adverts announce, or a sweep's), or None when this lamp
-    /// does not camp. A new home is set in the state (`.home`: the caller persists it).
+    fn newest(&self, now_us: i64) -> Option<crate::camp::Near> {
+        let n = self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000).max_by_key(|n| n.last_us)?;
+        Some(crate::camp::Near { at_us: n.last_us, channel: n.channel, contact: n.contact })
+    }
+
+    /// This lamp's turn to look around ([`crate::camp::Turn`]): by its place among the lamps it
+    /// hears, on mesh time.
+    fn turn(&self, now_us: i64) -> crate::camp::Turn {
+        let me = self.me();
+        let (mut rank, mut of) = (0, 1);
+        for n in self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < 10_000_000) {
+            of += 1;
+            rank += u8::from(n.id < me);
+        }
+        let clock_us = if self.time.synced() { self.time.mesh_us(now_us) } else { now_us };
+        crate::camp::Turn { clock_us, rank, of, hold: self.stay || self.on_router, driven: self.driven_us.get().is_some_and(|t| now_us - t < crate::camp::DRIVEN_US) }
+    }
+
+    /// Mesh-only members (design §18), and lamps with no AP for now ([`MeshStack::search`]):
+    /// the channel the radio belongs on now (home, the channel our mesh's adverts announce,
+    /// or a sweep's), or None when this lamp does neither. A new home is set in the state
+    /// (`.home`: the caller persists it).
+    /// `tuned`: the radio is on its channel this pass (false: the router's search has it
+    /// elsewhere, and that time does not count).
     /// Call once per pass, before the tick.
-    pub fn camp_step(&mut self, now_us: i64) -> Option<crate::camp::CampStep> {
-        let Some(s) = self.membership.state.filter(|s| s.camp) else {
+    pub fn camp_step(&mut self, now_us: i64, tuned: bool) -> Option<crate::camp::CampStep> {
+        if self.on_router {
+            // Just (back) on a router, or on another channel with it: whoever is here, or looks
+            // here now, hears it at once.
+            if self.camp.contact_age(now_us, false) > 1 {
+                self.next_advert_us = OptUs::some(now_us);
+            }
+            self.camp.contact(now_us, 0);
+            if let Some(s) = self.membership.state.as_mut() {
+                s.knows_router = true;
+            }
+        }
+        let Some(s) = self.membership.state.filter(|s| s.camp || self.search) else {
             self.camp.reset();
             return None;
         };
         let heard = self.neighbours.iter().flatten().map(|n| n.last_us).max();
         // This lamp's own full-duty Bluetooth connect holds the radio: not listening on the
         // channel. A gentle one (a quarter of the air) leaves Wi-Fi the radio, so it counts.
-        let listening = !self.node.backhaul.ble_leg().is_some_and(|b| {
+        let listening = tuned && !self.node.backhaul.ble_leg().is_some_and(|b| {
             matches!(b.connecting, Some((crate::ble_leg::Order::Connect { gentle: false, .. }, _, _)))
         });
-        let step = self.camp.step(now_us, s.channel, heard, self.heard_channel(now_us), listening);
+        let near = self.newest(now_us);
+        let mut looked = None;
+        if s.knows_router {
+            let (turn, scouts, away) = (self.turn(now_us), self.camp.stats.scouts, self.camp.looking());
+            looked = self.camp.scout(now_us, s.channel, near, listening, turn);
+            if looked.is_some_and(|l| l.home.is_some()) || self.camp.stats.scouts != scouts {
+                // Tell the others at once; or say on arrival that this lamp is looking.
+                self.next_advert_us = OptUs::some(now_us);
+            } else if self.camp.looking() && self.next_advert_us.get().is_some_and(|t| t - now_us > crate::camp::ASK_US) {
+                self.next_advert_us = OptUs::some(now_us + crate::camp::ASK_US);
+            }
+            if away && !self.camp.looking() {
+                // Back: a neighbour that streams has given it up meanwhile, and sends to it again
+                // once it hears it (wifi_p2p.rs AWAY_AFTER). (The radio is home by then.)
+                self.node.beacon_by(now_us + 20_000);
+            }
+        }
+        // Another lamp's channel counts if its contact is no older than ours is stale (else the
+        // finder would follow those it just told back).
+        let stale = self.camp.contact_age(now_us, false) == crate::camp::NO_CONTACT;
+        let announced = near.filter(|n| !s.knows_router || n.contact < crate::camp::NO_CONTACT || stale && n.channel < s.channel || self.camp.sweeping()).map(|n| n.channel);
+        let step = looked.unwrap_or_else(|| self.camp.step(now_us, self.me(), s.channel, heard, announced, listening));
         if let Some(h) = step.home {
             self.set_channel(h);
+            self.again.after_us = now_us + crate::camp::TELL_US + 500_000;
+            for t in &mut self.again.due_us {
+                *t = (*t).max(self.again.after_us);
+            }
         }
         Some(step)
     }
@@ -1409,6 +1580,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let link = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).map(|b| b.peer());
         self.node.net.mesh.relays_owed = link.is_some_and(|p| p.is_none_or(|p| !self.node.backhaul.reaches_directly(p, now_us)));
         loop {
+            // More application packets in one pass than the queue holds (a room's answers to one
+            // command, #2386): hand over what is there and read on.
+            if !self.node.net.app_room() {
+                self.deliver_apps(now_us, store, on);
+            }
             let before = self.node.guard.stats;
             match self.node.poll_rx(now_us, flash, scratch) {
                 Rx::Idle => break,
@@ -1508,7 +1684,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let capacity = Capacity { class: self.cfg.class, credit: self.node.net.mesh.relay_room() as u8 };
             let epoch = self.node.guard.epoch().unwrap_or(0);
             let diameter = self.diameter(now_us);
-            if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, &mut self.plain_tx) {
+            let on = self.membership.state.map_or(0, |s| self.camp.sweep_channel(s.channel).unwrap_or(s.channel));
+            // Sweeping, it knows of no router here: what it heard was on the channel it left. A
+            // group would follow a younger contact to a channel where nobody stays.
+            let contact = if self.camp.sweeping() { crate::camp::NO_CONTACT } else { self.camp.contact_age(now_us, self.on_router) };
+            if let Some(n) = self.membership.advert(&mut self.rng, 0, mtu, capacity, epoch, diameter, on, contact, &mut self.plain_tx) {
                 self.send_plain_buf(n);
             }
         }
@@ -1756,19 +1936,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         self.fanout.poll(now_us);
         self.resend_due(now_us);
+        self.say_again(now_us);
         self.share_again(now_us);
         self.keep_inviting(now_us);
         if let Some(read) = self.devlog.poll(now_us) {
             on(Event::DevLogTimeout { read });
         }
         // 7. Deliver application packets through the port policy.
-        while let Some(pkt) = self.node.net.next_app() {
-            if pkt.hops >= self.hops_seen.0 || now_us - self.hops_seen.1 >= DIAMETER_WINDOW_US {
-                self.hops_seen = (pkt.hops, now_us);
-            }
-            self.rx_hops = pkt.hops;
-            self.deliver(now_us, pkt.origin, pkt.port, &pkt.payload[..pkt.len], store, on);
-        }
+        self.deliver_apps(now_us, store, on);
         // 8. Scenes (M6): the member's blobs, the gateway's share and its catch-ups.
         self.scene_step(now_us, store, on);
         if let Some(d) = self.dist.as_mut().filter(|d| !d.fetched && !d.applying) {
@@ -1778,8 +1953,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 on(Event::Fetched { op_id: d.op_id, have, of: r.n });
             }
         }
-        if !self.distributing() {
-            if let Some(node) = self.catchup.iter_mut().find_map(|c| c.take()) {
+        if !self.distributing() && self.catchup_after.get().is_none_or(|t| now_us >= t) {
+            // (The list has no gaps: they are taken from the front and put at the back.)
+            if let Some(node) = self.catchup[0].take() {
+                self.catchup.rotate_left(1);
+                if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.owed()) {
+                    m.set_owed(false);
+                    let next = m.node;
+                    self.queue_catch_up(next);
+                }
                 self.catchups += 1;
                 self.catchup_last = (node, self.scene_gen, OptUs::some(now_us));
                 on(Event::CatchUp { node });
@@ -1788,6 +1970,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // A key this tick installed (a join, a rotation): its frames are queued from now on.
         let readable = self.node.guard.readable();
         self.node.backhaul.set_readable(readable);
+    }
+
+    /// Hand the queued application packets over, in order of arrival.
+    fn deliver_apps(&mut self, now_us: i64, store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+        while let Some(pkt) = self.node.net.next_app() {
+            if pkt.hops >= self.hops_seen.0 || now_us - self.hops_seen.1 >= DIAMETER_WINDOW_US {
+                self.hops_seen = (pkt.hops, now_us);
+            }
+            self.rx_hops = pkt.hops;
+            self.deliver(now_us, pkt.origin, pkt.port, &pkt.payload[..pkt.len], store, on);
+        }
     }
 
     fn is_neighbour(&self, now_us: i64, id: NodeId) -> bool {
@@ -2046,6 +2239,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// Gateway: `node`'s catch-up could not go out whole now (no memory for the effect's copy, no
+    /// room in the outbox): it is owed still, and comes up again at `at_us`, made anew from what the
+    /// group shows then. The other members owed one come first.
+    pub fn catch_up_later(&mut self, node: NodeId, at_us: i64) {
+        self.catchup_after = OptUs::some(at_us);
+        self.catchup_fails = self.catchup_fails.saturating_add(1);
+        self.queue_catch_up(node);
+    }
+
     /// Gateway: send `node` a catch-up (a member that missed a change: it failed or was away).
     pub fn queue_catch_up(&mut self, node: NodeId) {
         if node == self.me() || self.catchup.contains(&Some(node)) {
@@ -2053,6 +2255,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
         if let Some(slot) = self.catchup.iter_mut().find(|c| c.is_none()) {
             *slot = Some(node);
+        } else if let Some(m) = self.fanout.members.iter_mut().flatten().find(|m| m.node == node) {
+            m.set_owed(true);
         }
     }
 
@@ -2217,7 +2421,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if body.first() == Some(&T_ADVERT) {
             if let Some(a) = Advert::decode(body) {
                 if Some(h.mesh_id) == self.membership.mesh_id() {
-                    self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel);
+                    self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel, a.contact);
+                    self.camp.contact(now_us, a.contact);
+                    let mine = self.camp.contact_age(now_us, self.on_router);
+                    if self.next_advert_us.get().is_some_and(|t| crate::camp::answer(mine, a.contact, t - now_us)) {
+                        self.next_advert_us = OptUs::some(now_us + i64::from(self.rng.u32()) % crate::camp::ANSWER_US);
+                    }
+                    if a.contact < crate::camp::NO_CONTACT {
+                        if let Some(s) = self.membership.state.as_mut() {
+                            s.knows_router = true;
+                        }
+                    }
                 }
                 #[cfg(feature = "open_mode")]
                 if self.membership.state.is_none() && !self.membership.discover {
@@ -2293,6 +2507,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // restarts its discovery with fresh nonces, and an invite naming an old one is stale.
         self.nearby.forget(origin);
         self.gw_nearby.forget(origin);
+        if matches!(port, Port::Control | Port::Scene | Port::Visitor) {
+            self.driven_us = OptUs::some(now_us);
+        }
         match port {
             Port::Freshness => return self.on_freshness(now_us, origin, body, on),
             Port::Bulk => {
@@ -2458,6 +2675,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.fanout.touch(now_us, origin);
                     // VISITOR is the receiver's verdict on the port, never the sender's flag.
                     header.flags &= !ControlHeader::VISITOR;
+                    if cmd.is_none_or(|c| !c.late) {
+                        // Another gateway's: a copy of this one's older value must not undo it.
+                        self.again.replaced_by(body);
+                    }
                     // A control older than one already applied (flooded, it came the long way
                     // round): only what nothing newer superseded (ctrldrop C12).
                     let inner = match cmd {
@@ -2769,9 +2990,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let len = admin::seal_command(mesh_id, session, seq, port as u8, body, chunk, &mut buf).ok_or(SendError::TooBig)?;
             self.node.net.send(BROADCAST, port as u8, &buf[..len], false).ok_or(SendError::QueueFull)?;
             packets += 1;
-            if packets == 1 && n <= per && len <= RESEND_BYTES {
+            if packets == 1 && n <= per {
                 if let Some((conn, op_id)) = self.keep_for {
-                    self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                    if len <= RESEND_BYTES {
+                        self.keep_resend(now_us, conn, op_id, port as u8, &buf[..len]);
+                    }
+                } else if port == Port::Control {
+                    self.keep_again(now_us, session, seq, body);
                 }
             }
         }
@@ -2782,6 +3007,64 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         Ok(packets)
+    }
+
+    /// Keep a control nobody answers (a slider's move, an agent's stream) to say again, if this
+    /// group is out of touch with its router: a lamp on a look has missed it. A newer value of the
+    /// same control takes its place; it goes out once none came for [`AGAIN_AFTER_US`]. The same
+    /// sequence, so a lamp that has it refuses it, and what is newer there stays ([`crate::late`]).
+    fn keep_again(&mut self, now_us: i64, session: u32, seq: u64, body: &[u8]) {
+        let looking = !self.on_router && self.membership.state.is_some_and(|s| s.knows_router) && self.camp.contact_age(now_us, false) == crate::camp::NO_CONTACT;
+        if !(looking || now_us < self.again.after_us) || body.len() > AGAIN_BYTES {
+            return;
+        }
+        if self.again.session != session {
+            (self.again.session, self.again.n) = (session, 0);
+        }
+        self.again.replaced_by(body);
+        while !self.again.room(body.len()) {
+            // The oldest makes room: its copy goes now.
+            self.say(0);
+            self.again.remove(0);
+        }
+        self.again.push(self.again.after_us.max(now_us + AGAIN_AFTER_US), seq, body);
+    }
+
+    /// Say kept control `i` again. False: no room in the outbox.
+    fn say(&mut self, i: usize) -> bool {
+        let (session, seq, body) = (self.again.session, self.again.seq[i], self.again.body(i));
+        let Some(gs) = self.gateway.as_ref().filter(|g| g.grant.session == session) else { return true };
+        let only = ControlHeader::decode(body).map(|(h, _)| h.targets);
+        let mut rec = [(0u16, [0u8; 16]); R];
+        let mut n = 0;
+        for e in gs.roster().filter(|e| !matches!(only, Some(Targets::Nodes { ids, n }) if !ids[..n as usize].contains(&e.node))) {
+            rec[n] = (e.node, e.key);
+            n += 1;
+        }
+        if n == 0 || n > admin::recipients_per_packet(self.node.max_payload(), body.len()) {
+            return true;
+        }
+        let mut buf = [0u8; 256];
+        let Some(len) = admin::seal_command(self.node.guard.mesh_id, session, seq, Port::Control as u8, body, &rec[..n], &mut buf) else { return true };
+        let sent = self.node.net.send(BROADCAST, Port::Control as u8, &buf[..len], false).is_some();
+        self.said_again += u32::from(sent);
+        sent
+    }
+
+    /// Say the kept controls that are due, one a pass.
+    fn say_again(&mut self, now_us: i64) {
+        if self.camp.looking() {
+            return;
+        }
+        // (No room in the outbox: the next pass tries again.)
+        let Some(i) = (0..self.again.n as usize).find(|&i| now_us >= self.again.due_us[i]) else { return };
+        if self.say(i) {
+            self.again.left[i] -= 1;
+            self.again.due_us[i] = now_us + AGAIN_AFTER_US;
+            if self.again.left[i] == 0 {
+                self.again.remove(i);
+            }
+        }
     }
 
     /// Keep an awaited command to send again ([`RESEND_US`]): a free slot, else the oldest.
