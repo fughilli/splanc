@@ -6091,10 +6091,8 @@ static void fx_cache_lock_end(uint32_t c) {
 }
 #endif
 
-#if CONFIG_IDF_TARGET_ESP32P4
 // A planned restart (restart_quiesce.h): the render task parks between frames.
 static volatile bool g_render_quiesce = false, g_render_parked = false;
-#endif
 
 static void render_task(void *) {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -6103,14 +6101,16 @@ static void render_task(void *) {
   for (;;) {
 #if CONFIG_IDF_TARGET_ESP32P4
     esp_task_wdt_reset();
+#endif
     if (g_render_quiesce) {
       g_render_parked = true;
       for (;;) {
+#if CONFIG_IDF_TARGET_ESP32P4
         esp_task_wdt_reset();
+#endif
         vTaskDelay(pdMS_TO_TICKS(100));
       }
     }
-#endif
     s_next_start_us = 0;
     uint32_t delay_ms = render_once();
     if (s_next_start_us != 0) {
@@ -6135,7 +6135,6 @@ static void render_task(void *) {
   }
 }
 
-#if CONFIG_IDF_TARGET_ESP32P4
 #if defined(LM_NETOUT)
 #include "firmware/player_app/eth_p4.h"
 #endif
@@ -6171,12 +6170,9 @@ static void quiesce_for_restart() {
   for (int i = 0; i < 20 && !Log().ring_empty(); i++) delay(3);
   delay(10);
 }
-#endif
 
 extern "C" void lm_planned_restart_prepare(void) {
-#if CONFIG_IDF_TARGET_ESP32P4
   quiesce_for_restart();
-#endif
   netstack_prepare_restart();
 }
 

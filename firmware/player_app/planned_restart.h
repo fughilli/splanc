@@ -1,7 +1,7 @@
 // The one way to restart on purpose. Every planned restart (console, LED resize, update,
 // rollback) goes through it, so none can skip a step:
-//   1. P4: the DMA users (LED, DDP, Ethernet) stop (restart_quiesce.h has why). A soft reset
-//      stops neither the Ethernet MAC nor the LED DMA by itself.
+//   1. The DMA users (LED; on the P4 also DDP and Ethernet) stop (restart_quiesce.h has why).
+//      A soft reset stops neither the Ethernet MAC nor the LED output by itself.
 //   2. The lamp leaves its Wi-Fi AP and keeps its MAC (join_guard.h).
 // tests/test_planned_restart.py fails on an esp_restart() anywhere else in the player.
 // Call it on the loop task.
