@@ -175,9 +175,9 @@ class SafeStart {
   // can tell by itself. `rendering`: frames advance.
   // `bt_up`: Bluetooth is up (advertising or connected).
   //
-  // In a bare start (#2435) `busy`: a client is connected, `active`: one connected just now or
-  // did something, or an update began or moved on (the glue reports these edges). An update in
-  // progress counts as active on every poll.
+  // In a bare start (#2435) `busy`: a client is connected; `active`: an update reached a new,
+  // higher offset since the last poll (the glue counts these; a begin, an abort or a chunk sent
+  // again is no progress).
   Act poll(Kept &k, uint32_t now_ms, bool way_out, bool rendering, bool bt_up = false,
            bool busy = false, bool active = false) {
     const uint32_t gap = started_ ? now_ms - last_ms_ : 0;
@@ -267,8 +267,8 @@ class SafeStart {
       }
       if (k.fails >= kFails) {
         // The bare start crashes too: it can't be what holds the lamp, so try the normal one.
+        // `tries` grows only if that trial fails (below, on the next start), once per round.
         k.fails = 0;
-        if (k.tries < 255) k.tries++;
         trial = true;
       }
     }

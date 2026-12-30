@@ -337,9 +337,9 @@ int main() {
     for (int i = 0; i < kFails; i++) assert(!l.start() && l.s.bare() && l.trials == 0);
     l.bare_crash_ms = 0;
     assert(!l.start() && l.trials == 1);  // the trial (crashing, as always_crash_ms says)
-    assert(l.rtc.tries == 1);
+    assert(l.rtc.tries == 0);
     l.start(60 * 1000);
-    assert(l.s.bare());
+    assert(l.s.bare() && l.rtc.tries == 1);  // one failed trial: the next pause is 20 min
   }
   {  // The way back without hands: a trial normal start after 10, 20, 40, then every 120
      // minutes of nothing going on; each crashes, and it is straight back in the bare stage.

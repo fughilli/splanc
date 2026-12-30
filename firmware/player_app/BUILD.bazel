@@ -3225,6 +3225,18 @@ ota_package(
     version = "900101",
 )
 
+# The same package at a version above any build's own (999.0.0): a USB-flashed lamp in a bare
+# start (#2435) takes only updates at or above the version it was built as. For
+# hitl_p4_bare_start.py; a later USB flash clears the recorded version again.
+ota_package(
+    name = "esp32p4_player_c6_ota_test_next",
+    app = ":esp32p4_player_c6_payload",
+    board = 16,
+    manifest_key = "//firmware/ota:keys/test.key",
+    tags = ["manual"],
+    version = "999000000",
+)
+
 # -- On-device OSC bench image (FUG-121) -------------------------------------
 # A dedicated -DLM_OSC_BENCH build that, at boot, times one uniform update via
 # each transport with the C6 cycle counter, logs `[oscbench]` lines and halts.
