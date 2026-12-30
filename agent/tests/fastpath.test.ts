@@ -78,6 +78,31 @@ async function call(c: Client, name: string, args: Record<string, unknown> = {},
   return { isError: r.isError === true, text, json: JSON.parse(text.startsWith("{") ? text : "null") };
 }
 
+/** A browse that behaves like the real one (stops early on `signal`, or `quietMs` after
+ * the last new advert) and hears each advert `at` ms after it starts. */
+function timedBrowse(adverts: { at: number; advert: Advert }[]) {
+  return (ms: number, opts: BrowseOptions = {}): Promise<Advert[]> =>
+    new Promise((res) => {
+      const heard: Advert[] = [];
+      let quiet: ReturnType<typeof setTimeout> | undefined;
+      const done = () => {
+        for (const t of timers) clearTimeout(t);
+        clearTimeout(quiet);
+        res(heard);
+      };
+      const timers = adverts.map(({ at, advert }) =>
+        setTimeout(() => {
+          heard.push(advert);
+          opts.onAdvert?.(advert);
+          clearTimeout(quiet);
+          quiet = setTimeout(done, opts.quietMs ?? 300);
+        }, at),
+      );
+      timers.push(setTimeout(done, ms));
+      opts.signal?.addEventListener("abort", done);
+    });
+}
+
 /** A browse that never hears anything: resolves at its timeout, or when aborted. */
 function silentBrowse(calls: { ms: number; aborted: boolean; took: number }[]) {
   return (ms: number, opts: BrowseOptions = {}): Promise<Advert[]> =>
@@ -129,6 +154,57 @@ describe("handshakes per call", () => {
       const d = await call(c, "list_uniforms", { players: "Fixture A" });
       assert.equal(d.isError, false, d.text);
       assert.deepEqual(ps[0]!.connections, ["ws"]);
+    } finally {
+      hub.close();
+    }
+  });
+
+  test("a new player that answers after the known one is found by a full listen", async () => {
+    const advertOf = (p: FakePlayer): Advert => ({
+      instance: p.name,
+      host: `${p.name}.local`,
+      port: p.port,
+      addresses: ["127.0.0.1"],
+      txt: { id: p.mac, name: p.name },
+    });
+    const cfg = emptyConfig();
+    const first = hubFor([ps[0]!.host], cfg);
+    await first.players();
+    first.close();
+    let probes = 0;
+    const listens: { ms: number; quietMs: number | undefined }[] = [];
+    const hear = timedBrowse([
+      { at: 50, advert: advertOf(ps[0]!) },
+      { at: 900, advert: advertOf(ps[1]!) },
+    ]);
+    const hub = hubFor([], cfg, {
+      registryDeps: {
+        probePort: async () => (probes++, true),
+        browse: (ms: number, o: BrowseOptions = {}) => {
+          listens.push({ ms, quietMs: o.quietMs });
+          return hear(ms, o);
+        },
+      },
+    });
+    const names = (l: { name: string }[]) => l.map((p) => p.name).sort();
+    try {
+      // What the bridge does every few minutes (lanBridge.ts): listen to the end.
+      await hub.ready();
+      const looking = hub.refresh({ sweep: "off", fullListen: true });
+      // A tool called meanwhile doesn't wait for it...
+      const first = await Promise.race([hub.ready().then(() => "tool"), looking.then(() => "look")]);
+      assert.equal(first, "tool");
+      await looking;
+      assert.deepEqual(names(hub.registry.list()), ["Fixture A", "Fixture B"]);
+      // ...and listening longer touches no lamp more often: one check of the known one (a
+      // connection takes an idle lamp's only Wi-Fi session), none of one that named itself.
+      assert.equal(probes, 1);
+      // A look someone waits for keeps its short listen and its early stops.
+      await hub.refresh({ sweep: "off" });
+      assert.deepEqual(listens, [
+        { ms: 3000, quietMs: 3000 },
+        { ms: 1500, quietMs: undefined },
+      ]);
     } finally {
       hub.close();
     }

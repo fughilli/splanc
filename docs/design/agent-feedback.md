@@ -58,7 +58,9 @@ reason chip, and the report would have held the tool result that proves it.
    doubling, up to 6 hours) when it starts and when the browser comes back
    online. The button then reads "Report saved, sending later". Settings ▸
    Debugging has an "AI problem reports" row with **Send now**, **Check
-   status** and **Export waiting**.
+   status** and **Export waiting**. **Sent reports…** lists what was sent, with
+   a **Delete** button that erases a report on the server. The same list opens from
+   Settings ▸ AI, without debug mode, as soon as a report was sent from the device.
 4. **Once the relay accepts a report, the report itself is deleted from the
    phone.** Only a receipt is kept: the id plus a receipt token.
 

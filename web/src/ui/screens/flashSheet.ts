@@ -53,6 +53,7 @@ import {
 } from "../../flash/boardMatch";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { deviceStore } from "../../store/deviceStore";
 import { pendingName } from "../../store/newFixture";
 import type { LedMapperClient } from "../../net/client";
@@ -69,6 +70,7 @@ import {
   pullsImage,
   startInstalled,
   unsteadyWifiText,
+  awaitConnected,
   updateFirmware,
   updaterText,
   updatesInApp,
@@ -407,7 +409,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
                   // The lamp takes one Bluetooth connection: free it for the set-up.
                   sheet.close();
                   appState.disconnect();
-                  void import("./addDevice").then((m) => m.openAddDevice("ble"));
+                  void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble"));
                 },
               })]
             : []),
@@ -842,7 +844,7 @@ async function startOtaUpdate(
       block: true,
       onClick: () => {
         sheet.close();
-        void import("./recoverLamp").then((m) => m.openRecoverLamp(id));
+        void openScreen(() => import("./recoverLamp"), (m) => m.openRecoverLamp(id));
       },
     });
   const help: { el: HTMLElement | null } = { el: null };
@@ -867,6 +869,15 @@ async function startOtaUpdate(
     if (lampId && client.isConnected && !inLoader(client.welcome)) deviceStore.setUnfinishedUpdate(lampId, null);
   };
   try {
+    // The connection may be down right now, above all after "Update anyway" on unsteady Wi-Fi.
+    await awaitConnected(client, {
+      onWait: (text) => {
+        status.textContent = text;
+        if (!log.textContent) appendLog(text);
+      },
+      stillWanted: () => appState.client === client,
+    });
+    keepOn.textContent = keepPoweredText(deviceBoard(client.welcome));
     status.textContent = "Downloading firmware…";
     const { pkg, keyEpoch } = pullsImage(client.welcome)
       ? await maxPackage(client, entry)
@@ -927,7 +938,7 @@ async function startOtaUpdate(
     status.classList.add("flash-status--err");
     help.el?.remove();
     fill.classList.add("flash-bar-fill--err");
-    if (err instanceof OtaError && err.code === "needs_wifi") keepOn.remove(); // it never started
+    if (err instanceof OtaError && ["needs_wifi", "not_connected"].includes(err.code)) keepOn.remove(); // it never started
     sheet.body.append(note(err instanceof OtaError && err.code === "legacy_layout" ? legacyLayoutText("This device") : msg));
     settled();
     const lamp = lampId ? deviceStore.get(lampId) : undefined;
@@ -1034,7 +1045,7 @@ function renderDone(
     onClick: () => {
       keepName();
       sheet.close();
-      void import("./addDevice").then((m) => m.openAddDevice("ble"));
+      void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("ble"));
     },
   });
   sheet.body.append(

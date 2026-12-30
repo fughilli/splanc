@@ -18,7 +18,49 @@ from android_ble_provision import (
     parse_keyguard_locked,
     parse_nodes,
     parse_wifi_ssid,
+    update_screen_later,
 )
+
+
+class UpdateScreenTests(unittest.TestCase):
+    # The labels as seen on a Moto g play 2024 (Android 14).
+    UPDATE = (
+        '<node text="Security update" bounds="[28,100][300,160]" />'
+        '<node text="Please restart now" bounds="[28,580][330,620]" />'
+        '<node text="Later" clickable="true" bounds="[320,1470][430,1530]" />'
+        '<node text="Restart now" clickable="true" bounds="[453,1465][692,1534]" />'
+    )
+    APP = '<node text="Connect" clickable="true" bounds="[10,10][200,80]" />'
+
+    def _dump(self, *screens: str):
+        phone = AndroidBleProvisioner(serial="x", step_pause=0)
+        left, taps = list(screens), []
+
+        def shell(*args, **kwargs):
+            if args[0] == "cat":
+                return left.pop(0) if len(left) > 1 else left[0]
+            if args[:2] == ("input", "tap"):
+                taps.append(args[2:])
+            return ""
+
+        phone._shell = shell  # type: ignore[method-assign]
+        with patch("android_ble_provision.time.sleep"):
+            return phone.dump(), taps
+
+    def test_the_update_screen_is_put_off_and_the_app_returned(self) -> None:
+        nodes, taps = self._dump(self.UPDATE, self.APP)
+        self.assertEqual([n.text for n in nodes], ["Connect"])
+        self.assertEqual(taps, [("375", "1500")])
+
+    def test_an_update_screen_that_stays_never_gets_restart_now(self) -> None:
+        nodes, taps = self._dump(self.UPDATE)
+        self.assertIn("Restart now", [n.text for n in nodes])
+        self.assertEqual(set(taps), {("375", "1500")})
+
+    def test_later_on_another_screen_is_left_alone(self) -> None:
+        other = '<node text="Later" clickable="true" bounds="[0,0][9,9]" />'
+        self.assertIsNone(update_screen_later(parse_nodes(other)))
+        self.assertEqual(self._dump(other)[1], [])
 
 
 class CertificateTests(unittest.TestCase):

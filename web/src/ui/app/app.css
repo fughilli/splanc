@@ -1956,6 +1956,12 @@ body.is-locked {
   /* The decks' adjustments never take more than this from it. */
   min-height: max(11rem, 30%);
 }
+/* A short window scrolls the list right away, up to the buttons above it. */
+@media (max-height: 40rem) {
+  .show-list-wrap {
+    gap: var(--sp-2);
+  }
+}
 /* Effects or scenes, the folder tabs (on a line of their own on a phone), and the
    highlighted effect's folder. */
 .show-list-head {
@@ -4180,6 +4186,10 @@ body.is-locked {
 .device-url::first-letter {
   text-transform: uppercase;
 }
+/* Said in a whole sentence while a lamp is on its way back (net/chipUpdate.ts): never cut off. */
+.device-dot[data-state="connecting"] + .device-info > .device-url {
+  white-space: normal;
+}
 /* The bridge and its fixtures take the row; the fixtures sit side by side where there's room. */
 .device-bridge-list > .device-mesh {
   grid-column: 1 / -1;
@@ -4333,6 +4343,9 @@ body.is-locked {
 }
 .recover-steps > li > p {
   margin: 0 0 var(--sp-3, 12px);
+}
+.recover-steps > li > .recover-network + p {
+  margin-top: var(--sp-3, 12px);
 }
 .recover-row {
   display: flex;
@@ -4492,6 +4505,11 @@ body.is-locked {
   font-size: var(--f-caption);
   min-height: 1em;
   /* Never squeezed under the next field when a phone's keyboard leaves little room. */
+  flex-shrink: 0;
+}
+.wifi-hint {
+  color: var(--warn);
+  font-size: var(--f-caption);
   flex-shrink: 0;
 }
 .wifi-status--error {

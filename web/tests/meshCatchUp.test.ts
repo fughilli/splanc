@@ -19,10 +19,11 @@ beforeEach(async () => {
   t = 100_000;
 });
 
-/** Lamp 1 (connected) and lamp 2: rule id to fingerprint; null: firmware that can't tell. */
+/** Lamp 1 (connected) and lamp 2: rule id to fingerprint; null: firmware that can't tell. It
+ * refuses the read like 1.19.5 does (devlog.h serve_local: error "unsupported", no records). */
 function mesh(here: Record<number, number> | null, there: Record<number, number> | null) {
   const sums = { 0: here, 2: there } as Record<number, Record<number, number> | null>;
-  const s = { heard: true, seenMsAgo: 0, sent: [] as string[], asked: 0, status: undefined as string | undefined };
+  const s = { heard: true, seenMsAgo: 0, sent: [] as string[], asked: 0, reads: [] as number[], refuse: "", status: undefined as string | undefined };
   const row = (r: Record<number, number>): Uint8Array => {
     const b = new Uint8Array(40);
     const e = Object.entries(r);
@@ -52,7 +53,10 @@ function mesh(here: Record<number, number> | null, there: Record<number, number>
     async getDeviceLog(m: Record<string, unknown>) {
       const node = Number(m["node"] ?? 0);
       const r = sums[node] ?? null;
-      return { type: "device_log", part: m["part"], node, source: 0, offset: 0, next: 0, total: 1, layout: 1, recordSize: 40, data: r ? row(r) : new Uint8Array(40), error: 0 };
+      s.reads.push(node);
+      if (s.refuse) return { type: "device_log", part: m["part"], node, error: s.refuse };
+      if (!r) return { type: "device_log", part: m["part"], node, error: "unsupported" };
+      return { type: "device_log", part: m["part"], node, source: 0, offset: 0, next: 0, total: 1, layout: 1, recordSize: 40, data: row(r), error: "" };
     },
     async meshSend(inner: { type: string }, o: { nodes: number[]; skipGateway: boolean }) {
       s.sent.push(`${inner.type} to ${o.nodes.join()}${o.skipGateway ? "" : " and the connected lamp"}`);
@@ -126,6 +130,33 @@ test("firmware that can't tell: the user is asked", async () => {
   await cu.tick();
   assert.deepEqual(s.sent, []);
   assert.equal((await entries())[0]!.ask, "unknown");
+  assert.equal(await cu.sendNow((await entries())[0]!), null);
+  assert.deepEqual(s.sent, ["set_schedule to 2"]);
+  assert.deepEqual(await entries(), []);
+});
+
+test("only one of the two can't tell: the user is asked", async () => {
+  for (const [here, there] of [[{ 3: 2 }, null], [null, { 3: 1 }]] as const) {
+    await missed([{ id: 3, before: 1 }]);
+    const { cu, s } = mesh(here, there);
+    await cu.tick();
+    assert.deepEqual(s.sent, []);
+    assert.equal((await entries())[0]!.ask, "unknown");
+    await deviceEvents.clear("dev-b");
+  }
+});
+
+test("a refusal that says nothing about the firmware: no question, tried again later", async () => {
+  await missed([{ id: 3, before: 1 }]);
+  const { cu, s } = mesh({ 3: 2 }, { 3: 1 });
+  s.refuse = "locked";
+  await cu.tick();
+  assert.equal((await entries())[0]!.ask, undefined);
+  assert.deepEqual(s.sent, []);
+  s.refuse = "";
+  t += RETRY_MS;
+  await cu.tick();
+  assert.deepEqual(s.sent, ["set_schedule to 2"]);
 });
 
 test("not taken: tried again after some minutes, or as soon as it is heard anew", async () => {

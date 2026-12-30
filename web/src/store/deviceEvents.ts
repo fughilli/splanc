@@ -122,7 +122,8 @@ export interface SceneEvent extends DeviceEventBase {
   members?: { node: number; name: string; ok: boolean; text: string }[];
 }
 
-export type MissedItem = "schedule" | "loop" | "scene";
+/** "look": what the lamps of the mesh show together (store/meshNewerLook.ts). */
+export type MissedItem = "schedule" | "loop" | "scene" | "look";
 
 /** This lamp didn't get a change saved for its whole mesh (it was off or out of reach). */
 export interface MissedEvent extends DeviceEventBase {

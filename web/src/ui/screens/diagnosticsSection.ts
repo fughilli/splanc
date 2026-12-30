@@ -32,9 +32,9 @@ import {
   type UploadReport,
 } from "../../store/diagnosticExport";
 import { feedbackQueue, feedbackRelay, refreshFeedbackStatuses } from "../../feedback/appFeedback";
-import { submitFeedback } from "../../feedback/feedbackClient";
-import { receiptStatusText } from "../../feedback/feedbackQueue";
-import { Button, Sheet, toast } from "../kit";
+import { deleteFeedback, submitFeedback } from "../../feedback/feedbackClient";
+import { receiptStatusText, type FeedbackReceipt } from "../../feedback/feedbackQueue";
+import { Button, Sheet, confirmDialog, toast } from "../kit";
 import { saveFile } from "../saveFile";
 import { describeShareOutcome, isChromium, shareCandidates, shareWithFallback } from "../shareFallback";
 
@@ -304,8 +304,63 @@ function sizeText(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
+/** The reports sent from this phone, newest first, each with a way to erase it
+ * on the server. `erase` is a test seam. */
+export function openSentReportsSheet(onChange: () => void, erase: (r: FeedbackReceipt) => Promise<boolean> = deleteFeedback): void {
+  const q = feedbackQueue();
+  const s = Sheet("Sent reports");
+  const paint = () => {
+    const sent = [...q.receipts()].reverse();
+    if (!sent.length) {
+      const none = document.createElement("p");
+      none.style.color = "var(--text-dim)";
+      none.textContent = "No sent reports.";
+      s.body.replaceChildren(none);
+      return;
+    }
+    s.body.replaceChildren(
+      ...sent.map((r) => {
+        const line = document.createElement("div");
+        line.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0";
+        const text = document.createElement("span");
+        const when = new Date(r.sentAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        text.textContent = `${when} · ${receiptStatusText(r)}`;
+        const del = Button({
+          label: "Delete",
+          variant: "quiet",
+          onClick: () => {
+            void confirmDialog({
+              title: "Delete this report?",
+              message: "It's erased from Splanc's server. If the problem isn't fixed yet, we can no longer look into it.",
+              confirmLabel: "Delete",
+              danger: true,
+            }).then(async (yes) => {
+              if (!yes) return;
+              del.disabled = true;
+              if (await erase(r)) {
+                q.forget(r.id);
+                toast("Report deleted.");
+                onChange();
+                paint();
+              } else {
+                del.disabled = false;
+                toast("The report wasn't deleted. Check your connection and try again.");
+              }
+            });
+          },
+        });
+        del.setAttribute("aria-label", `Delete the report from ${when}`);
+        line.append(text, del);
+        return line;
+      }),
+    );
+  };
+  paint();
+}
+
 /** Settings ▸ Debugging: AI problem reports (docs/design/agent-feedback.md) —
- * what waits on this phone, what was sent and its status; send now or export. */
+ * what waits on this phone, what was sent and its status; send now, export, or
+ * delete what was sent. */
 export function agentFeedbackRow(row: RowFn): HTMLElement {
   const q = feedbackQueue();
   const controls = document.createElement("div");
@@ -322,7 +377,9 @@ export function agentFeedbackRow(row: RowFn): HTMLElement {
     const parts = [`${waiting.length} waiting to send`, `${receipts.length} sent`];
     if (latest) parts.push(`latest: ${receiptStatusText(latest)}`);
     if (hint) hint.textContent = parts.join(" · ");
+    sent.style.display = receipts.length ? "" : "none";
   };
+  const sent = Button({ label: "Sent reports…", variant: "quiet", onClick: () => openSentReportsSheet(paint) });
   const send = Button({
     label: "Send now",
     variant: "quiet",
@@ -352,7 +409,7 @@ export function agentFeedbackRow(row: RowFn): HTMLElement {
       void saveFile(JSON.stringify(waiting, null, 2), "splanc-agent-feedback.json.txt", "text/plain");
     },
   });
-  controls.append(send, check, exp);
+  controls.append(send, check, sent, exp);
   paint();
   return r;
 }

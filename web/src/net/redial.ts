@@ -142,6 +142,15 @@ export function mdnsHostName(mac: string | undefined): string {
   return n ? `splanc-${n.slice(-6)}.local` : "";
 }
 
+/** The control socket at the address a lamp gave in its greeting (Welcome.address, packed
+ * 192.168.50.1 = 0xC0A83201). Null when it gave none (firmware up to 1.19.5, any path but the
+ * direct Wi-Fi one) or something that isn't an address in a home network. */
+export function addressUrl(packed: number | undefined): string | null {
+  const [a, b, c, d] = [24, 16, 8, 0].map((n) => ((packed ?? 0) >>> n) & 255) as [number, number, number, number];
+  const home = a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  return home ? wssFor(`${a}.${b}.${c}.${d}`) : null;
+}
+
 function wssFor(host: string): string {
   return `wss://${host}/ws`;
 }

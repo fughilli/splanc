@@ -20,6 +20,7 @@ import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry"
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { bridgeHub } from "../../net/bridgeHub";
+import { chipUpdates, DROP_SETTLE_MS } from "../../net/chipUpdate";
 import { LampPath, type LampPathName } from "../../net/lampPath";
 import { deviceStore, isLocalName, type KnownDevice } from "../../store/deviceStore";
 import { currentSelection, loadSelection } from "../../store/activeSelection";
@@ -60,8 +61,9 @@ import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { CATCH_UP_EVERY_MS, meshCatchUp } from "../../store/meshCatchUp";
+import { MeshNewerLook, NEWER_LOOK_EVERY_MS } from "../../store/meshNewerLook";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
-import { findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
+import { addressUrl, findDevice, mdnsHostName, nameOnTapOnly, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
 import { LAN_DENIED_STATUS, localNetwork } from "../../net/localNetwork";
@@ -95,6 +97,7 @@ class AppState {
   /** Currently active device client (null = explicit offline). */
   client: LedMapperClient | null = null;
   private catchUpTimer: ReturnType<typeof setInterval> | null = null;
+  private newerLookTimer: ReturnType<typeof setInterval> | null = null;
   status: ConnStatus = { state: "offline", text: "offline", certUrl: null, error: null };
   /** id of the map selected in the workspace (drives Effects, deep links). */
   selectedMapId: string | null = null;
@@ -345,7 +348,9 @@ class AppState {
     const redialable = !opts?.socketFactory && !path && !isBleUrl(wssUrl);
     // Saved under its own name: whether that is found is up to this phone and network, so its
     // last address is tried beside the name, not after it.
-    const lastAddr = redialable ? deviceStore.get(dev.id)?.lastAddr : undefined;
+    const lastAddr = (): string | undefined => (redialable ? deviceStore.get(dev.id)?.lastAddr : undefined);
+    // …and the lamp says where it is now, on its own Wi-Fi connection only (#2168).
+    if (redialable) clientOpts.askAddress = true;
     const expectMac = opts?.expectMac;
     const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
       !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
@@ -401,7 +406,7 @@ class AppState {
         if (kind === "failed" && Date.now() - attemptAt < REFUSED_AT_ONCE_MS) this.savedRefused.add(dev.id);
         else this.savedRefused.delete(dev.id);
         if (redialable && isLocalName(wssUrl) && nameOnTapOnly()) this.nameMissed.add(dev.id);
-        if (lastAddr) this.maybeRedial(dev.id, client, "not reached by its name", true);
+        if (lastAddr()) this.maybeRedial(dev.id, client, "not reached by its name", true);
         else if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
           if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
         }
@@ -459,10 +464,15 @@ class AppState {
           if (this.client === client) this.refuseOtherLamp(client, dev.id, name(), wssUrl, w);
           return;
         }
+        // Only this lamp's own word, for its own record. Used like any other address: the lamp
+        // there must report the right MAC and certificate.
+        const at = redialable ? addressUrl(w.address) : null;
+        if (at && normMac(w.mac) === normMac(deviceStore.get(dev.id)?.bleMac ?? w.mac)) deviceStore.setLastAddr(dev.id, at);
         timeouts = 0;
         gaveUp = false;
         unreachable = false;
         this.lostAt.delete(dev.id);
+        chipUpdates.seen(w);
         this.redialTrust.delete(dev.id);
         this.lastAddrAnswers.delete(dev.id);
         this.nameMissed.delete(dev.id);
@@ -500,7 +510,12 @@ class AppState {
         }).catch(() => undefined);
         // A lamp of this mesh that was off and is back gets the schedule changes it missed.
         meshCatchUp.use(client);
-        this.catchUpTimer ??= setInterval(() => void meshCatchUp.tick(), CATCH_UP_EVERY_MS);
+        // And the other way round: this lamp was away for a change the others have.
+        this.newerLook.use(client);
+        this.catchUpTimer ??= setInterval(() => {
+          void meshCatchUp.tick();
+        }, CATCH_UP_EVERY_MS);
+        this.newerLookTimer ??= setInterval(() => void this.newerLook.tick(), NEWER_LOOK_EVERY_MS);
         // The lamp's wall clock: this phone's UTC + zone on every (re)connection, after
         // the connect chain's own clock sync has had the link (best effort, silent).
         setTimeout(() => {
@@ -510,6 +525,10 @@ class AppState {
       },
       onDisconnected: () => {
         if (!this.lostAt.has(dev.id)) this.lostAt.set(dev.id, Date.now());
+        if (this.client === client) {
+          chipUpdates.seen(client.welcome); // until just now
+          chipUpdates.lost(client.welcome?.mac, DROP_SETTLE_MS);
+        }
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome
@@ -557,7 +576,7 @@ class AppState {
         }
       },
     };
-    if (lastAddr) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
+    if (lastAddr()) setTimeout(() => this.maybeRedial(dev.id, client, "its name hasn't answered yet", true), NAME_FALLBACK_AFTER_MS);
     void (async () => {
       try {
         await client.connect();
@@ -819,6 +838,7 @@ class AppState {
         nameOnTap: nameOnTapOnly(),
         onAttempt: (a) => {
           if (a.source === "last_addr") {
+            if (a.rejected === "other_mac") deviceStore.setLastAddr(devId, null); // another lamp's now
             if (a.outcome === "failed" && a.ms < REFUSED_AT_ONCE_MS) this.lastAddrAnswers.add(devId);
             else this.lastAddrAnswers.delete(devId);
           }
@@ -1025,6 +1045,8 @@ class AppState {
     };
   }
 
+  private readonly newerLook = new MeshNewerLook((dev) => this.openPeer(dev, () => undefined));
+
   /** The lamp another client took last. */
   private comeBack: { key: string; back: ComeBack } | null = null;
 
@@ -1091,6 +1113,7 @@ class AppState {
     // Detach first: closing fires onDisconnected, which must not treat this
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;
+    if (old?.isConnected) chipUpdates.seen(old.welcome); // it may start as soon as we are gone
     if (old) connectionRegistry.unregister(old);
     old?.close(why);
     const wasActive = deviceStore.activeId();

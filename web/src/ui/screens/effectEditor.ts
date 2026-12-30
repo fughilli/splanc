@@ -27,6 +27,7 @@
  */
 
 import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
+import { CreditsConsentDeclined } from "../../effects/ai/creditsConsent";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -48,6 +49,7 @@ import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { compilerStatusText, compilerUnavailableToolResult } from "../../fx/wasmLoad";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import { deviceHasEffectStore, storeErrorText } from "../../net/effectStore";
+import { CONTROLS_UNAVAILABLE_TEXT } from "../../net/uniformsGate";
 import { sceneUniformValues, type EffectScene } from "../../effects/scene";
 import { highlight } from "../../effects/editor/highlight";
 import { formatFx } from "../../effects/editor/format";
@@ -2313,7 +2315,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       clearChatStatus();
       turnError = msg(e);
       turnEnd = "error";
-      replyText = `AI error: ${turnError}`;
+      replyText = e instanceof CreditsConsentDeclined ? turnError : `AI error: ${turnError}`;
       replyRow = appendChat("assistant", replyText);
       // Free-tier limit / revoked key: offer the tier picker right there.
       if (isFreeTierLimit(e) || (e instanceof OpenRouterError && e.kind === "auth")) {
@@ -2482,6 +2484,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const r = await c.getEffectUniforms();
       runningEffectId = r.effectId;
       refreshMismatch();
+      if (r.unavailable) {
+        devStatus.textContent = `${CONTROLS_UNAVAILABLE_TEXT} The values here stay as they are.`;
+        return;
+      }
       panel.hydrate(r.current.map((x) => ({ slot: x.slot, value: x.value })));
       for (const { slot, value } of r.current) {
         preview?.setUniform(slot, value);
