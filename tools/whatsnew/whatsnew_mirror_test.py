@@ -130,6 +130,18 @@ class SelectionTest(unittest.TestCase):
             [r["tag_name"] for r in picked], ["app-v1.10.0", "app-v1.9.10", "app-v1.9.2"]
         )
 
+    def test_a_firmware_draft_is_left_out(self):
+        # A firmware release stays a draft until its board tests passed.
+        rows = [
+            {"tag_name": "firmware-v9.9.9", "name": "firmware-v9.9.9", "draft": True},
+            {"tag_name": "firmware-v9.9.8", "name": "firmware-v9.9.8", "draft": False},
+        ]
+        rows += [{"tag_name": "app-v1.0.0", "draft": False, "published_at": "2026-12-01"}]
+        rows[1]["published_at"] = "2026-11-01"
+        for up_to in (None, "app-v1.0.0"):
+            tags = [r["tag_name"] for _p, rs in wm.select_all(rows, up_to=up_to) for r in rs]
+            self.assertEqual(tags, ["app-v1.0.0", "firmware-v9.9.8"])
+
     def test_limit_and_up_to(self):
         rel = load_fixture()
         self.assertEqual(
