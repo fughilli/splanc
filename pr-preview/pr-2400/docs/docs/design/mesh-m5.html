@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh M6: effect sharing, scenes and catch-up" href="mesh-m6.html"><link rel="prev" title="Mesh M4: mesh time and apply_at across the mesh" href="mesh-m4.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh M5: gateway fan-out from the phone - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -445,9 +445,9 @@ the deck B upload (<code class="docutils literal notranslate"><span class="pre">
 search at 30 fps and climbs to 80 over ~6 s; the setup’s direct upload shows the same ramp).
 r2 waits it out inside the deploy phase (<code class="docutils literal notranslate"><span class="pre">fps_exempt</span></code>), so every control phase measures the
 mesh. All r1 numbers match r2 (skew max 1.57 / 1.44 ms, 24/24 and 12/12 OK, refusals).</p>
-<p><img alt="apply skew and latency" src="../../../../shared/files/28dd134ae04ad30da1bc.png" /></p>
+<p><img alt="apply skew and latency" src="../../images/mesh-m5-skew-latency.png" /></p>
 <p>The app’s switch (device sheet, phone width; desktop and the off state in the PR):</p>
-<p><img alt="app" src="../../../../shared/files/2b6022d44bdfa451aab4.png" /></p>
+<p><img alt="app" src="../../images/mesh-m5-app-phone.png" /></p>
 </section>
 <section id="what-a-phone-can-do-through-one-fixture-now">
 <h2>What a phone can do through one fixture now<a class="headerlink" href="#what-a-phone-can-do-through-one-fixture-now" title="Link to this heading">¶</a></h2>
@@ -512,9 +512,6 @@ every existing request/response path in the app keeps working with whole-mesh co
 Only a refusal (<code class="docutils literal notranslate"><span class="pre">MeshResult.error</span></code>) or <code class="docutils literal notranslate"><span class="pre">skip_gateway</span></code> answers with <code class="docutils literal notranslate"><span class="pre">mesh.result</span></code>. With
 <code class="docutils literal notranslate"><span class="pre">want_reply</span></code>, the aggregated <code class="docutils literal notranslate"><span class="pre">MeshResult</span></code> is pushed when every expected member answered or
 <code class="docutils literal notranslate"><span class="pre">timeout_ms</span></code> passed.</p>
-<p>Members take turns answering (#2386): the first three in the member list at once, each further one
-12 ms later. All at once, their answers and the relays of them overflow the gateway’s 8 receive slots,
-and an answer lost there is sent again only after 1 s. The command itself is never delayed.</p>
 </section>
 <section id="gateway-any-fixture-an-app-connection-opened-a-session-on">
 <h3>Gateway (any fixture an app connection opened a session on)<a class="headerlink" href="#gateway-any-fixture-an-app-connection-opened-a-session-on" title="Link to this heading">¶</a></h3>
