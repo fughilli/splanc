@@ -181,6 +181,29 @@ int32_t lm_take_control_ack(uint8_t *out, size_t out_cap);
 // handled targeted (0 = A, 1 = B). Only deck A's frames are persisted.
 uint32_t lm_fx_last_deck(void);
 bool lm_fx_a_is_black(void);
+// The FX aux region (deck B / the video delta buffer), split in two halves of one frame each
+// while neither uses it: an effect upload's stage, a frame read back from flash for its
+// dispatch, or a frame lent to the littlefs writer until saved (ffi.rs aux_rule: one owner
+// rule, in one place). lm_upload_touch each window (0 = it was stuck 3 s and someone took its
+// half). lm_aux_lend: a frame in a half becomes the writer's (tag 1/2, 0 = not in a half);
+// lm_aux_return(tag) gives it back (any task). lm_aux_lent: the lent halves (bit mask).
+// `now_ms` = millis().
+uint8_t *lm_upload_stage(size_t n, uint32_t now_ms);
+uint32_t lm_upload_touch(uint32_t now_ms);
+void lm_upload_unstage(void);
+uint8_t *lm_aux_stage(size_t n, uint32_t now_ms);
+void lm_aux_unstage(void);
+uint32_t lm_aux_lend(const uint8_t *p, size_t len);
+void lm_aux_return(uint32_t tag);
+uint32_t lm_aux_lent(void);
+bool lm_aux_both_free(void);  // a non-upload save may take a half and leave one
+uint32_t lm_aux_owner(void);
+uint32_t lm_aux_half(uint32_t i);
+size_t lm_upload_stage_size(void);
+// 1 once after a crossfade target was loaded onto deck A without the fade (region busy).
+uint32_t lm_fx_take_cut_note(void);
+// 1: handling this frame claims the aux region for deck B (never dispatch it from there).
+uint32_t lm_fx_frame_deck_b(const uint8_t *frame, size_t len);
 // Uniform keypoints. The fx layer owns the record format; the app hands it a
 // littlefs store at boot. `name` is a short file name ("kp_<effect>.<n>"), not
 // NUL-terminated. read: bytes read into buf (cap), -1 when missing. write: an

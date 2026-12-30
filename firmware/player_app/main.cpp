@@ -60,6 +60,7 @@
 #include <unistd.h>  // fsync — flush a persisted file to flash before rename
 #include <dirent.h>  // the LED-groups module directory (/lfs/gm)
 #include <sys/stat.h>  // mkdir (/lfs/gm)
+#include "mbedtls/sha256.h"  // a pair's record names its fx.pb by hash (fs_wq::attach, fs_pair_boot)
 #if defined(LM_NETSTACK)
 // The heapless-WiFi transport variant: our own MAC/WPA2/CCMP/DHCP/TCP/TLS/WS replaces vendor
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
@@ -92,6 +93,7 @@
 #include "firmware/player_app/identify_blink.h"
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
+#include "firmware/player_app/upload_ram.h"  // the RAM upload reassembly (effect / groups / module)
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
 #include "firmware/player_app/board_id.h"  // which board: the XIAO C6's RF switch (BOARD)
 #if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(LM_LINK)
@@ -119,6 +121,7 @@
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
+#include "firmware/player_app/fs_write_core.h"  // the save sequence; clears the flash-timing owner on every way out
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
 #include "firmware/player_app/planned_restart.h"
 #include "firmware/player_app/restart_quiesce.h"  // planned restart: DMA users stop first
@@ -350,10 +353,24 @@ static void heap_fail_backtrace() {
 // live free heap and largest contiguous block and a rough backtrace. This is how
 // we pin the REAL size of the mbedtls TLS-session allocation that -0x7F00s on a
 // fragmented heap — vs the stale ~28 KiB / ~17 KB estimates in the comments.
+// Rate-limited: the same size again within a second is counted, not printed (a retry
+// on every tick was 1,025 lines with backtraces in 47 s; HITL c6-86ff9c 12-28); the next
+// line printed says how many it stood for.
 static void on_heap_alloc_failed(size_t size, uint32_t caps, const char *fn) {
-  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u)\n",
+  static int64_t s_last_us = 0;
+  static size_t s_last_size = 0;
+  static uint32_t s_quiet = 0;
+  const int64_t now = esp_timer_get_time();
+  if (size == s_last_size && now - s_last_us < 1000000) {
+    s_quiet++;
+    return;
+  }
+  Log().printf("[heap] alloc FAILED: %u B caps=0x%x in %s  (free=%u max=%u) quiet=%u\n",
                (unsigned)size, (unsigned)caps, fn ? fn : "?",
-               (unsigned)esp_get_free_heap_size(), heap_largest());
+               (unsigned)esp_get_free_heap_size(), heap_largest(), (unsigned)s_quiet);
+  s_last_us = now;
+  s_last_size = size;
+  s_quiet = 0;
   heap_fail_backtrace();
 }
 
@@ -372,10 +389,10 @@ static const uint32_t kDefaultLedCapacity = 512;
 // and an effect (HITL: heap at boot before the LED buffers, minus the buffers,
 // minus the min free; docs/design/ram-budget.md). Sized from the heaviest state
 // measured, an Improv re-provision at 1024+1024 (led_capacity --improv --reprovision):
-// 58,820 B since the vendor task stacks were sized from measurement (task_stacks.h),
-// + 1 KB. boot_heap_budget.json's runtime_draw records it, and boot_heap_budget_test
+// 57,572 B (worst of 3, 2026-12-28; 58,820 B before the BLE player's buffers left the
+// heap), + 1 KB. boot_heap_budget.json's runtime_draw records it, and boot_heap_budget_test
 // fails if this falls below it or sits a whole KB above (docs/design/ram-refactor.md C2).
-static const uint32_t kRuntimeHeapReserve = 59 * 1024;
+static const uint32_t kRuntimeHeapReserve = 58 * 1024;
 // Never size the LED buffers so big that the boot-time floor would dip under
 // this much free heap: refuse the config instead (board.max_leds).
 static const uint32_t kHeapFloor = 24 * 1024;
@@ -545,12 +562,67 @@ alignas(16) static StackType_t g_render_stack[kRenderTaskStack / sizeof(StackTyp
 static const size_t kRxCap = LM_FX_MAX_BYTES + 512;
 static uint8_t *rx_stage_get(size_t n) { return static_cast<uint8_t *>(malloc(n ? n : 1)); }
 static void rx_stage_put(uint8_t *p) { free(p); }
+// A whole effect frame read back (boot replay, a stored effect's load) is staged in the FX
+// aux region first (lm_upload_stage: no heap, so a fragmented heap can't refuse it), the
+// heap block above only while deck B or a video stream holds the region. A frame that would
+// load onto deck B (the region itself) is moved to the heap before it is handled.
+static uint8_t *aux_stage_get(size_t n, bool *staged) {
+  uint8_t *p = lm_aux_stage(n, (uint32_t)millis());
+  *staged = p != nullptr;
+  return p != nullptr ? p : rx_stage_get(n);
+}
+// For a frame known to load onto deck B: the heap first (so the crossfade can take the aux
+// region), the aux region only when there is no block (the load then cuts onto deck A).
+static uint8_t *aux_stage_get_b(size_t n, bool *staged) {
+  uint8_t *h = rx_stage_get(n);
+  if (h != nullptr) {
+    *staged = false;
+    return h;
+  }
+  uint8_t *p = lm_aux_stage(n, (uint32_t)millis());
+  *staged = p != nullptr;
+  return p;
+}
+static void aux_stage_put(uint8_t *p, bool staged) {
+  if (staged) {
+    lm_aux_unstage();
+  } else {
+    rx_stage_put(p);
+  }
+}
+// The staged frame `*p` (`n` bytes), moved to the heap when handling it claims deck B (so
+// the crossfade gets the region); with no heap block it stays and loads without the fade.
+// `off`: where the frame starts in it (past a selection tag, fx_sel_tag).
+static bool aux_stage_off_for_deck_b(uint8_t **p, size_t n, bool *staged, size_t off = 0) {
+  if (!*staged || off >= n || !lm_fx_frame_deck_b(*p + off, n - off)) return true;
+  uint8_t *h = rx_stage_get(n);
+  if (h == nullptr) return true;
+  memcpy(h, *p, n);
+  lm_aux_unstage();
+  *p = h;
+  *staged = false;
+  return true;
+}
 #else
 static const size_t kRxCap = 12288;
 static uint8_t rx[kRxCap];      // one whole (non-sharded) message
 static uint8_t *rx_stage_get(size_t) { return rx; }
 static void rx_stage_put(uint8_t *) {}
+static uint8_t *aux_stage_get(size_t n, bool *staged) {
+  *staged = false;
+  return rx_stage_get(n);
+}
+static uint8_t *aux_stage_get_b(size_t n, bool *staged) { return aux_stage_get(n, staged); }
+static void aux_stage_put(uint8_t *p, bool) { rx_stage_put(p); }
+static bool aux_stage_off_for_deck_b(uint8_t **, size_t, bool *, size_t = 0) { return true; }
 #endif
+// A crossfade target that loaded onto deck A without the fade (the aux region was busy).
+static void fx_cut_note_log() {
+  if (lm_fx_take_cut_note())
+    Log().printf("[fx] crossfade target loaded without the fade: the aux region was busy (largest %u)\n",
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+}
+
 static size_t rx_len = 0;
 // Encoded reply frames are control-sized. The 16 bytes in front are headroom for a WS
 // frame header, written in place by the netstack transport (kWsSendHeadroom) so it needn't
@@ -705,17 +777,26 @@ static bool upload_active = false;    // a window sequence is in progress
 #if defined(LM_NETSTACK)
 // EFFECT uploads (kind 2) reassemble in RAM instead (owner rule: no blipping): a flash
 // write stalls the whole chip, so appending each window to upload.tmp dropped frames on the
-// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
-// held only while its windows arrive (freed at the last one, on a reset, or when idle).
-static uint8_t *upload_ram = nullptr;
-static size_t upload_ram_cap = 0;  // its size: the frame's length, kRxCap, or what has arrived
-static bool upload_ram_exact = false;  // sized to the length the app sent (grown only if it was wrong)
-static int64_t upload_ram_ms = 0;
-static void upload_ram_free() {
-  if (upload_ram) rx_stage_put(upload_ram);
-  upload_ram = nullptr;
-  upload_ram_cap = 0;
+// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6), held in a heap
+// block grown to what has arrived (upload_ram.h), only while its windows arrive (freed at the
+// last one, on a reset, or when idle).
+static lm_upload_ram::State g_up;
+static void *up_realloc(void *p, size_t n) { return realloc(p, n); }
+static void up_free(void *p) { free(p); }
+static bool fs_wq_drop_lent_save();
+// The upload's frame: a free FX aux half; else a heap block if there is one (upload_ram.h
+// takes it); else a half freed by dropping a save still queued (a newer effect replaces it).
+static uint8_t *up_stage(size_t n) {
+  uint8_t *p = lm_upload_stage(n, (uint32_t)millis());
+  if (p != nullptr) return p;
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL) >= n + 64) return nullptr;
+  if (!fs_wq_drop_lent_save()) return nullptr;
+  return lm_upload_stage(n, (uint32_t)millis());
 }
+static void up_unstage() { lm_upload_unstage(); }
+static const lm_upload_ram::Hooks kUpHooks{up_realloc, up_free, up_stage, up_unstage};
+static int64_t upload_ram_ms = 0;
+static void upload_ram_free() { lm_upload_ram::release(g_up, kUpHooks); }
 #endif
 #if !defined(LM_NETSTACK)
 static uint8_t hs[1024];        // handshake request accumulator
@@ -892,7 +973,7 @@ static void ws_drop(uint16_t close_code) {
 // are at the end of this file (out of the code ahead of render_task, whose flash-cache
 // layout is load-bearing: docs/design/flash-auto-suspend.md "Code layout").
 static int fs_wq_open(const char *path, FILE **out);
-static int32_t fs_wq_len(const char *path);
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len, uint32_t off = 0);
 static void fs_wq_drain_here();
 static bool g_fs_writer_on = false;  // a writer task exists (or is being made)
 // With no heap for the writer task, the loop writes the queue one file per pass (answering
@@ -959,6 +1040,11 @@ static bool fs_write_file(const char *path, const uint8_t *data, size_t len) {
 
 // fs_write_file of `data ++ more` (the effect store writes a record as its header
 // and the .fxb it came with, without staging them together).
+__attribute__((noinline)) static uint32_t self_cpu_us();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+extern "C" volatile uint32_t lm_fsft[6];  // fs_flash_time.cpp
+extern "C" void *volatile lm_fsft_task;
+#endif
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0);
 // Below the render task (PR-41): a littlefs write is mostly CPU around the flash operations
@@ -981,38 +1067,62 @@ static bool fs_write_parts(const char *path, const uint8_t *data, size_t len, co
 
 static bool fs_write_parts_(const char *path, const uint8_t *data, size_t len, const uint8_t *more,
                             size_t more_len, int64_t t0) {
-  char tmp[64];
-  int pn = snprintf(tmp, sizeof tmp, "%s.tmp", path);
-  if (pn < 0 || (size_t)pn >= sizeof tmp) {
-    Log().printf("littlefs: path too long for %s\n", path);
-    return false;
+  const uint32_t c0 = self_cpu_us();
+  struct StdioIo {
+    void *open(const char *p) { return fs_open(p, "wb"); }
+    size_t write(void *f, const uint8_t *b, size_t n) { return fwrite(b, 1, n, static_cast<FILE *>(f)); }
+    bool flush_sync(void *f) {
+      return fflush(static_cast<FILE *>(f)) == 0 && fsync(fileno(static_cast<FILE *>(f))) == 0;
+    }
+    bool close(void *f) { return fclose(static_cast<FILE *>(f)) == 0; }
+    bool rename(const char *a, const char *b) { return ::rename(a, b) == 0; }
+    void remove(const char *p) { ::remove(p); }
+  } io;
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // fs_flash_time.cpp times this task's flash operations while the save runs; write_parts
+  // clears the owner on every way out (#2181).
+  uint32_t ft0[6];
+  for (int i = 0; i < 6; i++) ft0[i] = lm_fsft[i];
+  const lm_fswrite::Result r =
+      lm_fswrite::write_parts(io, &lm_fsft_task, xTaskGetCurrentTaskHandle(), path, data, len, more, more_len);
+#else
+  const lm_fswrite::Result r = lm_fswrite::write_parts(io, nullptr, nullptr, path, data, len, more, more_len);
+#endif
+  switch (r.fail) {
+    case lm_fswrite::kOk:
+      break;
+    case lm_fswrite::kPathTooLong:
+      Log().printf("littlefs: path too long for %s\n", path);
+      return false;
+    case lm_fswrite::kOpen:
+      Log().printf("littlefs: open %s for write failed\n", r.tmp);
+      return false;
+    case lm_fswrite::kWrite:
+      Log().printf("littlefs: write %s failed (w=%u/%u sync=%d)\n", r.tmp, (unsigned)r.written, (unsigned)r.len,
+                   (int)r.synced);
+      return false;
+    case lm_fswrite::kRename:
+      Log().printf("littlefs: rename %s -> %s failed\n", r.tmp, path);
+      return false;
   }
-  FILE *f = fs_open(tmp, "wb");
-  if (f == nullptr) {
-    Log().printf("littlefs: open %s for write failed\n", tmp);
-    return false;
-  }
-  size_t w = fwrite(data, 1, len, f);
-  if (w == len && more_len > 0) w += fwrite(more, 1, more_len, f);
-  len += more_len;
-  // Force the data + its metadata out to flash before we swap it in. Without
-  // this the rename can commit ahead of the file's own contents, so a reset in
-  // the window would leave the new name pointing at a short/empty file.
-  bool synced = (fflush(f) == 0) && (fsync(fileno(f)) == 0);
-  if (fclose(f) != 0 || w != len || !synced) {
-    Log().printf("littlefs: write %s failed (w=%u/%u sync=%d)\n", tmp,
-                 (unsigned)w, (unsigned)len, (int)synced);
-    remove(tmp);
-    return false;
-  }
-  if (rename(tmp, path) != 0) {
-    Log().printf("littlefs: rename %s -> %s failed\n", tmp, path);
-    remove(tmp);
-    return false;
-  }
+  len = r.len;
   // Every power-loss-safe write, timed (PR-41: the HITL flash_render gate attributes late
   // frames to flash writes with it).
-  Log().printf("[fs] wrote %s %u B us=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0));
+  // cpu=: the writing task's own CPU in it; the rest of us= it waited (for the flash, or for the
+  // CPU: render, and loopTask at the writer's priority).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // fs_flash_time.cpp: littlefs's erases and programs for this task: n/wall ms(cpu ms). Reads
+  // are not timed (#2181).
+  uint32_t ft[6];
+  for (int i = 0; i < 6; i++) ft[i] = lm_fsft[i] - ft0[i];
+  Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu er=%lu/%lu(%lu) pr=%lu/%lu(%lu)\n", path, (unsigned)len,
+               (unsigned long)(esp_timer_get_time() - t0), (unsigned long)(self_cpu_us() - c0), (unsigned long)ft[0],
+               (unsigned long)ft[1] / 1000, (unsigned long)ft[2] / 1000, (unsigned long)ft[3],
+               (unsigned long)ft[4] / 1000, (unsigned long)ft[5] / 1000);
+#else
+  Log().printf("[fs] wrote %s %u B us=%lu cpu=%lu\n", path, (unsigned)len, (unsigned long)(esp_timer_get_time() - t0),
+               (unsigned long)(self_cpu_us() - c0));
+#endif
   g_fs_usage_stale = true;
   return true;
 }
@@ -1038,10 +1148,19 @@ static void loop_slow_note(const char *what, int64_t t0) {
 static const char *const kNvsNameOp = "nvs:name";
 static void fs_remove(const char *path);
 static void fs_write_async(const char *path, const uint8_t *data, size_t len);
+// A message waits for the fs writer (#2142, fs_dispatch_later): esp_timer low 32 bits | 1; 0 = none.
+static volatile uint32_t g_fs_loop_wants_us = 0;  // esp_timer low 32 bits | 1; 0 = none
+static volatile bool g_fs_writing = false;  // an op is being applied (the lock is the writer's)
 static void fs_remove_async(const char *path);
 static void fs_persist_effect(const uint8_t *frame, size_t len);
 static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
                       bool remove_op, bool next = false);
+static bool fs_wq_put_op(fs_wq::Op *op, const char *path, bool next = false);
+static bool fs_wq_drop_lent_save();
+// The pair write's hooks into the queue (defined with it, below).
+static bool fs_wq_effect_held();
+enum FsRecordAttach { kRecordRode, kRecordStale, kRecordAlone };
+static FsRecordAttach fs_wq_attach_record(const uint8_t *buf, uint32_t len);
 
 #if defined(LM_NETSTACK)
 // The per-device TLS identity (device_cert.h): one blob, persisted through the same
@@ -1067,6 +1186,24 @@ static bool tls_store_write(const uint8_t *buf, size_t len) {
 // a reboot never reuses an AES-CCM nonce. Written once per block (rarely), through the same
 // power-loss-safe writer. mesh_ffi.rs / mesh_glue.h call these; absent the file, 0.
 static const char kMeshCounterPath[] = "/lfs/mesh_ctr.bin";  // an array: flash, not a .data pointer
+// What reached the flash of it through the writer (or a write in place when the queue could
+// not take it): the counter block (mark >> 16) of the last write that succeeded (after its
+// rename), UINT32_MAX for none since boot, and how many such writes failed. The mesh polls
+// these (#2142: the counter's write leaves the loop; a block is used only once it is here).
+static std::atomic<uint32_t> g_mesh_ctr_block_written{UINT32_MAX};
+static std::atomic<uint32_t> g_mesh_ctr_write_fails{0};
+static void fs_note_written(const char *path, const uint8_t *data, size_t len, bool ok) {
+  if (strcmp(path, kMeshCounterPath) != 0) return;
+  if (ok && data != nullptr && len == sizeof(uint64_t)) {
+    uint64_t mark;
+    memcpy(&mark, data, sizeof mark);
+    g_mesh_ctr_block_written.store((uint32_t)(mark >> 16));
+  } else {
+    g_mesh_ctr_write_fails.fetch_add(1);
+  }
+}
+extern "C" uint32_t lm_mesh_ctr_written_block() { return g_mesh_ctr_block_written.load(); }
+extern "C" uint32_t lm_mesh_ctr_write_fails() { return g_mesh_ctr_write_fails.load(); }
 
 extern "C" uint32_t lm_mesh_counter_load(uint64_t *mark) {
   *mark = 0;
@@ -1114,6 +1251,10 @@ extern "C" uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) {
 // from (loaded here or from the mesh) and when, kept with fx.pb across a reboot, and fx.pb's
 // write counter, so the mesh notices a new one.
 static const char kMeshLookPath[] = "/lfs/mesh_look.bin";
+static const char kMeshLookSide[] = "/lfs/mesh_look.new";  // a pair's record, before its rename
+
+// 1: a queued fx.pb waits for its record (the mesh stores one even when it is unchanged).
+extern "C" uint32_t lm_mesh_effect_held() { return fs_wq_effect_held() ? 1 : 0; }
 
 extern "C" uint32_t lm_mesh_fx_gen(uint32_t *gen) {
   *gen = g_fx_gen;
@@ -1133,6 +1274,15 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
   // next after its fx.pb: ahead of anything queued before it (fs_wq::Queue::put_next).
   // No heap for the op: in place, as before.
   const bool gone = buf == nullptr || len == 0;
+  // The record of a queued fx.pb rides on it: both go down as a pair (fs_wq_apply).
+  if (!gone) {
+    const FsRecordAttach r = fs_wq_attach_record(buf, len);
+    if (r == kRecordRode) return 1;
+    if (r == kRecordStale) {  // of a frame no longer pending: its own record comes
+      Log().printf("[mesh] look record of an older frame dropped (the pending fx.pb gets its own)\n");
+      return 1;
+    }
+  }
   if (fs_wq_put(kMeshLookPath, buf, gone ? 0 : len, nullptr, 0, gone, true)) return 1;
   if (gone) {
     fs_remove(kMeshLookPath);
@@ -1149,13 +1299,43 @@ extern "C" uint32_t lm_mesh_look_store(const uint8_t *buf, uint32_t len) {
 // the LocalLook record, mesh_blob.rs observe_look).
 static bool g_fx_file_unread = false;
 extern "C" uint32_t lm_mesh_effect_unread() { return g_fx_file_unread ? 1 : 0; }
+// `cap` bytes of the persisted effect frame from byte `off` (mesh_blob.rs hashes it in
+// pieces, with no heap copy of the whole frame).
+extern "C" uint32_t lm_mesh_effect_file_at(uint32_t off, uint8_t *buf, uint32_t cap) {
+  if (!fs_ok || buf == nullptr) return 0;
+  uint32_t qlen = 0;
+  const int32_t q = fs_wq_copy(kEffectPath, buf, cap, &qlen, off);
+  if (q >= 0) return (uint32_t)q;
+  // A sequential read keeps the file open between pieces (one open per hash, not one per
+  // 256 B); it is closed at its end, on a short read, or when a read starts elsewhere.
+  static FILE *s_f = nullptr;
+  static uint32_t s_next = 0, s_size = 0;
+  if (s_f == nullptr || off != s_next) {
+    if (s_f != nullptr) fclose(s_f);
+    s_f = fs_open(kEffectPath, "rb");
+    if (s_f == nullptr) return 0;
+    long e = fseek(s_f, 0, SEEK_END) == 0 ? ftell(s_f) : -1;
+    s_size = e > 0 ? (uint32_t)e : 0;
+    if (fseek(s_f, (long)off, SEEK_SET) != 0) s_size = 0;
+  }
+  const uint32_t n = s_size > off ? (uint32_t)fread(buf, 1, cap, s_f) : 0;
+  s_next = off + n;
+  if (n < cap || s_next >= s_size) {
+    fclose(s_f);
+    s_f = nullptr;
+  }
+  return n;
+}
+
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   g_fx_file_unread = false;
   if (!fs_ok) return 0;
-  if (buf == nullptr) {  // its size: a queued write's length, without copying it (fs_wq_open)
-    int32_t q = fs_wq_len(kEffectPath);
-    if (q >= 0) return (uint32_t)q;
-  }
+  // A write of it still queued: its size and bytes straight from the queue, no copy on the
+  // heap. (Through fs_open each call wanted the whole file again: on c6-86ff9c at 550 LEDs
+  // the mesh asked for 1,991 B 23 times in 0.47 s at ~3 KB free, all refused.)
+  uint32_t qlen = 0;
+  const int32_t q = fs_wq_copy(kEffectPath, buf, buf != nullptr ? cap : 0, &qlen);
+  if (q >= 0) return buf != nullptr ? (uint32_t)q : qlen;
   FILE *f = fs_open(kEffectPath, "rb");
   if (f == nullptr) {
     g_fx_file_unread = errno != ENOENT;
@@ -2281,9 +2461,8 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   } else if (reply_arm == kArmDriverState && req_arm == kArmSubmitDriver) {
     // A loaded driver (the reply is its state; a refused one replies an error): keep its
     // frame so it runs again after a reboot.
-    if (!fs_write_file(kDriverPath, req, req_len)) {
-      Log().printf("littlefs: could not store the driver (%u B)\n", (unsigned)req_len);
-    }
+    // Off the dispatch, through the write queue (#2142: 1.1 s in place at 560+560).
+    fs_write_async(kDriverPath, req, req_len);
   } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
     remove(kDriverPath);
     safe_start_file_written(kDriverPath);
@@ -2397,15 +2576,17 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
   int64_t now = (int64_t)millis();
   int32_t reply = -1;  // stays -1: read short, or too big to be anything but a damaged map
   bool replayed = true;
+  bool staged = false;  // the frame was read into the fx aux region (lm_aux_stage)
   if (arm == kArmSubmitMap || arm == kArmSubmitTopology) {
     reply = lm_decode_upload_stream(arm, upload_refill, upload_rewind, f, (size_t)n, tx, sizeof tx);
   } else if ((size_t)n <= kRxCap) {
-    uint8_t *buf = rx_stage_get((size_t)n);
+    uint8_t *buf = aux_stage_get((size_t)n, &staged);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
     size_t off = 0;
     const fx_sel_tag::Replay how =
         sel && got == (size_t)n ? fx_sel_tag::check(buf, got, g_fx_crc, &off) : fx_sel_tag::Replay::kLegacy;
     if (crc != nullptr && got == (size_t)n) *crc = esp_rom_crc32_le(0, buf, got);
+    if (how != fx_sel_tag::Replay::kStale && got == (size_t)n) aux_stage_off_for_deck_b(&buf, got, &staged, off);
     if (how == fx_sel_tag::Replay::kStale) {
       // Made for another effect (a power cut between an effect save's two writes): its
       // values mean nothing to this one.
@@ -2417,13 +2598,14 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
       replayed = false;
     }
-    rx_stage_put(buf);
+    aux_stage_put(buf, staged);
   }
   if (replayed) {
     const int32_t got = reply > 0 ? lm_envelope_arm(tx, (size_t)reply) : kArmErrorReply;
     const bool upload = path == kMapPath || path == kEffectPath;
     const bool took = upload ? got == kArmResultReady : got != kArmErrorReply;
-    Log().printf("littlefs: %s %s (%ld B)\n", took ? "restored" : "REFUSED", path, n);
+    Log().printf("littlefs: %s %s (%ld B%s)\n", took ? "restored" : "REFUSED", path, n,
+                 staged ? ", staged in the fx aux region" : "");
     if (upload && !took && lm_incident_storage_lost) {
       lm_incident_storage_lost(path + strlen(kFsBase) + 1, lm_incident::kNotLoaded, 0);
     }
@@ -2480,6 +2662,33 @@ static bool kiosk_boot_attract() {
 // Mount the LittleFS store and restore a previously-mapped fixture: the map
 // first (sets the stored id), then its topology (validated against that id).
 // Runs in setup() before the render task starts, so no player_mutex is needed.
+// A cut in a pair's write (fs_wq::apply_pair) can leave mesh_look.new, always the newest
+// record: renamed over mesh_look.bin when it names the fx.pb on the flash, removed otherwise. Then fx.pb and its record belong together.
+static void fs_pair_boot() {
+  FILE *f = fs_open(kMeshLookSide, "rb");
+  if (f == nullptr) return;
+  uint8_t side[64], hash[32];
+  const size_t sn = fread(side, 1, sizeof side, f);
+  fclose(f);
+  bool have_fx = false;
+  if ((f = fs_open(kEffectPath, "rb")) != nullptr) {
+    mbedtls_sha256_context c;
+    mbedtls_sha256_init(&c);
+    mbedtls_sha256_starts(&c, 0);
+    uint8_t b[256];
+    size_t n;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) mbedtls_sha256_update(&c, b, n);
+    have_fx = ferror(f) == 0;
+    fclose(f);
+    mbedtls_sha256_finish(&c, hash);
+    mbedtls_sha256_free(&c);
+  }
+  const bool fwd = have_fx && fs_wq::boot_pair(side, sn, hash);
+  const bool ok = fwd ? rename(kMeshLookSide, kMeshLookPath) == 0 : remove(kMeshLookSide) == 0;
+  Log().printf("[fs] pair cut short: record %s%s\n", fwd ? "finished (renamed in)" : "undone (old pair kept)",
+               ok ? "" : ", FAILED");
+}
+
 static void stored_files_close();
 static void fs_begin_and_restore() {
   // Retried, and formatted only when the area is blank (fs_mount.h, #2041).
@@ -2493,6 +2702,7 @@ static void fs_begin_and_restore() {
   }
   if (st == lm_fs::State::kFormatted) Log().printf("[fs] blank storage: formatted\n");
   fs_ok = true;
+  fs_pair_boot();  // a pair cut short (#1991): finished or undone before anything reads them
   lm_kp_set_store(kp_fs_read, kp_fs_write, kp_fs_remove);
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
   if (safe_start_active()) {
@@ -2950,114 +3160,87 @@ static int dispatch_plain_(const uint8_t *msg, size_t len) {
 #if defined(LM_NETSTACK)
 static int dispatch_effect_frame(uint8_t *buf, size_t n);
 
-// The upload refused for outgrowing kRxCap (its id + 1; 0 = none): its later windows
-// (a flow-controlled client has several in flight) are dropped without a reply, since
-// the client already has its answer.
-static uint32_t upload_refused_id1 = 0;
+// An EFFECT / GROUPS / MODULE upload, reassembled in RAM (no flash write while it arrives),
+// in a buffer grown to what has arrived (upload_ram.h): a refusal for want of heap is
+// answered at once (error{upload_busy}) on every transport, never a dropped window.
 
-// An EFFECT upload window, reassembled in RAM (no flash write while it arrives).
 static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *payload) {
-  if (ch->seq != 0 && upload_refused_id1 == ch->upload_id + 1) return 0;
   if (ch->seq == 0) {
-    upload_refused_id1 = 0;
     Log().printf("[upload] kind %d id %u: first window %u B%s (ram)\n", (int)ch->kind, (unsigned)ch->upload_id,
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
-    upload_ram_free();
     upload_active = false;
-    if (ch->total > kRxCap) {
-      // Bigger than this player holds: say so now, before any window is kept.
-      Log().printf("[upload] kind %d: %u B over %u B: refused (effect_too_large)\n", (int)ch->kind,
-                   (unsigned)ch->total, (unsigned)kRxCap);
-      upload_refused_id1 = ch->upload_id + 1;
+  }
+  using lm_upload_ram::Out;
+  if (ch->seq != 0 && g_up.staged && g_up.active && !lm_upload_touch((uint32_t)millis())) {
+    // Stuck for 3 s, it lost the aux region to a deck-B load or a read-back (ffi.rs
+    // aux_rule): refused now, as every later window of it.
+    Log().printf("[upload] kind %d id %u: idle over 3 s, its stage was taken: refused (upload_busy)\n", (int)ch->kind,
+                 (unsigned)ch->upload_id);
+    g_up.buf = nullptr;  // not ours any more: nothing to give back
+    g_up.staged = false;
+    lm_upload_ram::refuse(g_up, kUpHooks, ch->upload_id, Out::kNoMemory);
+    upload_active = false;
+    return lm_encode_upload_busy(tx, sizeof tx);
+  }
+  const Out o = lm_upload_ram::window(g_up, kUpHooks, ch->upload_id, ch->seq, ch->last, (int)ch->kind, payload,
+                                      ch->payload_len, kRxCap);
+  upload_active = g_up.active;
+  switch (o) {
+    case Out::kRefused:  // a later window of a refused upload: the same answer again
+      return g_up.refused == Out::kTooLarge ? lm_encode_effect_too_large(tx, sizeof tx)
+                                            : lm_encode_upload_busy(tx, sizeof tx);
+    case Out::kDrop:
+      Log().printf("[upload] window %u out of order (expected %u): dropped\n", (unsigned)ch->seq,
+                   (unsigned)g_up.next_seq);
+      return -1;
+    case Out::kTooLarge:
+      // Bigger than this player holds: answer effect_too_large now (the client waits on
+      // this window's ack, and a silent drop left the app at "Uploading..." for good).
+      Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", (int)ch->kind, (unsigned)kRxCap);
       return lm_encode_effect_too_large(tx, sizeof tx);
-    }
-    if (ch->total > 0) {
-      // The app sent the frame's length: one block of exactly that (a 2 KB effect needs
-      // 2 KB, not the 4.5 KB largest-frame buffer: at 540+540 with the mesh on over
-      // Bluetooth the largest free block is ~2.7 KB). Never grown, so no second block.
-      upload_ram = rx_stage_get(ch->total);
-      upload_ram_cap = upload_ram != nullptr ? ch->total : 0;
-      upload_ram_exact = true;
-    } else {
-      // An older app (no length): the largest-frame buffer, else this window grown window
-      // by window (realloc: may need the old and new block at once).
-      upload_ram = rx_stage_get(kRxCap);
-      upload_ram_cap = upload_ram != nullptr ? kRxCap : 0;
-      upload_ram_exact = false;
-      if (upload_ram == nullptr) {
-        upload_ram = rx_stage_get(ch->payload_len);
-        upload_ram_cap = upload_ram != nullptr ? ch->payload_len : 0;
-        if (upload_ram != nullptr) {
-          Log().printf("[upload] no %u B block: reassembling window by window\n", (unsigned)kRxCap);
-        }
-      }
-    }
-    if (upload_ram == nullptr) {
-      // Answer now (upload_busy): dropping it left a client over Bluetooth, where nothing
-      // closes, waiting ~45 s for a reply that never came. Its later windows go unanswered.
-      Log().printf("[upload] no heap for a %u B effect (window %u B): refused (upload_busy)\n", (unsigned)ch->total,
-                   (unsigned)ch->payload_len);
-      upload_refused_id1 = ch->upload_id + 1;
+    case Out::kNoMemory:
+      Log().printf("[upload] kind %d: no stage and no heap block for the frame at window %u (largest %u): refused (upload_busy)\n",
+                   (int)ch->kind, (unsigned)ch->seq,
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
       return lm_encode_upload_busy(tx, sizeof tx);
+    case Out::kAck:
+      if (ch->seq == 0)
+        Log().printf("[upload] kind %d id %u: held %s\n", (int)ch->kind, (unsigned)ch->upload_id,
+                     g_up.staged ? "in the fx aux region (no heap)" : "in one heap block");
+      upload_ram_ms = (int64_t)millis();
+      return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
+    case Out::kDone:
+      break;
+  }
+  const size_t total = g_up.total;
+  uint8_t *buf = g_up.buf;
+  if (g_up.staged && lm_fx_frame_deck_b(buf, total)) {
+    // Deck B lives in the aux region: its load can't read the frame from there. One heap
+    // block of the frame's size instead (refused if there is none, before anything changed).
+    // With none it loads from the region without the fade (deck_or_cut: a cut, not a refusal).
+    uint8_t *h = static_cast<uint8_t *>(malloc(total));
+    if (h != nullptr) {
+      memcpy(h, buf, total);
+      lm_upload_ram::release(g_up, kUpHooks);
+      int32_t r = dispatch_effect_frame(h, total);
+      free(h);
+      fx_cut_note_log();
+      return r;
     }
-    upload_total = 0;
-    upload_next_seq = 0;
-    upload_kind = (int)ch->kind;
-    upload_active = true;
-  } else if (!upload_active || upload_ram == nullptr || ch->seq != upload_next_seq ||
-             (int)ch->kind != upload_kind) {
-    Log().printf("[upload] window %u out of order (expected %u, active %d): dropped\n", (unsigned)ch->seq,
-                 (unsigned)upload_next_seq, (int)upload_active);
-    upload_active = false;
-    upload_ram_free();
-    return -1;
   }
-  if (upload_total + ch->payload_len > kRxCap) {
-    // Bigger than this player holds: answer effect_too_large now (the client waits on
-    // this window's ack, and a silent drop left the app at "Uploading..." for good).
-    Log().printf("[upload] kind %d over %u B: refused (effect_too_large)\n", upload_kind, (unsigned)kRxCap);
-    upload_active = false;
-    upload_ram_free();
-    upload_refused_id1 = ch->upload_id + 1;
-    return lm_encode_effect_too_large(tx, sizeof tx);
-  }
-  if (upload_total + ch->payload_len > upload_ram_cap && upload_ram_exact) {
-    // The app announced too little: grow like an older app's upload (no window dropped).
-    Log().printf("[upload] windows run past the %u B the app announced: growing\n", (unsigned)upload_ram_cap);
-    upload_ram_exact = false;
-  }
-  if (upload_total + ch->payload_len > upload_ram_cap) {
-    // Short of heap at the first window: grow to what has arrived (realloc keeps the bytes).
-    uint8_t *grown = static_cast<uint8_t *>(realloc(upload_ram, upload_total + ch->payload_len));
-    if (grown == nullptr) {
-      Log().printf("[upload] no heap to grow to %u B: refused (upload_busy)\n",
-                   (unsigned)(upload_total + ch->payload_len));
-      upload_active = false;
-      upload_ram_free();
-      upload_refused_id1 = ch->upload_id + 1;
-      return lm_encode_upload_busy(tx, sizeof tx);
-    }
-    upload_ram = grown;
-    upload_ram_cap = upload_total + ch->payload_len;
-  }
-  memcpy(upload_ram + upload_total, payload, ch->payload_len);
-  upload_total += ch->payload_len;
-  upload_next_seq = ch->seq + 1;
-  upload_ram_ms = (int64_t)millis();
-  if (!ch->last) return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
-  upload_active = false;
-  uint8_t *buf = upload_ram;
-  upload_ram = nullptr;
-  upload_ram_cap = 0;
-  int32_t r = dispatch_effect_frame(buf, upload_total);
-  rx_stage_put(buf);
+  if (ch->kind == 2 && ch->seq == 0)
+    Log().printf("[upload] kind 2 id %u: one window, held %s\n", (unsigned)ch->upload_id,
+                 g_up.staged ? "in the fx aux region (no heap)" : "in one heap block");
+  int32_t r = dispatch_effect_frame(buf, total);
+  lm_upload_ram::release(g_up, kUpHooks);
+  fx_cut_note_log();
   return r;
 }
 
 // Each loop pass: an EFFECT upload abandoned mid-way (the client went away) gives its
 // buffer back after 15 s.
 static void upload_ram_gc() {
-  if (upload_ram && (int64_t)millis() - upload_ram_ms > 15000) {
+  if (g_up.buf && (int64_t)millis() - upload_ram_ms > 15000) {
     Log().printf("[upload] effect upload idle: buffer freed\n");
     upload_active = false;
     upload_ram_free();
@@ -3109,7 +3292,7 @@ static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payl
   g_upl_bytes += ch->payload_len;
   if (ch->last || n < 0) {
 #if defined(LM_NETSTACK)
-    const bool refused = upload_refused_id1 == ch->upload_id + 1;
+    const bool refused = g_up.refused_id1 == ch->upload_id + 1;
 #else
     const bool refused = false;
 #endif
@@ -3200,15 +3383,17 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     }
     FILE *ef = fs_open(kUploadTmp, "rb");
     if (ef == nullptr) return -1;
-    uint8_t *buf = rx_stage_get(upload_total);
+    bool staged = false;
+    uint8_t *buf = aux_stage_get(upload_total, &staged);
     size_t rn = buf ? fread(buf, 1, upload_total, ef) : 0;
     fclose(ef);
     remove(kUploadTmp);
+    if (rn == upload_total) aux_stage_off_for_deck_b(&buf, rn, &staged);
     // dispatch_plain persists the frame (persist_if_upload) before returning,
     // so the stage is free to go after it.
     int32_t r = rn == upload_total ? dispatch_plain(buf, rn) : -1;
     if (buf == nullptr) Log().printf("[upload] no heap to stage the %u B effect\n", (unsigned)upload_total);
-    rx_stage_put(buf);
+    aux_stage_put(buf, staged);
     return r;
   }
 
@@ -3280,11 +3465,16 @@ static int load_stored_effect(const uint8_t *in, size_t len) {
   fseek(f, 0, SEEK_END);
   long size = ftell(f);
   fseek(f, 0, SEEK_SET);
-  uint8_t *rec = size > 0 && (size_t)size <= kRxCap ? rx_stage_get((size_t)size) : nullptr;
+  // Onto deck B (the aux region itself): a heap block; else the aux region first.
+  bool staged = false;
+  const bool to_b = lm_fx_frame_deck_b(msg, len) != 0;
+  uint8_t *rec = size > 0 && (size_t)size <= kRxCap
+                     ? (to_b ? aux_stage_get_b((size_t)size, &staged) : aux_stage_get((size_t)size, &staged))
+                     : nullptr;
   size_t rn = rec ? fread(rec, 1, (size_t)size, f) : 0;
   fclose(f);
   if (rec == nullptr || rn != (size_t)size) {
-    rx_stage_put(rec);
+    aux_stage_put(rec, staged);
     fs_prefetch_drop();
     return kNotStaged;
   }
@@ -3296,7 +3486,8 @@ static int load_stored_effect(const uint8_t *in, size_t len) {
   if (plen > 0 && !lm_kiosk_msg_locked()) {
     fs_persist_effect(rec + off, plen);
   }
-  rx_stage_put(rec);
+  aux_stage_put(rec, staged);
+  fx_cut_note_log();
   poll_after_message();
   return (int)n;
 }
@@ -3657,6 +3848,10 @@ static const uint32_t kKioskReturnLeadMs = 300;
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 
+// The netstack wss pump and the BLE player transport ask first: true = keep the frame and
+// offer it again next pass (#2142, fs_dispatch_later).
+static bool fs_dispatch_later(const uint8_t *msg, size_t len);  // with the fs writer, below
+extern "C" bool lm_ws_dispatch_later(const uint8_t *in, size_t len) { return fs_dispatch_later(in, len); }
 // A reply in a buffer of its own, until the next message or loop pass (transports send a
 // reply before either).
 static uint8_t *g_big_reply = nullptr;
@@ -9215,6 +9410,14 @@ static void loop_post() {
       Log().printf("[drv] main heap: %u B held (%u allocations went there; low-power RAM had no room)\n",
                    (unsigned)g_drv_main_heap_bytes, (unsigned)g_drv_main_heap_events);
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+    // Free heap by kind: DMA-capable (all of the C6's main SRAM: what the Wi-Fi's frames and the
+    // BLE controller draw on) and low-power RAM (neither can use it), now and the lowest since boot.
+    Log().printf("[ram] dma=%u dma_min=%u lp=%u lp_min=%u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_RTCRAM),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_RTCRAM));
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
@@ -9273,7 +9476,10 @@ static void loop_post() {
       if (g_modules[i]->status) g_modules[i]->status();
     }
   }
-  delay(1);
+  // The fs writer is busy (an op, or a message waiting for one, #2142): a longer pause per pass
+  // hands the writer the CPU it shares with this task (same priority), so its op ends sooner
+  // (v5: 4-9 s saves without it); still a pass every ~5 ms.
+  delay(g_fs_writing || g_fs_loop_wants_us != 0 ? 5 : 1);
 }
 
 // Littlefs writes off loopTask (ctrldrop C13, fs_write_queue.h). A littlefs write takes
@@ -9325,7 +9531,19 @@ static uint32_t g_fs_writer_lifts = 0;  // times aging lifted it
 
 static void fs_wq_lock() { xSemaphoreTake(g_fs_wq_mtx, portMAX_DELAY); }
 static void fs_wq_unlock() { xSemaphoreGive(g_fs_wq_mtx); }
-static void fs_wq_free(fs_wq::Op *op) { free(op); }
+// An op's end (written, displaced, dropped): a lent op gives its FX aux half back first.
+static void fs_wq_free(fs_wq::Op *op) {
+  // A leader's record goes with it (a chain, walked without recursion: stack bound).
+  while (op != nullptr) {
+    fs_wq::Op *next = op->pair;
+    if (op->lent) lm_aux_return(op->lent);
+    free(op);
+    op = next;
+  }
+}
+// How long a queued fx.pb waits for the mesh's record of it (lm_mesh_look_store), so both go
+// down as a pair (#1991); past it, the frame goes alone (the record follows as before).
+static constexpr uint32_t kFsPairWaitMs = 3000;
 
 // A read of a pending path: a FILE over a heap copy of its newest data.
 struct FsMem {
@@ -9357,15 +9575,6 @@ static int fsmem_close(void *c) {
 
 // 1: `path` is pending: *out is a FILE over its data, or nullptr for a pending removal.
 // 0: not pending (read the flash). -1: pending but no heap for the copy.
-// The length of `path`'s pending write (0: a pending removal), or -1 when nothing is pending.
-static int32_t fs_wq_len(const char *path) {
-  if (g_fs_wq_mtx == nullptr) return -1;
-  fs_wq_lock();
-  const fs_wq::Op *op = g_fs_wq.find(path);
-  const int32_t n = op == nullptr ? -1 : op->remove ? 0 : (int32_t)op->len;
-  fs_wq_unlock();
-  return n;
-}
 
 static int fs_wq_open(const char *path, FILE **out) {
   *out = nullptr;
@@ -9416,8 +9625,74 @@ static int fs_wq_open(const char *path, FILE **out) {
   return -1;
 }
 
+// `path` queued: copies up to `cap` of its bytes into `buf` (under the lock, no heap) and
+// returns how many, *len its whole length (0 for a queued removal). -1: not queued.
+static int32_t fs_wq_copy(const char *path, uint8_t *buf, uint32_t cap, uint32_t *len, uint32_t off) {
+  *len = 0;
+  if (g_fs_wq_mtx == nullptr) return -1;
+  fs_wq_lock();
+  const fs_wq::Op *op = g_fs_wq.find(path);
+  int32_t got = -1;
+  if (op != nullptr) {
+    *len = op->remove ? 0 : (uint32_t)op->len;
+    const uint32_t left = off < *len ? *len - off : 0;
+    got = (int32_t)(left < cap ? left : cap);
+    if (got > 0 && buf != nullptr) memcpy(buf, op->data() + off, (size_t)got);
+  }
+  fs_wq_unlock();
+  return got;
+}
+
+// #2142: loopTask never waits for the writer's littlefs lock. While an op is being applied
+// (g_fs_writing), a message that reads or writes the flash (the effect store / keypoint
+// read-ahead, a stored-map read, the final window of a RAM upload, a map window) is not
+// handled: the transport keeps it and offers it again next pass (kWsDispatchLater), the loop
+// runs on. g_fs_loop_wants_us holds the writer off its NEXT op until that message ran (at
+// most kFsHoldOffUs, so a client that went away never parks the writer).
+static constexpr uint32_t kFsHoldOffUs = 500000;
+static uint32_t g_fs_later_n = 0, g_fs_later_since_us = 0, g_fs_later_max_us = 0;
+
+// A message whose handling touches littlefs (see above).
+static bool fs_msg_touches_flash(const uint8_t *msg, size_t len) {
+  LmUploadChunk ch;
+  if (lm_parse_upload_chunk(msg, len, &ch) == 1) {
+    if (ch.kind == 2 || ch.kind == 3 || ch.kind == 4) return ch.last != 0;  // RAM until the last
+    return true;  // a map / topology window streams to a flash file
+  }
+  const int32_t arm = lm_envelope_arm(msg, len);
+  if (arm == kArmGetStoredMap) return true;
+  if (arm >= 40 && arm <= 44) return true;  // keypoints
+  return arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
+}
+
+// The transports' gate (netstack wss, BLE): true = not now, offer it again next pass.
+static bool fs_dispatch_later(const uint8_t *msg, size_t len) {
+  if (!fs_ok || !fs_msg_touches_flash(msg, len)) return false;
+  const uint32_t now = (uint32_t)esp_timer_get_time();
+  if (g_fs_writing) {
+    if (g_fs_later_since_us == 0) g_fs_later_since_us = now | 1;
+    g_fs_loop_wants_us = now | 1;
+    return true;
+  }
+  g_fs_loop_wants_us = 0;  // its turn: handled now, the writer may go on after it
+  if (g_fs_later_since_us != 0) {
+    const uint32_t waited = now - g_fs_later_since_us;
+    g_fs_later_n++;
+    if (waited > g_fs_later_max_us) g_fs_later_max_us = waited;
+    Log().printf("[fs] a message waited %lu ms for the writer (loop ran on; %lu so far, max %lu ms)\n",
+                 (unsigned long)(waited / 1000), (unsigned long)g_fs_later_n,
+                 (unsigned long)(g_fs_later_max_us / 1000));
+    g_fs_later_since_us = 0;
+  }
+  return false;
+}
+
 // The writer's (and a drain's) side of the queue: one op onto the flash.
 static void fs_wq_apply(const fs_wq::Op &op) {
+  struct Writing {
+    Writing() { g_fs_writing = true; }
+    ~Writing() { g_fs_writing = false; }
+  } writing;
   if (strcmp(op.path, kNvsNameOp) == 0) {  // a rename's NVS write (poll_device_rename)
     char name[33];
     const size_t n = op.len < sizeof name - 1 ? op.len : sizeof name - 1;
@@ -9426,17 +9701,43 @@ static void fs_wq_apply(const fs_wq::Op &op) {
     prefs.putString("name", name);
     return;
   }
+  if (op.pair != nullptr) {  // fx.pb with its record (fs_wq::apply_pair): both, or the old pair
+    const int64_t t0 = esp_timer_get_time();
+    const bool ok = fs_wq::apply_pair(
+        op, kMeshLookSide,
+        [](const char *path, const fs_wq::Op &o) {
+          return fs_write_parts_(path, o.data(), o.len, nullptr, 0, esp_timer_get_time());
+        },
+        [](const char *from, const char *to) { return rename(from, to) == 0; },
+        [](const char *path) { return remove(path) == 0 || errno == ENOENT; });
+    g_fs_usage_stale = true;
+    fs_note_written(op.path, op.data(), op.len, ok);
+    Log().printf("[fs] pair %s: fx.pb %u B + record %u B, %s in %lu ms\n", op.pair->remove ? "(no record)" : "",
+                 (unsigned)op.len, (unsigned)op.pair->len, ok ? "written" : "NOT written (old pair kept)",
+                 (unsigned long)((esp_timer_get_time() - t0) / 1000));
+    return;
+  }
+  if (strcmp(op.path, kMeshLookPath) == 0) remove(kMeshLookSide);  // fs_wq::apply_record (boot_pair)
   if (op.remove) {
     remove(op.path);
     g_fs_usage_stale = true;
   } else {
-    fs_write_parts_(op.path, op.data(), op.len, nullptr, 0, esp_timer_get_time());
+    fs_note_written(op.path, op.data(), op.len,
+                    fs_write_parts_(op.path, op.data(), op.len, nullptr, 0, esp_timer_get_time()));
   }
 }
 
 static void fs_writer_task(void *) {
   for (;;) {
-    const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+    // A message the loop put off for the flash goes first (bounded: kFsHoldOffUs).
+    for (uint32_t w = g_fs_loop_wants_us; w != 0 && (uint32_t)esp_timer_get_time() - w < kFsHoldOffUs;
+         w = g_fs_loop_wants_us)
+      vTaskDelay(1);
+    const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs);
+    if (r == 2) {  // fx.pb waits for its record (a pair): look again shortly
+      vTaskDelay(pdMS_TO_TICKS(20));
+      continue;
+    }
     if (r > 0) {
       fs_wq_lock();
       g_fs_wq_moved_ms = millis();
@@ -9448,7 +9749,9 @@ static void fs_writer_task(void *) {
     if (r < 0) {
       vTaskDelay(1);  // a drain on another task has an op in flight
     } else if (r == 0) {
+      g_fs_writing = true;  // it walks littlefs: the loop's flash messages wait (#2142)
       fs_usage_refresh();  // (the effect store's space check reads it: off loopTask too)
+      g_fs_writing = false;
       fs_wq_lock();
       const bool done = g_fs_wq.idle();
       if (done) {
@@ -9548,8 +9851,7 @@ static void fs_remove(const char *path) {
 
 // Queue a write of `a ++ b` (or a removal) of `path` for the writer task. false: not queued
 // (no heap, queue full): the caller does it in place, as before.
-static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
-                      bool remove_op, bool next) {
+static bool fs_wq_ready() {
   if (!fs_ok) return false;
   if (g_fs_wq_mtx == nullptr) {
 #if CONFIG_IDF_TARGET_ESP32P4
@@ -9560,8 +9862,79 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
     if (g_fs_wq_mtx == nullptr) return false;
     esp_register_shutdown_handler(fs_wq_on_restart);
   }
+  return true;
+}
+
+static bool fs_wq_effect_held() {
+  if (g_fs_wq_mtx == nullptr) return false;
+  fs_wq_lock();
+  const bool h = g_fs_wq.held(kEffectPath);
+  fs_wq_unlock();
+  return h;
+}
+
+// The record of a queued fx.pb rides on it: both go down as a pair (fs_wq_apply). No heap for
+// the op, or no fx.pb queued: alone, as before.
+static FsRecordAttach fs_wq_attach_record(const uint8_t *buf, uint32_t len) {
+  if (!fs_wq_ready()) return kRecordAlone;
+  fs_wq::Op *op = fs_wq::make(fs_wq_alloc, kMeshLookPath, buf, len, nullptr, 0, false);
+  if (op == nullptr) return kRecordAlone;
+  fs_wq::Op *old = nullptr;
+  fs_wq_lock();
+  const auto r = g_fs_wq.attach(kEffectPath, op, &old, [](const fs_wq::Op &fx, const fs_wq::Op &rec) {
+    uint8_t h[32];
+    return fs_wq::record_ok(rec.data(), rec.len) && mbedtls_sha256(fx.data(), fx.len, h, 0) == 0 &&
+           memcmp(h, rec.data() + 8, 32) == 0;
+  });
+  fs_wq_unlock();
+  fs_wq_free(old);
+  if (r == decltype(g_fs_wq)::kRode) {
+    g_fs_async_n++;
+    return kRecordRode;
+  }
+  fs_wq_free(op);
+  return r == decltype(g_fs_wq)::kStale ? kRecordStale : kRecordAlone;
+}
+
+static constexpr size_t kFsLendMin = 1024;  // fs_wq_put: from here a save goes through an aux half
+static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len,
+                      bool remove_op, bool next) {
+  if (!fs_wq_ready()) return false;
+  // A save of 1 KB or more is copied into a free FX aux half and lent to the writer (as an
+  // upload's own save is), not into a heap block of its size: the 2 KB copies (the effect
+  // store, selections) were among the heap's peaks at its lowest (#1991 census). Only with
+  // both halves free, so the next upload still finds one (the queue drops only fx.pb's lent
+  // saves for it). The halves' bookkeeping is loopTask's; elsewhere, the heap as before.
+  const size_t total = a_len + b_len;
+  if (!remove_op && total >= kFsLendMin && strcmp(pcTaskGetName(nullptr), "loopTask") == 0 && lm_aux_both_free()) {
+    if (uint8_t *h = lm_aux_stage(total, (uint32_t)millis())) {
+      if (a_len) memcpy(h, a, a_len);
+      if (b_len) memcpy(h + a_len, b, b_len);
+      const uint32_t tag = lm_aux_lend(h, total);
+      fs_wq::Op *lop = tag != 0 ? fs_wq::make_lent(fs_wq_alloc, path, h, total, (uint8_t)tag) : nullptr;
+      if (lop != nullptr && fs_wq_put_op(lop, path, next)) return true;
+      if (lop != nullptr) {
+        fs_wq_free(lop);  // returns the half
+      } else if (tag != 0) {
+        lm_aux_return(tag);
+      } else {
+        lm_aux_unstage();
+      }
+    }
+  }
   fs_wq::Op *op = fs_wq::make(fs_wq_alloc, path, a, a_len, b, b_len, remove_op);
   if (op == nullptr) return false;
+  if (!fs_wq_put_op(op, path, next)) {
+    free(op);
+    return false;
+  }
+  return true;
+}
+
+// Queue a built op (copied or lent) for `path`. false: the queue is full; the op is still
+// the caller's (write it in place, then fs_wq_free it).
+static bool fs_wq_put_op(fs_wq::Op *op, const char *path, bool next) {
+  if (!fs_wq_ready()) return false;
   fs_wq::Op *gone = nullptr;
   fs_wq_lock();
   const bool ok = next ? g_fs_wq.put_next(op, &gone, kEffectPath, kEffectSelPath) : g_fs_wq.put(op, &gone);
@@ -9569,11 +9942,8 @@ static bool fs_wq_put(const char *path, const uint8_t *a, size_t a_len, const ui
   if (spawn) g_fs_writer_on = true;
   if (ok && g_fs_wq.queued() == 1) g_fs_wq_moved_ms = millis();  // (work arrived: its wait starts)
   fs_wq_unlock();
-  free(gone);
-  if (!ok) {
-    free(op);
-    return false;
-  }
+  fs_wq_free(gone);
+  if (!ok) return false;
   g_fs_async_n++;
   fs_changed(path);
   if (spawn && !fs_writer_spawn()) {
@@ -9593,7 +9963,8 @@ static void fs_wq_write_now(const char *path) {
   fs_wq_unlock();
   if (task) return;
   const uint32_t prio = lm_prio_below_render();
-  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free) > 0) g_fs_async_inplace++;
+  if (fs_wq::step_path(g_fs_wq, path, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs) == 1)
+    g_fs_async_inplace++;
   lm_prio_restore(prio);
 }
 
@@ -9621,9 +9992,9 @@ static void fs_wq_loop_pass() {
   fs_wq_unlock();
   g_fs_writer_refused++;
   const uint32_t prio = lm_prio_below_render();
-  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free);
+  const int r = fs_wq::step(g_fs_wq, fs_wq_lock, fs_wq_unlock, fs_wq_apply, fs_wq_free, millis(), kFsPairWaitMs);
   lm_prio_restore(prio);
-  if (r <= 0) return;
+  if (r <= 0 || r == 2) return;
   g_fs_async_inplace++;
   fs_wq_lock();
   const int left = g_fs_wq.queued();
@@ -9635,12 +10006,34 @@ static void fs_wq_loop_pass() {
   }
 }
 
+// A new upload found no free FX aux half and no heap block for its frame: a save still
+// QUEUED from a half (not yet being written) is dropped, its half freed. The newer effect's
+// own save follows and replaces it; until then the flash keeps the older whole fx.pb. true:
+// a half was freed.
+static bool fs_wq_drop_lent_save() {
+  if (g_fs_wq_mtx == nullptr) return false;
+  const uint32_t lent = lm_aux_lent();
+  bool freed = false;
+  for (uint8_t tag = 1; tag <= 2; tag++) {
+    if (!(lent & (1u << (tag - 1)))) continue;
+    fs_wq_lock();
+    fs_wq::Op *op = g_fs_wq.drop_lent(tag, kEffectPath);
+    fs_wq_unlock();
+    if (op != nullptr) {
+      Log().printf("[fs] a queued effect save dropped for a newer upload (half %u)\n", (unsigned)tag);
+      fs_wq_free(op);
+      freed = true;
+    }
+  }
+  return freed;
+}
+
 // The control link's writes (an effect change's fx.pb, the coalesced fx_sel.pb, keypoints,
 // the effect store), off loopTask. In place when the queue can't take them.
 static void fs_write_async(const char *path, const uint8_t *data, size_t len) {
   if (!fs_wq_put(path, data, len, nullptr, 0, false)) {
     g_fs_async_inplace++;
-    fs_write_file(path, data, len);
+    fs_note_written(path, data, len, fs_write_file(path, data, len));
   }
 }
 static void fs_remove_async(const char *path) {
@@ -9655,8 +10048,32 @@ static void fs_persist_effect(const uint8_t *frame, size_t len) {
   // before the answer, in the same pass. A power cut between them can't put the old selection
   // on the new effect: a selection names the effect it was made for (fx_sel_tag.h).
   // mesh_look.bin follows next (lm_mesh_look_store).
-  fs_write_async(kEffectPath, frame, len);
+  // A frame held in the FX aux region (an upload, a stored effect read back) is lent to the
+  // writer, not copied: no 4 KB heap block at the moment the heap is lowest, and the save
+  // leaves the dispatch (#2142). Same write: temp file, sync, rename.
+  const uint32_t tag = lm_aux_lend(frame, len);
+  if (tag != 0) {
+    fs_wq::Op *op = fs_ok ? fs_wq::make_lent(fs_wq_alloc, kEffectPath, frame, len, (uint8_t)tag) : nullptr;
+    if (op == nullptr || !fs_wq_put_op(op, kEffectPath)) {
+      g_fs_async_inplace++;
+      fs_write_file(kEffectPath, frame, len);
+      if (op == nullptr) {
+        lm_aux_return(tag);
+      } else {
+        fs_wq_free(op);
+      }
+    }
+  } else {
+    fs_write_async(kEffectPath, frame, len);
+  }
   fs_remove_async(kEffectSelPath);
+  // With the mesh on, fx.pb waits in the queue for the record the mesh makes of it (its next
+  // pass reads the queued frame, lm_mesh_look_store): they go down as a pair (#1991).
+  if (lm_mesh_on() && g_fs_wq_mtx != nullptr) {
+    fs_wq_lock();
+    g_fs_wq.hold(kEffectPath, millis());
+    fs_wq_unlock();
+  }
   fs_wq_write_now(kEffectPath);
   fs_wq_write_now(kEffectSelPath);
 }
