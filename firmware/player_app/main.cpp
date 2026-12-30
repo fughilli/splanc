@@ -5705,7 +5705,14 @@ static void fx_cache_lock_end(uint32_t c) {
     vTaskPrioritySet(nullptr, s_fxl_prio);
   }
   if (v.decided) {
-    // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // keep = enough relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // A kept lock's later recheck: u= is what it ran at, l= the new lock (cache_lock.h).
+    if (v.recheck) {
+      Log().printf("[cachelock] gen=%u recheck-%s u=%u l=%u r=%u rechecks=%u repaired=%u\n", (unsigned)s_fxl.gen(),
+                   v.repaired ? "repaired" : v.keep ? "ok" : "again", (unsigned)s_fxl.ref(), (unsigned)s_fxl.l(),
+                   (unsigned)s_fxl.r(), (unsigned)s_fxl.rechecks(), (unsigned)s_fxl.repaired());
+      return;
+    }
     Log().printf(
         "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u unquiet=%u\n",
         (unsigned)s_fxl.gen(),

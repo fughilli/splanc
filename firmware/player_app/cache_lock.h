@@ -123,10 +123,33 @@ int lock_range(Regs &r, uint32_t start, uint32_t end, bool unlock) {
 //  - a heavy effect retries only when even the worst lock (2.5x u, above) and the cold relock
 //    frame fit in one frame period (set_context budget): a bad retry then costs two slower
 //    frames that still start on time, never a late frame. Without a budget it does not retry.
+//
+// Light effects (u <= kBoostMaxCycles) need more than one agreement (#2404). Some relocks catch
+// a worse set of lines even when nothing disturbs them: with every interrupt off for the whole
+// relock frame 5 % of them still did (relock_force's effect: 13 of 255 at ~153k cycles against
+// 140k; interrupts on: 15 of 338). The relock frame itself takes as long as ever, so r does not
+// show it, and the costs are a few fixed levels, so two bad relocks agree: train 1229-629 kept
+// 13 bad locks of 300, with 8 % of its relocks bad. How often it happens depends on the image.
+// But one relock says nothing about the next (after a bad one 5 of 104 were bad, after a good
+// one 63 of 1718), so the best of several is a good lock: a light effect relocks at least
+// kConfirm times and keeps a lock within 1/kAgree of the best that one more relock agrees with.
+// A best from lighter frames, which no real lock matches, is outvoted by kOutvote relocks that
+// agree with the one kept. At most kLightTries relock frames, each a cold frame of ~1.3 ms.
+//
+// A light effect's kept lock is rechecked: kRecheckFrames after it was kept, in a quiet stretch
+// with no flash write in progress, one more relock frame runs and its lock replaces the old one.
+//  - as fast as the lock it replaced: done;
+//  - faster by more than 1/kAgree: the kept lock was a bad one, now repaired;
+//  - slower by more than that: this relock was a bad one. Its lock stays until the next quiet
+//    stretch and the recheck runs again; after kRecheckTries the generation is probed afresh.
+// kRechecks per generation, the second kRecheckAgain frames after the first.
 class Prober {
  public:
   static constexpr uint32_t kProbe = 8;
-  static constexpr uint32_t kTries = 4;   // relock frames per generation, at most
+  static constexpr uint32_t kTries = 4;   // relock frames per probe of a heavy effect, at most
+  static constexpr uint32_t kLightTries = 8;  // the same for a light one (u <= kBoostMaxCycles)
+  static constexpr uint32_t kConfirm = 4;     // relock frames a light effect's kept lock needs
+  static constexpr uint32_t kOutvote = 4;     // relocks that must agree with a lock slower than the best
   static constexpr uint32_t kAgree = 40;  // two locks agree within 1/kAgree of the best
   // Raise the relock frame above every task only if the unlocked frame is this light (3 ms
   // at 160 MHz: any 30+ fps effect). A heavy effect's relock frame (fx_bench, wifi_cadence:
@@ -142,6 +165,12 @@ class Prober {
   static constexpr uint32_t kQuietFrames = 8;
   static constexpr uint32_t kSteady = 8;
   static constexpr uint32_t kQuietMaxFrames = 300;
+  // Rechecks of a light effect's kept lock: frames until the first, from there to the next,
+  // how many per generation, and relock frames in each.
+  static constexpr uint32_t kRecheckFrames = 240;
+  static constexpr uint32_t kRecheckAgain = 2400;
+  static constexpr uint32_t kRechecks = 2;
+  static constexpr uint32_t kRecheckTries = 4;
   enum State : uint8_t { kProbeU, kRelock, kProbeL, kKeep, kOff };
   enum Action : uint8_t {
     kNone,
@@ -155,6 +184,8 @@ class Prober {
     bool retry = false;
     bool agreed = false;  // kept because two relocks agreed (not the last-try fallback)
     bool cut = false;     // dropped early, the generation runs unlocked (kCutFrames)
+    bool recheck = false;   // a recheck's relock was probed: keep = done, retry = a bad relock
+    bool repaired = false;  // the recheck found the kept lock to be a bad one
   };
 
   // What the render loop knows each frame: a flash write is in progress (`busy`), and the
@@ -170,6 +201,7 @@ class Prober {
       a = locked_ ? kUnlock : kNone;
       locked_ = false;
       retried_ = false, in_retry_ = false, retry_wait_ = 0, quiet_ = 0, quiet_waited_ = 0;
+      rechecks_left_ = kRechecks;
       start_probe();
     }
     if (state_ == kRelock) {
@@ -193,31 +225,35 @@ class Prober {
         return kNone;
       case kRelock:
         r_ = cycles;
-        tries_++;
+        if (!checking_) tries_++;
         locked_ = true;
         state_ = kProbeL, k_ = 0, l_ = UINT32_MAX;
         return kLock;
       case kProbeL: {
         if (cycles < l_) l_ = cycles;
         ++k_;
+        if (checking_) return end_recheck(v);
         const bool cut = k_ >= kCutFrames && l_ > u_ + u_ / 2;
         if (k_ < kProbe && !cut) return kNone;
         v->decided = true;
         v->cut = cut;
         const bool fast = l_ <= u_;
         const uint32_t tol = best_ == UINT32_MAX ? 0 : best_ / kAgree;
-        bool near = false;  // agrees with an earlier relock of this generation
+        uint32_t near = 0;  // earlier relocks of this generation it agrees with
         for (uint32_t i = 0; i + 1 < tries_; i++) {
-          near = near || (l_ + tol >= seen_[i] && l_ <= seen_[i] + tol);
+          near += l_ + tol >= seen_[i] && l_ <= seen_[i] + tol;
         }
-        v->agreed = fast && near;
+        const bool light = u_ <= kBoostMaxCycles;
+        const uint32_t most = light ? kLightTries : kTries;
+        const bool at_best = best_ == UINT32_MAX || l_ <= best_ + tol;
+        v->agreed = fast && (light ? tries_ >= kConfirm && near >= (at_best ? 1u : kOutvote) : near >= 1);
         if (l_ < best_) best_ = l_;
         seen_[tries_ - 1] = l_;
-        v->keep = v->agreed || (fast && tries_ >= kTries);
-        v->retry = !v->keep && !cut && tries_ < kTries;
+        v->keep = v->agreed || (fast && tries_ >= most);
+        v->retry = !v->keep && !cut && tries_ < most;
         if (v->keep) {
           kept_++;
-          state_ = kKeep, bad_ = 0;
+          enter_keep(light && rechecks_left_ > 0 ? (rechecks_left_ == kRechecks ? kRecheckFrames : kRecheckAgain) : 0);
           return kNone;
         }
         if (fast) {
@@ -235,7 +271,18 @@ class Prober {
       }
       case kKeep:
         bad_ = cycles > l_ + l_ / 2 ? bad_ + 1 : 0;
-        if (bad_ < kProbe) return kNone;
+        if (bad_ < kProbe) {
+          // The recheck waits its time out, then for a quiet stretch.
+          if (check_wait_ > 1) {
+            check_wait_--;
+          } else if (check_wait_ == 1 && quiet_frame(cycles)) {
+            if (check_tries_ == 0) ref_ = qmin_;  // what the kept lock runs at now
+            check_wait_ = 0, check_tries_++;
+            checking_ = true;
+            state_ = kRelock;
+          }
+          return kNone;
+        }
         reprobed_++;
         locked_ = false;
         start_probe();
@@ -244,22 +291,7 @@ class Prober {
         if (retry_wait_ > 1) {
           retry_wait_--;
         } else if (retry_wait_ == 1) {
-          // The quiet stretch: frames in a row that agree within 1/kSteady of the stretch's
-          // lightest (not the pre-cut u: the retry exists for a u probed on lighter frames).
-          if (busy_) {
-            quiet_ = 0;
-          } else if (quiet_ == 0) {
-            quiet_ = 1, qmin_ = qmax_ = cycles;
-          } else {
-            const uint32_t lo = cycles < qmin_ ? cycles : qmin_;
-            const uint32_t hi = cycles > qmax_ ? cycles : qmax_;
-            if (hi <= lo + lo / kSteady) {
-              quiet_++, qmin_ = lo, qmax_ = hi;
-            } else {
-              quiet_ = 1, qmin_ = qmax_ = cycles;  // a disturbed frame: start over from it
-            }
-          }
-          if (quiet_ >= kQuietFrames && retry_fits()) {
+          if (quiet_frame(cycles) && retry_fits()) {
             retry_wait_ = 0;
             retried_ = true, in_retry_ = true;
             retries_++;
@@ -292,6 +324,9 @@ class Prober {
   uint32_t cut() const { return cut_; }  // locks dropped early (kCutFrames)
   uint32_t retries() const { return retries_; }  // probed again after a cut
   uint32_t unquiet() const { return unquiet_; }  // retries given up: no quiet stretch came
+  uint32_t rechecks() const { return rechecks_; }  // kept locks relocked once more later
+  uint32_t repaired() const { return repaired_; }  // of those, bad locks replaced
+  uint32_t ref() const { return ref_; }  // the kept lock's cost just before its recheck
 
  private:
   // A retry may run: a light effect always (its relock frame is boosted, ~1 ms), a heavy one
@@ -301,7 +336,62 @@ class Prober {
     return budget_ > 0 && (uint64_t)u_ * 5 / 2 <= budget_;
   }
 
+  // One more frame outside a relock. True once kQuietFrames in a row agree within 1/kSteady of
+  // the stretch's lightest with no flash write in progress. (The stretch's lightest, not the
+  // pre-cut u: a cut's retry exists for a u probed on lighter frames.)
+  bool quiet_frame(uint32_t cycles) {
+    if (busy_) {
+      quiet_ = 0;
+    } else if (quiet_ == 0) {
+      quiet_ = 1, qmin_ = qmax_ = cycles;
+    } else {
+      const uint32_t lo = cycles < qmin_ ? cycles : qmin_;
+      const uint32_t hi = cycles > qmax_ ? cycles : qmax_;
+      if (hi <= lo + lo / kSteady) {
+        quiet_++, qmin_ = lo, qmax_ = hi;
+      } else {
+        quiet_ = 1, qmin_ = qmax_ = cycles;  // a disturbed frame: start over from it
+      }
+    }
+    return quiet_ >= kQuietFrames;
+  }
+
+  // Keep the lock; `recheck` frames from now, look at it again (0: never).
+  void enter_keep(uint32_t recheck) {
+    state_ = kKeep, bad_ = 0, quiet_ = 0;
+    check_wait_ = recheck, check_tries_ = 0;
+  }
+
+  // A locked frame after a recheck's relock (l_ and k_ are up to date).
+  Action end_recheck(Verdict *v) {
+    // A lock on the wrong lines (kCutFrames): don't stay on it, probe the generation afresh.
+    const bool cut = k_ >= kCutFrames && l_ > ref_ + ref_ / 2;
+    if (k_ < kProbe && !cut) return kNone;
+    checking_ = false;
+    v->decided = v->recheck = true;
+    if (l_ <= ref_ + ref_ / kAgree) {
+      v->keep = true;
+      v->repaired = l_ + l_ / kAgree < ref_;
+      rechecks_++;
+      repaired_ += v->repaired;
+      rechecks_left_--;
+      enter_keep(rechecks_left_ > 0 ? kRecheckAgain : 0);
+      return kNone;
+    }
+    v->retry = true;
+    if (!cut && check_tries_ < kRecheckTries) {
+      state_ = kKeep, bad_ = 0, quiet_ = 0, check_wait_ = 1;  // the next quiet stretch
+      return kNone;
+    }
+    rechecks_++;
+    rechecks_left_--;
+    locked_ = false;
+    start_probe();
+    return kUnlock;
+  }
+
   void start_probe() {
+    checking_ = false, check_wait_ = 0;
     state_ = kProbeU, k_ = 0, u_ = UINT32_MAX, tries_ = 0, best_ = UINT32_MAX;
   }
 
@@ -310,7 +400,7 @@ class Prober {
   bool locked_ = false;
   uint32_t gen_ = 0, k_ = 0, u_ = UINT32_MAX, l_ = UINT32_MAX, bad_ = 0, tries_ = 0, r_ = 0;
   uint32_t best_ = UINT32_MAX;
-  uint32_t seen_[kTries] = {};  // each relock's l this generation, seen_[0..tries_-1]
+  uint32_t seen_[kLightTries] = {};  // each relock's l this generation, seen_[0..tries_-1]
   uint32_t kept_ = 0, rejected_ = 0, reprobed_ = 0, redone_ = 0, cut_ = 0, retries_ = 0;
   bool retried_ = false;     // this generation already had its retry after a cut
   bool in_retry_ = false;    // probing u for that retry
@@ -318,6 +408,10 @@ class Prober {
   uint32_t quiet_ = 0, quiet_waited_ = 0, unquiet_ = 0, qmin_ = 0, qmax_ = 0;
   bool busy_ = false;
   uint32_t budget_ = 0;
+  bool checking_ = false;  // the relock under way is a recheck of a kept lock
+  uint32_t check_wait_ = 0;   // frames until the recheck (1: waiting for the quiet stretch, 0: none)
+  uint32_t check_tries_ = 0;  // relock frames of this recheck
+  uint32_t rechecks_left_ = 0, ref_ = 0, rechecks_ = 0, repaired_ = 0;
 };
 
 }  // namespace lm_cache_lock
