@@ -104,6 +104,8 @@ store_scene error
 get_scenes error
 get_storage storage_info
 reset_storage error
+get_saved_looks error
+remove_saved_looks error
 ";
 
 /// Replies no request of the table brings, and what writes them.
@@ -124,4 +126,5 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("loop_state", "loop_ffi.rs"),
     ("device_log", "devlog_wire.h"),
     ("scene_state", "scene_ffi.rs"),
+    ("saved_looks", "look_cleanup.h"),
 ];

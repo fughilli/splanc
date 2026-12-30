@@ -950,6 +950,19 @@ type KeptNonces = [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>
 #[cfg(not(test))]
 static mut KEPT_NONCES: KeptNonces = [None; 4];
 
+/// The frame counter's mark that couldn't be written (a full storage), tried again when
+/// there is room. Beside the mesh block, whose size decides whether MESH ON fits.
+static mut MARK_RETRY: splanc_mesh::envelope::MarkRetry = splanc_mesh::envelope::MarkRetry::NONE;
+
+/// The storage has room again (saved looks were removed): try a failed mark once more.
+///
+/// # Safety
+/// The loop task only, as the tick.
+#[no_mangle]
+pub unsafe extern "C" fn lm_mesh_counter_retry() {
+    (*core::ptr::addr_of_mut!(MARK_RETRY)).room();
+}
+
 #[cfg(not(test))]
 unsafe fn with_kept<R>(f: impl FnOnce(&mut KeptNonces) -> R) -> R {
     f(&mut *core::ptr::addr_of_mut!(KEPT_NONCES))
@@ -1711,8 +1724,11 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] member id={:04x} after {ms} ms", m.stack.me()));
     }
     // §7.5: persist the counter's next reservation before the envelope may use it.
-    if let Some(c) = mark {
-        if lm_mesh_counter_store(c) != 0 {
+    let retry = &mut *core::ptr::addr_of_mut!(MARK_RETRY);
+    if let Some(c) = retry.due(mark) {
+        let ok = lm_mesh_counter_store(c) != 0;
+        retry.done(c, ok);
+        if ok {
             m.stack.node.guard.counter_reserved(c);
             m.counter_writes += 1;
         } else {

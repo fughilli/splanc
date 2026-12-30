@@ -120,6 +120,8 @@
 #include "firmware/player_app/panic_nest.h"  // the C6's panic note (#2109)
 #endif
 #include "firmware/player_app/fs_mount_idf.h"  // mounts the storage, never erasing it by mistake
+#include "firmware/player_app/fs_room.h"         // what a saved look must leave free
+#include "firmware/player_app/look_cleanup.h"    // which effects have saved looks, and removing them
 #include "firmware/player_app/fs_write_queue.h"  // littlefs writes off loopTask (C13)
 #include "firmware/player_app/fs_write_core.h"  // the save sequence; clears the flash-timing owner on every way out
 #include "firmware/player_app/fx_sel_tag.h"  // fx_sel.pb names the fx.pb it belongs to
@@ -1202,6 +1204,7 @@ static void fs_note_written(const char *path, const uint8_t *data, size_t len, b
     g_mesh_ctr_write_fails.fetch_add(1);
   }
 }
+extern "C" void lm_mesh_counter_retry() __attribute__((weak));  // mesh_ffi.rs
 extern "C" uint32_t lm_mesh_ctr_written_block() { return g_mesh_ctr_block_written.load(); }
 extern "C" uint32_t lm_mesh_ctr_write_fails() { return g_mesh_ctr_write_fails.load(); }
 
@@ -2618,7 +2621,7 @@ static void fs_replay(const char *path, uint32_t *crc = nullptr, bool sel = fals
 // this file: kept out of the code before render_once so its flash layout (and
 // the fx_bench hot loop's cache behaviour) doesn't move.
 static int32_t kp_fs_read(const uint8_t *name, size_t len, uint8_t *buf, size_t cap);
-static bool kp_fs_write(const uint8_t *name, size_t len, const uint8_t *buf, size_t n);
+static int32_t kp_fs_write(const uint8_t *name, size_t len, const uint8_t *buf, size_t n);
 // Set while lm_player_handle holds the player mutex (PR-41): the store hooks' writes go to
 // the write queue (C13: the writer task does them) and nothing walks the filesystem.
 static bool g_fs_defer = false;
@@ -3714,6 +3717,82 @@ __attribute__((noinline)) static bool devlog_reply(const uint8_t *msg, size_t le
   return true;
 }
 
+// get_saved_looks / remove_saved_looks (look_cleanup.h): over the files, without the player
+// mutex (it is only taken to ask which effects the lamp holds) and below render's priority.
+// A removal stops after kLooksRemoveMs and says how many are left. noinline, its state on the
+// heap: off the dispatch path loopTask's stack bound sums.
+static constexpr uint32_t kLooksRemoveMs = 100;
+struct LookFiles {
+  template <typename F>
+  bool list(F f) {
+    DIR *d = opendir(kFsBase);
+    if (d == nullptr) return false;
+    while (dirent *e = readdir(d)) f(e->d_name);
+    closedir(d);
+    return true;
+  }
+  int read(const char *name, uint8_t *buf, size_t cap) {
+    return kp_fs_read(reinterpret_cast<const uint8_t *>(name), strlen(name), buf, cap);
+  }
+  bool remove(const char *name) {
+    char path[48];
+    snprintf(path, sizeof path, "%s/%s", kFsBase, name);
+    fs_wq_supersede(path);
+    return ::remove(path) == 0;
+  }
+};
+// The effect a stored submit_effect frame holds (the power transitions and any other the lamp keeps itself).
+static uint32_t looks_frame_key(const char *path) {
+  uint8_t b[80];
+  FILE *f = fs_open(path, "rb");
+  if (f == nullptr) return 0;
+  const size_t n = fread(b, 1, sizeof b, f);
+  fclose(f);
+  return lm_looks::frame_key(b, n);
+}
+__attribute__((noinline)) static int looks_message(int arm, const uint8_t *in, size_t len) {
+  const lm_looks::Request q = lm_looks::parse(arm, in, len);
+  auto *f = static_cast<lm_looks::Found *>(calloc(1, sizeof(lm_looks::Found)));
+  const char *err = q.bad ? "bad_keypoint" : !fs_ok || f == nullptr ? "no_store" : nullptr;
+  if (err == nullptr) {
+    const uint32_t t0 = millis(), prio = lm_prio_below_render();
+    LookFiles files;
+    bool ok = q.remove || lm_looks::scan(files, q.after, f);
+    uint32_t keys[lm_looks::kKeysMax], used = 0;
+    const int n = q.remove ? q.n : f->n;
+    for (int i = 0; i < n; i++) keys[i] = q.remove ? q.keys[i] : f->set[i].key;
+    const uint32_t own[] = {looks_frame_key(kPowerOnFxPath), looks_frame_key(kPowerOffFxPath), looks_frame_key(kKioskFxPath)};
+    for (int i = 0; i < n; i++)
+      for (uint32_t k : own) used |= (uint32_t)(k != 0 && k == keys[i]) << i;
+    fs_prefetch_fxs();  // the stored effects' headers, before the lock
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    used |= lm_looks_in_use(keys, (size_t)n);
+    xSemaphoreGive(player_mutex);
+    fs_prefetch_drop();
+    if (q.remove) {
+      ok = lm_looks::remove_looks(files, keys, n, used, [&] { return millis() - t0 < kLooksRemoveMs; }, f);
+      if (f->removed != 0) {
+        g_fs_usage_stale = true;
+#if defined(LM_NETSTACK)
+        // Room again: a counter write that had failed is tried once, when the last look is gone (a try blocks the loop).
+        if (f->remaining == 0 && lm_mesh_counter_retry) lm_mesh_counter_retry();
+#endif
+      }
+    } else {
+      for (int i = 0; i < n; i++) f->set[i].in_use = used >> i & 1;
+      lm_looks::read_names(files, f);
+    }
+    lm_prio_restore(prio);
+    if (!ok) err = "no_store";
+    Log().printf("[fs] looks: %lu of %lu effects, removed %lu, %lu left, %lu ms\n", (unsigned long)f->total_looks,
+                 (unsigned long)f->total_sets, (unsigned long)f->removed, (unsigned long)f->remaining,
+                 (unsigned long)(millis() - t0));
+  }
+  const int n = err != nullptr ? lm_looks_error(err, tx, sizeof tx) : (int)lm_looks::encode(*f, tx, sizeof tx);
+  free(f);
+  return n;
+}
+
 static bool ws_reply_pre(const uint8_t *msg, size_t len, int *out) {
   if (devlog_reply(msg, len, out)) return true;
   // Firmware update arms (ota_app.cpp): answered here, never by the player core.
@@ -3747,6 +3826,7 @@ static int ws_reply_tail(const uint8_t *msg, size_t len) {
     int n = scene_message(msg, len);
     if (n != kNotStaged) return n;
   }
+  if (arm == lm_looks::kArmGet || arm == lm_looks::kArmRemove) return looks_message(arm, msg, len);
   return dispatch_plain(msg, len);
 }
 
@@ -9662,6 +9742,7 @@ static bool fs_msg_touches_flash(const uint8_t *msg, size_t len) {
   const int32_t arm = lm_envelope_arm(msg, len);
   if (arm == kArmGetStoredMap) return true;
   if (arm >= 40 && arm <= 44) return true;  // keypoints
+  if (arm == lm_looks::kArmGet || arm == lm_looks::kArmRemove) return true;
   return arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
 }
 
@@ -10098,7 +10179,6 @@ static bool fs_defer(const char *path, const uint8_t *a, size_t a_len, const uin
 
 static const size_t kFsUploadReserve = 128 * 1024;
 static const size_t kFsMapMax = 128 * 1024;
-static const size_t kFsBlock = 4096;
 // Space a saved effect or keypoint must leave free (fxs_fs_write): kFsUploadReserve plus,
 // while the map is smaller than the largest one, the difference.
 static size_t fs_map_reserve(size_t map) {
@@ -10483,15 +10563,37 @@ static int32_t kp_fs_read(const uint8_t *name, size_t len, uint8_t *buf, size_t 
   return got > 0 ? (int32_t)got : -1;
 }
 
-static bool kp_fs_write(const uint8_t *name, size_t len, const uint8_t *buf, size_t n) {
+// Whether n more bytes fit and leave `reserve` free (fs_room.h: one rule for stored effects
+// and looks). From the usage measured after the last write (fs_usage_refresh) plus what is
+// still queued: never a filesystem walk under the player mutex.
+static bool fs_has_room(size_t n, size_t reserve) {
+  if (g_fs_usage_stale && !g_fs_defer) fs_usage_refresh();
+  size_t used = g_fs_used;
+  if (g_fs_wq_mtx != nullptr) {  // (queued writes are not on the flash yet)
+    fs_wq_lock();
+    used += g_fs_wq.pending_bytes(lm_fsroom::kBlock);
+    fs_wq_unlock();
+  }
+  return lm_fsroom::fits(g_fs_total, used, n, reserve);
+}
+
+// A new look must leave kLookReserve free, for the lamp's own files; saving over one is always
+// tried. 0: saved (or queued), -2: no room, -1: the write failed.
+static int32_t kp_fs_write(const uint8_t *name, size_t len, const uint8_t *buf, size_t n) {
   char path[48];
-  if (!kp_path(path, sizeof path, name, len)) return false;
-  if (fs_defer(path, buf, n, nullptr, 0, false)) return true;
-  fs_write_file(path, buf, n);
-  FILE *f = fs_open(path, "rb");  // fs_write_file logs, not returns, a failure
-  if (f == nullptr) return false;
-  fclose(f);
-  return true;
+  if (!kp_path(path, sizeof path, name, len)) return -1;
+  uint8_t b;
+  const bool replaces = kp_fs_read(name, len, &b, 1) > 0;
+  if (!fs_has_room(n, replaces ? 0 : lm_fsroom::kLookReserve)) {
+    if (!replaces) {
+      Log().printf("[fs] look refused: %u B of %u used, %u kept free\n", (unsigned)g_fs_used, (unsigned)g_fs_total,
+                   (unsigned)lm_fsroom::kLookReserve);
+      return -2;
+    }
+    return fs_write_file(path, buf, n) ? 0 : -2;  // here, not queued: the answer says whether it fit
+  }
+  if (fs_defer(path, buf, n, nullptr, 0, false)) return 0;
+  return fs_write_file(path, buf, n) ? 0 : -1;
 }
 
 static void kp_fs_remove(const uint8_t *name, size_t len) {
@@ -10512,28 +10614,13 @@ static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, s
                             size_t b_len) {
   char path[48];
   if (!kp_path(path, sizeof path, name, len)) return -1;
-  // The usage measured after the last write (fs_usage_refresh), plus what this message
-  // already queued: never a filesystem walk under the player mutex.
-  if (g_fs_usage_stale && !g_fs_defer) fs_usage_refresh();
-  size_t total = g_fs_total, used = g_fs_used;
-  if (g_fs_wq_mtx != nullptr) {  // (queued writes are not on the flash yet)
-    fs_wq_lock();
-    used += g_fs_wq.pending_bytes(kFsBlock);
-    fs_wq_unlock();
-  }
-  if (total > 0) {
-    // The temp copy is written before the rename frees an old record of the same slot,
-    // plus one block of metadata slack.
-    size_t need = ((a_len + b_len + kFsBlock - 1) / kFsBlock + 1) * kFsBlock;
-    size_t map = g_pre_map_size > 0 ? (size_t)g_pre_map_size : 0;
-    if (g_pre_map_size < 0) map = fs_map_size();  // not read ahead (never for the store arms)
-    size_t reserve = fs_map_reserve(map);
-    size_t free_b = total > used ? total - used : 0;
-    if (free_b < need + reserve) {
-      Log().printf("[fxs] store refused: %u B free of %u, need %u + %u reserved for a map upload\n",
-                   (unsigned)free_b, (unsigned)total, (unsigned)need, (unsigned)reserve);
-      return -2;
-    }
+  size_t map = g_pre_map_size > 0 ? (size_t)g_pre_map_size : 0;
+  if (g_pre_map_size < 0) map = fs_map_size();  // not read ahead (never for the store arms)
+  const size_t reserve = fs_map_reserve(map);
+  if (!fs_has_room(a_len + b_len, reserve)) {
+    Log().printf("[fxs] store refused: %u B of %u used, need %u + %u reserved for a map upload\n", (unsigned)g_fs_used,
+                 (unsigned)g_fs_total, (unsigned)lm_fsroom::need(a_len + b_len), (unsigned)reserve);
+    return -2;
   }
   if (fs_defer(path, a, a_len, b, b_len, false)) return 0;
   return fs_write_parts(path, a, a_len, b, b_len) ? 0 : -1;

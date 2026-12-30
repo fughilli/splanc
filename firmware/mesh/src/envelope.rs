@@ -342,11 +342,67 @@ impl TxCounter {
     }
 }
 
+/// A counter mark that couldn't be persisted (a full storage). It is not tried again by
+/// itself, each try on a full storage takes seconds: once, when something made room. The
+/// counters it would cover stay unused until it is written ([`TxCounter::reserved`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MarkRetry {
+    mark: Option<u64>,
+    now: bool,
+}
+
+impl MarkRetry {
+    pub const NONE: MarkRetry = MarkRetry { mark: None, now: false };
+
+    /// The mark to persist now: `new` (just asked for), else the failed one if there is room again.
+    pub fn due(&self, new: Option<u64>) -> Option<u64> {
+        new.or(self.mark.filter(|_| self.now))
+    }
+
+    /// How persisting `mark` went.
+    pub fn done(&mut self, mark: u64, ok: bool) {
+        *self = MarkRetry { mark: (!ok).then_some(mark), now: false };
+    }
+
+    /// Something made room: a failed mark is due once more.
+    pub fn room(&mut self) {
+        self.now = self.mark.is_some();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const KEY: [u8; 16] = [0x11; 16];
+
+    /// A failed write of the counter's mark is tried again once each time there is room again,
+    /// never by itself, and no counter is used before one succeeds.
+    #[test]
+    fn a_failed_mark_is_retried_only_when_there_is_room_again() {
+        let mut c = TxCounter::new(0);
+        let mut r = MarkRetry::NONE;
+        r.room();
+        assert_eq!(r.due(None), None, "nothing had failed");
+        let mut tries = vec![];
+        for tick in 0..2000 {
+            if tick == 500 || tick == 900 {
+                r.room();
+            }
+            if let Some(m) = r.due(c.wants_reservation()) {
+                tries.push(tick);
+                r.done(m, false);
+            }
+            assert_eq!(c.take(), Err(CounterNotReserved));
+        }
+        assert_eq!(tries, [0, 500, 900]);
+        r.room();
+        let m = r.due(None).expect("room again");
+        c.reserved(m);
+        r.done(m, true);
+        r.room();
+        assert_eq!((c.take(), r.due(None)), (Ok(0), None));
+    }
 
     fn hdr(long: bool) -> Header {
         Header { mesh_id: 0x5150_4c41, epoch: 3, src: 0x0102, counter: (7 << 32) | 5, long }
