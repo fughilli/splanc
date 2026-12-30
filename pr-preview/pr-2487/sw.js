@@ -45,9 +45,9 @@ const SHELL = [BASE, BASE + "index.html", BASE + "manifest.webmanifest", BASE + 
 // fall back on. Still network-first at runtime (NETWORK_FIRST below).
 const WARM = [
   BASE + "fx-compiler/fx_compiler_wasm_pkg.js",
-  BASE + "fx-compiler/fx_compiler_wasm_pkg_bg.wasm",
+  BASE + "../shared/files/345d6b9694342b27d900.wasm",
   BASE + "fx-vm/fx_vm_wasm_pkg.js",
-  BASE + "fx-vm/fx_vm_wasm_pkg_bg.wasm",
+  BASE + "../shared/files/f7ce06e2e62e56add893.wasm",
 ];
 
 // Deploy-root-relative request path (BASE stripped, no leading slash), e.g.
