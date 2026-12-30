@@ -131,6 +131,9 @@ void clear_ws_sends();
 // The telemetry record the stand-in player puts in the P4's HEARTBEAT (lm_link_telemetry).
 std::vector<uint8_t> p4_telemetry();
 
+// How often the P4 called lm_link_waiting() (main.cpp's work that can't wait for the C6).
+uint32_t p4_waiting_calls();
+
 // The incident records either chip's link code took (lm_incident_capture), oldest first.
 struct Incident {
   uint8_t kind;  // lm_incident::Kind

@@ -457,6 +457,8 @@ extern "C" int lm_link_dispatch(uint32_t src, const uint8_t *in, size_t len, con
 void lm_netstack_osc_rx(const uint8_t *data, size_t len) { g_osc.emplace_back(data, data + len); }
 void netstack_console_hook(const char *, size_t) {}
 extern "C" void lm_link_identity(const char *, const char *) {}
+static uint32_t g_waiting_calls = 0;
+extern "C" void lm_link_waiting(void) { g_waiting_calls++; }
 extern "C" void lm_link_frontend_features(uint32_t) {}
 extern "C" void lm_link_frontend_image(const uint8_t *, int) {}
 extern "C" void lm_link_timebase(bool, int64_t, int32_t, bool) {}
@@ -556,6 +558,8 @@ int64_t now_us() { return g_now; }
 const std::vector<Delivered> &delivered() { return g_delivered; }
 const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }
 const std::vector<Incident> &incidents() { return g_incidents; }
+uint32_t p4_waiting_calls() { return g_waiting_calls; }
+
 std::vector<uint8_t> p4_telemetry() {
   std::vector<uint8_t> t(40);
   for (size_t i = 0; i < t.size(); i++) t[i] = (uint8_t)(i * 5 + 3);

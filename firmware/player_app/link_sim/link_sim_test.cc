@@ -64,6 +64,7 @@ constexpr size_t kOtaChunkMsg = 4096 + 12;
 
 RR_CASE(boots) {
   RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::p4_waiting_calls() > 0);  // the power rhythm counts while the P4 waits
   linksim::run_ms(1000);
   RR_CHECK(frontend_p4_up());
   // The C6 runs the front end this P4 carries: healthy, current.

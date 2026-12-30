@@ -72,6 +72,7 @@ enum Kind : uint8_t {
   // arg says what (Lost); code 1 = the storage was full.
   kStorageLost = 11,
   kEffectCut = 12,    // LEDs the running effect gave no colour: over the step limit, or faulty (arg = LEDs)
+  kKioskOff = 13,     // kiosk mode was turned off with the power rhythm (power_rhythm_core.h)
   kTest = 15,         // the console's INCIDENT TEST (bench / HITL)
   kKinds = 16,        // the rate limiter's table size (room to grow)
 };
@@ -456,6 +457,7 @@ inline const char *kind_name(uint8_t kind) {
     case kLoopStall: return "Loop stall";
     case kBootDied: return "Boot died";
     case kEffectCut: return "Effect cut";
+    case kKioskOff: return "Kiosk mode off";
     case kTest: return "Test";
     default: return "Incident";
   }

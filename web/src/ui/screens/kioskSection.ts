@@ -21,6 +21,8 @@ import type { KioskStatusMessage, SetKioskConfigMessage } from "../../net/proto"
 import { ensureKioskSecret, kioskSecretFor, setKioskSecret } from "../../halloween/kioskSecrets";
 import { kioskStore } from "../../halloween/kioskStore";
 import { installKioskStyles } from "./kioskVisitor.css";
+import { kioskV2From } from "../../net/kioskSetup";
+import { kioskHelpButton } from "./kioskHelp";
 import { openKioskSetupSheet, type KioskSetupClient } from "./kioskSetup";
 
 export interface KioskSectionClient {
@@ -59,12 +61,14 @@ export function KioskSection(client: KioskSectionClient): HTMLElement {
   let busy = false;
   let enabled = cur?.enabled ?? false;
   let capture = !(cur?.enabled ?? false);
+  let powerUnlock: boolean | undefined;
   let timeoutField: HTMLInputElement | null = null;
 
   const adopt = (m: KioskStatusMessage): void => {
     const s = normalizeKioskStatus(m);
     if (!s) return;
     cur = s;
+    powerUnlock = kioskV2From(m).powerUnlock;
     enabled = s.enabled;
     kioskStore.apply(s);
     render();
@@ -159,6 +163,7 @@ export function KioskSection(client: KioskSectionClient): HTMLElement {
             }),
         }),
       );
+      if (cur?.enabled && !cur.ownerUnlocked) el.append(kioskHelpButton(() => powerUnlock));
       return;
     }
 
