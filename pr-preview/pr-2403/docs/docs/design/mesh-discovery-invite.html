@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh messaging: topics, neighbours and scenes" href="mesh-messaging.html"><link rel="prev" title="Mesh networking: one app connection manages every fixture" href="mesh.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh discovery and invitations, over Wi-Fi or Bluetooth - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -737,12 +737,15 @@ request that fell into a window fell into the next ones too, and the lamp could 
 connected to although it answered everything else. With no gap near 1 s, the first retry
 always falls between two windows. The controller only knows fixed intervals, so the host
 restarts the scan for each window; the interval it is given (2 s) is only the fallback.</p>
-<p><strong>A window opens between two beacons of the lamp’s access point</strong> (<code class="docutils literal notranslate"><span class="pre">BEACON_SLOT</span></code> in <code class="docutils literal notranslate"><span class="pre">hci.rs</span></code>).
+<p><strong>A window opens between two beacons of the lamp’s access point</strong> (<code class="docutils literal notranslate"><span class="pre">BEACON_CLEAR</span></code> in <code class="docutils literal notranslate"><span class="pre">hci.rs</span></code>).
 The access point sends broadcast and multicast frames right after a beacon, once each, without
 an acknowledgement. One that met a window was lost: with the scan on, a lamp missed 4.4 % of
 single lookups of <code class="docutils literal notranslate"><span class="pre">.local</span></code> names, without it 1.3 % (#2213, one C6, 2026-12-29). So once a window
-is due, it waits until 12–50 ms after a beacon; the wait comes off the next gap, so there are as
-many windows as before. With no beacon for 300 ms, or after waiting 350 ms, it opens anyway.</p>
+is due, it opens at the earliest 12 ms after a beacon and at the latest 52 ms before the next
+one. The beacons’ times are reckoned from the last one heard and the interval it states: usually
+102 ms, but a Mac that shares its network sends one every 307 ms. The wait comes off the next
+gap, so there are as many windows as before. With no beacon for 3 s, or after waiting 350 ms, it
+opens anyway.</p>
 <p><strong>Measured (T7, rig-2, 2026-12-20).</strong> Two members both scanning at 3 % ACKed 82–86 % of mesh
 unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
 95–96 % at every level. A frame that lands in a 30 ms scan window loses every retry, so the
