@@ -1450,6 +1450,15 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+cc_test(
+    name = "led_ceiling_test",
+    srcs = [
+        "led_ceiling.h",
+        "led_ceiling_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -2146,6 +2155,7 @@ cc_library(
         "player_ffi.h",
         "sensor_bus.cpp",
         "mini_board.cpp",
+        "led_ceiling.h",
         "mini_board.h",
         "mini_bus_test.h",
         "mini_power.h",

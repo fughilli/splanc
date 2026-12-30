@@ -121,6 +121,9 @@
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
 #include "firmware/player_app/mini_board.h"  // splanc.mini power path (LM_BOARD_SPLANC_MINI)
+#if defined(LM_BOARD_SPLANC_MINI)
+#include "firmware/player_app/led_ceiling.h"
+#endif
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #if defined(LM_PDM)
@@ -4306,6 +4309,19 @@ struct IdentifyFrame {
 static bool s_strip_owned = false;
 static IdentifyFrame s_identify;  // identify_blink_frame's result (render task only)
 
+// What the mapping pattern and the counting probe put on the strip: they bypass cc_apply, so the
+// board's current limiter and, on splanc.mini, a ceiling (mini_board.h kMappingMax) act here.
+static inline Rgb raw_led(const uint8_t *c, uint32_t board_q8) {
+#if defined(LM_BOARD_SPLANC_MINI)
+  const LedPx p = led_under(c, mini_board::kMappingMax);
+  return Rgb((uint8_t)((p.c[0] * board_q8) >> 8), (uint8_t)((p.c[1] * board_q8) >> 8),
+             (uint8_t)((p.c[2] * board_q8) >> 8));
+#else
+  (void)board_q8;
+  return Rgb(c[0], c[1], c[2]);
+#endif
+}
+
 static __attribute__((noinline)) void identify_blink_frame() {
   IdentifyFrame &f = s_identify;
   f = {0, 0, 0, false};
@@ -4661,14 +4677,17 @@ static uint32_t render_once() {
     // rolling stride's mask changes with seq, and a stall of exactly one cycle
     // would otherwise leave a stale mask up.
     (void)cycle_frames;
-    if (seq != last_shown_frame) {
+    // The limiter's step shows at once, not with the next frame of the code.
+    static uint16_t shown_q8 = 256;
+    if (seq != last_shown_frame || board_q8 != shown_q8) {
+      shown_q8 = board_q8;
       uint32_t n = led_count < g_led_cap ? led_count : g_led_cap;
       xmit_len = n;  // drive exactly the mapping strip
       for (uint32_t i = 0; i < n; i++) {
         // The ABSOLUTE frame: the rolling stride masks by it (the core reduces
         // it modulo cycle_frames for the code itself).
         if (lm_pattern_color(i, seq, rgb)) {
-          leds[i] = Rgb(rgb[0], rgb[1], rgb[2]);
+          leds[i] = raw_led(rgb, board_q8);
         }
       }
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
@@ -4679,7 +4698,7 @@ static uint32_t render_once() {
       // the strip write; consecutive records reveal the true frame cadence,
       // drained by the phone via get_frame_timing. micros() wraps ~71 min; the
       // analysis uses only deltas, so the one wrap-straddling gap is ignored.
-      lm_pattern_frame_shown(seq, micros());
+      if (seq != last_shown_frame) lm_pattern_frame_shown(seq, micros());
       last_shown_frame = seq;
       show = true;
     }
@@ -4688,6 +4707,9 @@ static uint32_t render_once() {
         epoch_ms + (int64_t)(((uint64_t)(seq + 1) * bit_period_us) / 1000ULL);
     int64_t d = next_ms - (int64_t)millis();
     next_delay_ms = d <= 1 ? 1 : (d > (int64_t)kStaticPollMs ? kStaticPollMs : (uint32_t)d);
+#if defined(LM_BOARD_SPLANC_MINI)
+    if (next_delay_ms > 20) next_delay_ms = 20;  // look at the limiter in between
+#endif
     was_active = true;
     s_strip_owned = true;
   }
@@ -4707,7 +4729,7 @@ static uint32_t render_once() {
     uint32_t cn = lm_counting_len();
     for (uint32_t i = 0; i < cn && off + i < end; i++) {
       lm_counting_color(i, rgb);
-      leds[off + i] = Rgb(rgb[0], rgb[1], rgb[2]);
+      leds[off + i] = raw_led(rgb, board_q8);
     }
     xmit_len = end;
     net_probe = true;
@@ -4748,7 +4770,7 @@ static uint32_t render_once() {
     uint32_t other_off = cch == 0 ? extent : 0;
     for (uint32_t i = 0; i < cn; i++) {
       lm_counting_color(i, rgb);
-      leds[probe_off + i] = Rgb(rgb[0], rgb[1], rgb[2]);
+      leds[probe_off + i] = raw_led(rgb, board_q8);
     }
     for (uint32_t i = cn; i < extent; i++) leds[probe_off + i] = Rgb::Black;  // stale tail
     for (uint32_t i = 0; i < other_len; i++) leds[other_off + i] = Rgb::Black;

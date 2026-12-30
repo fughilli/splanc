@@ -300,6 +300,7 @@ function runSim(
   camera: "auto" | "manual",
   ticks = 90,
   framing = 1,
+  ceiling = 1,
 ): SimTrace {
   let applied = 1;
   let pending: number | null = null;
@@ -307,7 +308,7 @@ function runSim(
   const tr: SimTrace = { brightness: [], exposure: [], L: [], reasons: [] };
   for (let t = 0; t < ticks; t++) {
     const exp = camera === "manual" ? s.exposure : "auto";
-    const p = plant(applied, exp, framing);
+    const p = plant(Math.min(applied, ceiling), exp, framing);
     let want: number | null;
     if (policy === "legacy") {
       want = planLedBrightness(applied, p.signals);
@@ -365,4 +366,17 @@ test("plant sim, manual exposure: exposure does the work, LEDs stay at full brig
 test("plant sim, partial framing (60% of the wall in view): no dimming", () => {
   const tr = runSim("new", "manual", 60, 0.6);
   assert.equal(Math.min(...tr.brightness), 1);
+});
+
+test("plant sim, a lamp that never goes over 25 %: the camera finds the LEDs all the same", () => {
+  // splanc.mini caps the mapping light and doesn't tell the app.
+  for (const camera of ["manual", "auto"] as const) {
+    const tr = runSim("new", camera, 90, 1, 0.25);
+    console.log(summary(`25 % cap / ${camera}`, tr));
+    const settled = tr.L.slice(-30);
+    // A wall of clipped LEDs is what auto-exposure makes of any brightness (above).
+    if (camera === "manual") assert.ok(Math.max(...settled) < 1.6);
+    assert.ok(Math.min(...settled) > 0.3, `L ${settled.map((x) => x.toFixed(2)).join(",")}`);
+    for (const x of tr.exposure.slice(10)) if (camera === "manual") assert.ok(expMs(x) >= PWM_MS * 0.99);
+  }
 });

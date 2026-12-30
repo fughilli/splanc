@@ -44,6 +44,9 @@ struct Snapshot {
 void early();
 // After sensor_begin (the bus pins are known). Starts the task.
 void begin();
+// The brightest the mapping pattern and the counting probe get (25 %): they are full-scale
+// colours on every LED, for minutes, and the app chooses their level.
+constexpr uint32_t kMappingMax = 63;
 // The current limiter's scale for this frame, 256 = unlimited (render task; lock-free).
 uint16_t limit_q8();
 // Copy the latest state (any task).
