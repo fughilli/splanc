@@ -137,6 +137,8 @@ void a_faster_lock_is_kept_once_kConfirm_relocks_agree() {
   assert(!v.keep && v.retry && p.redone() == 2);
   v = relock(p, 1, 60000, 21000, &acts);
   assert(!v.keep && v.retry && p.redone() == 3);
+  v = relock(p, 1, 60000, 21050, &acts);
+  assert(!v.keep && v.retry && p.redone() == 4 && "kMatches agree, but only the fourth relock");
   v = relock(p, 1, 60000, 21200, &acts);
   assert(v.decided && v.keep && v.agreed && p.state() == Prober::kKeep && p.locked());
   assert(p.u() == 38000 && p.l() == 21200 && p.kept() == 1 && p.tries() == Prober::kConfirm);
@@ -156,10 +158,12 @@ void a_disturbed_first_lock_is_never_kept() {
   assert(!v.keep && v.retry);
   v = relock(p, 1, 205000, 143000, &acts);  // much better: the first one was off
   assert(!v.keep && v.retry && p.best() == 143000 && "a new best needs its own confirmation");
-  v = relock(p, 1, 205000, 143100, &acts);
-  assert(!v.keep && v.retry);
+  for (uint32_t i = 1; i < Prober::kMatches; i++) {
+    v = relock(p, 1, 205000, 143100, &acts);
+    assert(!v.keep && v.retry);
+  }
   v = relock(p, 1, 205000, 143400, &acts);
-  assert(v.keep && v.agreed && p.l() == 143400 && p.tries() == 4);
+  assert(v.keep && v.agreed && p.l() == 143400 && p.tries() == 5);
 }
 
 void a_disturbed_later_lock_is_dropped_for_the_agreeing_one() {
@@ -172,8 +176,10 @@ void a_disturbed_later_lock_is_dropped_for_the_agreeing_one() {
   assert(!v.keep && v.retry && p.best() == 143000);
   v = relock(p, 1, 205000, 142900, &acts);
   assert(!v.keep && v.retry && "agrees, but only the third relock");
+  v = relock(p, 1, 205000, 143000, &acts);
+  assert(!v.keep && v.retry && "agrees with two, not kMatches");
   v = relock(p, 1, 205000, 143100, &acts);
-  assert(v.keep && v.agreed && p.tries() == 4);
+  assert(v.keep && v.agreed && p.tries() == 5);
 }
 
 void two_bad_locks_do_not_confirm_each_other() {
@@ -188,8 +194,12 @@ void two_bad_locks_do_not_confirm_each_other() {
   assert(!v.keep && v.retry && "two bad relocks look like two good ones");
   v = relock(p, 1, 204073, 140196, &acts);
   assert(!v.keep && v.retry && "a new best needs its own confirmation");
+  for (uint32_t i = 1; i < Prober::kMatches; i++) {
+    v = relock(p, 1, 204073, 140300, &acts);
+    assert(!v.keep && v.retry);
+  }
   v = relock(p, 1, 204073, 140702, &acts);
-  assert(v.keep && v.agreed && p.l() == 140702 && p.tries() == 4);
+  assert(v.keep && v.agreed && p.l() == 140702 && p.tries() == 6);
 
   // The good value came first: a later pair of disturbed ones does not outvote it...
   Prober q;
@@ -198,15 +208,43 @@ void two_bad_locks_do_not_confirm_each_other() {
   relock(q, 1, 204057, 153558, &acts);
   v = relock(q, 1, 204057, 152961, &acts);
   assert(!v.keep && v.retry);
+  for (uint32_t i = 1; i < Prober::kMatches; i++) {
+    v = relock(q, 1, 204057, 139900, &acts);
+    assert(!v.keep && v.retry);
+  }
   v = relock(q, 1, 204057, 140100, &acts);
   assert(v.keep && v.agreed && q.l() == 140100);
+}
+
+void four_bad_relocks_in_a_row_are_not_kept() {
+  // Train 1230-655 with a quarter of the relocks bad (#2404 reopened), the first load of each
+  // board that kept a bad lock: three of four agreed, 5 % above the good lock's 140k.
+  const uint32_t bad[][4] = {{146824, 152073, 146346, 146718}, {152563, 146204, 147110, 146604}};
+  for (const auto &ls : bad) {
+    Prober p;
+    std::vector<A> acts;
+    frames(p, 1, Prober::kProbe, 192055, &acts);
+    Prober::Verdict v;
+    for (uint32_t l : ls) {
+      v = relock(p, 1, 203229, l, &acts);
+      assert(!v.keep && v.retry && !p.locked());
+    }
+    for (uint32_t i = 0; i < Prober::kMatches; i++) {
+      v = relock(p, 1, 203229, 139800, &acts);
+      assert(!v.keep && v.retry);
+    }
+    v = relock(p, 1, 203229, 140100, &acts);
+    assert(v.keep && v.agreed && p.l() == 140100);
+  }
 }
 
 void locks_that_never_agree_keep_the_last_fast_one() {
   Prober p;
   std::vector<A> acts;
   frames(p, 1, Prober::kProbe, 200000, &acts);
-  const uint32_t ls[] = {170000, 150000, 180000, 160000, 190000, 143000, 197000, 165000};
+  const uint32_t ls[] = {170000, 150000, 180000, 160000, 190000, 143000, 197000, 165000,
+                         174500, 154000, 184600, 128000, 195000, 146700, 134000, 138000};
+  static_assert(sizeof(ls) / sizeof(ls[0]) == Prober::kLightTries, "one cost per try");
   Prober::Verdict v;
   for (uint32_t t = 0; t < Prober::kLightTries; t++) {
     v = relock(p, 1, 230000, ls[t], &acts);
@@ -251,9 +289,12 @@ void a_lock_agreeing_with_an_earlier_relock_is_kept() {
   relock(p, 1, 204923, 145100, &acts);
   v = relock(p, 1, 204923, 152200, &acts);
   assert(!v.keep && v.retry && p.tries() == 5);
-  relock(p, 1, 204923, 145000, &acts);
+  for (uint32_t i = 3; i < Prober::kOutvote; i++) {
+    v = relock(p, 1, 204923, 145000, &acts);
+    assert(!v.keep && v.retry);
+  }
   v = relock(p, 1, 204923, 145100, &acts);
-  assert(v.keep && v.agreed && p.l() == 145100 && p.tries() == 7);
+  assert(v.keep && v.agreed && p.l() == 145100 && p.tries() == 9);
 }
 
 void a_slower_lock_is_retried_then_dropped() {
@@ -322,8 +363,7 @@ void a_light_cut_on_a_stale_u_relocks_at_once() {
   acts.clear();
   relock(p, 4, 173129, 112092, &acts);
   assert(acts[0] == Prober::kUnlockInvalidate && acts[1] == Prober::kLock);
-  relock(p, 4, 173129, 112400, &acts);
-  relock(p, 4, 173129, 112300, &acts);
+  for (uint32_t i = 2; i < Prober::kConfirm; i++) relock(p, 4, 173129, 112400, &acts);
   v = relock(p, 4, 172729, 112850, &acts);
   assert(v.keep && v.agreed && p.locked());
 
@@ -335,7 +375,7 @@ void a_light_cut_on_a_stale_u_relocks_at_once() {
   assert(v.cut);
   frames(b, 3, Prober::kProbe, 45916, &acts);
   assert(b.state() == Prober::kRelock);
-  for (int i = 0; i < 4; i++) v = relock(b, 3, 60000, 21055, &acts);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(b, 3, 60000, 21055, &acts);
   assert(v.keep && b.l() == 21055);
 
   // Not again in this generation, and the later retry is still there after a second cut.
@@ -387,7 +427,7 @@ void a_light_reject_on_a_stale_u_starts_over() {
   assert(p.state() == Prober::kOff && !p.locked());
   frames(p, 4, Prober::kProbe, 147000, &acts);
   assert(p.state() == Prober::kRelock && p.u() == 147000 && p.tries() == 0 && p.retries() == 1);
-  for (int i = 0; i < 4; i++) v = relock(p, 4, 158000, 92870, &acts);
+  for (uint32_t i = 0; i < Prober::kConfirm; i++) v = relock(p, 4, 158000, 92870, &acts);
   assert(v.keep && v.agreed && p.locked() && p.rejected() == 1);
 
   // u holds: the relocks go on where they were, and u is not measured a third time.
@@ -396,11 +436,11 @@ void a_light_reject_on_a_stale_u_starts_over() {
   relock(q, 4, 158000, 70000, &acts);
   frames(q, 4, Prober::kProbe, 66000, &acts);
   assert(q.state() == Prober::kRelock && q.u() == 65000 && q.tries() == 1 && q.retries() == 0);
-  for (uint32_t i = 1; i < Prober::kLightTries; i++) {
+  for (uint32_t i = 1; i < Prober::kRejectTries; i++) {
     assert(q.state() == Prober::kRelock);
     v = relock(q, 4, 158000, 70000, &acts);
   }
-  assert(!v.keep && !v.retry && q.state() == Prober::kOff && q.rejected() == Prober::kLightTries);
+  assert(!v.keep && !v.retry && q.state() == Prober::kOff && q.rejected() == Prober::kRejectTries);
 }
 
 void a_light_cut_is_probed_once_more_later() {
@@ -624,8 +664,8 @@ void a_heavy_effect_keeps_the_two_relock_rule() {
 }
 
 void bad_relocks_are_rarely_kept() {
-  // relock_force on train 1229-629, twice as bad: 16 % of the relocks at 153k instead of 140k,
-  // each independent of the one before. Bad locks kept after the load, and after the first recheck.
+  // relock_force on trains 1230-654 and 655: 27 % of the relocks bad, near 146.5k or 152k instead of
+  // 140k, each independent of the one before. Bad locks kept after the load, and after the first recheck.
   uint32_t x = 12345, bad = 0, still = 0;
   auto rnd = [&] { return x = x * 1664525u + 1013904223u, x >> 16; };
   const uint32_t n = 20000;
@@ -633,16 +673,16 @@ void bad_relocks_are_rarely_kept() {
   for (uint32_t g = 1; g <= n; g++) {
     uint32_t l = 0, first = 0;
     Prober::Verdict v;
-    for (uint32_t i = 0; i < 400; i++) {
+    for (uint32_t i = 0; i < 800; i++) {
       const bool cold = p.begin(g) == Prober::kUnlockInvalidate;
-      if (cold) l = rnd() % 100 < 16 ? 152300 + rnd() % 1500 : 139500 + rnd() % 1200;
+      if (cold) l = rnd() % 100 < 27 ? (rnd() % 2 ? 145900 + rnd() % 1500 : 151300 + rnd() % 1500) : 139500 + rnd() % 1200;
       p.end(cold ? 204000 : p.locked() ? l : 188000, &v);
       if (v.keep && !first) first = l;
     }
-    bad += first > 148000, still += l > 148000;
+    bad += first > 144000, still += l > 144000;
   }
-  std::printf("16%% bad relocks: %u kept, %u after the recheck, of %u\n", bad, still, n);
-  assert(bad <= n / 500 && still <= n / 1000);
+  std::printf("27%% bad relocks: %u kept, %u after the recheck, of %u\n", bad, still, n);
+  assert(bad <= n / 1000 && still <= n / 1000);
 }
 
 void a_new_generation_unlocks_and_probes_again() {
@@ -700,6 +740,7 @@ int main() {
   a_heavy_cut_waits_for_quiet_only_so_long();
   a_heavy_cut_retries_only_when_its_worst_lock_fits_a_frame();
   two_bad_locks_do_not_confirm_each_other();
+  four_bad_relocks_in_a_row_are_not_kept();
   a_bad_kept_lock_is_repaired_later();
   a_good_kept_lock_is_rechecked_kRechecks_times();
   a_bad_recheck_runs_again_and_never_during_a_write();
