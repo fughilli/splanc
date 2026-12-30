@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Firmware updates over the air (split loader + app) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -536,7 +536,10 @@ is the same mechanism the swarm loader uses.</p>
      <span class="n">own</span> <span class="n">TLS</span> <span class="n">identity</span> <span class="p">(</span><span class="n">littlefs</span> <span class="o">/</span><span class="n">lfs</span><span class="o">/</span><span class="n">tls_id</span><span class="o">.</span><span class="n">bin</span><span class="p">),</span> <span class="n">answer</span> <span class="n">mDNS</span> <span class="p">(</span><span class="n">_splanc</span><span class="o">.</span><span class="n">_tcp</span><span class="p">,</span> <span class="n">TXT</span>
      <span class="n">mode</span><span class="o">=</span><span class="n">loader</span><span class="p">),</span> <span class="n">take</span> <span class="n">an</span> <span class="n">image</span> <span class="p">(</span><span class="n">ota_begin</span><span class="o">/</span><span class="n">ota_chunk</span><span class="o">/</span><span class="n">ota_finish</span><span class="p">)</span><span class="o">.</span>
      <span class="n">Back</span> <span class="n">to</span> <span class="n">the</span> <span class="n">app</span> <span class="n">after</span> <span class="mi">5</span> <span class="nb">min</span> <span class="k">with</span> <span class="n">nothing</span> <span class="n">going</span> <span class="n">on</span><span class="p">,</span> <span class="n">whatever</span> <span class="n">the</span> <span class="n">reason</span><span class="p">,</span> <span class="k">if</span> <span class="n">it</span> <span class="n">verifies</span><span class="p">;</span>
-     <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span> <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span> <span class="n">Without</span> <span class="n">an</span> <span class="n">intact</span> <span class="n">app</span> <span class="n">it</span> <span class="n">stays</span><span class="p">,</span> <span class="n">without</span> <span class="n">a</span> <span class="n">limit</span><span class="o">.</span>
+     <span class="mi">30</span> <span class="n">s</span> <span class="n">after</span> <span class="n">a</span> <span class="n">refused</span> <span class="n">offer</span><span class="o">.</span> <span class="n">Clients</span> <span class="n">that</span> <span class="n">connect</span> <span class="ow">or</span> <span class="n">offer</span> <span class="n">again</span> <span class="n">put</span> <span class="n">this</span> <span class="n">off</span> <span class="n">to</span> <span class="mi">15</span> <span class="nb">min</span>
+     <span class="n">after</span> <span class="n">the</span> <span class="n">loader</span><span class="s1">&#39;s start at most (after a refusal not at all); only an image that really</span>
+     <span class="n">comes</span> <span class="ow">in</span> <span class="n">puts</span> <span class="n">it</span> <span class="n">off</span> <span class="n">further</span> <span class="p">(</span><span class="n">idle_return</span><span class="o">.</span><span class="n">h</span><span class="p">)</span><span class="o">.</span> <span class="n">Without</span> <span class="n">an</span> <span class="n">intact</span> <span class="n">app</span> <span class="n">it</span> <span class="n">stays</span><span class="p">,</span> <span class="n">without</span> <span class="n">a</span>
+     <span class="n">limit</span><span class="o">.</span>
 
 <span class="n">app</span> <span class="p">(</span><span class="n">firmware</span><span class="o">/</span><span class="n">player_app</span><span class="o">/</span><span class="n">ota_app</span><span class="o">.</span><span class="n">cpp</span><span class="p">):</span>
   <span class="n">boot</span><span class="p">,</span> <span class="n">first</span> <span class="n">thing</span> <span class="ow">in</span> <span class="n">setup</span><span class="p">():</span> <span class="n">the</span> <span class="n">trial</span> <span class="p">(</span><span class="n">trial</span><span class="o">.</span><span class="n">h</span><span class="p">,</span> <span class="s2">&quot;The app&#39;s own trial&quot;</span> <span class="n">below</span><span class="p">):</span> <span class="n">clear</span> <span class="n">the</span>
