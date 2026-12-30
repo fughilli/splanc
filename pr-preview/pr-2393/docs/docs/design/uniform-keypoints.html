@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="FX debugger: pause, inspect and replay the device’s effect engine" href="fx-debugger.html"><link rel="prev" title="Design: Effects performance monitoring" href="perf-monitoring.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>FX decks, crossfade and uniform keypoints - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -496,7 +496,10 @@ their live value on recall).</p></li>
 <code class="docutils literal notranslate"><span class="pre">look_cleanup</span></code> the app then offers “Clean up saved looks”: the looks of effects that are
 neither in its library nor in use on the lamp (<code class="docutils literal notranslate"><span class="pre">web/src/net/savedLooks.ts</span></code>). A lamp only
 keeps the FNV-1a of an effect’s id, so they are listed as “Unknown effect” with the looks’
-names. The lamp’s device information offers the same while there are any.</p></li>
+names. The lamp’s device information offers the same while there are any.
+The app waits 1 s between two removals. Until 10 s after the last one it sends a let-go
+slider value or a one-off change that a lamp of the mesh didn’t confirm again, to that lamp
+only and at most three times (<code class="docutils literal notranslate"><span class="pre">web/src/net/meshResend.ts</span></code>).</p></li>
 </ul>
 <p><strong>Storage.</strong></p>
 <ul class="simple">
