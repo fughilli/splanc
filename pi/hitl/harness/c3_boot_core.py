@@ -1,4 +1,4 @@
-"""Pure logic of hitl_c3_boot.py: what a good ESP32-C3 boot looks like on the console."""
+"""Pure logic of hitl_c3_boot.py: a good ESP32-C3 boot on the console, and effects that play."""
 
 from __future__ import annotations
 
@@ -18,9 +18,8 @@ def advert(console: str) -> tuple[str, str] | None:
     return m[-1] if m else None
 
 
-def verdict(console: str, heard: bool | None) -> list[str]:
-    """Why the boot fails; empty = pass. `heard`: the rig's Bluetooth saw the board (None: the
-    firmware never said it advertises, so nobody listened)."""
+def crashes(console: str) -> list[str]:
+    """Panics, and resets the harness didn't cause."""
     why = []
     panics = [a or b for a, b in _PANIC.findall(console or "")]
     if panics:
@@ -30,6 +29,35 @@ def verdict(console: str, heard: bool | None) -> list[str]:
     ]
     if resets:
         why.append(f"{len(resets)} unexpected reset(s), first: {resets[0]}")
+    return why
+
+
+def effects_verdict(
+    steps: list[tuple[str, dict]], replies: list[dict], error: str | None, console: str
+) -> list[str]:
+    """Why playing the effects fails; empty = pass. `steps`: (effect it belongs to, message
+    sent), `replies`: one per message that got one, `error`: why the exchange ended early."""
+    why = crashes(console)
+    for (effect, msg), reply in zip(steps, replies):
+        if reply.get("type") == "error":
+            why.append(f"{effect}: {msg['type']} refused: {reply.get('message')}")
+    if error or len(replies) < len(steps):
+        at = steps[min(len(replies), len(steps) - 1)]
+        why.append(f"{at[0]}: no answer to {at[1]['type']}: {error or 'fewer answers than asked'}")
+        return why
+    for effect in dict.fromkeys(e for e, m in steps if m["type"] == "get_perf_report"):
+        reports = [
+            r for (e, m), r in zip(steps, replies) if e == effect and m["type"] == "get_perf_report"
+        ]
+        if not any(r.get("frameCyclesMean") for r in reports):
+            why.append(f"{effect}: no frame was drawn")
+    return why
+
+
+def verdict(console: str, heard: bool | None) -> list[str]:
+    """Why the boot fails; empty = pass. `heard`: the rig's Bluetooth saw the board (None: the
+    firmware never said it advertises, so nobody listened)."""
+    why = crashes(console)
     if _BOOTED not in (console or ""):
         why.append("setup() never finished")
     if heard is None:

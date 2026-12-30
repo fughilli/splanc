@@ -122,7 +122,8 @@ export interface SceneEvent extends DeviceEventBase {
   members?: { node: number; name: string; ok: boolean; text: string }[];
 }
 
-export type MissedItem = "schedule" | "loop" | "scene";
+/** "look": what the lamps of the mesh show together (store/meshNewerLook.ts). */
+export type MissedItem = "schedule" | "loop" | "scene" | "look";
 
 /** This lamp didn't get a change saved for its whole mesh (it was off or out of reach). */
 export interface MissedEvent extends DeviceEventBase {
@@ -132,6 +133,17 @@ export interface MissedEvent extends DeviceEventBase {
   name: string;
   /** The change was a deletion. */
   deleted: boolean;
+  /** Schedule: the rules it touched, each with what the other lamps had before the first
+   * change this lamp missed (net/catchUp.ts). The app catches the lamp up with them. */
+  rules?: MissedRule[];
+  /** Waits for the user's tap: the lamp has another version, or its firmware can't tell. */
+  ask?: "differs" | "unknown";
+}
+
+export interface MissedRule {
+  id: number;
+  /** null: none; undefined: not known. */
+  before?: number | null | undefined;
 }
 
 export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent | SceneEvent | MissedEvent;
@@ -190,7 +202,7 @@ export function missedEventId(deviceId: string, w: { item: MissedItem; itemId: s
 /** The Events entry for a lamp that missed a change for its whole mesh. */
 export function missedEvent(
   deviceId: string,
-  w: { item: MissedItem; itemId: string | number; name: string; deleted?: boolean },
+  w: { item: MissedItem; itemId: string | number; name: string; deleted?: boolean; rules?: MissedRule[] },
   nowMs: number,
 ): MissedEvent {
   return {
@@ -202,6 +214,7 @@ export function missedEvent(
     item: w.item,
     name: w.name,
     deleted: w.deleted ?? false,
+    ...(w.rules?.length ? { rules: w.rules } : {}),
   };
 }
 
@@ -261,7 +274,13 @@ export function mergeEvent(
   list: readonly DeviceEvent[],
   e: DeviceEvent,
 ): { events: DeviceEvent[]; added: boolean; changed?: boolean } {
-  // A newer change to the same item takes the place of the one missed before.
+  // A newer change to the same item takes the place of the one missed before; the lamp still
+  // has the version from before the first one.
+  const old = e.kind === "missed" ? list.find((x): x is MissedEvent => x.kind === "missed" && x.id === e.id) : undefined;
+  if (e.kind === "missed" && old?.rules) {
+    const touched = (e.rules ?? []).filter((r) => !old.rules!.some((o) => o.id === r.id));
+    e = { ...e, rules: [...old.rules, ...touched] };
+  }
   const events = list.filter((x) => e.kind !== "missed" || x.id !== e.id).map((x) => ({ ...x }));
   if (e.kind === "restart") {
     // A member's restarts and the lamp's own are separate histories.
@@ -428,6 +447,11 @@ export class DeviceEventStore {
       .catch(() => false);
     this.chains.set(deviceId, next);
     return next;
+  }
+
+  /** Forget the changes a lamp missed: it left the mesh. */
+  async dropMissed(deviceId: string): Promise<void> {
+    for (const e of await this.list(deviceId)) if (e.kind === "missed") await this.drop(deviceId, e.id);
   }
 
   /** Take one event out (a missed change that has reached the lamp since). */

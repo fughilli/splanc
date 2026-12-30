@@ -145,6 +145,29 @@ The protocol is in `firmware/c6dfu/c6dfu_proto.h` (pure, host-tested by
 ERASE and WRITE are refused (`C6DFU_OVERLAPS_RUNNING`) if they touch the flasher's own
 image, and refused if they run past the end of flash.
 
+### 3.1 Cleaning a board (`C6 WIPE`)
+
+A bench board should go back without anything a run left on it. The P4 can be erased through
+its boot ROM, but only a program on the P4 can reach the C6. c6migrate's `C6 WIPE`
+(`firmware/p4/c6flash/c6_wipe.h`) does that through the flasher:
+
+- It first reads the layout, the table, the flasher and the bootloader (`C6 CHECK` does only
+  that). If the layout or the table isn't ours, it erases nothing. A migrated board keeps the
+  factory's bootloader (§5.1) and the flasher of its migration, so either one, if it isn't
+  the one in this c6migrate, has to be named by its full MD5. Take the flasher's from the
+  c6migrate that installed it.
+- It erases otadata, app0, nvs, spiffs and coredump, and reads each back blank by MD5.
+- The bootloader, the table and the flasher are refused by address for every erase
+  (`c6_wipe_test`). Without them only a wire on the board brings the C6 back.
+- otadata goes first. Until it is blank the front end's slot is whole; after that the
+  bootloader boots the flasher without looking at ota_0. So a power cut at any point leaves
+  a C6 that boots, and running the command again finishes the job.
+- With otadata blank it restarts the C6 once and goes on only if the flasher answers. Up to
+  there it has erased nothing that a normal update doesn't.
+- The bootloader, the table and the flasher's slot must have the same MD5 before and after.
+
+The C6 stays in the flasher. The next P4 player finds it there and installs its front end.
+
 ## 4. The C6's partition table on the P4 boards
 
 From `firmware/p4/c6flash/partitions_c6_frontend.csv`: huge_app, with the factory slot cut

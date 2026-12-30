@@ -36,6 +36,7 @@ use splanc_mesh::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass,
 use splanc_mesh::ble_leg::{BleTx, LegHost, LinkMem, LinkRole, Order, WithBle};
 use splanc_mesh::crypto::DeviceKey;
 use splanc_mesh::host_keys::{AdminSigner, HostKey, TestRng};
+use splanc_mesh::look::LookMsg;
 use splanc_mesh::membership::{Credentials, MeshState, ProvisionSource};
 use splanc_mesh::msg::{Class, PendingJoin};
 use splanc_mesh::blob::{id_of, sha256, BlobDone, BlobId, BlobStore, Hash, SceneMsg};
@@ -309,6 +310,8 @@ struct Medium {
     /// Extra loss per (from, to); None = no link at all.
     extra: Vec<Vec<Option<f64>>>,
     loss: Vec<Vec<f64>>,
+    /// Stations that stamp every frame they receive this much late (µs): one late direction.
+    late: Vec<i64>,
     air: Vec<Tx>,
     /// Shadowing (dB, until) per link while people walk.
     shadow: Vec<Vec<(f64, i64)>>,
@@ -488,7 +491,9 @@ impl Medium {
             let meta = RxMeta {
                 len: self.air[tx_i].bytes.len(),
                 rssi_dbm: rssi.round().clamp(-128.0, 0.0) as i8,
-                rx_us: self.local(to, end) + jitter,
+                // The 802.11 RX vector's stamp: the start of the frame, not its end.
+                rx_us: self.local(to, start) + jitter + self.late[to],
+                air_us: air as u16,
                 src_mac,
                 backhaul: BackhaulId(0),
             };
@@ -548,7 +553,7 @@ impl Medium {
                     // 30 µs after the frame ends, reported as the bracket's midpoint.
                     let end = self.local(i, self.now + air);
                     let poll = (self.rand() * 30.0) as i64;
-                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15 });
+                    self.st[i].stamp = Some(TxStamp { armed_us: self.local(i, self.now), done_us: end + poll / 2, err_us: 15, air_us: air as u16 });
                 }
                 self.sniffer.push(Sniffed { from: i, start_us: self.now, bytes: bytes.clone() });
                 self.air.push(Tx { from: i, start: self.now, end: self.now + air, bytes, dst, rate });
@@ -606,6 +611,7 @@ impl Air {
             st: Vec::new(),
             extra: Vec::new(),
             loss: Vec::new(),
+            late: Vec::new(),
             air: Vec::new(),
             shadow: Vec::new(),
             next_walk: 0,
@@ -633,6 +639,7 @@ impl Air {
         }
         m.extra.push(vec![Some(0.0); n]);
         m.loss.push(vec![0.0; n]);
+        m.late.push(0);
         i
     }
 
@@ -641,6 +648,11 @@ impl Air {
         let mut m = self.0.borrow_mut();
         m.extra[a][b] = extra_db;
         m.extra[b][a] = extra_db;
+    }
+
+    /// `to` stamps every frame it receives `us` late.
+    pub fn stamps_late(&self, to: usize, us: i64) {
+        self.0.borrow_mut().late[to] = us;
     }
 
     /// Random loss on a link, both ways.
@@ -961,6 +973,18 @@ pub struct SimNode {
     /// The channel this device's radio is on when it does not camp (an AP's, set by a
     /// scenario; 0: every channel). A camped member (design §18) tunes itself.
     pub radio_ch: u8,
+    /// It announces the group's last change (firmware from "a lamp that missed a change").
+    pub looks: bool,
+    /// Its player can't show what it is sent (every scene fails): it stays behind.
+    pub stuck: bool,
+}
+
+/// A group effect's id in the simulator.
+pub fn look_id(h: &Hash) -> [u8; 8] {
+    let mut id = [0u8; 8];
+    id.copy_from_slice(&h[..8]);
+    id[7] &= 0x7f;
+    id
 }
 
 impl SimNode {
@@ -1353,6 +1377,8 @@ impl World {
             groups_hash: 0,
             modules: Vec::new(),
             radio_ch: 0,
+            looks: false,
+            stuck: false,
         });
         index
     }
@@ -1392,6 +1418,9 @@ impl World {
         // Through the bytes the firmware writes to littlefs (mesh M7), not the struct.
         let saved = self.nodes[i].stack.membership.state.and_then(|s| MeshState::decode(&s.encode()));
         let mut stack = self.make_stack(i, id, class, mark);
+        // Its clock starts again too, as a lamp's does (#2337), 0.3 s ago.
+        let was = self.local(i);
+        self.air.0.borrow_mut().st[i].place.clock_offset_us -= was - 300_000;
         let local = self.local(i);
         if let Some(s) = saved {
             stack.restore(local, s);
@@ -1521,6 +1550,13 @@ impl World {
                     if n.blobs.get(&msg.blobs()[0].0).is_none() {
                         status = Status::Failed;
                     }
+                    if n.stuck {
+                        status = Status::Failed;
+                    } else if n.looks {
+                        let h = msg.blobs()[0].0;
+                        let at_s = if msg.flags & SceneMsg::CATCH_UP != 0 { msg.apply_at } else { n.stack.share_time(&h) };
+                        n.stack.look = LookMsg { id: look_id(&h), at_s, own_s: 0 };
+                    }
                     n.showing = Some(msg.blobs()[0].0);
                     n.applied.push(Applied { at: now, mesh_ms: at_ms, late: late && msg.flags & SceneMsg::NOW == 0, blobs: msg.blobs().iter().map(|b| b.0).collect(), skipped, op_id: msg.op_id });
                 }
@@ -1537,6 +1573,9 @@ impl World {
                 if let Ok(msg) = n.stack.distribute_apply(local, Some(at), 3_000_000) {
                     let h = msg.blobs()[0].0;
                     n.showing = Some(h);
+                    if n.looks {
+                        n.stack.look = LookMsg { id: look_id(&h), at_s: n.stack.scene_s, own_s: 0 };
+                    }
                     n.applied.push(Applied { at: now, mesh_ms: i64::from(at), late: false, blobs: vec![h], skipped: 0, op_id: *op_id });
                 }
             }
@@ -1563,7 +1602,7 @@ impl World {
                 }
                 let Some(t) = Targets::nodes(&[*node]) else { return };
                 let flags = SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY;
-                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, 0, t, &n.scene) {
+                if let Some(msg) = SceneMsg::new(0x0c00_0000 | u32::from(*node), flags, if n.looks { n.stack.look.at_s } else { 0 }, t, &n.scene) {
                     let _ = n.stack.share(local, 0, &msg, 15_000_000);
                 }
             }
@@ -1712,10 +1751,12 @@ mod air_tests {
         air.0.borrow_mut().advance(10_010_000);
         let mut buf = [0u8; 256];
         let m = pb.recv(&mut buf).expect("heard");
-        let end_guess = 10_000_000 + RadioModel::default().rate.airtime_us(100);
+        let air_us = RadioModel::default().rate.airtime_us(100);
+        assert_eq!(i64::from(m.air_us), air_us);
+        let start_guess = 10_000_000;
         // Local clock: +1 s offset and +100 ppm of 10 s (1 ms), give or take backoff + jitter.
         let local = m.rx_us - 1_000_000 - 1_000;
-        assert!((end_guess..end_guess + 1_000).contains(&local), "{}", m.rx_us);
+        assert!((start_guess..start_guess + 1_000).contains(&local), "{}", m.rx_us);
         // 15 dBm - (40 + 30 log10(3 m)) = -39 dBm.
         assert_eq!(m.rssi_dbm, -39);
         assert!(pa.recv(&mut buf).is_none(), "no self-reception");

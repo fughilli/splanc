@@ -513,6 +513,34 @@ def absent_reasons(name: str, ab: dict) -> list[str]:
     return why
 
 
+# How well each lamp's time agrees with the others', by its own `[mt] st` line: `qerr`, with two or
+# more neighbours to compare with. Measured with three and four C6 on Wi-Fi: median 72 to 76 us per
+# lamp, 1,000 to 1,700 us with the fault of #2221 (every neighbour distrusted, the clocks run free).
+CLOCK_ERR_MAX_US = 400
+CLOCK_READINGS_MIN = 20
+_CLOCK = re.compile(r"\[mt\] st synced .* qerr=(\d+) spread=\d+ src=\d+/(\d+)")
+
+
+def clock_errors(lines: list[str]) -> list[int]:
+    """`qerr` (us) of every reading of a synced lamp that compared itself with two or more."""
+    return [int(m[1]) for ln in lines if (m := _CLOCK.search(ln)) and int(m[2]) >= 2]
+
+
+def clock_reasons(phases: dict[str, dict]) -> list[str]:
+    """Each lamp's median over the whole run (`clock_err_us` of the phases, where recorded)."""
+    all_us: dict[str, list[int]] = {}
+    for p in phases.values():
+        for label, xs in (p.get("clock_err_us") or {}).items():
+            all_us.setdefault(label, []).extend(xs)
+    why = []
+    for label, xs in sorted(all_us.items()):
+        if len(xs) < CLOCK_READINGS_MIN:
+            why.append(f"clock: {label} compared itself with two others only {len(xs)} times")
+        elif (mid := sorted(xs)[len(xs) // 2]) > CLOCK_ERR_MAX_US:
+            why.append(f"clock: {label} is off by a median of {mid} us (> {CLOCK_ERR_MAX_US} us)")
+    return why
+
+
 def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     """The gate:
     - every phase with scheduled rounds: >= 90 % of rounds applied on every DUT, worst skew
@@ -529,10 +557,11 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
       no read goes out while a drag's controls flow;
     - absent member (when run, ctrldrop C11): see `absent_reasons`;
     - the show clock: a member's own set_time_base was refused (desk #79);
+    - mesh time, with two or more members: see `clock_reasons`;
     - render fps with the mesh on not below the baseline - 2 (except a phase that loads an
       effect: the autoscaler restarts its search, `fps_exempt`), no resets.
     """
-    why: list[str] = []
+    why: list[str] = clock_reasons(phases) if members >= 2 else []
     base_fps = phases.get("baseline", {}).get("fps_min")
     for name, p in phases.items():
         s = p.get("skew") or {}

@@ -38,6 +38,8 @@ import { creditsVisible } from "../../effects/ai/providers/credits";
 import { CREDITS_AVAILABILITY_EVENT } from "../../effects/ai/creditsAvailability";
 import { creditsAccountCard } from "./creditsAccount";
 import { voiceSettingsCard } from "./voiceSettings";
+import { feedbackQueue } from "../../feedback/appFeedback";
+import { openSentReportsSheet } from "./diagnosticsSection";
 import {
   isWllamaSupported,
   loadWllamaModel,
@@ -170,6 +172,7 @@ export function aiSettingsPanel(router: Router): HTMLElement {
     // card, whichever provider is active: it's the user's account, not a model.
     if (creditsVisible()) parts.push(creditsAccountCard(group));
     parts.push(compileReportsGroup());
+    if (feedbackQueue().receipts().length) parts.push(sentReportsGroup());
     body.replaceChildren(...parts);
   }
 
@@ -964,6 +967,23 @@ function creditsPanel(cfg: AiConfig, set: (p: Partial<AiConfig>) => void): HTMLE
       set({ credits: { model: m } }),
     ),
   );
+  return g;
+}
+
+/** Settings ▸ AI, once a problem report was sent from this device: see and delete
+ * it. Not behind debug mode, so people find it. */
+export function sentReportsGroup(): HTMLElement {
+  const g = group("AI problem reports");
+  const paint = (): void => {
+    const n = feedbackQueue().receipts().length;
+    if (!n) return g.remove();
+    const see = Button({ label: "Sent reports…", variant: "quiet", onClick: () => openSentReportsSheet(paint) });
+    g.replaceChildren(
+      g.firstElementChild!,
+      settingsRow("Reports you sent", `${n} sent from this device. You can see their status and delete them.`, see),
+    );
+  };
+  paint();
   return g;
 }
 

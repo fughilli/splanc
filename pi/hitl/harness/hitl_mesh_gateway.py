@@ -93,6 +93,7 @@ from mesh_gateway_core import (
     TELEMETRY_PART,
     absent_windows,
     all_ok,
+    clock_errors,
     cluster_rounds,
     commit_mismatches,
     get_device_log_frame,
@@ -285,9 +286,11 @@ def run(args: argparse.Namespace) -> int:
         p["seconds"] = round(time.monotonic() - t0, 1)
         p["resets"] = sum(1 for d in duts for t in d.since(marks[d.label]) if is_reset(t))
         p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
+        p["clock_err_us"] = {d.label: clock_errors(d.since(marks[d.label])) for d in duts}
         mins = [r.get("fps_min") for r in p["render"].values() if r.get("fps_min") is not None]
         p["fps_min"] = min(mins) if mins else None
-        _log(f"{name}: {json.dumps(p, default=str)[:1800]}")
+        shown = {k: v for k, v in p.items() if k != "clock_err_us"}
+        _log(f"{name}: {json.dumps(shown, default=str)[:1800]}")
 
     def gw_counters(d: TimeDut) -> dict:
         for attempt in (1, 2):

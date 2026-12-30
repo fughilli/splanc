@@ -580,7 +580,7 @@ impl WifiP2p {
             tx_head: 0,
             tx_len: 0,
             cur: None,
-            rxq: [RxSlot { meta: RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: [0; 6], backhaul: BackhaulId(0) }, buf: [0; MTU] }; RXQ],
+            rxq: [RxSlot { meta: RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, air_us: 0, src_mac: [0; 6], backhaul: BackhaulId(0) }, buf: [0; MTU] }; RXQ],
             rx_head: 0,
             rx_len: 0,
             readable: Readable::Any,
@@ -882,7 +882,8 @@ impl WifiP2p {
         };
         if outcome.is_some() {
             let done = c.poll_us + (t - c.poll_us).max(0) / 2;
-            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: (t - c.poll_us).max(0) / 2 };
+            let air_us = self.txq.get(self.tx_head).map_or(0, |s| airtime_us(c.rate, s.len as usize).min(u16::MAX as u32) as u16);
+            let st = TxStamp { armed_us: c.armed_us, done_us: done, err_us: ((t - c.poll_us) / 2).clamp(0, i32::MAX as i64) as i32, air_us };
             self.last_tx = st;
             self.stats.hold_max_us = self.stats.hold_max_us.max((t - c.armed_us).clamp(0, u32::MAX as i64) as u32);
             self.stats.bracket_max_us = self.stats.bracket_max_us.max((t - c.poll_us).clamp(0, u32::MAX as i64) as u32);
@@ -1017,10 +1018,15 @@ impl WifiP2p {
         // No drop on the RX vector's rx_state / rxend_state: frames sent with a bad FCS on
         // purpose were handed up with both at 0 (the C6 in all-frames mode, #1793), so they
         // flag nothing we can see. The one-id-one-MAC check below is what guards learn().
-        let rx_us = match v {
-            Some(v) => self.clock.map(reap_us, v.timestamp_us),
-            None => reap_us,
-        };
+        let (mut rx_us, mut air_us) = (reap_us, 0);
+        if let Some(v) = v {
+            let hw = self.clock.stats.mapped_hw;
+            rx_us = self.clock.map(reap_us, v.timestamp_us);
+            // Without the anchor `rx_us` is an estimate, not the frame's start.
+            if self.clock.stats.mapped_hw != hw {
+                air_us = p2p::airtime_us(frame.len(), v.rate_kbps()).min(u16::MAX as u32) as u16;
+            }
+        }
         let Ok(h) = Header::decode(p.payload) else {
             self.stats.rx_not_envelope += 1;
             return RxVerdict::Taken;
@@ -1075,7 +1081,7 @@ impl WifiP2p {
         let i = (self.rx_head + self.rx_len) % RXQ;
         let s = &mut self.rxq[i];
         s.buf[..p.payload.len()].copy_from_slice(p.payload);
-        s.meta = RxMeta { len: p.payload.len(), rssi_dbm: rssi, rx_us, src_mac: p.sa, backhaul: self.backhaul };
+        s.meta = RxMeta { len: p.payload.len(), rssi_dbm: rssi, rx_us, air_us, src_mac: p.sa, backhaul: self.backhaul };
         self.rx_len += 1;
         RxVerdict::Taken
     }
@@ -1664,7 +1670,7 @@ mod tests {
         heard(&mut w, 1_000_010, C, 0x2240, -35);
         let mut out = [Link::EMPTY; 8];
         assert_eq!(w.links(1_500_000, &mut out), 0, "heard, but nothing of theirs opened yet");
-        let meta = |mac| RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, src_mac: mac, backhaul: BackhaulId(0) };
+        let meta = |mac| RxMeta { len: 0, rssi_dbm: 0, rx_us: 0, air_us: 0, src_mac: mac, backhaul: BackhaulId(0) };
         // A frame another node sealed, from B's address, proves nothing; their own do.
         w.opened(1_000_020, &meta(B), 0x2240);
         assert_eq!(w.links(1_500_000, &mut out), 0);

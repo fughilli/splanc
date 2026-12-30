@@ -40,11 +40,13 @@ def reacquired_note(res: dict) -> str | None:
         + (" (re-enumerated)" if p.get("reenumerated") else "")
         for p in r.get("bus_peers") or []
     )
-    err = " ".join((r.get("stderr") or "").split())[:300]
+    # hitl-reserve #61 runs sigrok with its debug log: the reason is at the end.
+    err = " ".join((r.get("stderr") or "").split())[-600:]
     return (
         f"[capture] the analyzer's first acquisition was empty (sigrok exit {r.get('exit_code')},"
         f" {r.get('sample_bytes', 0)} B of samples, ran {r.get('run_ms')} ms of a"
         f" {r.get('window_ms')} ms window); the broker's second one gave these pixels."
         f" Bus {r.get('bus', '?')} meanwhile: {peers or r.get('bus_unseen') or 'no other device'}."
+        + (f" Before the second: {r['reset']}." if r.get("reset") else "")
         + (f" sigrok: {err}" if err else "")
     )

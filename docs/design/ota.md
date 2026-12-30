@@ -591,7 +591,16 @@ bridge.
   flash. It needs no Web Serial, so it also works on iOS and Android. Progress
   shows handoff, transfer %, verify, reboot and the health check.
 - **Device in the updater:** the connection pill reads "in updater" and a toast
-  points to the Flash screen.
+  points to the Flash screen. After `update`, `requested` and `crash_loop` the app slot is
+  still whole, so the screen also offers **"Start without updating"**
+  (`ota_reboot{TARGET_APP}`, then 30 s of watching: the app is pending verify again, and a
+  restart before it is healthy rolls it back). The loader refuses the rest with `no_app`.
+- **Wi-Fi check:** before it hands over, the app pings the lamp once a second for 30 s. A
+  lost connection, an answer later than 3 s or a lamp off its network counts as unsteady;
+  the user can skip the check or update anyway.
+- **A stopped transfer:** the app waits for the lamp for as long as its page is open (the
+  loader keeps the job and its network without a time limit) and resumes by itself. The
+  agent and the bridge keep the 180 s limit.
 - **Package source:** the `.ota` comes from the release bundle
   `esp32c6-ota-<ver>.tar`, which carries it inside, or from a cached copy for
   offline use.
@@ -698,7 +707,9 @@ anything could copy them. The migration runs in **two phases**:
 **Web journey** (`//pi/hitl/harness:web_ota_journey`, tags `hitl_web` + `manual`,
 opt-in): the same update through the real web app in headless Chromium, through
 `lan_relay.py` in the reservation container (a phone's LAN socket semantics; it can
-emulate a slow Wi-Fi rejoin after each restart and a mid-transfer stall). The OTA gate
+emulate a slow Wi-Fi rejoin after each restart, a mid-transfer stall and a lamp that
+stops answering while the app looks at the Wi-Fi). It starts in the updater, with
+"Start without updating". The OTA gate
 below drives the Python client, which can't see a bug in the browser path.
 
 **HITL gate** (`//pi/hitl/harness:ota_gate`, tags `hitl` + `manual`, one reservation):

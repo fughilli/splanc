@@ -59,6 +59,16 @@ test("a later record kind is skipped; a torn record is refused", () => {
   assert.throws(() => decodeMember(golden().subarray(0, 50)), /member records of 50 B/);
 });
 
+test("the schedule's rules: id to fingerprint over several rows; null when the lamp does not tell", () => {
+  assert.equal(decodeMember(golden()).rules, null);
+  // member_record.rs `rules`: two rules of nine, then an empty schedule.
+  const row = (hex: string): Uint8Array => new Uint8Array(Buffer.from(hex.padEnd(2 * MEMBER_RECORD_SIZE, "0"), "hex"));
+  assert.deepEqual([...decodeMember(row("050209000304030201ff07000000")).rules!], [[3, 0x01020304], [255, 7]]);
+  const two = decodeMember(new Uint8Array([...row("0501020001aa000000"), ...row("0501020002bb000000")])).rules!;
+  assert.deepEqual([...two], [[1, 0xaa], [2, 0xbb]]);
+  assert.equal(decodeMember(row("05")).rules!.size, 0);
+});
+
 test("FNV-1a is the firmware's (a driver's hash, a build's word)", () => {
   assert.equal(fnv1a(new TextEncoder().encode("abc")), 0x1a47e90b);
   assert.equal(fnv1a(new Uint8Array()), 0x811c9dc5);

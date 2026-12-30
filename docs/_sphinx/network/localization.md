@@ -51,7 +51,7 @@ same as `led.pos`, so an effect written for a room still works on a single piece
 ### Place them by hand
 
 1. Map each piece.
-2. In the app, open **Maps**, then ⋯ and **Localize room…**.
+2. In the app, open **Maps** and tap **Localize room…** (on a phone it is in the menu, ☰).
 3. Pick the pieces, choose which one is the origin, and name the room.
 4. Choose **Adjust by hand**. Move and turn each piece in the 3D view until it matches
    the room. The steps are 1, 5 or 20 cm.

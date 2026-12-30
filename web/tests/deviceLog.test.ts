@@ -339,10 +339,14 @@ test("incident line: readable, the owner's example shape", () => {
   const line = (r: Parameters<typeof incidentBytes>[0]): string => incidentLine(decodeIncident(incidentBytes(r)));
   assert.match(line({ kind: 5, tag: "tracker", arg: 0 }), /^Lamp: the Vive tracker could not start yet\. The lamp keeps trying/);
   assert.match(line({ kind: 10, tag: "boot@wifi" }), /^Lamp: stopped while starting, then started again/);
+  assert.match(line({ kind: 12, tag: "effect", arg: 60 }), /^Lamp: couldn't finish the effect for 60 LEDs\. It may contain a loop that never ends: choose another effect or turn the lamp off/);
+  assert.match(line({ kind: 12, tag: "effect", arg: 1 }), /for 1 LED\. /);
   assert.match(line({ kind: 11, tag: "storage" }), /^Lamp: the storage could not be read/);
   assert.match(line({ kind: 11, tag: "storage-c6" }), /^Lamp: the Wi-Fi chip's storage could not be read/);
   assert.match(line({ kind: 11, tag: "map.pb" }), /^Lamp: couldn't load its stored map\. Send the map to it again/);
   assert.match(line({ kind: 11, tag: "fx.pb" }), /^Lamp: couldn't load its stored effect\. Load an effect again/);
+  assert.match(line({ kind: 11, tag: "driver.pb", code: 2 }), /^Lamp: couldn't start its sensor\. Restart the lamp\. If that doesn't help/);
+  assert.match(line({ kind: 11, tag: "driver.pb" }), /^Lamp: couldn't load its stored sensor setup\. Set the sensor up again/);
   assert.match(line({ kind: 11, tag: "tls_id.bin" }), /^Lamp: couldn't read its stored certificate and made a new one/);
   const unsaved = "Lamp: couldn't save the running effect";
   const after = ". After a restart, it may show the previous one";
