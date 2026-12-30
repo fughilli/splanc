@@ -8,10 +8,10 @@
   },
   "led_buffers_bytes": 63800,
   "runtime_draw": {
-    "bytes": 58820,
+    "bytes": 57572,
     "margin": 1024,
     "state": "Improv re-provision at 1024+1024 (led_capacity --improv --reprovision)",
-    "source": "C1 image, HITL rig-5 c6-86ff9c 2026-12-22: 167,804 B boot heap - 63,800 B LED buffers - 45,184 B min free. Other states on the same image: loaded with 3 TLS reconnects 56,928; loaded_tls before its big-record loans 56,700. Before C1 the same state drew 63,876 B."
+    "source": "#1991 image (3f2c57f85f), HITL rig-4 c6-86ff9c 2026-12-28, worst of 3 runs: 161,484 B boot heap - 63,800 B LED buffers - 40,112 B min free (the others drew 57,452 and 57,332). Before #1991 (C1 image, rig-5 c6-86ff9c 2026-12-22): 58,820 B = 167,804 - 63,800 - 45,184; the BLE player buffers moved off the heap shrink the boot heap and the draw alike. Before C1 the same state drew 63,876 B."
   },
   "min_headroom": 12448,
   "reference": {
@@ -673,6 +673,7 @@
     "block_heap": 53248,
     "block_margin": 1024,
     "min_after_on": 22164,
+    "min_after_on_status": "PROVISIONAL: from a run in which a function failed at 580+580 (effect over Bluetooth) with a 60-LED map. The final value comes from the run in which every function passes at the promised LED count with a full map.",
     "source": "#1991 image (3f2c57f85f), 2026-12-28, a member at 580+580 restarting: \"[mesh] boot: set aside the mesh's 53236-byte block before the saved driver (free 72208, largest 56308)\" (the largest block before the block is cut: the set-aside replaced MESH ON's own allocation at boot) and \"[mesh] heap after_on free=23188\". 1.19.6 never shipped, so there is no 1.19.6 after_on figure: min_after_on is this measurement less 1 KB."
   }
 }

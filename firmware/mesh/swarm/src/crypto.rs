@@ -151,19 +151,47 @@ pub fn p256_verify(public_key: &[u8; P256_PUBLIC_KEY_LEN], msg: &[u8], sig: &[u8
 }
 
 /// The 4-byte tag over domain || parts: the bottom (first) 4 bytes of the
-/// HMAC. None if the message is longer than TAG_MSG_MAX.
+/// HMAC-SHA256 (RFC 2104) of `first` followed by every one of `rest`, streamed through
+/// [`Sha256`]: the message is never copied into one buffer. (`tag` used to build its message
+/// in a 1 KB array on the caller's stack, the mesh tick's deepest frame: #2126.)
+pub fn hmac_sha256_parts(key: &[u8], first: &[u8], rest: &[&[u8]]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        k[..32].copy_from_slice(&sha256(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut pad = [0u8; BLOCK];
+    for (p, &b) in pad.iter_mut().zip(k.iter()) {
+        *p = b ^ 0x36;
+    }
+    let mut inner = Sha256::new();
+    inner.update(&pad);
+    inner.update(first);
+    for p in rest {
+        inner.update(p);
+    }
+    let inner = inner.finish();
+    for (p, &b) in pad.iter_mut().zip(k.iter()) {
+        *p = b ^ 0x5c;
+    }
+    let mut outer = Sha256::new();
+    outer.update(&pad);
+    outer.update(&inner);
+    outer.finish()
+}
+
+/// HMAC over the domain byte and `parts`. None if that message is longer than TAG_MSG_MAX.
 pub fn tag(key: &[u8; HMAC_KEY_LEN], domain: u8, parts: &[&[u8]]) -> Option<[u8; TAG_LEN]> {
-    let mut msg = [0u8; TAG_MSG_MAX];
-    msg[0] = domain;
     let mut n = 1;
     for p in parts {
-        if n + p.len() > TAG_MSG_MAX {
+        n += p.len();
+        if n > TAG_MSG_MAX {
             return None;
         }
-        msg[n..n + p.len()].copy_from_slice(p);
-        n += p.len();
     }
-    let h = hmac_sha256(key, &msg[..n]);
+    let h = hmac_sha256_parts(key, &[domain], parts);
     Some([h[0], h[1], h[2], h[3]])
 }
 
@@ -231,6 +259,31 @@ mod tests {
             0x8e, 0x0b, 0xc6, 0x21, 0x37, 0x28, 0xc5, 0x14, 0x05, 0x46, 0x04, 0x0f, 0x0e, 0xe3, 0x7f, 0x54,
         ];
         assert_eq!(h, want);
+    }
+
+    /// The streamed HMAC equals the one-shot HMAC of the concatenation (any split, both RFC
+    /// key paths), and tag keeps its length limit.
+    #[test]
+    fn streamed_hmac_matches_one_shot() {
+        let msg = b"what do ya want for nothing? and a longer tail to cross a block boundary .......";
+        for key in [&b"Jefe"[..], &[0xaa; 131][..]] {
+            let want = hmac_sha256(key, msg);
+            for cut in [0, 1, 7, 63, 64, 65, msg.len()] {
+                let (a, b) = msg.split_at(cut);
+                let (b1, b2) = b.split_at(b.len() / 2);
+                assert_eq!(hmac_sha256_parts(key, a, &[b1, b2]), want, "cut {cut}");
+            }
+        }
+        let k = [3u8; HMAC_KEY_LEN];
+        let body = [9u8; 40];
+        let mut cat = [0u8; 41];
+        cat[0] = DOMAIN_BUNDLE;
+        cat[1..].copy_from_slice(&body);
+        let h = hmac_sha256(&k, &cat);
+        assert_eq!(tag(&k, DOMAIN_BUNDLE, &[&body[..20], &body[20..]]), Some([h[0], h[1], h[2], h[3]]));
+        let big = [0u8; TAG_MSG_MAX];
+        assert_eq!(tag(&k, DOMAIN_BUNDLE, &[&big]), None);
+        assert!(tag(&k, DOMAIN_BUNDLE, &[&big[..TAG_MSG_MAX - 1]]).is_some());
     }
 
     #[test]
