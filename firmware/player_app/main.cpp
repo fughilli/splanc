@@ -3720,7 +3720,8 @@ __attribute__((noinline)) static int looks_message(int arm, const uint8_t *in, s
       if (f->removed != 0) {
         g_fs_usage_stale = true;
 #if defined(LM_NETSTACK)
-        if (lm_mesh_counter_retry) lm_mesh_counter_retry();  // room again: a counter write that had failed goes now
+        // Room again: a counter write that had failed is tried once, when the last look is gone (a try blocks the loop).
+        if (f->remaining == 0 && lm_mesh_counter_retry) lm_mesh_counter_retry();
 #endif
       }
     } else {
