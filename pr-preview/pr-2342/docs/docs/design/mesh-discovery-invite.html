@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh messaging: topics, neighbours and scenes" href="mesh-messaging.html"><link rel="prev" title="Mesh networking: one app connection manages every fixture" href="mesh.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh discovery and invitations, over Wi-Fi or Bluetooth - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -1746,7 +1746,7 @@ the chosen channel when <code class="docutils literal notranslate"><span class="
 <li><p><strong>The finder tells the others.</strong> It goes home first and announces the new channel for 4 s; the others follow, and then it goes too.</p></li>
 <li><p><strong>When it never looks.</strong> While an app is connected to this lamp, when a timed change is due within 2.5 s (<code class="docutils literal notranslate"><span class="pre">ns_mesh_set(33)</span></code>), or if no lamp of this mesh was ever known to be on a router (<code class="docutils literal notranslate"><span class="pre">knows_router</span></code>, saved with the next change of the mesh state). A mesh without Wi-Fi loses nothing.</p></li>
 <li><p><strong>While someone drives the group</strong> through another lamp (a control, an effect or a visitor’s play came over the mesh in the last 20 s; topics don’t count), the first search starts two minutes later. No longer than that, and the short searches after it don’t wait: a program that sends for hours must not keep the group off the router.</p></li>
-<li><p><strong>A control sent while a lamp looks</strong> still reaches it. One that wants an answer is sent again anyway (<code class="docutils literal notranslate"><span class="pre">RESEND_US</span></code>). One without, such as a slider’s move, is said once more by the gateway 1.3 s after the last one (<code class="docutils literal notranslate"><span class="pre">keep_again</span></code>), only while the group is out of touch with its router; right after the group moved, 4.5 s after the move, when the finder has followed. It is the same sealed packet, so a lamp that has it, or has a newer control, does not take it. Not covered: a control that needs more than one packet (more than about eight lamps), and one followed by a different control within 1.3 s.</p></li>
+<li><p><strong>A control sent while a lamp looks</strong> still reaches it. One that wants an answer is sent again anyway (<code class="docutils literal notranslate"><span class="pre">RESEND_US</span></code>). One without, such as a slider’s move, is said again by the gateway 1.3 s after the last one and 1.3 s after that (<code class="docutils literal notranslate"><span class="pre">keep_again</span></code>), only while the group is out of touch with its router; right after the group moved, from 4.5 s after the move, when the finder has followed. Twice, because one copy can get lost on the air, and the lamp that could pass it on is often on its own look just then (the turns are 1.5 s apart). Up to four different controls are kept (192 bytes together; the oldest is said at once when a fifth comes), and a newer value of the same control takes the older one’s place, also when the gateway hears it from another gateway. A copy has the sequence of the first, so a lamp that has it does not take it, and one that has something newer takes only what that did not change (<code class="docutils literal notranslate"><span class="pre">late.rs</span></code>). Not covered: a control that needs more than one packet (more than about eight lamps), and one older than the first control a lamp takes in a session.</p></li>
 <li><p><strong>Back on a router</strong>, a lamp sends an advert at once instead of at the next regular time.</p></li>
 <li><p><strong>How long it takes</strong> (model, 2 to 5 lamps, up to 30 % of adverts lost): lamps left behind are back within 131 s. If the router was away for more than about five minutes and returns on another channel, it takes up to 10 minutes, rarely 20.</p></li>
 <li><p><strong>The price</strong> with the router gone for an hour: each lamp misses 1.4 to 1.8 % of the messages, from its own looks. A sender without an app looks around too: its topics wait until it is back (at most 1.0 s), and then only the newest values go out.</p></li>
