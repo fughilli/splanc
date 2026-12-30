@@ -1197,9 +1197,15 @@ void player_identify_start() {}
 void lm_netstack_osc_rx(const uint8_t *data, size_t len) { frontend_link_osc(data, len); }
 
 // The BLE player transport (improv_ble_netstack.cpp): the same contract as lm_ws_dispatch.
+static bool g_over_ble = false;  // lm_player_ble_reply is answering
+bool lm_dispatch_over_ble() { return g_over_ble; }  // ota_app.h
+
 int lm_player_ble_reply(const uint8_t *in, size_t len, const uint8_t **reply) {
   *reply = tx;
-  return handle(kBleSession, in, len);
+  g_over_ble = true;
+  const int n = handle(kBleSession, in, len);
+  g_over_ble = false;
+  return n;
 }
 
 // Kiosk mode (docs/design/kiosk-mode.md) is the P4's player state; this chip never takes

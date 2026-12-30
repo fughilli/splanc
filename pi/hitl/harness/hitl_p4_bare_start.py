@@ -65,6 +65,13 @@ from provision import HarnessError, dut_target, ensure_booted, provision_dut
 C6_UP_RE = re.compile(r"C6 front end up over SDIO\W+image ([0-9a-f]{8})")
 KIOSK_LEDS = 16
 
+# The app's Bluetooth update chunk (web/src/net/bleTransport.ts BLE_UPLOAD_CHUNK_BYTES): it
+# sends min(max_chunk, this).
+BLE_APP_CHUNK = 1024
+FIRST_CHUNKS = 80  # timed before the drop: 80 KB, past the first 64 KB resume record
+AFTER_INSTALL_S = 180  # the two reconnects, the restart into the new image and its checks
+CLEANUP_RESERVE_S = 6 * 60  # the clean-up flash and its read-back (hold 5: under 4 min)
+HOLD_S = 30 * 60
 SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this board for this run
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
 CRASH_RE = re.compile(r"\[safe\] test image: crashing on purpose")
@@ -190,6 +197,44 @@ def app_version_string(app: bytes) -> str:
     "1.19.4-405-gc9449a5c93"); esp_app_desc's version is the short commit, not it."""
     m = re.search(rb"(\d{1,4}\.\d{1,4}\.\d{1,4}-\d+-g[0-9a-f]{7,40})\0", app)
     return m.group(1).decode() if m else ""
+
+
+def c_define(path: str, name: str) -> int:
+    """`#define NAME <expr>` from a firmware header, evaluated: numbers, + - * / and parentheses,
+    and other defines of the same header. The harness and its fake take the firmware's limits
+    from the firmware's own headers, never from a copy."""
+    with open(path, encoding="utf-8") as f:
+        defs = dict(
+            re.findall(r"^#define[ \t]+(\w+)[ \t]+([^\n]+?)[ \t]*(?://[^\n]*)?$", f.read(), re.M)
+        )
+
+    def ev(n: str, depth: int = 0) -> int:
+        if depth > 8 or n not in defs:
+            raise ValueError(f"{n}: not a plain #define in {path}")
+        e = re.sub(r"[A-Za-z_]\w*", lambda m: str(ev(m.group(0), depth + 1)), defs[n])
+        if not re.fullmatch(r"[0-9()+\-*/ ]+", e):
+            raise ValueError(f"{n} = {e!r}: not arithmetic")
+        return int(
+            eval(e.replace("/", "//"), {"__builtins__": {}})
+        )  # noqa: S307 -- digits and + - * / ( ) only
+
+    return ev(name)
+
+
+def persist_every(session_rs: str) -> int:
+    """session.rs PERSIST_EVERY: how often the update session records its resume point."""
+    with open(session_rs, encoding="utf-8") as f:
+        m = re.search(r"pub const PERSIST_EVERY: u32 = (\d+) \* 1024;", f.read())
+    if not m:
+        raise ValueError(f"no PERSIST_EVERY in {session_rs}")
+    return int(m.group(1)) * 1024
+
+
+def ota_refusal(st) -> str | None:
+    """The real lamp answers a refused ota_begin with an ota_status in STATE_FAILED carrying the
+    code (ota_p4.cpp refuse(); hold 5: state STATE_FAILED, error "downgrade"). None if it took it.
+    """
+    return (st.error or "refused") if st.state == oc.FAILED else None
 
 
 def bare_floor(nvs_version: int, built: str) -> int:
@@ -327,6 +372,7 @@ class BareGate(Gate):
         super().__init__(args, res)
         self.ble_addr: str | None = None
         self.usb_loop_text = ""
+        self.deadline: float | None = None  # monotonic end of the hold (set once reserved)
 
     def flash_tar(
         self,
@@ -444,7 +490,7 @@ class BareGate(Gate):
             poweron_count(st) == 1,
             f"{poweron_count(st)} POWERON starts (want 1: the flash's reset)",
         )
-        if not self.args.usb_repeat:
+        if not (self.args.usb_repeat or self.args.part == "B"):
             # A flash over a running loop passed in hold 4 (start code unchanged since):
             # the loop this flash started runs on into the bare start.
             ph.note("the pulse + second flash over a running loop: not repeated (hold 4 passed)")
@@ -525,6 +571,9 @@ class BareGate(Gate):
             ln for ln in text[m.start() :].splitlines() if "littlefs" in ln.lower() or "/lfs" in ln
         ]
         ph.note(f"file-system lines after the bare start: {fs[:5] or 'none'}")
+        if not self.args.bare_wifi_checks:
+            ph.note("the Wi-Fi checks in bare start: not repeated (hold 5 passed them)")
+            return ph
         if self.host is None:
             ph.check("network_checks", False, "no provisioned address (setup did not provision)")
             return ph
@@ -563,20 +612,6 @@ class BareGate(Gate):
         link = WssLink(self)
         await link.open(time.monotonic() + 120)
         try:
-            if self.args.older_pkg:
-                # Below the version the image was built as: refused, allow_downgrade or not.
-                old_manifest, _i, _m2 = oc.split_package(open(self.args.older_pkg, "rb").read())
-                try:
-                    st = await oc.rpc(
-                        link,
-                        oc.client(
-                            ota_begin=oc.pb.OtaBegin(manifest=old_manifest, allow_downgrade=True)
-                        ),
-                    )
-                    out["wifi_older_refused"] = (False, f"accepted: {oc.status_dict(st)}")
-                    await oc.rpc(link, oc.client(ota_abort=oc.pb.OtaAbort()))
-                except oc.OtaError as e:
-                    out["wifi_older_refused"] = ("downgrade" in str(e), str(e)[:200])
             st = await oc.rpc(
                 link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False))
             )
@@ -606,17 +641,81 @@ class BareGate(Gate):
                 time.sleep(5)
 
     # --- the update over Bluetooth, out of the bare start ------------------------------------
+    def time_left(self) -> float:
+        """Seconds until only the clean-up's reserve is left of the hold (inf: no deadline)."""
+        if not self.deadline:
+            return float("inf")
+        return self.deadline - CLEANUP_RESERVE_S - time.monotonic()
+
+    def limits(self) -> tuple[int, int, int]:
+        """(Bluetooth frame limit, max_chunk on Bluetooth, max_chunk on Wi-Fi): the firmware's."""
+        a = self.args
+        return (
+            c_define(a.ble_frame_h, "BLE_PLAYER_FRAME_MAX"),
+            c_define(a.ble_frame_h, "BLE_OTA_MAX_CHUNK"),
+            c_define(a.ota_ffi_h, "OTA_MAX_CHUNK"),
+        )
+
+    def _exchange(self, frames: list[bytes], name: str):
+        """One Bluetooth connection: the frames in order, one reply each. (result, decoded
+        replies, end time); result None if the tool gave no JSON."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        local = os.path.join(self.args.log_dir, f"{name}-frames.txt")
+        os.makedirs(self.args.log_dir, exist_ok=True)
+        with open(local, "w", encoding="ascii") as f:
+            f.write("\n".join(base64.b64encode(x).decode("ascii") for x in frames))
+        self.res.scp_to(
+            [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")]
+            + [local]
+        )
+        bound = max(60.0, self.time_left()) if self.deadline else 1500 + PROVISION_LOCK_WAIT_S
+        # The time limit ends the tool ON THE RIG too (SIGTERM, then SIGKILL 10 s later): one
+        # left running would hold the adapter lock and the link, and the clean-up's Bluetooth
+        # read-back would wait behind it.
+        cmd = (
+            f"PYTHONPATH={self.res.tmp} timeout -k 10 {int(bound)} "
+            f"python3 {self.res.tmp}/hitl_ble_player.py exchange "
+            f"--frames-file {self.res.tmp}/{name}-frames.txt --timeout 120 "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g} --max-link-losses 0 "
+            f"--address {self.ble_addr}"
+        )
+        try:
+            p = self.res.ssh(cmd, capture=True, timeout=bound + 30)
+        except subprocess.TimeoutExpired:
+            self.save(
+                f"{name}.log", f"stopped after {bound:.0f} s: the clean-up must fit the hold\n"
+            )
+            return (
+                {"ok": False, "error": f"stopped after {bound:.0f} s (hold time)"},
+                [],
+                time.monotonic(),
+            )
+        t_end = time.monotonic()
+        out = (p.stdout or "").strip()
+        self.save(f"{name}.log", out[-20000:] + "\n" + (p.stderr or "")[-20000:])
+        try:
+            r = json.loads(out.splitlines()[-1])
+        except (ValueError, IndexError):
+            return None, [], t_end
+        return r, [oc.server(base64.b64decode(x)) for x in r.get("replies_b64") or []], t_end
+
     def ble(self) -> Phase:
-        """The app's offline path (no router needed): over Bluetooth, the bare start answers
-        hello and the update status, refuses a setting with "bare_start", and takes the whole
-        signed update (this branch's normal image, test-signed). Then a normal start, healthy,
-        with the kiosk lock still in force."""
+        """The app's offline path (no router needed), straight out of the bare start: over
+        Bluetooth it answers hello and the update status (with a max_chunk that fits a
+        Bluetooth frame), refuses a setting with "bare_start", answers a too-long frame with
+        "frame_too_large", refuses the older package, and takes the whole signed update (this
+        branch's normal image, test-signed) in chunks of the app's size. Then the new version
+        runs, healthy, with the kiosk lock still in force. Timed from the begin to the new
+        version answering."""
         from server import proto_wire
 
         ph = Phase("ble")
         if not self.ble_addr:
             ph.check("ble_address", False, "no Bluetooth address (setup never saw the identity)")
             return ph
+        frame_max, ble_chunk_max, _wifi_chunk = self.limits()
+        # The app's Bluetooth chunk: min(max_chunk, BLE_UPLOAD_CHUNK_BYTES = 1024).
+        chunk = min(ble_chunk_max, BLE_APP_CHUNK)
         pkg = open(self.args.update_pkg, "rb").read()
         manifest, image, m = oc.split_package(pkg)
         frames = [
@@ -625,84 +724,173 @@ class BareGate(Gate):
             ),
             proto_wire.encode_client({"type": "set_brightness", "brightness": 0.5}),
             oc.client(get_ota_status=oc.pb.GetOtaStatus()),
-            oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False)),
+            # One byte over the limit: skipped whole, answered, and the next frame still parses.
+            proto_wire.encode_client({"type": "set_device_name", "name": "x" * frame_max})[
+                : frame_max + 1
+            ],
         ]
-        first_chunk = len(frames)
-        for off in range(0, m.size, 4096):
-            frames.append(
-                oc.client(ota_chunk=oc.pb.OtaChunk(offset=off, data=image[off : off + 4096]))
-            )
-        frames.append(oc.client(ota_finish=oc.pb.OtaFinish()))
-        here = os.path.dirname(os.path.abspath(__file__))
-        local = os.path.join(self.args.log_dir, "ble-frames.txt")
-        os.makedirs(self.args.log_dir, exist_ok=True)
-        with open(local, "w", encoding="ascii") as f:
-            f.write("\n".join(base64.b64encode(x).decode("ascii") for x in frames))
-        self.res.scp_to(
-            [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")]
-            + [local]
+        i_older = None
+        if self.args.older_pkg:
+            old_manifest, _i, _m2 = oc.split_package(open(self.args.older_pkg, "rb").read())
+            i_older = len(frames)
+            frames += [
+                oc.client(ota_begin=oc.pb.OtaBegin(manifest=old_manifest, allow_downgrade=True)),
+                oc.client(ota_abort=oc.pb.OtaAbort()),
+            ]
+        i_begin = len(frames)
+        begin = oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False))
+        hello = frames[0]
+
+        def chunks(start: int, stop: int) -> list[bytes]:
+            return [
+                oc.client(ota_chunk=oc.pb.OtaChunk(offset=o, data=image[o : min(o + chunk, stop)]))
+                for o in range(start, stop, chunk)
+            ]
+
+        # The first FIRST_CHUNKS chunks (past the first 64 KB resume record), timed; then the
+        # link drops (the exchange ends), as a phone walking away would; a new connection asks
+        # where the lamp got to (ota_begin's offset) and goes on from there, as the app does
+        # (#2460). The first part's pace says whether the rest and the clean-up fit the hold.
+        half = min(FIRST_CHUNKS * chunk, m.size // 2 // chunk * chunk)
+        frames += [begin] + chunks(0, half)
+        every = (
+            [f for f in frames] + chunks(half, m.size) + [oc.client(ota_finish=oc.pb.OtaFinish())]
         )
-        cmd = (
-            f"PYTHONPATH={self.res.tmp} python3 {self.res.tmp}/hitl_ble_player.py exchange "
-            f"--frames-file {self.res.tmp}/ble-frames.txt --timeout 120 "
-            f"--lock-wait {PROVISION_LOCK_WAIT_S:g} --max-link-losses {MAX_LINK_LOSSES} "
-            f"--address {self.ble_addr}"
+        big = max(len(f) for k, f in enumerate(every) if k != 3)
+        ph.check("frames_fit", big <= frame_max, f"largest frame {big} B, limit {frame_max} B")
+        log(
+            f"[ble] {len(every)} frames ({m.size} B image in {chunk} B chunks) over Bluetooth, a drop at {half}"
         )
-        log(f"[ble] {len(frames)} frames ({m.size} B image) over Bluetooth")
         t0 = time.monotonic()
-        p = self.res.ssh(cmd, capture=True, timeout=1500 + PROVISION_LOCK_WAIT_S)
-        out = (p.stdout or "").strip()
-        self.save("ble-exchange.log", out[-20000:] + "\n" + (p.stderr or "")[-20000:])
-        took = time.monotonic() - t0
-        ph.note(f"Bluetooth exchange took {took:.0f} s")
-        # A real update must fit well inside the 60 min an update may hold off the trial.
-        ph.check("ble_update_time", took * 3 < 3600, f"{took:.0f} s for {m.size} B, x3 < 3600 s")
-        try:
-            r = json.loads(out.splitlines()[-1])
-        except (ValueError, IndexError):
-            ph.check("exchange", False, f"no JSON result (rc={p.returncode})")
+        r, dec, t_a = self._exchange(frames, "ble-exchange")
+        if r is None:
+            ph.check("exchange", False, "no JSON result from the first exchange")
             return ph
-        replies = [base64.b64decode(x) for x in r.get("replies_b64") or []]
         ph.note(f"link losses ridden out: {len(r.get('link_losses') or [])}")
-        dec = [oc.server(x) for x in replies]
-        if len(dec) >= 1:
-            arm, w = dec[0]
+
+        def reply(k):
+            return dec[k] if k < len(dec) else ("", None)
+
+        arm, w = reply(0)
+        ph.check(
+            "hello",
+            arm == "welcome" and w.safe_start.waiting_for_update,
+            f"{arm} safe_start={w.safe_start if arm == 'welcome' else ''}",
+        )
+        arm, e = reply(1)
+        ph.check(
+            "refuse_brightness",
+            arm == "error" and e.code == "bare_start",
+            f"{arm} {getattr(e, 'code', '')}",
+        )
+        arm, st = reply(2)
+        ph.check(
+            "ble_max_chunk",
+            arm == "ota_status" and st.max_chunk == ble_chunk_max,
+            f"{arm} max_chunk={getattr(st, 'max_chunk', '')}, want {ble_chunk_max} (ble_frame.h)",
+        )
+        arm, e = reply(3)
+        ph.check(
+            "frame_too_large_answered",
+            arm == "error" and e.code == "frame_too_large",
+            f"{arm} {getattr(e, 'code', '')} {getattr(e, 'message', '')}",
+        )
+        if i_older is not None:
+            arm, st = reply(i_older)
+            why = ota_refusal(st) if arm == "ota_status" else None
             ph.check(
-                "hello",
-                arm == "welcome" and w.safe_start.waiting_for_update,
-                f"{arm} safe_start={w.safe_start if arm == 'welcome' else ''}",
+                "older_refused",
+                why == "downgrade",
+                f"{arm} {oc.status_dict(st) if arm == 'ota_status' else getattr(st, 'code', '')}",
             )
-        if len(dec) >= 2:
-            arm, e = dec[1]
+        arm, st = reply(i_begin)
+        ph.check(
+            "begin_accepted",
+            arm == "ota_status" and st.state == oc.RECEIVING,
+            f"{arm} {oc.status_dict(st) if arm == 'ota_status' else ''}",
+        )
+        first_ok = bool(r.get("ok")) and len(dec) == len(frames)
+        ph.check(
+            "first_half_taken",
+            first_ok and dec[-1][0] == "ota_status" and dec[-1][1].offset == half,
+            f"{len(dec)}/{len(frames)} replies; {r.get('error')}; "
+            f"offset {dec[-1][1].offset if dec and dec[-1][0] == 'ota_status' else '?'}, want {half}",
+        )
+        rtts = r.get("rtts_ms") or []
+        t_begin = t_a - sum(rtts[i_begin:]) / 1000.0 if len(rtts) == len(frames) else t0
+        if not first_ok:
+            return ph
+        per_chunk = sum(rtts[i_begin + 1 :]) / 1000.0 / max(1, len(rtts) - i_begin - 1)
+        rest_s = (m.size - half) / chunk * per_chunk + AFTER_INSTALL_S
+        left = self.time_left()
+        ph.note(
+            f"{per_chunk * 1000:.0f} ms a chunk: the rest needs about {rest_s / 60:.1f} min, "
+            f"{left / 60:.1f} min left before the clean-up"
+        )
+        if rest_s > left:
             ph.check(
-                "refuse_brightness",
-                arm == "error" and e.code == "bare_start",
-                f"{arm} {getattr(e, 'code', '')}",
+                "fits_in_hold",
+                False,
+                f"stopped early: the rest needs ~{rest_s / 60:.1f} min, {left / 60:.1f} min left "
+                f"(the clean-up keeps {CLEANUP_RESERVE_S / 60:.0f} min)",
             )
-        if len(dec) >= 3:
-            ph.check("ota_status", dec[2][0] == "ota_status", dec[2][0])
-        if len(dec) >= 4:
-            arm, st = dec[3]
-            ph.check(
-                "begin_accepted",
-                arm == "ota_status" and st.state == oc.RECEIVING,
-                f"{arm} {oc.status_dict(st) if arm == 'ota_status' else ''}",
-            )
-        last = dec[-1] if len(dec) == len(frames) else ("", None)
+            return ph
+        # A new connection right after the drop: where did the lamp get to?
+        r, dec, _t = self._exchange([hello, begin], "ble-resume-ask")
+        arm, st = dec[1] if r is not None and len(dec) == 2 else ("", None)
+        resume = st.offset if arm == "ota_status" and st.state == oc.RECEIVING else None
+        # The lamp records where to resume each time it passes a multiple of PERSIST_EVERY
+        # (firmware/ota/src/session.rs): at most that far behind what was sent.
+        lo = max(0, half - persist_every(self.args.session_rs))
+        ph.check(
+            "resume_offset",
+            resume is not None and lo <= resume <= half,
+            f"{arm} {oc.status_dict(st) if arm == 'ota_status' else (r or {}).get('error')}; "
+            f"sent {half}, want {lo}..{half}",
+        )
+        if resume is None:
+            return ph
+        ph.note(f"after the drop the lamp resumes at {resume} of the {half} B sent")
+        rest = [hello, begin] + chunks(resume, m.size) + [oc.client(ota_finish=oc.pb.OtaFinish())]
+        r, dec, t_end = self._exchange(rest, "ble-exchange-2")
+        ph.note(f"Bluetooth exchanges took {t_end - t0:.0f} s")
+        arm, st = dec[1] if r is not None and len(dec) > 1 else ("", None)
+        ph.check(
+            "resume_begin_same_offset",
+            arm == "ota_status" and st.offset == resume,
+            f"{arm} offset {getattr(st, 'offset', '?')}, want {resume}",
+        )
+        last = dec[-1] if r is not None and len(dec) == len(rest) else ("", None)
+        installed = (
+            r is not None
+            and bool(r.get("ok"))
+            and last[0] == "ota_status"
+            and last[1].state == oc.INSTALLED
+        )
         ph.check(
             "installed",
-            bool(r.get("ok")) and last[0] == "ota_status" and last[1].state == oc.INSTALLED,
-            f"{len(replies)}/{len(frames)} replies (chunks from {first_chunk}); "
-            f"{r.get('error')}; last {last[0]} {oc.status_dict(last[1]) if last[0] == 'ota_status' else ''}",
+            installed,
+            f"{len(dec)}/{len(rest)} replies; {(r or {}).get('error')}; "
+            f"last {last[0]} {oc.status_dict(last[1]) if last[0] == 'ota_status' else ''}",
         )
-        if ph.verdict != "PASS":
+        if not installed:
             return ph
         if self.host is None:
             ph.check("locked_checks", False, "no provisioned address (setup did not provision)")
             return ph
+        self.update_version = m.version
         res = asyncio.run(self._locked_checks())
         for k, (ok, detail) in res.items():
             ph.check(k, ok, detail)
+        if "new_version_runs" in res and res["new_version_runs"][0]:
+            took = self.new_version_at - t_begin
+            ph.note(
+                f"install over Bluetooth: {took:.0f} s from the begin to the new version answering"
+            )
+            # An update may hold off the trial for 60 min: a real one must fit 3 times over.
+            ph.check(
+                "ble_install_time", took * 3 < 3600, f"{took:.0f} s for {m.size} B, x3 < 3600 s"
+            )
         txt = self.console_since("after-update")
         ph.check("no_crash_after_update", not crashes(txt), str(crashes(txt)))
         return ph
@@ -728,7 +916,13 @@ class BareGate(Gate):
         if self._c is None:
             out["back_after_update"] = (False, "no welcome within 420 s")
             return out
+        self.new_version_at = time.monotonic()
         try:
+            st = await self._c.call({"type": "get_ota_status"}, "ota_status", 15)
+            out["new_version_runs"] = (
+                st.get("appVersion") == getattr(self, "update_version", None),
+                f"app_version {st.get('appVersion')}, want {getattr(self, 'update_version', None)}",
+            )
             out["no_bare_start"] = (
                 not (w.get("safeStart") or {}).get("waitingForUpdate"),
                 str(w.get("safeStart")),
@@ -742,6 +936,87 @@ class BareGate(Gate):
             out["kiosk_still_locks"] = (r.get("code") == "kiosk_locked", str(r)[:200])
         finally:
             await self._drop()
+        return out
+
+    # --- Wi-Fi details over Bluetooth in the bare start ----------------------------------
+    def wifi_setup(self) -> Phase:
+        """The faster way out for most users: the C6 front end takes Wi-Fi details over Improv
+        while the P4 waits in its bare start, joins, and the bare start answers over Wi-Fi.
+
+        The simple version: nothing clears a P4 lamp's stored network without a new tool (a
+        USB flash with --erase-fs leaves the C6's settings), so the rig's network is sent again;
+        Improv's always-fresh-join rule (netstack_transport.cpp) makes the C6 leave and join."""
+        ph = Phase("wifi_setup")
+        if not self.ble_addr:
+            ph.check("ble_address", False, "no Bluetooth address (setup never saw the identity)")
+            return ph
+        ph.note(
+            "simple version: the stored network sent again (no clearing path without a new tool)"
+        )
+        creds = self.res.wifi()
+        t0 = time.monotonic()
+        redirect = provision_dut(self.res, creds[0], creds[1], 120, address=self.ble_addr)
+        host, _ = dut_target(redirect, "wss")
+        ph.check("joined_with_address", bool(host), f"address {host}")
+        if host:
+            self.host = host
+        ss = asyncio.run(self._bare_welcome())
+        ph.check("bare_start_over_wifi", bool(ss.get("waitingForUpdate")), json.dumps(ss))
+        ph.note(f"Improv to the bare start answering over Wi-Fi: {time.monotonic() - t0:.0f} s")
+        return ph
+
+    async def _bare_welcome(self) -> dict:
+        self._c = None
+        try:
+            port = await asyncio.to_thread(self._port_wait, 120)
+            self._c, w = await Conn.open(port, 60, self.verify)
+            return w.get("safeStart") or {}
+        finally:
+            await self._drop()
+
+    # --- the older package over Wi-Fi, after the install ------------------------------------
+    def wifi(self) -> Phase:
+        """Over Wi-Fi on the installed image: max_chunk is the Wi-Fi one again, and the older
+        package is refused ("downgrade"), the way the real lamp says it (a STATE_FAILED status)."""
+        ph = Phase("wifi")
+        if self.host is None:
+            ph.check("network_checks", False, "no provisioned address (setup did not provision)")
+            return ph
+        for k, (ok, detail) in asyncio.run(self._wifi_checks()).items():
+            ph.check(k, ok, detail)
+        return ph
+
+    async def _wifi_checks(self) -> dict:
+        out: dict = {}
+        _fm, _bc, wifi_chunk = self.limits()
+        link = WssLink(self)
+        await link.open(time.monotonic() + 120)
+        try:
+            st = await oc.rpc(link, oc.client(get_ota_status=oc.pb.GetOtaStatus()))
+            out["wifi_max_chunk"] = (
+                st.max_chunk == wifi_chunk,
+                f"max_chunk={st.max_chunk}, want {wifi_chunk} (ota_ffi.h)",
+            )
+            if self.args.older_pkg:
+                old_manifest, _i, _m = oc.split_package(open(self.args.older_pkg, "rb").read())
+                try:
+                    st = await oc.rpc(
+                        link,
+                        oc.client(
+                            ota_begin=oc.pb.OtaBegin(manifest=old_manifest, allow_downgrade=False)
+                        ),
+                    )
+                    why = ota_refusal(st)
+                    if why is None:
+                        await oc.rpc(link, oc.client(ota_abort=oc.pb.OtaAbort()))
+                    out["wifi_older_refused"] = (why == "downgrade", str(oc.status_dict(st))[:200])
+                except oc.OtaError as e:
+                    out["wifi_older_refused"] = (
+                        False,
+                        f"an error message, not a status: {e}"[:200],
+                    )
+        finally:
+            await link.close()
         return out
 
     # --- clean-up ----------------------------------------------------------------------
@@ -786,7 +1061,8 @@ class BareGate(Gate):
         ]
         b64 = ",".join(base64.b64encode(x).decode("ascii") for x in frames)
         p = self.res.ssh(
-            f"PYTHONPATH={self.res.tmp} python3 {self.res.tmp}/hitl_ble_player.py exchange "
+            f"PYTHONPATH={self.res.tmp} timeout -k 10 {int(240 + PROVISION_LOCK_WAIT_S)} "
+            f"python3 {self.res.tmp}/hitl_ble_player.py exchange "
             f"--frames-b64 {b64} --timeout 60 --lock-wait {PROVISION_LOCK_WAIT_S:g} "
             f"--max-link-losses {MAX_LINK_LOSSES} --address {self.ble_addr}",
             capture=True,
@@ -864,8 +1140,23 @@ class BareGate(Gate):
             return 1
         try:
             self.res.acquire()
+            self.deadline = time.monotonic() + HOLD_S
             log(f"[bare] reserved {self.res.id} on {self.res.host} unit {self.res._unit}")
-            for step in (self.setup, self.usb, self.bare, self.ble):
+            steps = {
+                # A: the bare start, Wi-Fi details over Bluetooth, the whole update over
+                # Bluetooth (the crash flash is how the board gets there).
+                "A": (self.setup, self.usb, self.bare, self.wifi_setup, self.ble),
+                # B: the usb phase in full, the older package and max_chunk over Wi-Fi.
+                "B": (self.setup, self.usb, self.bare, self.wifi),
+                "all": (self.setup, self.usb, self.bare, self.wifi_setup, self.ble, self.wifi),
+            }[a.part]
+            log(f"[bare] part {a.part}: {', '.join(f.__name__ for f in steps)}, then the clean-up")
+            for step in steps:
+                if self.time_left() <= 0:
+                    ph = Phase(step.__name__)
+                    ph.check("ran", False, "not started: only the clean-up's time is left")
+                    self.phases.append(ph)
+                    continue
                 try:
                     ph = step()
                 except IdentityMismatch as e:
@@ -913,6 +1204,10 @@ def _runfile(path: str, fallback: str) -> str:
     return p if p and os.path.exists(p) else fallback
 
 
+def _repo(path: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", path)
+
+
 def _fx_compile_default() -> str:
     try:
         from python.runfiles import runfiles
@@ -944,6 +1239,32 @@ def parse_args(argv=None):
         "--usb-repeat",
         action="store_true",
         help="repeat the EN pulse + flash over a running loop (passed in hold 4)",
+    )
+    ap.add_argument(
+        "--ble-frame-h",
+        default=_runfile(
+            "_main/firmware/blehost/ble_frame.h", _repo("firmware/blehost/ble_frame.h")
+        ),
+    )
+    ap.add_argument(
+        "--session-rs",
+        default=_runfile("_main/firmware/ota/src/session.rs", _repo("firmware/ota/src/session.rs")),
+    )
+    ap.add_argument(
+        "--ota-ffi-h",
+        default=_runfile("_main/firmware/ota/ota_ffi.h", _repo("firmware/ota/ota_ffi.h")),
+    )
+    ap.add_argument(
+        "--part",
+        choices=("A", "B", "all"),
+        default="all",
+        help="A: bare start, Wi-Fi step, Bluetooth install; B: usb in full, older package and "
+        "max_chunk over Wi-Fi (implies --usb-repeat); each ends with the clean-up",
+    )
+    ap.add_argument(
+        "--bare-wifi-checks",
+        action="store_true",
+        help="also the Wi-Fi checks in bare start (refusals, begin, 4 chunks, abort)",
     )
     ap.add_argument("--min-console-lines", type=int, default=10)
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)

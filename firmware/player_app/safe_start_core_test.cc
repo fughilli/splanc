@@ -94,7 +94,106 @@ struct Lamp {
   }
 };
 
+// One start of a P4 (no loader, a confirmed image: bare_ok), by what goes on in it:
+//   'L' the front end (the way out) never comes up: the no-way restart at kNoWayMs;
+//   'K' it crashes at 4 s, before the front end is up;
+//   'C' the front end is up at 1 s, then it crashes at 4 s (the test image's crash);
+//   'G' the front end is up at 1 s and it runs on, healthy (then a planned restart).
+// Returns what the start was. 100 ms steps (the core counts steps, capped).
+static Start run_one(Kept &k, Reset &why, bool &remembered, char ev) {
+  SafeStart s;
+  const Start st = s.begin(k, why, remembered, true, false, false, true);
+  if (st == Start::kBare) return st;
+  for (uint32_t t = 0;; t += 100) {
+    const bool link = (ev == 'C' || ev == 'G') && t >= 1000;
+    if ((ev == 'C' || ev == 'K') && t >= 4000) {
+      why = Reset::kCrash;
+      return st;
+    }
+    const Act a = s.poll(k, t, link, t > 500, true);
+    if (a == Act::kRemember) remembered = true;
+    if (a == Act::kRestart) {
+      why = Reset::kPlanned;
+      return st;
+    }
+    if (t >= 3 * kNoWayMs) {  // nothing restarted it (a good start, or one past its watch)
+      why = Reset::kPlanned;
+      return st;
+    }
+  }
+}
+
+// From a power cut: the starts in `seq`, then `tail` repeated up to `more` times. The number of
+// tail starts before a bare start (-1: none in `more`, -2: one already within `seq`).
+static int bare_after(const char *seq, char tail, int more) {
+  Kept k;
+  memset(&k, 0x5A, sizeof k);
+  Reset why = Reset::kPower;
+  bool remembered = false;
+  for (const char *c = seq; *c; c++)
+    if (run_one(k, why, remembered, *c) == Start::kBare) return -2;
+  for (int i = 0; i < more; i++)
+    if (run_one(k, why, remembered, tail) == Start::kBare) return i;
+  return -1;
+}
+
+// Every order of 'L', 'K', 'C', 'G' up to kOrderLen starts, then for ever: a crash loop with the
+// front end up ('C'): a bare start within kBareBound starts; a crash loop before the front end is
+// up ('K'): within kBareBoundK; the front end gone for good ('L'): never a bare start after the
+// orders' own (the user's settings light the lamp; there is nothing to update over).
+constexpr int kOrderLen = 6;
+constexpr int kBareBound = 2 * kFails + 1;
+constexpr int kBareBoundK = 3 * kFails;
+static void every_order() {
+  char seq[kOrderLen + 1];
+  int worst = 0, worst_k = 0, orders = 0;
+  for (int len = 0; len <= kOrderLen; len++) {
+    int n = 1;
+    for (int i = 0; i < len; i++) n *= 4;
+    for (int code = 0; code < n; code++) {
+      int c = code;
+      for (int i = 0; i < len; i++, c /= 4) seq[i] = "LKCG"[c % 4];
+      seq[len] = 0;
+      orders++;
+      const int crash = bare_after(seq, 'C', 30);
+      if (crash == -1) {
+        fprintf(stderr, "no bare start after \"%s\" + C x30\n", seq);
+        assert(!"a crash loop with the front end up never reached the bare start");
+      }
+      if (crash > worst) worst = crash;
+      const int early = bare_after(seq, 'K', 30);
+      if (early == -1) {
+        fprintf(stderr, "no bare start after \"%s\" + K x30\n", seq);
+        assert(!"a crash loop before the front end is up never reached the bare start");
+      }
+      if (early > worst_k) worst_k = early;
+      // Its first start may already be bare: the orders' crashes decided that, not the L.
+      const int gone = bare_after(seq, 'L', 30);
+      if (gone > 0) {
+        fprintf(stderr, "bare start after \"%s\" + L x%d\n", seq, gone);
+        assert(!"a bare start without a front end");
+      }
+    }
+  }
+  printf("every order of L/K/C/G up to %d starts (%d orders): bare start within %d starts of C (bound %d), "
+         "%d of K (bound %d)\n",
+         kOrderLen, orders, worst + 1, kBareBound, worst_k + 1, kBareBoundK);
+  assert(worst + 1 <= kBareBound);
+  assert(worst_k + 1 <= kBareBoundK);
+}
+
 int main() {
+  {  // ac58's case: the first start has no way out (the C6 is late), every start after it
+     // crashes with the front end up. Once took a power cut; now the bare start comes.
+    const int n = bare_after("L", 'C', 20);
+    assert(n >= 0 && n + 1 <= kBareBound);
+    assert(bare_after("", 'C', 20) >= 0);  // the plain crash loop, as before
+    // a3ff's case: one start without the C6, then every start crashes before it is up.
+    const int k = bare_after("L", 'K', 20);
+    assert(k >= 0 && k + 1 <= kBareBoundK);
+    assert(bare_after("L", 'L', 30) == -1);  // the C6 gone for good: never bare
+  }
+  every_order();
   {  // Healthy, through power cuts and planned restarts, however quick.
     Lamp l;
     for (int i = 0; i < 60; i++) {

@@ -36,6 +36,7 @@
 #include "carried_bundle.h"
 #include "firmware/player_app/safe_start.h"
 #include "firmware/p4/frontend_area/frontend_area.h"
+#include "firmware/blehost/ble_frame.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
 #include "firmware/player_app/build_info.h"
@@ -378,7 +379,9 @@ int reply_status(uint8_t state, uint8_t *out, size_t cap) {
   const p4h::LinkView link = link_c6_view();
   s.loader_reason = strcmp(g_last, "rolled_back") == 0 ? g_rb_why : link.up && !link.current ? "c6_stale" : "";
   s.last_result = g_last;
-  s.max_chunk = OTA_MAX_CHUNK;  // 4 KB: see MAX_CHUNK_P4 (firmware/ota/src/session.rs)
+  // 4 KB (see MAX_CHUNK_P4, firmware/ota/src/session.rs), less on a Bluetooth link: its
+  // frames are at most BLE_PLAYER_FRAME_MAX, and a client sends chunks of max_chunk.
+  s.max_chunk = lm_dispatch_over_ble() ? BLE_OTA_MAX_CHUNK : OTA_MAX_CHUNK;
   s.slot_size = g_next ? g_next->size : 0;
   s.key_epoch = g_keys.epoch;
   s.revoked_keys = g_keys.revoked;

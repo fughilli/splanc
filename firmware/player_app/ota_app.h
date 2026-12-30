@@ -54,6 +54,10 @@ uint32_t ota_app_forget_wifi_wait_ms();
 // (>0); 0 = not an OTA arm (dispatch it normally); <0 = malformed.
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap);
 
+// The message being answered came over Bluetooth (the binary's dispatch says; main.cpp,
+// relay_main.cpp): the update status then reports a max_chunk that fits a Bluetooth frame.
+bool lm_dispatch_over_ble();
+
 // A front end's get_ota_status reply while its P4 doesn't answer (relay_main.cpp): idle,
 // error "player_unavailable", no last_result, app version or slot. A client polling for
 // the P4's update verdict keeps waiting on it (web/src/net/otaUpdate.ts fromInAppUpdater).

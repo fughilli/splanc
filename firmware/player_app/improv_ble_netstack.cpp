@@ -28,6 +28,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
+#include "firmware/blehost/ble_frame.h"
 
 // Arduino's startup (initArduino) gives the BLE controller's memory to the heap unless this
 // says BLE is in use. Its own default only knows Arduino's BLE library, which we don't link.
@@ -60,6 +61,7 @@ uint32_t ns_ble_player_take_frame(uint8_t *out, uint32_t cap);
 uint32_t ns_ble_player_rx_room(void);
 uint32_t ns_ble_player_frame_peek(const uint8_t **out);
 void ns_ble_player_frame_done(uint32_t len);
+uint32_t ns_ble_player_oversize(uint32_t *len);  // too-long frames skipped (ever), the last one's length
 void ns_ble_player_notify(const uint8_t *data, uint32_t len);
 uint32_t ns_ble_player_poll_notify(uint8_t *out, uint32_t cap);
 void ns_ble_player_notify_end();  // the reply is no longer referenced (sent from it, no copy)
@@ -733,7 +735,11 @@ void player_ble_poll() {
   uint32_t n;
   while ((n = ns_ble_player_frame_peek(&frame)) > 0) {
     g_player_used = true;
-    if (n == UINT32_MAX) {  // longer than any request: already dropped, say so
+    if (n == UINT32_MAX) {  // longer than any request: skipped whole (ble_ffi.rs), say so
+      uint32_t len = 0;
+      const uint32_t seen = ns_ble_player_oversize(&len);
+      Log().printf("[ble] player frame of %u B skipped: over the %u B limit (%u so far)\n", (unsigned)len,
+                   (unsigned)BLE_PLAYER_FRAME_MAX, (unsigned)seen);
       player_reply(kBleTooLarge, sizeof kBleTooLarge);
       continue;
     }
