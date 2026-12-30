@@ -301,7 +301,11 @@ py_test(
     name = "p4_bare_start_test",
     size = "medium",
     srcs = ["test_p4_bare_start.py"],
-    data = ["//firmware/player_app:main.cpp"],
+    data = [
+        "//firmware/ota:keys/test.key",
+        "//firmware/ota:ota_sign",
+        "//firmware/player_app:main.cpp",
+    ],
     main = "test_p4_bare_start.py",
     deps = [
         "//pi/hitl/harness:p4_bare_start_lib",

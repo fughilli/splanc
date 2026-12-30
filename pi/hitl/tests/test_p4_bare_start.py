@@ -86,39 +86,89 @@ def crash_line_reaches_console(src: str) -> bool:
 
 def image_trust(tar_path: str) -> str:
     """Which ring the flashed bundle's P4 app trusts, as the board would."""
-    import tarfile
+    try:
+        ring = b.image_ring(b.p4_app(tar_path)[1])
+    except b.HarnessError:
+        return "none"
+    return (
+        "release" if "release" in ring.values() else ("test" if "test" in ring.values() else "none")
+    )
 
-    with tarfile.open(tar_path) as t:
-        for m in t.getmembers():
-            if m.name.startswith("esp32p4_player") and m.name.endswith(".bin"):
-                data = t.extractfile(m).read()
-                return (
-                    "release"
-                    if b.RELEASE_PUB in data
-                    else ("test" if b.TEST_PUB in data else "none")
-                )
-    return "none"
+
+def runfile(path: str) -> str:
+    from python.runfiles import runfiles
+
+    try:
+        return runfiles.Create().Rlocation(path) or path
+    except ValueError:  # imported from outside its runfiles (a dry run on real bundles)
+        return path
+
+
+OTA_SIGN = runfile("_main/firmware/ota/ota_sign")
+TEST_KEY = runfile("_main/firmware/ota/keys/test.key")
+LM_VERSION = "1.19.4-40-gabcdef0123"  # the fake images' LM_VERSION: bare floor BUILT
+C6_BUNDLE = b"C6B1" + bytes((i * 13) & 0xFF for i in range(20000))
+
+
+def p4_app(ring_key: bytes, carried: bytes = C6_BUNDLE) -> bytes:
+    """An ESP32-P4 app image as the receiver and the harness read it: header (chip 0x12,
+    hash appended), one segment with esp_app_desc, the keyring frames (ota_key::kRing:
+    id, pad, name pointer, has, key), LM_VERSION and the carried C6 bundle's SHA-256."""
+    second = b.KEYS["test_backup"] if ring_key == b.TEST_PUB else b.KEYS["backup"]
+    desc = struct.pack("<I", 0xABCD5432) + bytes(12) + b"abcdef0".ljust(32, b"\0") + bytes(208)
+    ring = b"".join(
+        bytes([kid, 0, 0, 0]) + b"\x00\x10\x00\x40\x01" + k + b"\0\0\0"
+        for kid, k in ((0, ring_key), (1, second))
+    )
+    data = desc + ring + LM_VERSION.encode() + b"\0" + hashlib.sha256(carried).digest()
+    data += bytes(-len(data) % 4)
+    hdr = bytearray(24)
+    hdr[0], hdr[1], hdr[23] = 0xE9, 1, 1
+    hdr[12:14] = struct.pack("<H", 0x12)
+    body = bytes(hdr) + struct.pack("<II", 0x40000000, len(data)) + data
+    body += bytes(((len(body) + 1 + 15) & ~15) - len(body))
+    return body + hashlib.sha256(body).digest()
+
+
+def partitions() -> bytes:
+    """The P4 table: app0 / app1 of 3 MB, nothing over the front-end areas."""
+    rows = [(0, 16, 0x10000, 0x300000, b"app0"), (0, 17, 0x400000, 0x300000, b"app1")]
+    return b"".join(
+        b"\xaa\x50" + bytes([t, st]) + struct.pack("<II", a, n) + name.ljust(16, b"\0") + bytes(4)
+        for t, st, a, n, name in rows
+    )
 
 
 def bundle(d: str, name: str, app: str, key: bytes) -> str:
-    """A flash bundle with a P4 app image that carries `key` (the ring it trusts)."""
+    """A flash bundle whose P4 app image trusts the ring that `key` heads."""
     import io
     import tarfile
 
     p = os.path.join(d, name)
+    files = (("flash.json", b"{}"), ("partitions_p4_ota.bin", partitions()), (app, p4_app(key)))
     with tarfile.open(p, "w") as t:
-        for n, data in (("flash.json", b"{}"), (app, b"\x00" * 64 + key + b"\x00" * 64)):
+        for n, data in files:
             ti = tarfile.TarInfo(n)
             ti.size = len(data)
             t.addfile(ti, io.BytesIO(data))
     return p
 
 
-def package(version: int, size: int = 6 * 4096 + 100) -> bytes:
-    image = bytes((i * 7) & 0xFF for i in range(size))
-    head = struct.pack("<II", version, size) + hashlib.sha256(image).digest()
-    head += struct.pack("<I", 0) + bytes(oc.MANIFEST_LEN - 44)
-    return head + image
+def package(version: int, d: str) -> bytes:
+    """A P4 update package signed with the TEST key by ota_sign: manifest || image, padded,
+    then the C6 bundle it carries."""
+    app = p4_app(b.TEST_PUB)
+    payload = app + b"\xff" * (-len(app) % 4096) + C6_BUNDLE
+    pin, mout = os.path.join(d, f"payload-{version}.bin"), os.path.join(d, f"m-{version}.bin")
+    with open(pin, "wb") as f:
+        f.write(payload)
+    subprocess.run(
+        [OTA_SIGN, "sign", "--key-file", TEST_KEY, "--version", str(version), "--board", "16"]
+        + ["--in", pin, "--out", mout],
+        check=True,
+        capture_output=True,
+    )
+    return open(mout, "rb").read() + payload
 
 
 class Lamp:
@@ -572,7 +622,9 @@ def write(d: str, name: str, data: bytes) -> str:
 
 
 class BareStartDryRun(unittest.TestCase):
-    def run_script(self, crash_logged: bool, normal_key: bytes = b.TEST_PUB):
+    def run_script(
+        self, crash_logged: bool, normal_key: bytes = b.TEST_PUB, extra=("--usb-repeat",)
+    ):
         d = tempfile.mkdtemp()
         serial = os.path.join(d, "serial")
         os.makedirs(serial)
@@ -596,12 +648,14 @@ class BareStartDryRun(unittest.TestCase):
             [
                 "--normal-tar", tars["esp32p4_player_c6_flashbundle.tar"],
                 "--crash-tar", tars["esp32p4_player_c6_crash_flashbundle.tar"],
-                "--update-pkg", write(d, "next.ota", package(999000000)),
-                "--older-pkg", write(d, "older.ota", package(900101)),
+                "--update-pkg", write(d, "next.ota", package(999000000, d)),
+                "--older-pkg", write(d, "older.ota", package(900101, d)),
                 "--cleanup-tar", tars["esp32p4-player-1.19.5.tar"],
                 "--log-dir", os.path.join(d, "logs"),
                 "--scheme", "ws",
                 "--fx-compile", "unused",
+                "--ota-sign", OTA_SIGN,
+                *extra,
             ]
         )  # fmt: skip
         gate = b.BareGate(args, res=res)
@@ -654,6 +708,26 @@ class BareStartDryRun(unittest.TestCase):
         st = [n for n in bare.notes if n.startswith("starts up to the bare start")][0]
         self.assertTrue(st.endswith("PANIC:safe+crash, PANIC:bare"), st)  # the split line parsed
         self.assertNotIn("first", st.split("POWERON:first+crash", 1)[1])
+
+    def test_hold5_plan_no_usb_repeat_and_offline_offers(self):
+        """The fifth hold's plan: setup, the crash flash, bare (Wi-Fi refusals and the older
+        package), the whole update over Bluetooth, clean-up by USB. Every package went through
+        the receiver's checks (ota_sign offer) first, with the board's expected answer."""
+        rc, gate, lamp, res = self.run_script(crash_logged=True, extra=())
+        failed = [(p.name, w, d) for p in gate.phases for w, ok, d in p.checks if not ok]
+        self.assertEqual(failed, [])
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            [o for o, _ in lamp.opens],
+            ["hitl-flash", "hitl-monitor after hitl-flash", "hitl-flash", "hitl-flash",
+             "hitl-monitor after hitl-flash"],
+        )  # fmt: skip
+        pre = gate.preflight()
+        got = {w: d for w, ok, d in pre.checks if ok}
+        self.assertEqual(got["offer_older_wifi"], "want downgrade, got downgrade (begin)")
+        self.assertEqual(got["offer_update_ble"], "want ok, got ok")
+        self.assertIn("bare_floor", got)
+        self.assertIn("update_layout", got)
 
     def test_release_trust_bundle_stops_before_any_reservation(self):
         """Hold 4: bundles built without --//firmware/ota:trust=test. Caught offline."""

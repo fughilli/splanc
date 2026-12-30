@@ -32,10 +32,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import re
+import struct
+import subprocess
 import sys
+import tempfile
 import time
 
 import ota_core as oc
@@ -123,28 +127,173 @@ RELEASE_PUB = bytes.fromhex(
 )
 
 
-def trust_problems(tar: str) -> list[str]:
-    """Why this bundle's P4 app would refuse a test-signed update (empty: it would not)."""
+# The other public halves (firmware/ota/keys): only to name what an image's ring holds.
+KEYS = {
+    "release": RELEASE_PUB,
+    "backup": bytes.fromhex(
+        "04f275ed59bd1275249f2eca20759b9e6a36e4703309e9be7458230d8ddf613d"
+        "5be079d668ac64fd7d3153b0b1996479c04c2163273ea9a1c1d0c15f35ee387c2d"
+    ),
+    "test": TEST_PUB,
+    "test_backup": bytes.fromhex(
+        "0484d1e9c76168eca43e234d280b61b41fb487c34a997bd165f61f69b82dd51f"
+        "cd298e77824a111432b228ac07c6b49534911c3f9c474ba1b42009ad7f7de3afb8"
+    ),
+}
+
+
+def tar_file(tar: str, pred) -> tuple[str, bytes]:
     import tarfile
 
     with tarfile.open(tar) as t:
-        apps = [
-            m
-            for m in t.getmembers()
-            if m.isfile() and m.name.startswith("esp32p4_player") and m.name.endswith(".bin")
+        for m in t.getmembers():
+            if m.isfile() and pred(m.name):
+                return m.name, t.extractfile(m).read()
+    raise HarnessError(f"{os.path.basename(tar)}: no such file in it")
+
+
+def p4_app(tar: str) -> tuple[str, bytes]:
+    return tar_file(tar, lambda n: n.startswith("esp32p4_player") and n.endswith(".bin"))
+
+
+def image_ring(app: bytes) -> dict[int, str]:
+    """The OTA keyring compiled into a P4 app image: ota_key::kRing's entries are
+    {uint8 id; const char *name; bool has; uint8 pub[65]} (RISC-V 32: id, 3 pad bytes,
+    the name pointer, has = 1, then the key). The signature self-test's key (ota_kat.h)
+    sits elsewhere, without that frame, so it does not count."""
+    ring = {}
+    for name, k in KEYS.items():
+        i = app.find(k)
+        while i >= 9:
+            if app[i - 1] == 1 and app[i - 8 : i - 5] == b"\0\0\0":
+                ring[app[i - 9]] = name
+            i = app.find(k, i + 1)
+    return ring
+
+
+def trust_problems(tar: str) -> list[str]:
+    """Why this bundle's P4 app would refuse a test-signed update (empty: it would not)."""
+    try:
+        name, app = p4_app(tar)
+    except HarnessError as e:
+        return [str(e)]
+    ring = image_ring(app)
+    if "release" in ring.values():
+        return [f"{name}: trusts the RELEASE ring {ring} (build with --//firmware/ota:trust=test)"]
+    if "test" not in ring.values():
+        return [f"{name}: no TEST key in its ring {ring}"]
+    return []
+
+
+def app_version_string(app: bytes) -> str:
+    """The image's LM_VERSION (build_info.h: the stamped `git describe`, e.g.
+    "1.19.4-405-gc9449a5c93"); esp_app_desc's version is the short commit, not it."""
+    m = re.search(rb"(\d{1,4}\.\d{1,4}\.\d{1,4}-\d+-g[0-9a-f]{7,40})\0", app)
+    return m.group(1).decode() if m else ""
+
+
+def bare_floor(nvs_version: int, built: str) -> int:
+    """lm_safestart::bare_floor (safe_start_core.h), line for line."""
+    if nvs_version:
+        return nvs_version
+    c = built[1:] if built.startswith("v") else built
+    part, i = [0, 0, 0], 0
+    for k in range(3):
+        digits = 0
+        while i < len(c) and c[i].isdigit():
+            digits += 1
+            if digits > 4:
+                return 0
+            part[k] = part[k] * 10 + int(c[i])
+            i += 1
+        if not digits:
+            return 0
+        if k < 2:
+            if i >= len(c) or c[i] != ".":
+                return 0
+            i += 1
+    return part[0] * 1000000 + part[1] * 1000 + part[2]
+
+
+# frontend_area.h: the slot's area for the C6 bundle that follows the image in a payload.
+AREA_LO, AREA_HI, AREA_SIZE, AREA_ALIGN = 0x700000, 0xB00000, 0x200000, 0x1000
+
+
+def image_len(app: bytes) -> int:
+    """fe_area::ImageEnd's answer (as firmware/p4/frontend_area/payload.py has it)."""
+    segments, pos = app[1], 24
+    for _ in range(segments):
+        (n,) = struct.unpack_from("<I", app, pos + 4)
+        pos += 8 + n
+    pos = (pos + 1 + 15) & ~15
+    return pos + (32 if app[23] == 1 else 0)
+
+
+def slot_room(tar: str) -> tuple[int, bool]:
+    """(app1's size, whether the areas are usable) from the bundle's partition table."""
+    _n, tbl = tar_file(tar, lambda n: n.startswith("partitions") and n.endswith(".bin"))
+    parts = {}
+    for i in range(0, len(tbl), 32):
+        e = tbl[i : i + 32]
+        if e[:2] != b"\xaa\x50":
+            break
+        addr, size = struct.unpack_from("<II", e, 4)
+        parts[e[12:28].rstrip(b"\0").decode()] = (addr, size)
+    usable = all(not (a < AREA_HI and a + s > AREA_LO) for a, s in parts.values())
+    return parts["app1"][1], usable
+
+
+def layout_problems(payload: bytes, slot: int, area_ok: bool) -> list[str]:
+    """What on_chunk / on_finish / the next start would refuse in a P4 payload: the image
+    (its appended SHA-256, as esp_image_verify), the slot, and the C6 bundle after it in
+    the area, known by its SHA-256 in the new image (carried_bundle.cpp)."""
+    n = image_len(payload)
+    img, out = payload[:n], []
+    if n > len(payload) or hashlib.sha256(img[:-32]).digest() != img[-32:]:
+        out.append("the P4 image's appended SHA-256 does not match")
+    if n > slot:
+        out.append(f"the P4 image ({n} B) does not fit the slot ({slot} B)")
+    bundle = payload[(n + AREA_ALIGN - 1) & ~(AREA_ALIGN - 1) :]
+    if bundle:
+        if not area_ok:
+            out.append("a C6 bundle follows the image but the areas are not usable")
+        if bundle[:4] != b"C6B1":
+            out.append("what follows the image is not a C6 bundle")
+        if len(bundle) > AREA_SIZE:
+            out.append(f"the C6 bundle ({len(bundle)} B) does not fit its area")
+        if hashlib.sha256(bundle).digest() not in img:
+            out.append("the new image does not carry this C6 bundle's SHA-256")
+    return out
+
+
+def offer_result(tool, pkg, ring, floor, room, downgrade, chunk=4096) -> str:
+    """The receiver's answer to `pkg` (ota_sign offer: the OTA core's C ABI, as the P4
+    calls it): "ok" or its refusal code."""
+    with tempfile.TemporaryDirectory() as d:
+        specs = []
+        for kid, name in sorted(ring.items()):
+            p = os.path.join(d, f"{name}.pub")
+            with open(p, "w") as f:
+                f.write(KEYS[name].hex() + "\n")
+            specs.append(f"{kid}={p}")
+        cmd = [tool, "offer", "--package", pkg, "--ring", ",".join(specs) or "0=/nonexistent"]
+        cmd += [
+            "--chip",
+            "esp32p4",
+            "--room",
+            str(room),
+            "--floor",
+            str(floor),
+            "--chunk",
+            str(chunk),
         ]
-        if not apps:
-            return [f"{os.path.basename(tar)}: no P4 app image"]
-        out = []
-        for m in apps:
-            b = t.extractfile(m).read()
-            if RELEASE_PUB in b:
-                out.append(
-                    f"{m.name}: trusts the RELEASE ring (build with --//firmware/ota:trust=test)"
-                )
-            elif TEST_PUB not in b:
-                out.append(f"{m.name}: no TEST key in it")
-        return out
+        if downgrade:
+            cmd.append("--allow-downgrade")
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        return f"tool failed: {(r.stderr or r.stdout).strip()[:200]}"
+    j = json.loads(r.stdout.strip().splitlines()[-1])
+    return j["result"] if j["result"] == "ok" else f"{j['result']} ({j['stage']})"
 
 
 def split_at_pause(text: str, tool: str) -> tuple[str, str]:
@@ -295,6 +444,13 @@ class BareGate(Gate):
             poweron_count(st) == 1,
             f"{poweron_count(st)} POWERON starts (want 1: the flash's reset)",
         )
+        if not self.args.usb_repeat:
+            # A flash over a running loop passed in hold 4 (start code unchanged since):
+            # the loop this flash started runs on into the bare start.
+            ph.note("the pulse + second flash over a running loop: not repeated (hold 4 passed)")
+            self.console_since("usb-before-bare")  # bare reads the capture from here on
+            self.usb_loop_text = flog
+            return ph
         # The loop reaches its bare start ~35 s after a reset, about when hitl-flash ends:
         # one deliberate EN pulse starts a fresh loop, and the second flash follows at once
         # (the bundle is on the rig already), well inside it.
@@ -653,27 +809,57 @@ class BareGate(Gate):
         finally:
             await self._drop()
 
-    def preflight(self) -> list[str]:
-        """Offline, before any reservation: what would make the hold fail on the test side."""
-        out = []
-        for tar in (self.args.normal_tar, self.args.crash_tar):
-            out += trust_problems(tar)
-        for pkg in (self.args.update_pkg, self.args.older_pkg):
-            if pkg:
-                try:
-                    oc.split_package(open(pkg, "rb").read())
-                except (OSError, oc.OtaError) as e:
-                    out.append(f"{os.path.basename(pkg)}: {e}")
-        return out
+    def preflight(self) -> Phase:
+        """Offline, before any reservation: every package the hold sends, through the
+        receiver's own checks against exactly the image that will get it (the crash image,
+        in its bare start), with the answer the board must give."""
+        a, ph = self.args, Phase("preflight")
+        for tar in (a.normal_tar, a.crash_tar):
+            bad = trust_problems(tar)
+            ph.check(f"trust_{os.path.basename(tar)}", not bad, "; ".join(bad) or "TEST ring")
+        try:
+            _n, app = p4_app(a.crash_tar)
+            ring = image_ring(app)
+            slot, area_ok = slot_room(a.crash_tar)
+        except (HarnessError, KeyError, struct.error) as e:
+            ph.check("crash_image", False, str(e))
+            return ph
+        built = app_version_string(app)
+        # USB-flashed: NVS records no version (hold 4: app_version 0), so the built one.
+        floor = bare_floor(0, built)
+        room = slot + (AREA_SIZE if area_ok else 0)
+        ph.note(f"crash image: ring {ring}, built {built!r} -> bare floor {floor}, room {room}")
+        ph.check("bare_floor", floor > 0, f"LM_VERSION {built!r} -> {floor}")
+        cases = [
+            ("update_wifi", a.update_pkg, False, "ok"),
+            ("update_ble", a.update_pkg, False, "ok"),
+        ]
+        if a.older_pkg:
+            # Sent with allow_downgrade; the bare start ignores it (ota_p4.cpp on_begin).
+            cases.insert(0, ("older_wifi", a.older_pkg, False, "downgrade"))
+        for name, pkg, downgrade, want in cases:
+            try:
+                got = offer_result(a.ota_sign, pkg, ring, floor, room, downgrade)
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+                got = f"{type(e).__name__}: {e}"
+            ph.check(f"offer_{name}", got.split(" ")[0] == want, f"want {want}, got {got}")
+        try:
+            _m, payload, man = oc.split_package(open(a.update_pkg, "rb").read())
+            bad = layout_problems(payload, slot, area_ok)
+            ph.check(
+                "update_layout", not bad, "; ".join(bad) or f"{man.size} B: image + C6 bundle fit"
+            )
+        except (OSError, oc.OtaError, struct.error, IndexError) as e:
+            ph.check("update_layout", False, str(e))
+        return ph
 
     def run(self) -> int:
         a = self.args
-        bad = self.preflight()
-        if bad:
-            ph = Phase("preflight")
-            for b in bad:
-                ph.check("bundles", False, b)
-            log(ph.line())
+        pre = self.preflight()
+        log(pre.line())
+        for n in pre.notes:
+            log(f"    {n}")
+        if pre.verdict != "PASS":
             log("[bare] nothing reserved: fix the bundles first")
             return 1
         try:
@@ -717,6 +903,16 @@ class BareGate(Gate):
         return 0 if all(p.verdict == "PASS" for p in self.phases) else 1
 
 
+def _runfile(path: str, fallback: str) -> str:
+    try:
+        from python.runfiles import runfiles
+
+        p = runfiles.Create().Rlocation(path)
+    except Exception:  # noqa: BLE001
+        p = None
+    return p if p and os.path.exists(p) else fallback
+
+
 def _fx_compile_default() -> str:
     try:
         from python.runfiles import runfiles
@@ -743,6 +939,12 @@ def parse_args(argv=None):
     ap.add_argument("--cleanup-commit", default="5cace5a7c5")
     ap.add_argument("--log-dir", required=True)
     ap.add_argument("--fx-compile", default=_fx_compile_default())
+    ap.add_argument("--ota-sign", default=_runfile("_main/firmware/ota/ota_sign", "ota_sign"))
+    ap.add_argument(
+        "--usb-repeat",
+        action="store_true",
+        help="repeat the EN pulse + flash over a running loop (passed in hold 4)",
+    )
     ap.add_argument("--min-console-lines", type=int, default=10)
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)
     return ap.parse_args(argv)
