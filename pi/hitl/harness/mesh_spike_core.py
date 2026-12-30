@@ -117,6 +117,16 @@ _KV = re.compile(r"(\w+)=(\S+)")
 _HEX = re.compile(r"^[0-9a-f]+$")
 
 
+def split_lines(line: str) -> list[str]:
+    """One console line as the mesh lines it holds. The C6 console sometimes loses the end of
+    a line longer than 256 bytes, newline included, and the next line then follows in its
+    place: `[mesh] rx tag=59 ... ia_n=199[mesh] got tag=59 ...`. Those are two lines."""
+    starts = [m.start() for m in re.finditer(r"\[mesh\] ", line)]
+    if len(starts) < 2:
+        return [line]
+    return [line[a:b] for a, b in zip([0, *starts[1:]], [*starts[1:], len(line)])]
+
+
 def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
     """`[mesh] rx tag=1 frames=10 ...` -> ("rx", {"tag": "1", ...}); None if not a mesh
     line. A trailing bare hex word (the rxv dump) is returned under "hex"."""
@@ -184,18 +194,23 @@ class RxStat:
     ch_bad: int
     len_ok: int
     len_bad: int
-    ts_lag_min: int
-    ts_lag_max: int
-    ia_n: int
-    ia_err_avg: int
-    ia_err_max: int
+    ts_lag_min: int | None  # from here to ia_err_max: None when the console lost the line's end
+    ts_lag_max: int | None
+    ia_n: int | None
+    ia_err_avg: int | None
+    ia_err_max: int | None
     env_dup: int = 0  # copies the envelope's replay window dropped (MAC retries)
     env_badmic: int = 0
 
     @classmethod
     def from_kv(cls, kv: dict[str, str]) -> "RxStat":
+        """KeyError unless every count up to `len_bad` is whole: all a delivery gate needs. A
+        lost end (split_lines) costs only the timing fields. The last field of a cut line may
+        itself be cut (19 of 199), so a field counts only if a later one is there too."""
+        kv["rxst_bad"]  # noqa: B018 - len_bad is whole
+        whole = "ia_err_max" in kv
         lo, avg, hi = triple(kv["rssi"])
-        lag_lo, lag_hi = (int(x) for x in kv["ts_lag"].split("/"))
+        lag_lo, lag_hi = (int(x) for x in kv["ts_lag"].split("/")) if "ia_n" in kv else (None, None)
         return cls(
             tag=int(kv["tag"]),
             src=kv["src"],
@@ -213,9 +228,9 @@ class RxStat:
             len_bad=int(kv["len_bad"]),
             ts_lag_min=lag_lo,
             ts_lag_max=lag_hi,
-            ia_n=int(kv["ia_n"]),
-            ia_err_avg=int(kv["ia_err_avg"]),
-            ia_err_max=int(kv["ia_err_max"]),
+            ia_n=int(kv["ia_n"]) if whole else None,
+            ia_err_avg=int(kv["ia_err_avg"]) if whole else None,
+            ia_err_max=int(kv["ia_err_max"]) if whole else None,
             env_dup=int(kv.get("env_dup", 0)),
             env_badmic=int(kv.get("env_badmic", 0)),
         )
@@ -371,6 +386,10 @@ def timestamp_found(
     A stamp that isn't the radio's is off by tens of ms; 5 ms keeps the two apart."""
     return bool(
         rx
+        and rx.ia_n is not None
+        and rx.ia_err_avg is not None
+        and rx.ts_lag_min is not None
+        and rx.ts_lag_max is not None
         and rx.ia_n >= 10
         and rx.ia_err_avg <= max_ia_err_us
         and 0 <= rx.ts_lag_max - rx.ts_lag_min < max_lag_spread_us
