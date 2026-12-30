@@ -934,6 +934,10 @@ void power_watchdog_task(void *) {
   }
 }
 void early() {
+  // Ports off before anything else: a restart (a crash too) leaves them on, and the LED output
+  // may still send leftovers of the frame it cut (#2459). ws2812_init ends those with the pause
+  // that makes the strip show them, at any brightness. Before 12 V goes, too (begin()).
+  pin_out(kGpioExpReset, 0);
   if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
   if (xTaskCreate(pd_early_task, "mini_pdid", 3072, nullptr, configMAX_PRIORITIES - 2, nullptr) != pdPASS) {
     Log().printf("[mini] pd task create FAILED\n");
