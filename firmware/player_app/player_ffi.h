@@ -787,8 +787,9 @@ typedef struct {
   // The driver lock (take = true / give = false), held by the driver task across
   // lm_drv_poll and by submit/remove/state around the driver slot.
   void (*lock)(bool take);
-  // A driver was loaded (driver lock held): start the driver task if needed.
-  void (*started)(void);
+  // A driver was loaded (driver lock held): start the driver task if needed. false: no
+  // memory for it, the driver is given back and refused.
+  bool (*started)(void);
   // The driver UART (uart_* intrinsics; fx_compiler UART_DEV's registers): write
   // -> the register write's result; read -> a byte / count, or -1. NULL: no UART.
   bool (*uart_write)(uint8_t reg, uint8_t val);

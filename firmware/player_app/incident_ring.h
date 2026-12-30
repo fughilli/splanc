@@ -69,7 +69,7 @@ enum Kind : uint8_t {
                       // arg = PC, code = esp_reset_reason_t)
   // Stored data lost (lm_incident_storage_lost). tag "storage" / "storage-c6": the storage
   // didn't mount at boot and was left untouched (fs_mount.h). Else the tag is a file's name and
-  // arg says what (Lost); code 1 = the storage was full.
+  // arg says what (Lost); code (LostWhy).
   kStorageLost = 11,
   kEffectCut = 12,    // LEDs the running effect gave no colour: over the step limit, or faulty (arg = LEDs)
   kKioskOff = 13,     // kiosk mode was turned off with the power rhythm (power_rhythm_core.h)
@@ -84,6 +84,22 @@ enum Lost : int32_t {  // kStorageLost's arg
   kNotLoaded = 0,       // not read, or refused, when the lamp started
   kNotSaved = 1,
 };
+enum LostWhy : uint8_t {  // kStorageLost's code
+  kWhyOther = 0,
+  kWhyFull = 1,      // the storage was full
+  kWhyNoMemory = 2,  // the file is fine and stays; the lamp had no memory for it (driver.pb)
+};
+
+// Why the start's replay lost a stored file: `reply` is the lamp's error reply (n <= 0: it had
+// no memory to read the file, or read it short).
+inline LostWhy why_lost(const uint8_t *reply, int32_t n) {
+  static constexpr char kCode[] = "no_memory";
+  constexpr int32_t len = sizeof kCode - 1;
+  for (int32_t i = 0; i + len <= n; i++) {
+    if (memcmp(reply + i, kCode, len) == 0) return kWhyNoMemory;
+  }
+  return kWhyOther;
+}
 
 enum Flag : uint8_t {
   kFlagPanicPath = 1 << 0,  // captured from the panic handler (fewer sources read)
