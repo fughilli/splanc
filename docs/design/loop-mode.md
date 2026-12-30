@@ -51,7 +51,8 @@ Who sets the anchor:
 
 With no valid clock (a power cut on a site without internet), the run starts on uptime, from
 its first entry. Once a clock comes, the run moves onto UTC without a visible change: the
-entry showing stays until the UTC time line's next boundary. A run started with no clock
+entry showing stays until the UTC time line's next boundary, and a boundary already queued on
+uptime is taken out. A run started with no clock
 gets its UTC anchor then, written once.
 
 ## A boundary
@@ -75,6 +76,18 @@ The loop task plans at 4 Hz (`lm_loop_tick`). When a boundary is 2 s away:
      and ramps the entry's brightness alongside.
    - It also arms the crossfade hold (`XF_GLIDE_DUE`), so the two-deck frame cost is paced
      one frame ahead.
+4. **Follow the clock until then.** The device time is worked out once, so every loop pass
+   checks it against the clock (`follow_clock`): network time after a restart, a time set by
+   hand or the mesh's can correct it in those 2 s.
+   - **By more than a frame and a half:** the queued frame moves to the boundary's new device
+     time, either way, or to the next frame if that has passed. Smaller corrections move
+     nothing. The mesh's correction is the same for every member, so all of them move or none.
+   - **Mesh time that comes after the staging:** the frame moves onto the show grid, however
+     little that is.
+   - **Out of reach** (the entry is over already, or its boundary is more than 4 s away
+     again): the queued frame is taken out, and the run plans anew.
+   - **After the boundary:** a clock that goes back a little doesn't glide a second time. One
+     that goes back more than 4 s returns the run to the entry in force.
 
 Effects keep running throughout: nothing blanks and render never waits on flash. A missing
 effect skips its entry: the previous one keeps showing, and `loop_state.missing` names it. A
@@ -187,6 +200,8 @@ stay on the same frame because they agree on the anchor and on time:
 - `//firmware/player_app:loop_test`: the C ABI flow through main.cpp's part. It covers:
   - set, page and list;
   - a boundary staged 2 s ahead and glided on its frame;
+  - the clock corrected before, while and after a boundary is planned, both ways, several
+    times and on a mesh: the boundary comes once, at its corrected time;
   - the manual pause and its resume, and a live hold;
   - a reboot back in sync;
   - flash writes only on a start or a stop.
@@ -203,5 +218,6 @@ stay on the same frame because they agree on the anchor and on time:
   and the member reset mid-run back on the shared frame.
 - HITL `//pi/hitl/harness:loop_fire_netstack`, with its pure verdict in `loop_core.py`:
   - the boundaries start on time and on their frame, with each entry's crossfade;
-  - a soft reset resumes the run on the entry the time says;
+  - a soft reset resumes the run on the entry the time says, and a boundary planned before
+    the clock was put right moves with it;
   - render has no late frame throughout.
