@@ -1542,6 +1542,16 @@ cc_test(
 
 # The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
 # drain before a planned reboot. Header-only; main.cpp includes it.
+# The storage library with the file time off (patches/embedded-littlefs-src.patch) and a
+# firmware with it on (1.19.5) read and rewrite each other's files at every power-cut point and
+# on a full flash; and why it is off (#2442): an open for writing costs a commit only with it on.
+cc_test(
+    name = "littlefs_mtime_compat_test",
+    srcs = ["littlefs_mtime_compat_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = ["@littlefs_host//:littlefs"],
+)
+
 cc_test(
     name = "fs_write_queue_test",
     srcs = [

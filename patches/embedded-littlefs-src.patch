@@ -62,10 +62,10 @@ index a0360f8..3093947 100644
      "esp_xtensa_gcc.nix",
 diff --git a/nix/esp_littlefs_src.BUILD b/nix/esp_littlefs_src.BUILD
 new file mode 100644
-index 0000000..27cab7a
+index 0000000..acb7a0e
 --- /dev/null
 +++ b/nix/esp_littlefs_src.BUILD
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,102 @@
 +# The storage library (esp_littlefs 1.22.1 + littlefs v2.11.3, nix/esp_littlefs_src.nix)
 +# built FROM SOURCE, one library per chip, in place of the prebuilt
 +# libjoltwallet__littlefs.a. Linked always, ahead of the SDK's --start-group
@@ -78,7 +78,9 @@ index 0000000..27cab7a
 +# -fmacro-prefix-map gives __FILE__ (assert messages) the component path the SDK was built
 +# with. Built with the SDK's settings alone, every object's code and loaded bytes equal the
 +# prebuilt archive's (only debug sections differ), on each chip.
-+# Settings: the SDK's frozen sdkconfig.h, unchanged.
++# Settings: the SDK's frozen sdkconfig.h, then the changes in :esp_littlefs_sdkconfig
++# (forced in first: it includes sdkconfig.h itself, whose #pragma once makes the sources'
++# own includes of it no-ops, and then changes options).
 +package(default_visibility = ["//visibility:public"])
 +
 +licenses(["notice"])  # esp_littlefs: MIT; littlefs: BSD-3-Clause
@@ -118,14 +120,30 @@ index 0000000..27cab7a
 +    "-DLFS_CONFIG=lfs_config.h",
 +] + ["-fmacro-prefix-map=$(execpath %s)=./managed_components/joltwallet__littlefs/%s" % (f, f) for f in _SRCS]
 +
++# What this build changes against the SDK's settings (all chips):
++# CONFIG_LITTLEFS_USE_MTIME off. Nothing reads a file's time (no st_mtime, utime or
++# lfs_getattr anywhere), but with it on every open for writing marks the file dirty for
++# its time attribute and esp_littlefs syncs right after the open: a metadata commit on
++# the caller's task, 130-170 ms when it compacts the block (splanc #2442). Files written
++# with the attribute stay readable (littlefs ignores attributes nobody asks for), and a
++# firmware with it on reads files without it (missing attribute: time 0). On-flash format
++# unchanged (same littlefs version).
++genrule(
++    name = "esp_littlefs_sdkconfig",
++    outs = ["esp_littlefs_sdkconfig.h"],
++    cmd = "printf '%s\\n' '#include <sdkconfig.h>' '#undef CONFIG_LITTLEFS_USE_MTIME' '#undef CONFIG_LITTLEFS_MTIME_USE_SECONDS' > $@",
++)
++
++_SETTINGS = ["-include", "$(execpath :esp_littlefs_sdkconfig)"]
++
 +# flags/c_flags of the C6 and C3 SDKs end with these two; the P4's has neither.
 +_RV_TAIL = ["-DCHIP_HAVE_CONFIG_H", "-Wno-strict-prototypes"]
 +
 +cc_library(
 +    name = "esp_littlefs_esp32c6",
-+    srcs = _SRCS,
++    srcs = _SRCS + [":esp_littlefs_sdkconfig"],
 +    hdrs = _HDRS,
-+    copts = ["-march=rv32imac_zicsr_zifencei"] + _COMMON + _RV_TAIL,
++    copts = ["-march=rv32imac_zicsr_zifencei"] + _COMMON + _RV_TAIL + _SETTINGS,
 +    includes = ["include", "src"],
 +    alwayslink = True,
 +    implementation_deps = ["@arduino_esp32//:sdk_hdrs"],
@@ -133,9 +151,9 @@ index 0000000..27cab7a
 +
 +cc_library(
 +    name = "esp_littlefs_esp32c3",
-+    srcs = _SRCS,
++    srcs = _SRCS + [":esp_littlefs_sdkconfig"],
 +    hdrs = _HDRS,
-+    copts = ["-march=rv32imc_zicsr_zifencei"] + _COMMON + _RV_TAIL,
++    copts = ["-march=rv32imc_zicsr_zifencei"] + _COMMON + _RV_TAIL + _SETTINGS,
 +    includes = ["include", "src"],
 +    alwayslink = True,
 +    implementation_deps = ["@arduino_esp32//:sdk_hdrs_esp32c3"],
@@ -143,9 +161,9 @@ index 0000000..27cab7a
 +
 +cc_library(
 +    name = "esp_littlefs_esp32p4",
-+    srcs = _SRCS,
++    srcs = _SRCS + [":esp_littlefs_sdkconfig"],
 +    hdrs = _HDRS,
-+    copts = ["-mabi=ilp32f", "-march=rv32imafc_zicsr_zifencei_xesploop_xespv"] + _COMMON,
++    copts = ["-mabi=ilp32f", "-march=rv32imafc_zicsr_zifencei_xesploop_xespv"] + _COMMON + _SETTINGS,
 +    includes = ["include", "src"],
 +    alwayslink = True,
 +    implementation_deps = ["@arduino_esp32//:sdk_hdrs_esp32p4"],
