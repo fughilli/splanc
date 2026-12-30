@@ -590,8 +590,8 @@ class Lamp:
         for f in frames:
             if len(f) > FRAME_MAX:
                 # ble_ffi.rs skips the whole frame; improv_ble_netstack.cpp answers it in its
-                # place with error "frame_too_large" (ota_encode_error).
-                replies.append(base64.b64encode(err("frame_too_large", "too long")).decode("ascii"))
+                # place with error "too_large" (kBleTooLarge).
+                replies.append(base64.b64encode(err("too_large", "too long")).decode("ascii"))
                 continue
             try:
                 out = self.handle(f, sess)
@@ -845,7 +845,7 @@ class BareStartDryRun(unittest.TestCase):
              "hitl-monitor after hitl-flash"],
         )  # fmt: skip
         ble = {w: (ok, d) for w, ok, d in next(p for p in gate.phases if p.name == "ble").checks}
-        for k in ("ble_max_chunk", "frame_too_large_answered", "older_refused", "frames_fit",
+        for k in ("ble_max_chunk", "too_large_answered", "older_refused", "frames_fit",
                   "first_half_taken", "resume_offset", "resume_begin_same_offset", "installed",
                   "new_version_runs", "ble_install_time"):  # fmt: skip
             self.assertTrue(ble[k][0], (k, ble[k]))
@@ -874,7 +874,7 @@ class BareStartDryRun(unittest.TestCase):
         for k in ("frames_fit", "hello", "begin_accepted", "first_half_taken", "resume_offset",
                   "resume_begin_same_offset", "installed", "new_version_runs", "ble_install_time"):  # fmt: skip
             self.assertTrue(ble[k][0], (k, ble[k]))
-        for k in ("refuse_brightness", "ble_max_chunk", "frame_too_large_answered", "older_refused",
+        for k in ("refuse_brightness", "ble_max_chunk", "too_large_answered", "older_refused",
                   "kiosk_still_on", "kiosk_still_locks"):  # fmt: skip
             self.assertNotIn(k, ble)
         # The first connection carried hello, begin and the chunks only.
@@ -1009,7 +1009,7 @@ class BareStartDryRun(unittest.TestCase):
     def test_fake_answers_as_the_firmware(self):
         """Hold 5's two misses, now from the firmware: a refused begin is a STATE_FAILED status
         with the code (not an error message), and a Bluetooth frame over BLE_PLAYER_FRAME_MAX
-        is answered with "frame_too_large" (it once vanished). max_chunk depends on the link."""
+        is answered with "too_large" (it once vanished). max_chunk depends on the link."""
         d = tempfile.mkdtemp()
         lamp = Lamp(d, True)
         tar = bundle(d, "esp32p4_player_c6_flashbundle.tar", "esp32p4_player_c6.bin", b.TEST_PUB)
@@ -1023,7 +1023,7 @@ class BareStartDryRun(unittest.TestCase):
                                b"\0" * (FRAME_MAX + 1), begin])  # fmt: skip
         dec = [oc.server(base64.b64decode(x)) for x in r["replies_b64"]]
         self.assertEqual(dec[1][1].max_chunk, BLE_MAX_CHUNK)
-        self.assertEqual((dec[2][0], dec[2][1].code), ("error", "frame_too_large"))
+        self.assertEqual((dec[2][0], dec[2][1].code), ("error", "too_large"))
         self.assertEqual((dec[3][1].state, dec[3][1].error), (oc.FAILED, "downgrade"))
         self.assertEqual(b.ota_refusal(dec[3][1]), "downgrade")
         sess: dict = {}
