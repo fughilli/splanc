@@ -69,6 +69,11 @@ A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FA
 `PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
 itself the reserve error the harness reports.
 
+A logic analyzer that stops without data twice in a row (`analyzer stopped without data
+on <rig>`) is a test failure too, and gates like one, but under its own name: the test never
+saw the lamp's LED signal, so it says nothing about the lamp. If the test had already failed
+before that, the failure keeps the test's name.
+
 ## Merge trains
 
 The merge runner tests PRs in trains, each built on the one ahead (`mergetrain/<id>` PRs).

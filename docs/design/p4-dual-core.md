@@ -52,6 +52,15 @@ on core 0. A worker task, pinned to core 1 at the render priority, is woken once
 frame and signals when it runs out of chunks. Waking it and getting the signal back
 costs about 4,700 cycles (12 µs) per frame.
 
+**Frames over 100 ms.** The render task holds the player lock for a frame, so a long one
+pauses for 20 ms after every 100 ms (`long_frame.h`), once both cores have finished their
+call. In an effect with a loop that never ends, every LED runs into the VM's step limit
+(100,000 steps, about 23 ms). So a call ends after the first such LED (about 100 ms, as the
+lanes try the whole batch first), the second core then waits for the pause instead of taking
+another 16 LEDs, and the rest of the frame goes LED by LED, without the lanes, and with
+pauses of 150 ms: until an app is connected, the network loop runs below the render task, and
+one pass needs up to 140 ms of the CPU. Usual effects never get there.
+
 **Which effects qualify.** Both cores read the same deck VM, so the program must not
 write anything a later LED can see. `smp::shade_parallel_safe` walks every path from
 the shade entry (branches, the memo-cache branch and calls). It rejects the program if

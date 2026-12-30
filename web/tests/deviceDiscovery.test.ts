@@ -137,6 +137,36 @@ test("a lamp whose update was interrupted stays in view, with the way back [rr:P
   button("How to bring it back", openSummary("Hallway"));
 });
 
+test("a lamp that said it would update its Wi-Fi chip isn't called unreachable while it's away [rr:PR-13]", async () => {
+  known("10.0.0.147", "AA:BB:CC:00:01:47", "Stairs");
+  known("10.0.0.148", "AA:BB:CC:00:01:48", "Shelf");
+  const stairs = lan.add("10.0.0.147", { mac: "AA:BB:CC:00:01:47", deviceName: "Stairs" });
+  const shelf = lan.add("10.0.0.148", { mac: "AA:BB:CC:00:01:48", deviceName: "Shelf" }); // older firmware: no flag
+  stairs.features = ["ota", "fe:e360d973", "fe_update"];
+  openDeviceSheet();
+  const poll = async (): Promise<void> => {
+    const polled = deviceProber.probeAllNow();
+    await advance(10_500);
+    await polled;
+  };
+  await poll();
+  assert.equal(rowState("Stairs").meta, "on this network", "the flag alone changes nothing");
+
+  stairs.mode = shelf.mode = "silent";
+  await poll();
+  assert.deepEqual(rowState("Stairs"), { dot: "connecting", meta: "Updating its Wi-Fi chip, back in a minute or two" });
+  assert.equal(row("Stairs").closest(".device-inactive"), null, "stays in view");
+  assert.deepEqual(rowState("Shelf"), { dot: "offline", meta: "Can't reach it" });
+
+  stairs.mode = "answer";
+  stairs.features = ["ota", "fe:8f1ef52f"];
+  await poll();
+  assert.equal(rowState("Stairs").meta, "on this network");
+  stairs.mode = "silent";
+  await poll();
+  assert.equal(rowState("Stairs").meta, "Can't reach it", "updated: away for another reason");
+});
+
 test("a connected lamp waiting in its updater offers to finish the update [rr:PR-13]", async () => {
   const player = lan.add("10.0.0.148", { mac: "58:E6:C5:00:01:48", deviceName: "Stairs" });
   const welcome = player.welcome.bind(player);

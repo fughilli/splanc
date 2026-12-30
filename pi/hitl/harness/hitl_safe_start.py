@@ -307,7 +307,13 @@ class Gate:
         self.con.ask("SAFE FAULT 5", r"fault=5", 30)
         t0 = time.monotonic()
         self.restart()
-        got = self.con.ask("", r"recovery: reason=crash_loop", core.LIMIT_S)
+        # The app's own line says why (#1974: the hand-over itself is an "update" one, so the
+        # loader returns by itself); the loader's start after it says that it took over.
+        why = self.con.ask("", r"\[ota\] crash loop: handing over to the loader", core.LIMIT_S)
+        self.check(why is not None, "the crash loop hands the lamp to the loader")
+        got = (
+            self.con.ask("", r"recovery: reason=(update|crash_loop)", 60, since=t0) if why else None
+        )
         self.check(got is not None, "it ends in the update loader")
         self.check(core.starts(self.con.since(t0)) >= 6, "after three safe starts were tried")
         try:

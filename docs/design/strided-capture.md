@@ -417,7 +417,7 @@ the slider, default 3). URL parameters `?stride=`, `?anchor=`, `?lcgain=`,
 | Symptom | Likely cause | Where it shows |
 |---|---|---|
 | Few ids decode, blobs merge | `S` too small for the diffuser, or a fold in index space | Capture HUD decode count. Raise `S`. |
-| Ids decode, but spots are dim or missed | Detector not in diffuse mode, or the threshold is too high | Settings ▸ Behavior ▸ Diffuse capture (threshold, local-contrast gain) |
+| Ids decode, but spots are dim or missed | Detector not in diffuse mode, or the threshold is too high | The diffuse toggle on the capture screen. Without the adaptive detector: Settings ▸ Behavior ▸ Diffuse capture (threshold, local-contrast gain) |
 | One class is offset, rotated or warped against the rest | Weak bridge ties: too few anchors in view during bridges, or no parallax during that class's phase | Map shape. Move more and run more schedules. |
 | Shape right, size too small | Scale dilution (dwell-heavy, gentle motion) | Map warning "The map's size is uncertain (±N%)…" when `scaleRelStdErr` > 0.1 |
 | Map shrinks to a few cm | `scale-collapse`: median camera distance < 0.15 m or LED rms spread < 2 mm | Degeneracy verdict (`solver/src/diag.rs`, `web/src/solver/degeneracy.ts`). The final falls back to the best preview map. |

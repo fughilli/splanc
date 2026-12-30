@@ -1421,6 +1421,9 @@ impl World {
         // Through the bytes the firmware writes to littlefs (mesh M7), not the struct.
         let saved = self.nodes[i].stack.membership.state.and_then(|s| MeshState::decode(&s.encode()));
         let mut stack = self.make_stack(i, id, class, mark);
+        // Its clock starts again too, as a lamp's does (#2337), 0.3 s ago.
+        let was = self.local(i);
+        self.air.0.borrow_mut().st[i].place.clock_offset_us -= was - 300_000;
         let local = self.local(i);
         if let Some(s) = saved {
             stack.restore(local, s);

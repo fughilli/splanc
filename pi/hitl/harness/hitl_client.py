@@ -322,6 +322,13 @@ def _priority() -> str:
     return priority_from_file(text, time.time(), max_age or PRIORITY_FILE_MAX_AGE_S, start)
 
 
+def higher_class(new: str, old: str) -> bool:
+    """Whether the rigs serve class `new` ahead of `old` (an unknown class counts as dev)."""
+    order = _FILE_CLASSES[::-1]  # lowest first; anything else is below them all
+    rank = {c: i for i, c in enumerate(order, 1)}
+    return rank.get(new, 0) > rank.get(old, 0)
+
+
 def _env_float(name: str, default: float | None) -> float | None:
     v = os.environ.get(name)
     if v is None or not v.strip():
@@ -519,6 +526,40 @@ class QueueWatch:
 def _get(url: str, timeout: float = 10.0) -> dict:
     with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 (trusted tailnet)
         return json.load(r)
+
+
+# Counters since the daemon's start that tell a released booking from a lost one.
+_COUNTERS = ("hitl_reservations_total", "hitl_reservation_abandoned_total")
+_HEARTBEAT_FRESH_S = 120.0  # the lease is minutes long: a beat this recent keeps it
+
+
+def queue_counters(metrics: str) -> tuple[float, float] | None:
+    """(bookings made, bookings that left the queue without starting) since the daemon
+    started, from its /metrics text; None if it counts no bookings (pure). The second
+    counter is absent until the first one leaves."""
+    made, gone = (
+        [float(v) for v in re.findall(rf"(?m)^{n}(?:\{{.*\}})? +(\S+)$", metrics)]
+        for n in _COUNTERS
+    )
+    return (sum(made), sum(gone)) if made else None
+
+
+def was_released(before: tuple | None, now: tuple | None, heartbeat_age: float) -> bool:
+    """Whether a waiting booking the daemon no longer knows was released on purpose, not
+    lost (pure). A restart sets the counters back to 0, so counters that went on, with one
+    more booking gone from the queue, mean the same daemon let it go; and our lease did not
+    just run out if a heartbeat got through lately. Unsure = lost: book again."""
+    if before is None or now is None or heartbeat_age > _HEARTBEAT_FRESH_S:
+        return False
+    return now[0] >= before[0] and now[1] > before[1]
+
+
+def _read_counters(server: str) -> tuple[float, float] | None:
+    try:
+        with urllib.request.urlopen(f"{server}/metrics", timeout=10.0) as r:  # noqa: S310
+            return queue_counters(r.read().decode(errors="replace"))
+    except Exception:  # noqa: BLE001 (unknown: the caller books again, as before)
+        return None
 
 
 def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
@@ -785,6 +826,9 @@ class Reservation:
         self._unit: str | None = None
         self._reserve_body: dict | None = None  # kept so a lost queued slot can re-queue
         self._next_rebalance = 0.0  # next cross-rig work-stealing check (see _try_rebalance)
+        self._beat_ok = 0.0  # when a heartbeat last got through (see was_released)
+        self._counters: dict[str, tuple | None] = {}  # per rig, first read there
+        self._next_upgrade = 0.0  # earliest next try for a higher class (see _try_upgrade)
         self._hb_stop: threading.Event | None = None
         self._held_id: str | None = None  # the active reservation this test holds
         self._hb_thread: threading.Thread | None = None
@@ -1145,8 +1189,11 @@ class Reservation:
     def _await_active_inner(self, policy: "WaitPolicy") -> None:
         watch = QueueWatch(policy, time.time())
         requeues = 0
+        self._beat_ok = time.time()
         while True:
             now = time.time()
+            if self.server not in self._counters:
+                self._counters[self.server] = _read_counters(self.server)
             reason = watch.verdict(now)
             if reason:
                 break
@@ -1156,12 +1203,21 @@ class Reservation:
             try:
                 r = _get(f"{self.server}/reservation/{self.id}")
             except urllib.error.HTTPError as e:
-                # 404 while QUEUED = the daemon lost our slot (it keeps its queue in
-                # memory; a redeploy/restart drops every waiter). Re-queue on the same
+                # 404 while QUEUED = the daemon lost our slot (an older one keeps its queue
+                # in memory; a restart drops every waiter), or somebody released it on
+                # purpose (was_released: then stop). Lost: re-queue on the same
                 # host instead of failing the test attempt — we lose our position, not
                 # the run. Bounded, so a daemon that keeps forgetting us still fails.
                 if e.code != 404 or not self._reserve_body or requeues >= _MAX_REQUEUES:
                     raise
+                age = time.time() - self._beat_ok
+                if was_released(self._counters.get(self.server), _read_counters(self.server), age):
+                    # Somebody withdrew this booking on the rig. Booking again would bring
+                    # it back as a ghost nobody asked for.
+                    raise ReserveError(
+                        f"reservation released before activating: {self.id} was withdrawn on "
+                        f"the rig while it waited (rig {self.server})"
+                    ) from e
                 old = self.id
                 try:
                     res = _post(f"{self.server}/reserve", self._reserve_body)
@@ -1174,6 +1230,7 @@ class Reservation:
                     time.sleep(5)  # daemon not listening yet; retry the GET loop
                     continue
                 self.id = res.get("id") or old
+                self._counters.pop(self.server, None)  # a new daemon counts from 0
                 requeues += 1
                 print(
                     f"requeued: daemon lost reservation {old} (restart?); now {self.id}", flush=True
@@ -1220,6 +1277,9 @@ class Reservation:
                 and self._migrate_off_cordoned()
             ):
                 requeues += 1
+                watch.reset_progress(time.time())
+                continue
+            if self._upgrade_due(time.time()) and self._try_upgrade():
                 watch.reset_progress(time.time())
                 continue
             if self._rebalance_due(time.time()) and self._try_rebalance():
@@ -1361,6 +1421,63 @@ class Reservation:
         )
         return True
 
+    # --- a waiting reservation whose class went up ---------------------------
+    # A daemon keeps the class a reservation was booked with. The suite books nearly
+    # all its boards at the start, so a merge train that became the head later had
+    # nothing waiting as merge-queue (#2182). A queued client therefore books again on
+    # the same rig when its class goes up, and gives up the old place only if the new
+    # one stands and is not later.
+    _UPGRADE_RETRY_S = 300.0
+
+    def _upgrade_due(self, now: float) -> bool:
+        if not self._reserve_body or now < self._next_upgrade:
+            return False
+        return higher_class(_priority(), self.priority)
+
+    def _try_upgrade(self) -> bool:
+        """Swap our queued place for one in the current, higher class on the same rig.
+        Returns whether we swapped. Exactly one of the two places is released, also
+        when interrupted half way."""
+        self._next_upgrade = time.time() + self._UPGRADE_RETRY_S
+        cls, old_cls = _priority(), self.priority
+        if not higher_class(cls, old_cls):
+            return False  # the class file changed or went stale since the check
+        server, old_id = self.server, self.id
+        body = {**self._reserve_body, "priority": cls}
+        try:
+            new_id = _post(f"{server}/reserve", body).get("id")
+        except Exception as e:  # noqa: BLE001 (keep waiting in the old place)
+            print(f"[hitl] class {cls}: could not book again ({e})", flush=True)
+            return False
+        if not new_id:
+            return False
+        loser, why = new_id, "the rig did not answer"
+        try:
+            new = _get(f"{server}/reservation/{new_id}")
+            old = _get(f"{server}/reservation/{old_id}")
+            eta, old_eta = new.get("eta_seconds"), old.get("eta_seconds")
+            if old.get("state") == "active":
+                why = "the old place just started"
+            elif new.get("state") not in ("active", "queued"):
+                why = f"the new place is {new.get('state')}"
+            elif new["state"] == "queued" and None not in (eta, old_eta) and eta > old_eta:
+                why = f"it would start later ({_fmt_s(eta)}, not {_fmt_s(old_eta)})"
+            else:
+                self.id, self.priority, self._reserve_body = new_id, cls, body
+                loser = old_id
+        except Exception as e:  # noqa: BLE001 (keep the old place)
+            why = str(e) or why
+        finally:
+            try:
+                _post(f"{server}/reservation/{loser}/release?outcome=cancelled")
+            except Exception:  # noqa: BLE001 (its lease will lapse)
+                pass
+        if loser == new_id:
+            print(f"[hitl] class {cls}: keeping {old_id} as {old_cls}: {why}", flush=True)
+            return False
+        print(f"[hitl] class {cls} (was {old_cls}): {old_id} is now {new_id}", flush=True)
+        return True
+
     def _start_heartbeat(self) -> None:
         self._hb_stop = threading.Event()
 
@@ -1368,6 +1485,7 @@ class Reservation:
             while not self._hb_stop.wait(20):
                 try:
                     _post(f"{self.server}/reservation/{self.id}/heartbeat")
+                    self._beat_ok = time.time()
                 except Exception:  # noqa: BLE001
                     pass  # transient; the next tick retries, the reaper is the backstop
                 if self._gone_while_held():
@@ -1825,7 +1943,7 @@ class Reservation:
         since, _ = self._recording(dut)
         write = dut_console.write_cmd(line, dut_console.dut_tty(dut))
         # _raw: the port's name must not pause the recorder
-        p = self.ssh(f"timeout 10 sh -c {shlex.quote(write)}", capture=True, timeout=60, _raw=True)
+        p = self.ssh(dut_console.bounded_cmd(write, 10), capture=True, timeout=60, _raw=True)
         if p.returncode:
             raise dut_console.NoAnswer(
                 f"console: {line!r} was not written (rc {p.returncode}): {(p.stderr or '')[-300:]}"

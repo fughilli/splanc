@@ -39,6 +39,19 @@ def write_cmd(line: str | None, tty: str = TTY) -> str:
     return f"printf '\\n%s\\n' {shlex.quote(line)} > {tty}"
 
 
+def bounded_cmd(cmd: str, seconds: float) -> str:
+    """`cmd` under sh, stopped after `seconds`. A Mac rig has no timeout(1); every rig has python3."""
+    run = (
+        "import subprocess as s,sys;_,c,t=sys.argv;"
+        "sys.exit(s.run(['sh','-c',c],timeout=float(t)).returncode)"
+    )
+    q = shlex.quote(cmd)
+    return (
+        f"if command -v timeout >/dev/null 2>&1; then timeout {seconds:g} sh -c {q}; "
+        f"else python3 -c {shlex.quote(run)} {q} {seconds:g}; fi"
+    )
+
+
 def window_cmd(
     seconds: float,
     line: str | None = None,

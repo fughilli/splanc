@@ -71,9 +71,8 @@ import {
   IDENTITY_NOUN,
   PROVIDER_LABEL,
   SigninCancelled,
-  availableProviders,
   conflictIsHarmless,
-  fetchSigninConfig,
+  signinProviders,
   getSigninNonce,
   providerProof,
   renderGoogleButton,
@@ -322,7 +321,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
           lead: needsAccount
             ? providers.length
               ? "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can sign in with Apple or Google so your credits are safe."
-              : "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can add a recovery email, and you'll be able to link Apple or Google sign-in later."
+              : "Your Splanc AI account holds your credits. It's anonymous: no name, no password, no email needed. It lives on this device; next you can add a recovery email."
             : "Before you buy credits, please confirm your age.",
           body: [box.el],
           actions: actions(go, backBtn()),
@@ -1119,9 +1118,9 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
   // others pick them up when they arrive.
   const needsSignin = mode === "restore" || mode === "signin";
   const signinReady = aiCreditsEnabled()
-    ? Promise.race([fetchSigninConfig(), new Promise<null>((r) => setTimeout(() => r(null), 4000))]).then((cfg) => {
-        signinCfg = cfg;
-        providers = availableProviders(cfg);
+    ? signinProviders().then((r) => {
+        signinCfg = r.cfg;
+        providers = r.providers;
       })
     : Promise.resolve();
   // Removing the e-mail depends on the account's state (the address may have
