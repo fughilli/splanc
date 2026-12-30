@@ -11,10 +11,17 @@ reservations), each phase on the device the previous one left:
                 the same Wi-Fi with NO provisioning, the same TLS identity and the
                 same stored map.
   2. upgrade  — A -> B over the air (B reports fw_version "+b"); B must prove healthy.
-  3. crash    — an app that aborts at boot: the bootloader rolls back to the loader,
-                which reports rolled_back; then B again, over the air, recovers it.
-  4. unhealthy— an app that never becomes healthy (no render task): its health check
-                rolls it back at the deadline; B again recovers it.
+  3. crash    — an app that aborts at boot: on the C6 players (own trial, trial.h) it is
+                valid at once and its crashes go by safe start, which hands it to the
+                loader at the 7th start (Wi-Fi stored), reporting rolled_back; then B again,
+                over the air, recovers it.
+  4. unhealthy— an app that never becomes healthy (no render task): reachable over
+                Bluetooth, so at the deadline it stays and reports "unconfirmed" (never
+                "ok", never the loader: a reachable lamp keeps its app); B again, over the
+                air from the app, recovers it.
+  *  trialcuts— B again, and its first start is reset twice before it has been up for 20 s
+                (--trial-cuts, seconds after each start). It must stay in the app and end
+                "ok"; before the app's own trial the second reset left it in the loader.
   5. powercut — an update interrupted half way by a chip reset (the rig can reset a
                 DUT over USB but cannot cut its power; a reset aborts the flash write
                 the same way): the loader comes back in recovery, the client resumes
@@ -52,10 +59,20 @@ import ssl
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from typing import Any
 
-PHASES = ("migrate", "upgrade", "crash", "unhealthy", "powercut", "badsig", "keyrot")
+PHASES = (
+    "migrate",
+    "upgrade",
+    "crash",
+    "unhealthy",
+    "trialcuts",
+    "powercut",
+    "badsig",
+    "keyrot",
+)
 
 RUNFILES = {
     "legacy": "HITL_LEGACY_BUNDLE_RUNFILE",
@@ -447,13 +464,19 @@ def run(args) -> int:
                     )
                 )
         # -- 3/4. broken apps roll back; B recovers ---------------------------------
-        for name, key in (("crash", "pkg_crash"), ("unhealthy", "pkg_unhealthy")):
+        for name, key, expect in (
+            ("crash", "pkg_crash", "rolled_back"),
+            ("unhealthy", "pkg_unhealthy", "unconfirmed"),
+        ):
             if name in args.phases:
-                ota_phase(name, pkgs[key], "rolled_back", health_s=300.0)
+                ota_phase(name, pkgs[key], expect, health_s=300.0)
                 if name == "crash":
-                    # The image aborts in setup() right after ota_app_boot: the loader must
-                    # name that step (the boot mark survives the rollback into the loader).
-                    seen = [m for m in phase_marks.get(name, []) if m.who == "loader"]
+                    # The image aborts in setup() right after ota_app_boot: that step must be
+                    # named. The loader names it when the bootloader rolled back (the boot
+                    # mark survives that); on the own trial the crashes are safe start's, whose
+                    # planned restart into the loader leaves a clean mark, so the app names
+                    # its last crash at its next start.
+                    seen = [m for m in phase_marks.get(name, []) if m.who in ("loader", "app")]
                     checks.append(
                         oc.Check(
                             "crash.boot_mark_reported",
@@ -462,6 +485,51 @@ def run(args) -> int:
                         )
                     )
                 ota_phase(f"{name}_recover", pkgs["pkg_b"], "ok")
+        # -- two resets in the first start of an update -----------------------------------
+        if "trialcuts" in args.phases:
+            for pair in args.trial_cuts.split(","):
+                waits = [float(x) for x in pair.split("+")]
+                name = "trialcuts_" + pair.replace("+", "_")
+                off = serial_size()
+                did: list[str] = []
+
+                def cuts(waits=waits, off=off, did=did) -> None:
+                    log = shlex.quote(res._serial_dir() + "/dut0.log")
+                    end = time.monotonic() + 240
+                    while time.monotonic() < end:
+                        p = res.ssh(f"tail -c +{off + 1} {log}", capture=True, timeout=30)
+                        if "[ota] trial: start from the loader" in (p.stdout or ""):
+                            break
+                        time.sleep(0.3)
+                    else:
+                        return
+                    for w in waits:
+                        time.sleep(w)
+                        t0 = time.monotonic()
+                        reset_dut()
+                        did.append(f"{w:g} s (reset took {time.monotonic() - t0:.1f} s)")
+
+                th = threading.Thread(target=cuts, daemon=True)
+                th.start()
+                r = ota_phase(name, pkgs["pkg_b"], "ok", allow_downgrade=True)
+                th.join(timeout=30)
+                p = res.ssh(
+                    f"tail -c +{off + 1} {shlex.quote(res._serial_dir() + '/dut0.log')}",
+                    capture=True,
+                    timeout=60,
+                )
+                for line in (p.stdout or "").splitlines():
+                    if "[ota] trial" in line or "[loader] boot" in line or "recovery:" in line:
+                        _log(f"[{name}] {line}")
+                checks.append(oc.Check(f"{name}.both_resets", len(did) == len(waits), str(did)))
+                st = asyncio.run(_device_state(current_port(), pull_map=False))
+                checks.append(
+                    oc.Check(
+                        f"{name}.runs_b",
+                        st["loader"] is False and st["fw_version"].endswith("+b"),
+                        st["fw_version"],
+                    )
+                )
         # -- 5. a reset half way through the transfer ------------------------------
         if "powercut" in args.phases:
             size = oc.split_package(pkgs["pkg_a"])[2].size
@@ -583,6 +651,11 @@ def main() -> None:
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
     ap.add_argument("--device", help="pin a unit (e.g. c6-003f08)")
     ap.add_argument("--phases", default=",".join(PHASES))
+    ap.add_argument(
+        "--trial-cuts",
+        default="1+1",
+        help="pairs of seconds after a start, e.g. 1+1,2+2,10+10",
+    )
     ap.add_argument("--map-leds", type=int, default=120)
     ap.add_argument("--migrate-seconds", type=float, default=25.0)
     ap.add_argument("--boot-seconds", type=float, default=45.0)

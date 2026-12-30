@@ -108,25 +108,47 @@ loader (firmware/loader/loader_main.cpp), every boot:
      a refused offer.
 
 app (firmware/player_app/ota_app.cpp):
-  boot: crash-loop guard (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
+  boot, first thing in setup(): the trial (trial.h, "The app's own trial" below): clear the
+        loader's retry note, write the trial note, mark the image valid. Then safe start
+        counts this start (safe_start.cpp, docs/design/safe-start.md: 3 failed starts in a
         row -> a safe start with small settings; 3 crashes in that too -> hand over to
-        the loader, reason crash_loop). Pending verify -> arm the
-        RTC (LP) watchdog for 150 s; Arduino's verifyRollbackLater() returns true,
-        so nothing is marked valid at boot.
-  loop: health (boot.rs health): up >= 20 s AND render task ticking AND TLS identity
-        ready AND (DHCP lease, if the loader itself had one when it booted us)
-        -> esp_ota_mark_app_valid_cancel_rollback(), disarm the watchdog,
-           NVS last_result="ok".
-        Not healthy by 120 s -> esp_ota_mark_app_invalid_rollback_and_reboot().
-        Wedged too hard to do even that -> the watchdog resets at 150 s, and the
-        bootloader rolls back.
+        the loader if Wi-Fi is stored). On trial -> arm the RTC (LP) watchdog for 150 s.
+  loop: on trial: up >= 20 s with the user's settings AND render task ticking AND reachable
+        (Bluetooth, or a DHCP lease with the TLS identity ready)
+        -> proven, disarm the watchdog, NVS last_result="ok".
+        At 120 s: reachable -> kept, last_result="unconfirmed"; not reachable at all and
+        Wi-Fi stored -> the loader, last_result="rolled_back".
+        "unconfirmed" and healthy like that at a later start -> last_result="ok".
+        Hung -> the watchdog resets at 150 s, which safe start counts as a crash.
   ota_begin: check the manifest's shape, size and version order, write NVS
         handoff=update, reply STATE_REBOOTING, select the factory app, restart.
 ```
 
-The network health check only counts when the loader was on the network when it
-booted the app (NVS `net`). An AP that is down during an update must not roll back
-a good image.
+### The app's own trial
+
+Pending verify alone locked lamps out: any second reset before the app had been healthy for
+20 s (two short power cuts, a cut and a restart after a changed setting) left the lamp in the
+loader for good, and the loader has no Bluetooth. So the app marks itself valid at once and
+keeps the trial in its own NVS note. A power cut or a planned restart just continues it, and
+a router that is gone fails nobody. An image that dies before `setup()` is still the
+bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
+in the first steps of `setup()` still ends in a safe start or in the loader.
+
+A failed trial also clears `app_ver`: the image stays valid, and the loader refuses a package
+older than a valid app's version, so the previous release could not be installed over it.
+The same holds for an image that runs but hasn't proved itself ("unconfirmed", or still on
+trial): offered an older package, the app accepts it and clears `app_ver` as its last step
+before it restarts into the loader. A proven image keeps its version, and `sfloor` is never
+touched.
+
+Clearing leaves a note (`app_was`: the version and the start of `app_sha`). At every start past
+safe start's decision the app puts the version back if no other image was installed since. So an
+update that was offered and never finished leaves nothing behind, and no image proves itself
+without a version.
+
+What it can't cover: two early deaths in a row, both before the image is marked valid. That
+needs a loader that retries more than once. Builds without a loader slot (legacy layout, the
+P4's radio-chip program) keep the old rule: `boot.rs` health, invalid at 120 s.
 
 ### Keeping the IP across the handoff
 
@@ -143,11 +165,13 @@ then drops the association before the same MAC comes back.
 |---|---|---|
 | `job` | loader | resume record: the 108-byte manifest + the persisted offset (112 B) |
 | `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot |
-| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest |
+| `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest; the app clears and restores `app_ver` ("The app's own trial") |
+| `app_was` | app | the cleared `app_ver` and which image it was for, until the next start |
 | `pending` | loader / app | version installed but not yet proven healthy |
-| `retry` | loader | the one power-loss retry was used |
+| `retry` | loader / app | the one power-loss retry was used; the app clears it at its first step |
+| `trial` | app | this image's ELF hash (8 bytes), low bit 1 = it proved itself |
 | `net` | loader | the loader had a lease when it booted the app |
-| `last` | both | `installed` → `ok` / `rolled_back` / `verify_failed` |
+| `last` | both | `installed` → `ok` / `unconfirmed` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
 | `sfloor` | loader | security-version floor, raised at every install |
@@ -619,8 +643,8 @@ below drives the Python client, which can't see a bug in the browser path.
    with the same cert and the same stored map bytes.
 2. **upgrade:** A → B, which reports `+b`.
 3. **crash:** an image that aborts at boot rolls back; B over the air recovers it.
-4. **unhealthy:** an image with no render task fails health at 120 s and rolls
-   back; B recovers it.
+4. **unhealthy:** an image with no render task is still reachable, so it stays and reports
+   "unconfirmed" at 120 s; B replaces it.
 5. **powercut:** a chip reset half way through the transfer, then resume and
    verify. The rig can reset a DUT over USB but can't cut its power. The reset
    aborts the flash write the same way, and its reset reason is external, like a
