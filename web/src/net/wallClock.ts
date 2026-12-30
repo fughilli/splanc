@@ -453,7 +453,10 @@ function plusMinus(ms: number): string {
   return ms < 1000 ? `±${ms} ms` : `±${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
-/** "Set from a phone 4 min ago · ±12 ms", "Kept across a restart · ±1.2 s", or why it is unset. */
+/** A "manual" set is a tap ("Set from this phone", "Use automatic time") or the agent's
+ * set_clock: it says nothing about the lamp's settings, so not "by hand", which the lines
+ * below use for a time server or clock chip somebody chose.
+ * "Set from a phone 4 min ago · ±12 ms", "Kept across a restart · ±1.2 s", or why it is unset. */
 export function clockDetail(st: ClockState | null): string {
   if (!st) return "Reading the clock…";
   if (!st.valid) return "Lost at the last power-off; this phone sets it on connect";
@@ -462,7 +465,7 @@ export function clockDetail(st: ClockState | null): string {
       ? st.pushedBy === "bridge"
         ? "Set by the bridge"
         : st.pushedBy === "manual"
-          ? "Set by hand"
+          ? "Set from a phone or computer"
           : st.pushedBy === "frontend"
             ? "Set by the network chip"
             : "Set from a phone"
@@ -579,7 +582,7 @@ export function automaticClockRequest(welcome: { features?: string[] } | null | 
 /**
  * "Use automatic time". The phone's time goes first: a time taken from a wrong server
  * counts as more certain than a phone's automatic one, so without this the lamp would keep
- * it for a while after the reset. The reset comes second: it also ends "set by hand".
+ * it for a while after the reset.
  */
 export async function useAutomaticTime(
   client: WallClockClient & { setClockConfig(req: Omit<SetClockConfigMessage, "type">): Promise<ClockState> },

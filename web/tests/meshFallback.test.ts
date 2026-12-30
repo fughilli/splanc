@@ -150,3 +150,14 @@ test("the notices say what happened, plainly", () => {
   assert.match(meshFallbackNotice("MESH_SEND_NO_MESH"), /this fixture only/);
   assert.match(meshFallbackNotice("MESH_SEND_LOCKED"), /can't control the whole mesh/);
 });
+
+test("a mesh result while the mesh state is being read: the state is still the lamp's", async () => {
+  const { client, s } = await meshClient();
+  const read = client.getMesh();
+  assert.equal(s.last().type, "get_mesh");
+  // The members' answers to an earlier change come first.
+  s.receive({ type: "mesh", result: { opId: 7, complete: true, members: [{ node: 2 }] } });
+  s.receive({ type: "mesh", state: { on: true, member: true, node: 1, meshId: 5, members: [{ node: 2 }] } });
+  assert.equal((await read).node, 1);
+  assert.equal(client.meshState?.members?.length, 1, "else the next change goes to this lamp alone");
+});
