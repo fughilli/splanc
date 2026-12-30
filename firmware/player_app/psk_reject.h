@@ -104,6 +104,15 @@ class PskRejectWatch {
     reset_session();
     return Action::kNone;
   }
+  // The AP refused the password outright (WPA3's authentication says so itself).
+  Action on_refused() { return armed_ ? reject() : Action::kNone; }
+  // The AP's beacon demands what this stack hasn't got: no try can succeed, so say so at
+  // once. True: report it (once per fresh join).
+  bool on_unsupported() {
+    if (!armed_) return false;
+    armed_ = false;
+    return reported_ = true;
+  }
   // The board went back to its previous network after the report: that lease is not the
   // reported network joining, so it must not clear the error (take_clear_on_lease).
   void on_fell_back() { reported_ = false; }

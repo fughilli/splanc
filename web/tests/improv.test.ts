@@ -123,6 +123,13 @@ test("error state: byte 0 is the Improv code, byte 1 Splanc's join-failure reaso
   assert.equal(fb.kind, "wrong-password");
   assert.match(fb.message, /going back to its previous network/);
   assert.doesNotMatch(fb.message, /joined|connected to "Cafe"/);
+  // [0x03, 0x04], [0x03, 0x05]: a kind of network the device can't join.
+  for (const [reason, says] of [[0x04, /user name/], [0x05, /WPA2 or WPA3/]] as const) {
+    const e = improvErrorFromState(new Uint8Array([0x03, reason]), "Office");
+    assert.equal(e.kind, "unsupported-network");
+    assert.match(e.message, says);
+  }
+
   // [0x03, 0x01]: the SSID isn't on the air (firmware wifi_scan.h).
   assert.equal(improvErrorFromState(new Uint8Array([0x03, 0x01]), "x").kind, "not-found");
   // Older firmware: a 1-byte UNABLE_TO_CONNECT keeps the generic message.

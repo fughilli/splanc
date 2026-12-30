@@ -232,6 +232,11 @@ impl Link {
         self.mfp && self.is_up()
     }
 
+    /// The pairwise data key, for the hardware.
+    pub fn tk(&self) -> [u8; 16] {
+        self.key(2)
+    }
+
     fn key(&self, i: usize) -> [u8; 16] {
         let mut k = [0; 16];
         k.copy_from_slice(&self.ptk[16 * i..16 * i + 16]);
@@ -533,4 +538,4 @@ fn mgmt_nonce_aad(f: &[u8], pn: u64) -> ([u8; 13], [u8; 22]) {
 
 #[cfg(test)]
 #[path = "link_tests.rs"]
-mod tests;
+pub(crate) mod tests;

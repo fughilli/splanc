@@ -16,6 +16,9 @@ use ledmapper_netstack::sta::{Out, Sta};
 use ledmapper_netstack::tx::TxRing;
 use ledmapper_netstack::wpa::PmkDeriv;
 
+#[cfg(feature = "wpa3")]
+mod wpa3_ffi;
+
 const RX_SLOTS: usize = 16;
 static mut RX: RxRing<RX_SLOTS> = RxRing::new();
 /// Set while loopTask is inside an RX-ring operation (recv / pending / install). The only
@@ -182,6 +185,10 @@ pub extern "C" fn ns_wpa_init(
 #[no_mangle]
 pub extern "C" fn ns_wpa_on_eapol(eapol: *const u8, len: u32, out: *mut u8, cap: u32) -> u32 {
     unsafe {
+        #[cfg(feature = "wpa3")]
+        if wpa3_ffi::link().is_some() {
+            return wpa3_ffi::ns_wpa3_on_eapol(eapol, len, out, cap);
+        }
         let Some(sup) = SUP.as_mut() else { return 0 };
         let frame = core::slice::from_raw_parts(eapol, len as usize);
         let code: u32 = match sup.on_eapol(frame) {
@@ -218,6 +225,11 @@ pub extern "C" fn ns_wpa_on_m3_again(eapol: *const u8, len: u32, out: *mut u8, c
 pub extern "C" fn ns_sta_encrypt_in_place(hdr: *const u8, hdr_len: u32, frame: *mut u8, payload_len: u32,
                                           cap: u32) -> u32 {
     unsafe {
+        #[cfg(feature = "wpa3")]
+        if let Some(l) = wpa3_ffi::link() {
+            let h = core::slice::from_raw_parts(hdr, hdr_len as usize);
+            return l.seal_data(h, core::slice::from_raw_parts_mut(frame, cap as usize), payload_len as usize) as u32;
+        }
         let Some(sup) = SUP.as_mut() else { return 0 };
         let h = core::slice::from_raw_parts(hdr, hdr_len as usize);
         let f = core::slice::from_raw_parts_mut(frame, cap as usize);
@@ -230,6 +242,11 @@ pub extern "C" fn ns_sta_encrypt_in_place(hdr: *const u8, hdr_len: u32, frame: *
 #[no_mangle]
 pub extern "C" fn ns_sta_decrypt(frame: *const u8, frame_len: u32, out: *mut u8, cap: u32) -> u32 {
     unsafe {
+        #[cfg(feature = "wpa3")]
+        if let Some(l) = wpa3_ffi::link() {
+            let f = core::slice::from_raw_parts(frame, frame_len as usize);
+            return l.open_data(f, core::slice::from_raw_parts_mut(out, cap as usize)).unwrap_or(0) as u32;
+        }
         let Some(sup) = SUP.as_ref() else { return 0 };
         let f = core::slice::from_raw_parts(frame, frame_len as usize);
         let o = core::slice::from_raw_parts_mut(out, cap as usize);
@@ -581,6 +598,11 @@ pub extern "C" fn ns_tcp_slot_inflight(slot: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_sta_get_tk(out: *mut u8) -> u32 {
     unsafe {
+        #[cfg(feature = "wpa3")]
+        if let Some(l) = wpa3_ffi::link() {
+            core::ptr::copy_nonoverlapping(l.tk().as_ptr(), out, 16);
+            return 1;
+        }
         let Some(sup) = SUP.as_ref() else { return 0 };
         let tk = sup.tk();
         core::ptr::copy_nonoverlapping(tk.as_ptr(), out, 16);

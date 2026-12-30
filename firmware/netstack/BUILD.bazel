@@ -6,6 +6,8 @@ and the protocol parsers are bounded by their input. The library is host-tested
 `examples/` (BLE peripheral, STA client, AP webserver).
 """
 
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
@@ -317,17 +319,54 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# WPA3 (issue #2032), off until it is proven on boards: --//firmware/netstack:wpa3. The C6 only:
+# the C3 has no elliptic curve unit.
+bool_flag(
+    name = "wpa3",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "wpa3_wanted",
+    flag_values = {":wpa3": "True"},
+)
+
+selects.config_setting_group(
+    name = "wpa3_on",
+    match_all = [
+        ":wpa3_wanted",
+        "@embedded//platforms:is_esp32c6",
+    ],
+)
+
+WPA3_SRCS = select({
+    ":wpa3_on": ["examples/wpa3_ffi.rs"],
+    "//conditions:default": [],
+})
+
+WPA3_FEATURES = select({
+    ":wpa3_on": ["wpa3"],
+    "//conditions:default": [],
+})
+
+WPA3_DEPS = select({
+    ":wpa3_on": ["//firmware/sae"],
+    "//conditions:default": [],
+})
+
 # wifi_sta_ffi / wifi_sta_driver — M2: live STA association over the heapless MAC.
 rust_static_library(
     name = "wifi_sta_ffi",
-    srcs = ["examples/wifi_sta_ffi.rs"],
+    srcs = ["examples/wifi_sta_ffi.rs"] + WPA3_SRCS,
+    crate_features = WPA3_FEATURES,
     crate_name = "wifi_sta_ffi",
+    crate_root = "examples/wifi_sta_ffi.rs",
     edition = "2021",
     target_compatible_with = _C6,
     deps = [
         ":netstack",
         "//firmware/bss",
-    ],
+    ] + WPA3_DEPS,
 )
 
 # The same FFI with two TCP server slots (concurrent wss clients): the P4's C6 front end
@@ -336,8 +375,8 @@ rust_static_library(
 # heap (firmware-v1.19.0's P4 updates rolled back).
 rust_static_library(
     name = "wifi_sta_ffi_frontend",
-    srcs = ["examples/wifi_sta_ffi.rs"],
-    crate_features = ["sessions2"],
+    srcs = ["examples/wifi_sta_ffi.rs"] + WPA3_SRCS,
+    crate_features = ["sessions2"] + WPA3_FEATURES,
     # Its own crate name: the archive is named after it, and :wifi_sta_ffi's would collide.
     crate_name = "wifi_sta_ffi_frontend",
     crate_root = "examples/wifi_sta_ffi.rs",
@@ -346,7 +385,7 @@ rust_static_library(
     deps = [
         ":netstack",
         "//firmware/bss",
-    ],
+    ] + WPA3_DEPS,
 )
 
 cc_binary(

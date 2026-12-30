@@ -130,6 +130,30 @@ static void test_unarmed_or_cancelled_never_reports() {
   assert(!w.reported() && !w.take_clear_on_lease());
 }
 
+// WPA3 says outright that the password is another one: two in a row report it, too.
+static void test_refused_outright() {
+  PskRejectWatch w;
+  assert(w.on_refused() == A::kNone);  // no Improv join to tell
+  w.on_fresh_join(0);
+  assert(w.on_refused() == A::kAbandon);
+  assert(w.on_refused() == A::kReportRejected);
+  assert(w.on_refused() == A::kNone);
+  assert(w.take_clear_on_lease());
+}
+
+// A network this board can't join is reported at once, once, and only to an Improv join.
+static void test_unsupported() {
+  PskRejectWatch w;
+  assert(!w.on_unsupported());
+  w.on_fresh_join(0);
+  assert(w.on_unsupported());
+  assert(!w.on_unsupported());
+  assert(w.on_refused() == A::kNone);
+  assert(w.take_clear_on_lease());
+  w.on_fresh_join(1);
+  assert(w.on_unsupported());
+}
+
 // A fresh join (the corrected SendWifi) re-arms from scratch, even after a report.
 static void test_fresh_join_rearms() {
   PskRejectWatch w;
@@ -268,6 +292,8 @@ int main(int argc, char **argv) {
           {"lost_m3_is_not_a_rejection", test_lost_m3_is_not_a_rejection},
           {"session_without_m2_is_neutral", test_session_without_m2_is_neutral},
           {"unarmed_or_cancelled_never_reports", test_unarmed_or_cancelled_never_reports},
+          {"refused_outright", test_refused_outright},
+          {"unsupported", test_unsupported},
           {"fresh_join_rearms", test_fresh_join_rearms},
           {"quick_window_is_wrap_safe", test_quick_window_is_wrap_safe},
           {"last_good_network_fallback", test_last_good_network_fallback},

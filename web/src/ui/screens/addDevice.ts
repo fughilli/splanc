@@ -289,7 +289,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
         `The device didn't join the network. ${NEEDS_PASSWORD} Enter the password, or choose another network.`,
         "error",
       );
-    } else if (kind === "wrong-password" || kind === "not-found") {
+    } else if (kind === "wrong-password" || kind === "not-found" || kind === "unsupported-network") {
       setStatus(msg(e), "error");
     } else if (kind === "timeout") {
       setStatus(
@@ -303,7 +303,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
       status.textContent += ` ${STILL_BY_BLUETOOTH}`;
       ssidInput.before(status);
     }
-    const fix = kind === "not-found" ? ssidInput : passInput;
+    const fix = kind === "not-found" || kind === "unsupported-network" ? ssidInput : passInput;
     // For a lamp the user has, what happened matters first: a phone's keyboard, open for the
     // field to fix, would cover it.
     if (!opts.known) {

@@ -53,6 +53,10 @@ export const JOIN_FAILURE_NOT_FOUND = 0x01;
 export const JOIN_FAILURE_PASSWORD_REJECTED = 0x02;
 /** The password was rejected and the device is going back to the network it was on. */
 export const JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK = 0x03;
+/** The network wants a user name as well (802.1X). */
+export const JOIN_FAILURE_ENTERPRISE = 0x04;
+/** No password at all, or a kind of security the device doesn't speak. */
+export const JOIN_FAILURE_UNSUPPORTED = 0x05;
 
 /** What went wrong with a provisioning attempt, for the UI to react to. */
 export type ImprovFailureKind =
@@ -60,6 +64,8 @@ export type ImprovFailureKind =
   | "wrong-password"
   /** The network isn't on the air where the device can hear it (reason 0x01). */
   | "not-found"
+  /** A kind of network the device can't join (reasons 0x04, 0x05). */
+  | "unsupported-network"
   /** UNABLE_TO_CONNECT without a reason (older firmware). */
   | "unable-to-connect"
   /** No answer within the join timeout. */
@@ -106,6 +112,21 @@ export function improvErrorFromState(bytes: Uint8Array, ssid: string): ImprovErr
     return new ImprovError(
       "not-found",
       `The device can't find "${ssid}". Check the network name, and that it's a 2.4 GHz network in range.`,
+      code,
+    );
+  }
+  if (code === ERROR_UNABLE_TO_CONNECT && reason === JOIN_FAILURE_ENTERPRISE) {
+    return new ImprovError(
+      "unsupported-network",
+      `"${ssid}" needs a user name as well as a password, and the device can't join networks like that. ` +
+        `Choose a network that needs only a password.`,
+      code,
+    );
+  }
+  if (code === ERROR_UNABLE_TO_CONNECT && reason === JOIN_FAILURE_UNSUPPORTED) {
+    return new ImprovError(
+      "unsupported-network",
+      `The device can't join "${ssid}": it only joins networks with a WPA2 or WPA3 password.`,
       code,
     );
   }

@@ -43,6 +43,8 @@ enum {
   IMPROV_JOIN_FAILURE_PASSWORD_REJECTED = 0x02,  // the AP refused our 4-way M2 (psk_reject.h)
   // ... and the board is going back to its previous network (psk_reject.h LastGoodNetwork)
   IMPROV_JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK = 0x03,
+  IMPROV_JOIN_FAILURE_ENTERPRISE = 0x04,   // the network wants a user name, too (802.1X)
+  IMPROV_JOIN_FAILURE_UNSUPPORTED = 0x05,  // no password at all, or a kind we don't speak
 };
 
 static inline uint8_t improv_checksum_(const uint8_t *p, size_t n) {

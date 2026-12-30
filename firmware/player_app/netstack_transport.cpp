@@ -577,6 +577,64 @@ int mgmt_hdr(uint8_t *f, uint8_t fc) {
   put_seq(f); n += 2;
   return n;
 }
+#if defined(LM_WPA3)
+// WPA3 (//firmware/sae, wpa3_ffi.rs): the join sequence and the link live there; this file
+// carries the frames. The state is on the heap, from the first try to join until a WPA2 lease
+// or, on WPA3, for the link's life.
+extern "C" {
+uint32_t ns_wpa3_size(void);
+void ns_wpa3_target(uint8_t *mem, const uint8_t *ap, const uint8_t *own, const char *ssid, uint32_t ssid_len,
+                    const char *pass, uint32_t pass_len);
+uint8_t *ns_wpa3_end(void);
+void ns_wpa3_beacon(const uint8_t *ies, uint32_t len);
+uint32_t ns_wpa3_poll(uint32_t now_ms, uint8_t *out);
+uint32_t ns_wpa3_on_auth(uint32_t now_ms, const uint8_t *body, uint32_t len, uint8_t *out);
+uint32_t ns_wpa3_mode(void);
+void ns_wpa3_ended(uint32_t now_ms);
+void ns_wpa3_leased(void);
+uint32_t ns_wpa3_elements(uint8_t *out);
+uint32_t ns_wpa3_on_eapol(const uint8_t *f, uint32_t len, uint8_t *out, uint32_t cap);
+uint32_t ns_wpa3_on_mgmt(uint32_t now_ms, const uint8_t *f, uint32_t len, uint8_t *out);
+uint32_t ns_wpa3_goodbye(uint32_t reason, uint8_t *out);
+uint32_t ns_wpa3_verdict(void);
+uint32_t ns_wpa3_have(void);
+uint32_t ns_wpa3_deriving(void);
+
+// The chip's elliptic curve unit (the IDF's ecc_impl.h; not on this file's include path).
+typedef struct {
+  uint8_t x[32], y[32];  // little-endian
+  unsigned len;
+} LmEccPoint;
+int esp_ecc_point_multiply(const LmEccPoint *point, const uint8_t *scalar, LmEccPoint *result, bool verify_first);
+
+struct NsWpa3Part {
+  const uint8_t *p;
+  uint32_t n;
+};
+void ns_wpa3_sha256(const NsWpa3Part *parts, uint32_t n, uint8_t *out) {
+  mbedtls_sha256_context h;
+  mbedtls_sha256_init(&h);
+  mbedtls_sha256_starts(&h, 0);
+  for (uint32_t i = 0; i < n; i++) mbedtls_sha256_update(&h, parts[i].p, parts[i].n);
+  mbedtls_sha256_finish(&h, out);
+  mbedtls_sha256_free(&h);
+}
+int32_t ns_wpa3_ecc_mul(const uint32_t *k, const uint32_t *px, const uint32_t *py, uint32_t *ox, uint32_t *oy) {
+  LmEccPoint p, r = {};
+  memcpy(p.x, px, 32);
+  memcpy(p.y, py, 32);
+  p.len = 32;
+  if (esp_ecc_point_multiply(&p, (const uint8_t *)k, &r, true) != 0) return -1;
+  uint8_t any = 0;
+  for (int i = 0; i < 32; i++) any |= r.x[i] | r.y[i];
+  memcpy(ox, r.x, 32);
+  memcpy(oy, r.y, 32);
+  return any ? 0 : -1;
+}
+void ns_wpa3_random(uint8_t *out, uint32_t n) { esp_fill_random(out, n); }
+}
+#endif
+
 int build_auth(uint8_t *f) {
   int n = mgmt_hdr(f, 0xb0);
   f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x01; f[n++] = 0x00; f[n++] = 0x00; f[n++] = 0x00;
@@ -626,7 +684,11 @@ int build_assoc(uint8_t *f) {
   // "assoc status=41" seen against a home network.
   const uint8_t rsn[] = {0x30, 0x14, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00,
                          0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x00};
-  memcpy(f + n, rsn, sizeof(rsn)); n += sizeof(rsn);
+#if defined(LM_WPA3)
+  if (ns_wpa3_mode() == 2) n += ns_wpa3_elements(f + n);
+  else
+#endif
+  { memcpy(f + n, rsn, sizeof(rsn)); n += sizeof(rsn); }
   // WMM Information Element (WFA OUI 00-50-f2, OUI-type 2, subtype 0, version 1, QoS
   // Info 0). Without it the AP admits us as a legacy non-QoS STA; with it we're a QoS
   // STA, which is what lets us send QoS Data frames the AP will bridge (real clients
@@ -1025,6 +1087,10 @@ static bool mgmt_send_acked(uint8_t *f, uint32_t n, int tries) {
 // Goodbye to the AP for OUR_MAC's association: disassoc (reason 8) + deauth (reason 3),
 // each until ACKed (up to 3 attempts). Returns how many of the two the AP ACKed.
 static int send_goodbye() {
+#if defined(LM_WPA3)
+  uint8_t pf[64];  // the AP believes only a protected one
+  if (const uint32_t pn = ns_wpa3_goodbye(3, pf)) return mgmt_send_acked(pf, pn, 3) ? 2 : 0;
+#endif
   uint8_t f[32];
   int n = build_disassoc(f);
   int acked = mgmt_send_acked(f, (uint32_t)n, 3) ? 1 : 0;
@@ -3425,6 +3491,16 @@ static bool ap_drop_ignore(const uint8_t *rx, uint32_t n) {
   return true;
 }
 
+// These credentials won't join: tell the Improv central why. D-74: a board with a previous
+// network goes back to it (netstack_loop, next pass).
+static void join_failed_for_good(uint32_t now_ms, uint8_t reason, uint8_t reason_fell_back) {
+  g_fallback_pending = g_last_good.fallback_for(g_ssid, g_pass);
+  improv_ble_set_join_error(g_fallback_pending ? reason_fell_back : reason);
+  g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
+  improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
+  g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
+}
+
 // Act on the Improv wrong-password watch (psk_reject.h). kAbandon: the caller re-drives
 // the join from auth (this 4-way session is lost; the AP would only re-send M1 until its
 // own deauth). kReportRejected: also tell the Improv central — error UNABLE_TO_CONNECT +
@@ -3440,13 +3516,8 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
                   (unsigned long)now_ms, (unsigned long)g_psk_watch.rejected_sessions());
     return;
   }
-  // D-74: a board with a previous network goes back to it (netstack_loop, next pass).
-  g_fallback_pending = g_last_good.fallback_for(g_ssid, g_pass);
-  improv_ble_set_join_error(g_fallback_pending ? IMPROV_JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK
-                                               : IMPROV_JOIN_FAILURE_PASSWORD_REJECTED);
-  g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
-  improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
-  g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
+  join_failed_for_good(now_ms, IMPROV_JOIN_FAILURE_PASSWORD_REJECTED,
+                       IMPROV_JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK);
   Console().printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
                 "UNABLE_TO_CONNECT\n", (unsigned long)now_ms, g_ssid,
                 (unsigned long)g_psk_watch.rejected_sessions(),
@@ -3475,6 +3546,190 @@ static void fall_back_to_last_good(uint32_t now_ms) {
   join_target_changed();
   ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass, strlen(g_pass));
 }
+
+#if defined(LM_WPA3)
+static uint32_t g_wpa3_up_ms = 0;
+// A mixed network whose WPA3 link gets no address in this time: WPA2's turn.
+constexpr uint32_t kWpa3NoLeaseMs = 20000;
+
+static void wpa3_free() { free(ns_wpa3_end()); }
+
+// The link is over (`why` 0: the AP doesn't answer any more): join again, as after a
+// deauthentication on WPA2.
+static void wpa3_lost(St &st, uint32_t &t, uint32_t reason) {
+  Console().printf("[t=%lu] *** WiFi: the WPA3 link is over (reason=%u) — re-joining ***\n",
+                   (unsigned long)millis(), (unsigned)reason);
+  if (lm_incident_capture) lm_incident_capture(lm_incident::kWifiLost, "wpa3", 0, (uint8_t)reason);
+  st = AUTH;
+  t = 0;
+  g_leased = false;
+  g_rx_shed_ok = false;
+  g_tcp_started = false;
+  if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, (int32_t)reason);
+  else g_s->bio_tx = g_s->bio_rx = 0;
+}
+
+// A wrong password goes the way of a refused 4-way message 2 (psk_reject.h).
+static void wpa3_password_refused() {
+  const lm_join::PskRejectWatch::Action a = g_psk_watch.on_refused();
+  if (a == lm_join::PskRejectWatch::Action::kReportRejected) psk_reject_act(a);
+}
+
+// Send the Authentication frame whose body is at g_txf + 24.
+static bool wpa3_send_auth(uint32_t body) {
+  return mgmt_send_acked(g_txf, (uint32_t)mgmt_hdr(g_txf, 0xb0) + body, 3);
+}
+
+// Without an association, every pass: what to do now (ns_wpa3_poll). The password element
+// is derived in steps, a few ms per pass and below the loop's own priority, so an effect
+// keeps its frame rate. `ended`: a join or link just ended.
+static uint32_t wpa3_poll(bool ended) {
+  const uint32_t now = (uint32_t)millis();
+  if (ended) {
+    const uint32_t v = ns_wpa3_verdict();
+    ns_wpa3_ended(now);
+    if (v >> 28 & 1) wpa3_password_refused();
+  }
+  uint8_t *mem = nullptr;
+  if (!ns_wpa3_have()) {
+    mem = (uint8_t *)heap_caps_calloc(1, ns_wpa3_size(), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!mem) return 1;  // no room: the WPA2 way
+  }
+  ns_wpa3_target(mem, g_bssid, OUR_MAC, g_ssid, strlen(g_ssid), g_pass, strlen(g_pass));
+  const UBaseType_t prio = uxTaskPriorityGet(nullptr);
+  if (prio > tskIDLE_PRIORITY + 1) vTaskPrioritySet(nullptr, prio - 1);
+  uint32_t r;
+  const uint32_t t0 = (uint32_t)esp_timer_get_time();
+  do r = ns_wpa3_poll(now, g_txf + 24);
+  while (r == 0 && ns_wpa3_deriving() && (uint32_t)esp_timer_get_time() - t0 < 8000);
+  vTaskPrioritySet(nullptr, prio);
+  static uint32_t said = 1;
+  const uint32_t v = ns_wpa3_verdict();
+  if (r != 0 && (r == 1) != (said == 1)) {
+    if (r != 1) Console().printf("[t=%lu] [join] WPA3: authenticating\n", (unsigned long)now);
+    else if (v >> 29 & 1)
+      Console().printf("[t=%lu] [join] WPA3 failed (why=%u status=%u) -> WPA2\n", (unsigned long)now,
+                       (unsigned)(v >> 16 & 0xff), (unsigned)(v & 0xffff));
+    said = r == 1 ? 1 : 2;
+  }
+  // The tries go on regardless: nothing that joined before may stop trying.
+  static uint32_t said_kind = 0;
+  const uint32_t u = v >> 24 & 15;
+  if (u != said_kind && u != 0)
+    Console().printf("[t=%lu] [join] \"%s\": not a network we can join (kind %u)\n", (unsigned long)now,
+                     g_ssid, (unsigned)u);
+  said_kind = u;
+  if (u != 0 && g_psk_watch.on_unsupported()) {
+    const uint8_t why = u == 1 ? IMPROV_JOIN_FAILURE_ENTERPRISE : IMPROV_JOIN_FAILURE_UNSUPPORTED;
+    join_failed_for_good(now, why, why);
+  }
+  return r;
+}
+
+// A frame from our AP. True: it was WPA3's, nothing more to do with it.
+static bool wpa3_rx(const uint8_t *rx, uint32_t n, St &st, uint32_t &t) {
+  const uint8_t fc = rx[0];
+  if ((fc == 0x80 || fc == 0x50) && st != DONE) {
+    if (n > 36) ns_wpa3_beacon(rx + 36, n - 36);
+    return false;
+  }
+  const uint32_t mode = ns_wpa3_mode();
+  if (mode == 0) return false;
+  const uint32_t now = (uint32_t)millis();
+  if (mode == 1) {
+    if (fc != 0xb0 || st != AUTH || (g_deaf_factory && g_mac_step == lm_join::MacStep::kFactory)) return false;
+    g_authw.on_auth_response();
+    g_improv_scan.on_ap_answered();
+    if (g_latch_known && !g_scan_matched) {
+      g_scan_matched = true;
+      mark_seen();
+    }
+    const uint32_t r = ns_wpa3_on_auth(now, rx + 24, n - 24, g_txf + 24);
+    if (r >> 16) {
+      wpa3_send_auth(r & 0xffff);
+    } else if (r == 2) {
+      Console().printf("[t=%lu] [join] WPA3: password accepted -> assoc\n", (unsigned long)millis());
+      mgmt_send_acked(g_txf, (uint32_t)build_assoc(g_txf), 3);  // (not on the stack: this runs deep)
+      st = ASSOC;
+      t = millis();
+      g_assocw.start((uint32_t)t);
+    } else if (const uint32_t v = ns_wpa3_verdict(); (v >> 16 & 0xff) == 1 && !(v >> 30 & 1) && ns_wpa3_mode() == 0) {
+      Console().printf("[t=%lu] [join] WPA3: another password\n", (unsigned long)now);
+      wpa3_password_refused();
+    }
+    return true;
+  }
+  if (mode == 2 && fc == 0x10 && st == ASSOC && n >= 30) {
+    const uint16_t status = rx[26] | (rx[27] << 8);
+    if (status == 0) return false;
+    Console().printf("[t=%lu] [join] WPA3: assoc status=%u\n", (unsigned long)now, status);
+    // 30: the AP still holds a protected association for us (a restart) and is asking that
+    // one first. The request goes out again each second (AssocWatch).
+    if (status != 30) st = AUTH;
+    return true;
+  }
+  const bool to_us = memcmp(rx + 4, OUR_MAC, 6) == 0;
+  if ((fc & 0x0c) == 0x08 && !(rx[1] & 0x40) && to_us && (st == FOURWAY || (st == DONE && mode >= 3))) {
+    const uint8_t *eb;
+    const int el = eapol_body(rx, n, &eb);
+    if (el <= 4) return st == FOURWAY;
+    uint8_t *const reply = g_txf + 256;
+    const uint32_t r = ns_wpa3_on_eapol(eb, (uint32_t)el, reply, 160);
+    const uint32_t code = r >> 16, rl = r & 0xffff;
+    if (code == 1 || code == 2) {
+      mgmt_send_acked(g_txf, (uint32_t)build_eapol_data(g_txf, reply, (int)rl), 3);
+    }
+    if (code == 2) {
+      st = DONE;
+      g_wpa3_up_ms = millis();
+      g_authw.on_joined();
+      g_psk_watch.on_m3();
+      install_hw_key();
+      Console().printf("[t=%lu] *** WPA3 LINK UP (protected management frames: %s) ***\n",
+                       (unsigned long)millis(), ns_wpa3_mode() == 4 ? "yes" : "no");
+    } else if (code == 3) {
+      Console().printf("[t=%lu] [join] WPA3: the AP's handshake contradicts its beacon\n", (unsigned long)now);
+      st = AUTH;
+    }
+    return true;
+  }
+  if (mode == 4 && st == DONE && (fc == 0xc0 || fc == 0xa0 || fc == 0xd0)) {
+    uint8_t out[64];
+    const uint32_t r = ns_wpa3_on_mgmt(now, rx, n, out);
+    if (r >> 16 == 1) mgmt_send_acked(out, r & 0xffff, 3);
+    if (r >> 16 == 2) wpa3_lost(st, t, r & 0xffff);
+    return true;
+  }
+  return false;
+}
+
+// Every pass with a link up.
+static void wpa3_tick(St &st, uint32_t &t) {
+  static bool leased = false;
+  const uint32_t mode = ns_wpa3_mode();
+  if (st != DONE) {
+    leased = false;
+    return;
+  }
+  if (g_leased && !leased) {
+    leased = true;
+    ns_wpa3_leased();
+    Console().printf("[t=%lu] [join] joined with %s\n", (unsigned long)millis(), mode >= 3 ? "WPA3" : "WPA2");
+    if (mode == 0) wpa3_free();  // the next join starts afresh, WPA3 first
+  }
+  if (mode < 3) return;
+  const uint32_t now = (uint32_t)millis();
+  uint8_t out[64];
+  const uint32_t r = ns_wpa3_on_mgmt(now, nullptr, 0, out);
+  if (r >> 16 == 1) mgmt_send_acked(out, r & 0xffff, 1);
+  if (r >> 16 == 2) {
+    wpa3_lost(st, t, 0);
+  } else if (!g_leased && !leased && (ns_wpa3_verdict() >> 30 & 1) && now - g_wpa3_up_ms > kWpa3NoLeaseMs) {
+    send_goodbye();
+    wpa3_lost(st, t, 0);
+  }
+}
+#endif
 
 // One TCP server slot, the selected one (g_s): its state edges, the load-shedding and
 // takeover verdicts, the reclaim gates, then the TLS handshake / WS pump / re-listen. Every
@@ -4020,6 +4275,9 @@ void netstack_loop() {
     g_inc_rx_ms = millis();  // the incident ring's link clocks (incident_ring.h)
     if (rx[0] == 0x80) g_inc_beacon_ms = g_inc_rx_ms;
     if (g_rx_hw_ok) g_inc_rssi = g_rx_rssi;
+#if defined(LM_WPA3)
+    if (wpa3_rx(rx, n, st, t)) continue;
+#endif
     if (rx[0] == 0xb0 && st == AUTH && g_deaf_factory && g_mac_step == lm_join::MacStep::kFactory) {
       // WIFI DEAF (fault injection): this answer "never arrived".
     } else if (rx[0] == 0xb0 && st == AUTH) { // auth resp
@@ -4711,7 +4969,21 @@ void netstack_loop() {
   const bool may_auth = g_creds_ready && auth_target && autonomous((uint32_t)millis()) &&
                         !g_reject_report_ms;
   g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
-  if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
+#if defined(LM_WPA3)
+  wpa3_tick(st, t);
+  static St w3_was = AUTH;
+  const uint32_t w3 = st == AUTH && may_auth && !g_hop.active() ? wpa3_poll(w3_was != AUTH) : 1;
+  // Where WPA2 comes next, an unanswered WPA3 try says nothing about our MAC: only the WPA2
+  // tries count for the ladder below, or a network with broken WPA3 would cost the lamp its
+  // address.
+  const bool w3_mixed = w3 >> 16 && (ns_wpa3_verdict() >> 30 & 1);
+  if (st != AUTH || (may_auth && !g_hop.active())) w3_was = st;
+#else
+  constexpr uint32_t w3 = 1;
+  constexpr bool w3_mixed = false;
+#endif
+  const bool sae = w3 >> 16;  // a WPA3 frame is waiting at g_txf + 24
+  if (st == AUTH && may_auth && !g_hop.active() && (sae || (w3 == 1 && ns_pmk_ready() && millis() - t > 200))) {
     uint32_t now_ms = (uint32_t)millis();
     // The MAC ladder (join_guard.h): factory, then the device's alternate, then random. A
     // random MAC is new to every AP: nothing stale to say goodbye to or to fall back from.
@@ -4739,7 +5011,8 @@ void netstack_loop() {
     }
     // Only when a scan actually saw the AP: an absent AP (powered off, still booting) isn't
     // ignoring our MAC, so it must not cost the board its stable MAC/IP once it is back.
-    if (ladder && g_scan_matched && (g_force_giveup || g_authw.fall_back(now_ms))) {
+    const lm_join::MacStep step0 = g_mac_step;
+    if (ladder && !w3_mixed && g_scan_matched && (g_force_giveup || g_authw.fall_back(now_ms))) {
       g_force_giveup = false;
       const uint32_t waited = g_authw.waited_ms(now_ms);
       const uint32_t tries = g_authw.tries(), acked = g_authw.acked();
@@ -4766,9 +5039,15 @@ void netstack_loop() {
     // ACK-expected, one attempt (re-sent every 200 ms anyway): the count says whether an
     // unanswered auth reached the AP at all.
     t = millis();
+#if defined(LM_WPA3)
+    const bool auth_acked = sae ? g_mac_step == step0 && wpa3_send_auth(w3 & 0xffff)  // (else it is for the old MAC)
+                                : mgmt_send_acked(f, (uint32_t)build_auth(f), 1);
+#else
     int a = build_auth(f);
     const bool auth_acked = mgmt_send_acked(f, (uint32_t)a, 1);
-    g_authw.on_auth_sent(now_ms, auth_acked);
+#endif
+    if (!w3_mixed) g_authw.on_auth_sent(now_ms, auth_acked);
+    (void)step0;
   }
 
   // Join watchdog: auth is re-sent every 200ms above. A lost Association Request/Response

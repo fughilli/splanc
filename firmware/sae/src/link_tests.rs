@@ -5,12 +5,12 @@ use crate::rsn::{sta_elements, STA_ELEMENTS_MAX};
 use crate::soft::Soft;
 use ledmapper_netstack::ccmp::ccmp_encap;
 
-const AP: Mac = [2, 0, 0, 0, 0, 1];
-const STA: Mac = [2, 0, 0, 0, 0, 2];
+pub(crate) const AP: Mac = [2, 0, 0, 0, 0, 1];
+pub(crate) const STA: Mac = [2, 0, 0, 0, 0, 2];
 const PMK: [u8; 32] = [7; 32];
 /// RSN: CCMP, SAE, management frame protection required; RSNX: hash-to-element.
-const RSN: [u8; 28] = [48, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0xcc, 0, 0, 0, 0, 0x0f, 0xac, 6];
-const RSNX: [u8; 3] = [244, 1, 0x20];
+pub(crate) const RSN: [u8; 28] = [48, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0xcc, 0, 0, 0, 0, 0x0f, 0xac, 6];
+pub(crate) const RSNX: [u8; 3] = [244, 1, 0x20];
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -33,7 +33,8 @@ fn cmac_vectors() {
 }
 
 /// The AP's side.
-struct Ap {
+pub(crate) struct Ap {
+    pub(crate) pmk: [u8; 32],
     ptk: [u8; 48],
     anonce: [u8; 32],
     replay: u64,
@@ -46,8 +47,8 @@ struct Ap {
 }
 
 impl Ap {
-    fn new() -> Ap {
-        Ap { ptk: [0; 48], anonce: [0xa5; 32], replay: 0, pn: 0, gtk: [0x61; 16], igtk: [0x16; 16], ipn: 0, rsc: 0 }
+    pub(crate) fn new() -> Ap {
+        Ap { pmk: PMK, ptk: [0; 48], anonce: [0xa5; 32], replay: 0, pn: 0, gtk: [0x61; 16], igtk: [0x16; 16], ipn: 0, rsc: 0 }
     }
     fn k(&self, i: usize) -> [u8; 16] {
         self.ptk[16 * i..16 * i + 16].try_into().unwrap()
@@ -72,21 +73,21 @@ impl Ap {
         }
         f
     }
-    fn m1(&mut self) -> Vec<u8> {
+    pub(crate) fn m1(&mut self) -> Vec<u8> {
         let n = self.anonce;
         self.frame(PAIRWISE | ACK, n, &[])
     }
     /// Message 2: derive, check its code and what it says the station asked for.
-    fn on_m2(&mut self, f: &[u8], asked: &[u8]) {
+    pub(crate) fn on_m2(&mut self, f: &[u8], asked: &[u8]) {
         let snonce: [u8; 32] = f[17..49].try_into().unwrap();
         let mut c = [AP, STA].concat();
         let (lo, hi) = if self.anonce < snonce { (self.anonce, snonce) } else { (snonce, self.anonce) };
         c.extend([lo, hi].concat());
-        kdf::<Soft>(&PMK, b"Pairwise key expansion", &c, &mut self.ptk);
+        kdf::<Soft>(&self.pmk, b"Pairwise key expansion", &c, &mut self.ptk);
         self.check(f);
         assert_eq!(&f[99..], asked);
     }
-    fn check(&self, f: &[u8]) {
+    pub(crate) fn check(&self, f: &[u8]) {
         let mut z = f.to_vec();
         z[81..97].fill(0);
         assert_eq!(cmac(&self.k(0), &[&z])[..], f[81..97], "the reply's code");
@@ -122,7 +123,7 @@ impl Ap {
         }
         k
     }
-    fn m3(&mut self, elements: &[u8], igtk: bool) -> Vec<u8> {
+    pub(crate) fn m3(&mut self, elements: &[u8], igtk: bool) -> Vec<u8> {
         let d = self.wrap(&[elements, &self.keys(igtk)].concat());
         let n = self.anonce;
         self.frame(PAIRWISE | ACK | MIC | SECURE | INSTALL | ENCRYPTED, n, &d)
@@ -131,7 +132,7 @@ impl Ap {
         let d = self.wrap(&self.keys(true));
         self.frame(ACK | MIC | SECURE | ENCRYPTED, [0; 32], &d)
     }
-    fn mgmt(&mut self, fc0: u8, body: &[u8]) -> Vec<u8> {
+    pub(crate) fn mgmt(&mut self, fc0: u8, body: &[u8]) -> Vec<u8> {
         self.pn += 1;
         let mut f = vec![fc0, 0x40, 0, 0];
         f.extend([STA, AP, AP].concat());

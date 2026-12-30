@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod join;
 pub mod link;
 pub mod p256;
 pub mod rsn;
