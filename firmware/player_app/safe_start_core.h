@@ -79,13 +79,13 @@ class SafeStart {
   // worked and no setting changed since. `watch`: this board should have a way out; false on a
   // P4 whose C6 never answered (a factory C6, none at all), which only has its crashes counted.
   //
-  // The update loader (has_loader: a loader layout and stored Wi-Fi) is the last step. It has no
-  // Bluetooth and goes back to the app after 5 minutes without an update. `loader_tried`: this
+  // The update loader (has_loader: a loader layout, and it can be reached: ota_app.h) is the
+  // last step. It goes back to the app after 5 minutes without an update. `loader_tried`: this
   // crash streak has visited it already (an NVS note; the glue clears it on a stable start and
   // on a power cut, the user's "switch it off and on"). Back from a visit and still crashing:
   //  - if Bluetooth was usable in the starts since the last decision (kBtUsable), the lamp stays
   //    in the app, reachable over Bluetooth between crashes, rather than spend 5 more minutes
-  //    off Bluetooth for each visit;
+  //    in the loader for each visit;
   //  - if it wasn't, the loader again, without end: the only way in, and it answers as soon as
   //    the stored network is back.
   Start begin(Kept &k, Reset reset, bool remembered, bool watch, bool has_loader,

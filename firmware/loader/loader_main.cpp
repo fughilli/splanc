@@ -8,9 +8,10 @@
 //   decide (firmware/ota boot.rs loader_decide) from the app slot's state, the
 //   resume record, the app's handoff note and the reset reason:
 //   - boot the app (select ota_0 -> it boots pending verify), or
-//   - retry an app the power cut rolled back (once), or
-//   - recovery: join the network with the stored credentials (BLE Improv
-//     provisioning if there are none), serve wss :443 with the device's own TLS
+//   - retry an app a reset rolled back during its verify window (up to 3 times per
+//     install, whatever the reset: counted in NVS before the app is selected), or
+//   - recovery: Bluetooth up (the player service and Improv, as in the app) and join the
+//     network with the stored credentials, serve wss :443 with the device's own TLS
 //     identity, and take an image: ota_begin (signed manifest) -> ota_chunk... ->
 //     ota_finish (read-back SHA-256 against the manifest) -> select the app,
 //     restart. Every chunk is written in place into the app slot; the resume
@@ -45,7 +46,11 @@
 #include "improv_ble.h"
 #include "improv_codec.h"
 #include "netstack_transport.h"
+#include "firmware/loader/idle_return.h"
+#include "firmware/loader/loader_led_core.h"
+#include "firmware/loader/loader_marker.h"
 #include "firmware/loader/ota_kat.h"
+#include "firmware/loader/start_guard.h"
 #include "firmware/player_app/boot_mark.h"
 #include "firmware/player_app/wifi_creds.h"
 
@@ -58,13 +63,24 @@ int32_t loader_mdns_respond(const uint8_t *query, size_t qlen, uint16_t src_port
 int32_t loader_mdns_announce(const uint8_t *ip, uint8_t *out, size_t cap);
 }
 
+extern "C" const __attribute__((section(".rodata_custom_desc"), used)) lm_loader::Marker g_marker = {
+    lm_loader::kMarkerMagic,
+    lm_loader::kMarkerFormat,
+    0,
+    0,
+    lm_loader::version_number(LM_VERSION),
+    lm_loader::kFeatureBle | lm_loader::kFeatureProbe | lm_loader::kFeatureReturns,
+    0,
+};
+
 namespace {
 
 constexpr const char *kFsBase = "/lfs";
 constexpr const char *kFsPartition = "spiffs";
 constexpr const char *kTlsIdentityPath = "/lfs/tls_id.bin";
 constexpr const char *kOtaNs = "splanc_ota";  // keys: see docs/design/ota.md "State"
-constexpr uint32_t kReturnAfterRefusalMs = 30 * 1000;
+// A chunk over Bluetooth has to fit one player frame (ble_ffi.rs PLAYER_FRAME_MAX, 1536).
+constexpr uint32_t kBleMaxChunk = 1024;
 
 Preferences g_ota;
 bool g_fs_ok = false;
@@ -74,9 +90,18 @@ uint32_t g_app_version = 0;     // NVS app_ver: the manifest version installed (
 const char *g_reason = "";      // loader_reason
 char g_last[24] = "";           // last_result
 uint32_t g_loader_version = 0;  // ota_parse_version(LM_VERSION)
-uint32_t g_idle_deadline = 0;   // millis() at which an idle recovery returns to the app (0: never)
+lm_loader::IdleReturn g_return;  // when an idle recovery gives the lamp back to its app
+bool g_wifi_while_app_starts = false;  // boot.rs takes_wifi
+bool g_kiosk = false;           // a public install: no new Wi-Fi over Bluetooth
+bool g_ble = false;             // Bluetooth is up
+bool g_via_ble = false;         // the message being answered came over Bluetooth
 uint32_t g_restart_at = 0;      // a reply is in flight; restart (into the selected app) then
 bool g_restart_pending = false;
+bool g_probe = false;           // started only to show that it starts (OTA_HANDOFF_PROBE)
+bool g_wifi = false;
+bool g_worked = false;
+int g_led = -1;                 // the state LED's pin (loader_led_core.h), -1: none
+lm_board::Board g_board = lm_board::Board::kDefault;
 char g_mac[18];
 char g_name[33];
 // The last refusal, reported in ota_status.error until the next request.
@@ -103,17 +128,12 @@ void log_line(const char *fmt, ...) {
   Serial.printf("[t=%lu] [loader] %s\n", (unsigned long)millis(), buf);
 }
 
-// The app's RTC no-init block (its clock carry, crash counter, boot mark, incident ring):
-// both images start .rtc_noinit at the bottom of LP RAM, and this image has nothing else
-// there, so this array covers the app's block and keeps it out of the loader's heap (which
-// otherwise takes all of LP RAM and writes its control structures over the app's records on
-// every loader boot). Never written here, except the boot mark's stamp.
-RTC_NOINIT_ATTR __attribute__((used, aligned(4))) uint8_t g_app_rtc_keep[lm_bootmark::kKeepBytes];
-
 // A boot of the app that died before finishing (boot_mark.h): stamp what this reset says
 // (reason, the ROM's saved PC) and log it once; the app's next boot reports it again.
 void report_app_boot_mark() {
-  lm_bootmark::Mark *m = lm_bootmark::find(g_app_rtc_keep, sizeof g_app_rtc_keep);
+  unsigned len = 0;
+  uint8_t *keep = loader_app_rtc(&len);  // never written here, except this stamp
+  lm_bootmark::Mark *m = lm_bootmark::find(keep, len);
   if (m == nullptr) return;
   if (!lm_bootmark::loader_stamp(m, (uint8_t)esp_reset_reason(), &g_saved_pc ? g_saved_pc : 0)) return;
   char line[160];
@@ -172,6 +192,7 @@ uint8_t app_state() {
   Serial.flush();
   netstack_prepare_restart();  // keep the MAC (and so the IP) for the app
   delay(50);
+  loader_start_worked();
   esp_restart();
 }
 
@@ -298,7 +319,7 @@ void fill_status(OtaStatusC *s, uint8_t state) {
   s->loader_reason = g_reason;
   s->last_result = g_last;
   s->loader_version = g_loader_version;
-  s->max_chunk = OTA_MAX_CHUNK;
+  s->max_chunk = g_via_ble ? kBleMaxChunk : OTA_MAX_CHUNK;
   s->slot_size = g_app ? g_app->size : 0;
   s->key_epoch = g_keys.epoch;
   s->revoked_keys = g_keys.revoked;
@@ -317,17 +338,44 @@ int reply_refusal(const char *code) {
   return reply_status(OTA_STATE_FAILED);
 }
 
+// Once the reply being sent is on the wire. Asking again doesn't put it off.
+void restart_soon() {
+  if (!g_restart_pending) g_restart_at = millis() + 400;
+  g_restart_pending = true;
+}
+
+// -- the idle return ------------------------------------------------------------------
+
+void idle_return(uint32_t now) {
+  if (g_restart_pending || !g_return.due(now)) return;
+  if (app_image_valid()) {
+    log_line("nothing going on: returning to the app (reason=%s)", g_reason);
+    boot_app(netstack_leased());
+  }
+  if (loader_start() != lm_loader::Start::kAll) {
+    // Here with one radio only, after bad starts: they may have been a weak supply. Try both
+    // again; if that still fails, three starts later this one is back.
+    log_line("no intact app, one radio left out: trying both again");
+    netstack_prepare_restart();
+    loader_start_worked();
+    esp_restart();
+  }
+  log_line("no intact app: staying (reason=%s)", g_reason);
+}
+
 // -- the OTA arms ---------------------------------------------------------------------
 
 // A refused offer during an update handoff: nothing was touched, so give the app back
 // soon rather than after the full idle timeout.
 int refuse_offer(const char *err) {
   if (!ota_session_active() && g_app_bootable && strcmp(g_reason, "update") == 0) {
-    g_idle_deadline = millis() + kReturnAfterRefusalMs;
+    g_return.refused(millis());
   }
   return reply_refusal(err);
 }
 
+// Also from a kiosk, over Bluetooth too: without an intact app, finishing the update is the
+// way back when the lamp's network is gone. It changes neither settings nor the lock.
 int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
   const uint8_t *mf = frame + m.manifest_off;
   if (m.epoch_len > 0) {
@@ -350,7 +398,7 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
     return reply_refusal("flash_error");
   }
   g_app_bootable = false;  // the slot is now the transfer's
-  g_idle_deadline = 0;
+  g_return.offer(millis(), ota_session_version());
   g_error = nullptr;
   log_line("begin version=%lu size=%lu at offset %lu", (unsigned long)ota_session_version(),
            (unsigned long)ota_session_size(), (unsigned long)ota_session_offset());
@@ -379,6 +427,7 @@ int on_chunk(const uint8_t *frame, const OtaClientMsg &m) {
     uint8_t rec[OTA_RESUME_LEN];
     if (ota_session_resume_record(rec)) g_ota.putBytes("job", rec, sizeof rec);
   }
+  g_return.progress(millis(), ota_session_offset());
   g_error = nullptr;
   return reply_status(OTA_STATE_RECEIVING);
 }
@@ -441,9 +490,7 @@ int on_finish() {
   g_error = nullptr;
   int n = reply_status(OTA_STATE_INSTALLED);
   ota_session_reset();
-  // Restart once the reply is on the wire.
-  g_restart_pending = true;
-  g_restart_at = millis() + 400;
+  restart_soon();
   return n;
 }
 
@@ -452,6 +499,7 @@ int dispatch(const uint8_t *in, size_t len) {
   if (ota_parse_client(in, len, &m) != 0) return -1;
   switch (m.arm) {
     case OTA_ARM_HELLO: {
+      g_return.client(millis());
       OtaStatusC s;
       fill_status(&s, ota_session_active() ? OTA_STATE_RECEIVING : OTA_STATE_IDLE);
       char ver[40];
@@ -490,8 +538,7 @@ int dispatch(const uint8_t *in, size_t len) {
         g_ota.putUChar("handoff", OTA_HANDOFF_STAY);  // come back up in recovery
       }
       int n = reply_status(OTA_STATE_REBOOTING);
-      g_restart_pending = true;
-      g_restart_at = millis() + 400;
+      restart_soon();
       return n;
     }
     default:
@@ -646,6 +693,16 @@ bool fs_prepare() {
   return true;
 }
 
+// The app's kiosk record (kiosk_ffi.rs: "KIOS", version, flags bit 0 = on).
+bool kiosk_enabled() {
+  uint8_t b[6] = {};
+  FILE *f = g_fs_ok ? fopen("/lfs/kiosk.cfg", "rb") : nullptr;
+  if (f == nullptr) return false;
+  const size_t n = fread(b, 1, sizeof b, f);
+  fclose(f);
+  return n == sizeof b && memcmp(b, "KIOS", 4) == 0 && (b[5] & 1) != 0;
+}
+
 void identity() {
   uint8_t macb[6] = {0};
   esp_read_mac(macb, ESP_MAC_BT);
@@ -685,8 +742,25 @@ void lm_netstack_osc_rx(const uint8_t *, size_t) {}
 
 int lm_player_ble_reply(const uint8_t *in, size_t len, const uint8_t **reply) {
   *reply = g_tx.data;
-  return dispatch(in, len);
+  g_via_ble = true;
+  const int n = dispatch(in, len);
+  g_via_ble = false;
+  return n;
 }
+
+// Asked by improv_ble_netstack.cpp before it takes Wi-Fi details: true refuses them. A kiosk
+// refuses them as in the app; and while the app starts, it is the app's to take them.
+extern "C" bool lm_kiosk_enabled(void) {
+  if (g_kiosk || (g_app_bootable && !g_wifi_while_app_starts)) {
+    log_line("Wi-Fi details over Bluetooth refused (kiosk=%d reason=%s)", g_kiosk, g_reason);
+    return true;
+  }
+  g_return.client(millis());
+  return false;
+}
+extern "C" void lm_is_loader(void) {}
+// The connect picker's Blink: not in the loader.
+void player_identify_start() {}
 
 int lm_agent_manifest_body(const char *cert_sha256, const uint8_t **body) {
   int n = snprintf(reinterpret_cast<char *>(g_tx.data), sizeof g_tx.data,
@@ -725,6 +799,48 @@ bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
   return ok;
 }
 
+// The board's own pins (the XIAO's RF switch and antenna), before the radios start, as the
+// app drives them: without them its Wi-Fi and Bluetooth hardly reach out of the lamp.
+void board_pins() {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  const String b = p.getString("board", "");
+  p.end();
+  lm_board::Board parsed;
+  if (b.length() > 0 && lm_board::parse(b.c_str(), b.length(), &parsed)) g_board = parsed;
+  lm_board::PinLevel pins[4];
+  const size_t n = lm_board::boot_pins(g_board, pins, 4);
+  for (size_t i = 0; i < n; i++) {
+    const gpio_num_t g = (gpio_num_t)pins[i].gpio;
+    gpio_reset_pin(g);
+    gpio_set_pull_mode(g, GPIO_FLOATING);
+    gpio_set_level(g, (uint32_t)pins[i].level);
+    gpio_set_direction(g, GPIO_MODE_OUTPUT);
+  }
+}
+
+// After the radios are up: whatever the LED does, the ways in are there.
+void led_begin(bool app_intact) {
+  Preferences p;
+  if (!p.begin("ledmapper", true)) return;
+  // Nothing stored: the app runs on its build's defaults, and this loader can't tell which
+  // build that was (GPIO20 is the LED on a SuperMini, the microphone on a splanc.mini).
+  const bool stored = p.isKey("hw_gpio0");
+  const int pin = stored ? p.getInt("hw_gpio0", -1) : -1;
+  p.end();
+  g_led = lm_loader::led_pin({app_intact, loader_start_number(), stored, pin, g_board});
+  log_line("led: pin=%d", g_led);
+}
+
+void led_poll(uint32_t now) {
+  static uint8_t shown = 0;
+  if (g_led < 0) return;
+  const uint8_t v = lm_loader::led_level(ota_session_active(), now);
+  if (v == shown) return;
+  shown = v;
+  rgbLedWrite((uint8_t)g_led, v, v, v);
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(50);
@@ -745,7 +861,7 @@ void setup() {
   in.update_incomplete = g_ota.getBytes("job", rec, sizeof rec) == sizeof rec;
   in.handoff = g_ota.getUChar("handoff", OTA_HANDOFF_NONE);
   in.reset = reset_class();
-  in.retry_spent = g_ota.getUChar("retry", 0) != 0;
+  in.retries = g_ota.getUChar("retry", 0);
   g_ota.putUChar("handoff", OTA_HANDOFF_NONE);  // one-shot
   g_app_bootable = in.app == 1;
 
@@ -765,7 +881,7 @@ void setup() {
 
   uint32_t idle = 0;
   const char *reason = "";
-  uint8_t act = ota_loader_decide(&in, &reason, &idle);
+  uint8_t act = ota_loader_decide(&in, &reason, &idle, &g_wifi_while_app_starts);
   uint32_t pending = g_ota.getUInt("pending", 0);
   if ((in.app == 2 || in.app == 3) && pending != 0 && act != 1) {
     // The install we made didn't prove healthy: the bootloader (or the app) rolled it back.
@@ -774,12 +890,20 @@ void setup() {
   }
   if (act == 0) boot_app(false);
   if (act == 1) {
-    log_line("app rolled back by a power cut during its verify window: retrying it once");
-    g_ota.putUChar("retry", 1);
-    boot_app(false);
+    // Counted before the app is selected: a reset during the try can't hand out another one.
+    log_line("app rolled back in its verify window (reset=%u): try %u of %u", in.reset,
+             (unsigned)in.retries + 1, (unsigned)OTA_MAX_APP_RETRIES);
+    if (g_ota.putUChar("retry", (uint8_t)(in.retries + 1)) != 0) boot_app(false);
+    // The settings store is full: a try that can't be counted would be tried without end, and
+    // the lamp never reachable here. So this was the last one: recovery first, then the app.
+    log_line("the try can't be counted: recovery");
+    in.retries = OTA_MAX_APP_RETRIES;
+    act = ota_loader_decide(&in, &reason, &idle, &g_wifi_while_app_starts);
   }
   g_reason = reason;
-  if (idle > 0) g_idle_deadline = millis() + idle;
+  g_probe = in.handoff == OTA_HANDOFF_PROBE && act == 2 && idle == 0;
+  // (idle 0: a probe that can't return at once)
+  g_return.begin(millis(), idle != 0 ? idle : lm_loader::IdleReturn::kIdleMs);
   log_line("recovery: reason=%s last=%s", g_reason, g_last);
 
   // Recovery: the network, then wait for an image.
@@ -795,37 +919,70 @@ void setup() {
     pass = p.getString("pass", "");
     p.end();
   }
-  // No BLE in the loader (improv_ble_none.cpp): Wi-Fi comes from the stored credentials or
-  // a wired-console PROV line.
-  device_cert_begin(g_mac, g_fs_ok ? &kTlsStore : nullptr);
-  netstack_restore_credentials(ssid.c_str(), pass.c_str());
-  netstack_setup();
-  log_line("serving: fs=%d creds=%d", g_fs_ok, ssid.length() > 0);
+  g_kiosk = kiosk_enabled();
+  board_pins();
+  // Bluetooth first: its controller has to be up before the netstack takes the MAC over.
+  const lm_loader::Start start = loader_start();
+  if (start != lm_loader::Start::kNoBle) {
+    improv_ble_begin(g_name, 0);
+    g_ble = improv_ble_up();
+  }
+  g_wifi = start != lm_loader::Start::kNoWifi;
+  if (g_wifi) {
+    device_cert_begin(g_mac, g_fs_ok ? &kTlsStore : nullptr);
+    netstack_restore_credentials(ssid.c_str(), pass.c_str());
+    netstack_setup();
+  }
+  log_line("serving: fs=%d creds=%d ble=%d wifi=%d start=%lu heap=%u", g_fs_ok, ssid.length() > 0,
+           g_ble, g_wifi, (unsigned long)loader_start_number(), (unsigned)ESP.getFreeHeap());
+  led_begin(app_image_valid());
+}
+
+// This start worked: the row of failed ones ends, and the app may rely on this loader.
+void note_worked() {
+  if (g_worked) return;
+  g_worked = true;
+  loader_start_worked();
+  const uint32_t me = lm_loader::version_number(LM_VERSION);  // as in the marker
+  if (g_ota.getUInt("ldr_up", 0) != me) g_ota.putUInt("ldr_up", me);
+  if (g_ota.getUInt("ldr_fail", 0) == me) g_ota.remove("ldr_fail");
 }
 
 void loop() {
-  netstack_loop();
+  loader_watchdog_feed();
+  if (g_wifi) {
+    netstack_loop();
+  } else {
+    improv_ble_poll();
+    player_ble_poll();
+  }
   uint32_t now = millis();
+  led_poll(now);
+  // Only with both ways in: ldr_up tells the app that this loader is one.
+  if (now >= lm_loader::kGoodAfterMs && g_ble && g_wifi) note_worked();
+  if (g_probe) {
+    g_probe = false;
+    if (g_ble && g_wifi) note_worked();
+    if (g_app_bootable && app_image_valid()) {
+      log_line("probe: ble=%d wifi=%d, back to the app", g_ble, g_wifi);
+      boot_app(false);
+    }
+  }
   if (g_restart_pending && (int32_t)(now - g_restart_at) >= 0) {
     if (g_app_bootable && g_ota.getUChar("handoff", OTA_HANDOFF_NONE) == OTA_HANDOFF_NONE) {
       boot_app(netstack_leased());
     }
     netstack_prepare_restart();
+    loader_start_worked();
     esp_restart();
   }
-  if (g_idle_deadline != 0 && !ota_session_active() && (int32_t)(now - g_idle_deadline) >= 0) {
-    g_idle_deadline = 0;
-    if (g_app_bootable && app_image_valid()) {
-      log_line("no update arrived: returning to the app");
-      boot_app(netstack_leased());
-    }
-  }
+  idle_return(now);
   static uint32_t last_report = 0;
   if (now - last_report > 5000) {
     last_report = now;
-    log_line("status reason=%s session=%d offset=%lu/%lu leased=%d ws=%d heap=%u",
+    log_line("status reason=%s session=%d offset=%lu/%lu leased=%d ws=%d heap=%u min=%u",
              g_reason, ota_session_active(), (unsigned long)ota_session_offset(),
              (unsigned long)ota_session_size(), netstack_leased(), netstack_ws_open(),
-             (unsigned)ESP.getFreeHeap());
+             (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap());
   }
 }
