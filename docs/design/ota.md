@@ -424,7 +424,20 @@ form.
    `ota_sign check-pub --in firmware/ota/keys/release.pub`. A wrong secret would
    sign images that every loader refuses.
 3. Signs with key id 0 (`tools/ota_release.py`, `--security-version` defaults to 0).
-4. Publishes `esp32c6-netstack-<ver>.ota`, `esp32c6-ota-<ver>.tar` and, when
+4. Puts two loader packages into the C6 bundle, for the app to replace the loader on lamps
+   in use: this release's (`loader_package`) and the way back (`loader_return_package`).
+   The way back is the published loader named in `firmware/ota/loader_return.json`, pinned
+   by its bundle's checksum. It is **never rebuilt**: a build of the same commit differs in
+   its build time and hashes, and lamps must get back exactly what ran in the field.
+   It helps only while the new loader is unproven, half written or failed: a proven one is
+   the lamp's own, and the 1.19.5 loader is then refused (`no_marker`). Every release's
+   loader differs, so most lamps never ran this one: it alone is signed as a published
+   loader (`ota_sign sign --loader --published`), which a lamp takes without a marker or a
+   visit.
+   The written bundle is read back, and the job fails if either package is missing, not
+   signed, or differs from its loader by a byte, if the way back isn't signed as published,
+   or if any other package is.
+5. Publishes `esp32c6-netstack-<ver>.ota`, `esp32c6-ota-<ver>.tar` and, when
    `firmware/ota/keys/epoch.bin` exists, `key-epoch.bin`.
 
 **Test keys:** `keys/test.key` (id 0) and `keys/test_backup.key` (id 1) are
