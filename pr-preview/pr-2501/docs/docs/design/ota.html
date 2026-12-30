@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Firmware updates over the air (split loader + app) - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -695,17 +695,35 @@ previous field release’s loader), so this works without internet.</p>
 <code class="docutils literal notranslate"><span class="pre">firmware/ota/tests/ldr_write.rs</span></code>):</p>
 <ul class="simple">
 <li><p>A loader is proven only by the full proving visit: it started here and reported back
-(<code class="docutils literal notranslate"><span class="pre">ldr_up</span></code>). No write sets it. Writing the lamp’s own loader back doesn’t set it either: its
-write record is dropped, so the lamp is as it came, and only after the whole partition reads
-back as that loader (a cut before that leaves the record, judged half written).</p></li>
-<li><p>An unproven, half-written or failed new loader always takes the return package (the lamp’s
-own loader; only the loader that failed here is refused again).</p></li>
-<li><p>Once a new loader is proven, it is the lamp’s own, and the return package (the 1.19.5
-loader, which has no marker) is refused (<code class="docutils literal notranslate"><span class="pre">no_marker</span></code>): the lamp doesn’t go back to an older
-loader once a newer one has proven itself. The return package is for an unproven or failed
-new loader only.</p></li>
+(<code class="docutils literal notranslate"><span class="pre">ldr_up</span></code>). No write sets it. Writing back the lamp’s own loader, or the return package,
+doesn’t set it either: the write record is dropped, so the lamp is as it came, and only
+after the whole partition reads back as that loader (a cut before that leaves the record,
+judged half written, and the same package is taken again).</p></li>
+<li><p>The return package is the previous release’s loader (1.19.5’s), signed with
+<code class="docutils literal notranslate"><span class="pre">FLAG_PUBLISHED</span></code> (<code class="docutils literal notranslate"><span class="pre">ota_sign</span> <span class="pre">sign</span> <span class="pre">--loader</span> <span class="pre">--published</span></code>; the release check allows it on
+<code class="docutils literal notranslate"><span class="pre">loader_return_package</span></code> only, byte for byte the published loader). A lamp keeps the loader
+of its last cable install, and every published loader differs, so on most lamps the
+1.19.5 loader is not the lamp’s own and has no marker: the flag is what lets it in. It
+counts only when it is covered by the signature (it is part of the signed bytes) and only
+while the loader in place is unproven, half written or failed. A missing or unknown flag
+means not set; no other check (signature, chip, size, layout) is skipped for it.</p></li>
+<li><p>So an unproven, half-written or failed new loader always takes the return package, and the
+lamp’s own loader too. The loader that failed here is refused again (<code class="docutils literal notranslate"><span class="pre">loader_failed_here</span></code>:
+it was written and read back whole, then didn’t start several times, so the same bytes
+would only cost another dark visit); after the return package, the user may offer it
+again, and it is written and visited as any new loader. A failed loader is never visited
+by itself.</p></li>
+<li><p>Once a new loader is proven, it is the lamp’s own, and the return package is refused
+(<code class="docutils literal notranslate"><span class="pre">no_marker</span></code>: the flag doesn’t count over a proven loader): the lamp doesn’t go back to an
+older loader once a newer one has proven itself.</p></li>
 <li><p>A proven loader still takes a newer signed loader, so a fault found later is fixed over the
 air.</p></li>
+<li><p>An offer refused at its first block (for example <code class="docutils literal notranslate"><span class="pre">no_marker</span></code>) has already replaced the
+record, which then no longer says what is in place: unless the partition holds the lamp’s
+own loader, the loader in place counts as half written (never handed over to, never
+visited) until a loader is written. The same holds for a write begun but not started
+(record at block 0) followed by another complete loader by cable: app updates wait for a
+loader written over the air (rare, and that write is always allowed, over any link).</p></li>
 </ul>
 <p><strong>The record against the partition.</strong> A cable install (web flasher) keeps NVS, so the write
 record can outlive the loader it describes. Each start, and before each loader write, the
