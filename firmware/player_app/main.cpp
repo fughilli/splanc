@@ -7403,7 +7403,8 @@ static bool safe_fault_armed(uint8_t kind) {
 }
 static void safe_fault_at(uint8_t kind) {
   if (!safe_fault_armed(kind)) return;
-  Log().printf("[safe] fault %u\n", (unsigned)kind);
+  Serial.printf("[safe] fault %u\n", (unsigned)kind);  // direct: the log task stops with the fault
+  Serial.flush();
   delay(100);
   if (kind == kSafeFaultHang) {
     portDISABLE_INTERRUPTS();

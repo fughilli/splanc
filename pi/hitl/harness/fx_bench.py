@@ -795,10 +795,20 @@ def run_on_hardware(args) -> dict[str, Any]:
         res.release()  # fetches the DUT serial log
         serial = "\n".join(res.serial_logs.values())
         _log(lock_summary_line(lock_summary(serial)))
-    if args.groups and not bundle["runHealth"].get("drops"):  # a reconnect loads one again
+    if args.groups:
         samples = list(bundle["fit"]) + list(bundle["heldout"])
-        for sample, lock in zip(samples, lock_by_program(serial, len(samples)) or []):
-            sample.update(lockKept=lock["kept"], unlockedFrameCycles=lock["unlocked"])
+        locks = None
+        if not bundle["runHealth"].get("drops"):  # a reconnect loads a program again
+            locks = lock_by_program(serial, [int(x["measuredFrameCycles"]) for x in samples])
+        if locks is None:
+            _log("[groups] cache-lock lines do not match the programs: frames compared as measured")
+        for sample, lock in zip(samples, locks or []):
+            _log(f"[groups] {sample['label']}: {sample['measuredFrameCycles']} cycles, lock {lock}")
+            sample.update(
+                lockKept=lock["kept"],
+                lockedFrameCycles=lock["locked"],
+                unlockedFrameCycles=lock["unlocked"],
+            )
     return bundle
 
 

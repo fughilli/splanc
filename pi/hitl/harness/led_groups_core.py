@@ -361,15 +361,34 @@ def per_led(sample: dict) -> float | None:
     return fr / leds if leds > 0 and fr > 0 else None
 
 
+def _same_lock(test: dict, base: dict) -> tuple[list[dict] | None, str]:
+    """(test, base) as frames with the same cache-lock state, and how; the first is None when
+    they cannot be compared. The program that lost the lock had locked frames before: the best
+    of them (`lockedFrameCycles`) is within 0.5 % of what a kept lock measures. When it never
+    had a good one, the test program's unlocked frame is held against the base's unlocked one,
+    which the lamp reads a little low, so that errs towards a failure. The other way round it
+    would err towards a pass, so there is no verdict."""
+    if "lockKept" not in test or "lockKept" not in base or test["lockKept"] == base["lockKept"]:
+        return [test, base], ""
+    lost = base if test["lockKept"] else test
+    if lost.get("lockedFrameCycles"):
+        locked = {**lost, "measuredFrameCycles": lost["lockedFrameCycles"]}
+        how = f"{lost['label']} by its best locked frame, the lock was dropped"
+        return ([test, locked] if lost is base else [locked, base]), how
+    if lost is test and base.get("unlockedFrameCycles"):
+        base = {**base, "measuredFrameCycles": base["unlockedFrameCycles"]}
+        return [test, base], "both without the cache lock"
+    return None, f"{lost['label']} never ran well with the cache lock, nothing to compare"
+
+
 def groups_acceptance(samples: Sequence[dict]) -> dict:
     """The groups bench verdict from its samples (by label grp_base, grp_memo,
     grp_helper_base, grp_helper): G1 = grp_memo <= grp_base + max(3%, 15 cycles) per LED;
     G2 = grp_helper <= grp_helper_base + 60 cycles per LED. A missing sample FAILS.
 
-    A C6 frame costs about 8 % less with the cache lock, and the lamp may drop the lock for one
-    program of a pair and keep it for the other. That difference is the lock's, not the
-    groups', so a pair of which not both kept it is judged by `unlockedFrameCycles`, the frame
-    the lamp measured without the lock (fx_bench_core.lock_by_program). Same limits."""
+    A C6 frame costs about 8 % less with the cache lock, and the lamp may keep the lock for one
+    program of a pair and drop it for the other. That difference is the lock's, not the
+    groups', so such a pair is compared by `_same_lock`. Same limits."""
     raw = {s.get("label"): s for s in samples}
     rows = []
     ok = True
@@ -378,11 +397,11 @@ def groups_acceptance(samples: Sequence[dict]) -> dict:
         ("G2", "grp_helper", "grp_helper_base", lambda b: G2_CYCLES),
     ):
         pair = [raw.get(test) or {}, raw.get(base) or {}]
-        unlocked = all(p.get("unlockedFrameCycles") for p in pair) and not all(
-            p.get("lockKept") for p in pair
-        )
-        if unlocked:
-            pair = [{**p, "measuredFrameCycles": p["unlockedFrameCycles"]} for p in pair]
+        pair, how = _same_lock(*pair)
+        if pair is None:
+            rows.append({"gate": name, "ok": False, "why": how})
+            ok = False
+            continue
         t, b = per_led(pair[0]), per_led(pair[1])
         if t is None or b is None:
             rows.append(
@@ -403,7 +422,7 @@ def groups_acceptance(samples: Sequence[dict]) -> dict:
                 "base_per_led": round(b, 1),
                 "delta": round(t - b, 1),
                 "limit_per_led": round(limit, 1),
-                "unlocked": unlocked,
+                "how": how,
             }
         )
     return {"ok": ok, "gates": rows}
@@ -419,7 +438,7 @@ def acceptance_lines(acc: dict) -> list[str]:
             f"[groups] {r['gate']} {'PASS' if r['ok'] else 'FAIL'}: {r['test']} "
             f"{r['test_per_led']} cy/LED vs {r['base']} {r['base_per_led']} "
             f"({r['delta']:+}, limit {r['limit_per_led']})"
-            + (", both without the cache lock" if r.get("unlocked") else "")
+            + (f", {r['how']}" if r.get("how") else "")
         )
     out.append(f"RESULT fx_bench_groups verdict={'PASS' if acc['ok'] else 'FAIL'}")
     return out

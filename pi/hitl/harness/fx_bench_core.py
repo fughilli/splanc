@@ -330,7 +330,7 @@ def run_health_failure(run_health: dict[str, Any] | None, fail_on_reboot: bool) 
 # such an effect is measured unlocked, a few % over a kept lock, inside the margin. The
 # summary keeps that rate visible run to run.
 _LOCK_LINE = re.compile(
-    r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject|cut) u=(\d+) l=(\d+)"
+    r"\[cachelock\] gen=(\d+) (keep-last|keep|retry|reject|cut) u=(\d+) l=(\d+)" r"(?: best=(\d+))?"
 )
 
 
@@ -351,18 +351,39 @@ def lock_summary(text: str) -> dict[str, int]:
     return out
 
 
-def lock_by_program(text: str, n: int) -> list[dict] | None:
-    """How the cache lock ended for each of the `n` programs a bench loaded, in order, from the
-    DUT's serial log: `kept`, and `unlocked`, the frame the lock measured without it. The lock
-    reports one generation per loaded program; an earlier one belongs to the effect that ran
-    before the bench. None unless the log shows at least one line for each of the `n`."""
+def lock_by_program(text: str, frames: list[int]) -> list[dict] | None:
+    """How the cache lock ended for each program a bench loaded, from the DUT's serial log;
+    `frames` are the frame cycles the bench measured, in load order. Per program: `kept`,
+    `unlocked` (the frame the lock measured without it) and `locked` (its best locked frame,
+    0 when no try beat the unlocked one; also known for a lock that was dropped later).
+
+    The lock reports one generation per loaded program and carries no name, so the last
+    generations are taken in order and each must fit its measured frame: a kept lock within 3 % of
+    its best frame, a dropped one from 2 % below to 10 % above the unlocked frame (the lock
+    reads that one early, up to 6 % low). None when one does not fit or has no line: a program
+    loaded twice would shift the rest."""
+    n = len(frames)
     final: dict[int, dict] = {}
     for m in _LOCK_LINE.finditer(text):
-        final[int(m[1])] = {"kept": m[2].startswith("keep"), "unlocked": int(m[3])}
-    gens = sorted(final)[-n:]
-    if n < 1 or len(gens) < n or gens != list(range(gens[0], gens[0] + n)):
+        u, best = int(m[3]), int(m[5] or 0)
+        final[int(m[1])] = {
+            "gen": int(m[1]),
+            "kept": m[2].startswith("keep"),
+            "unlocked": u,
+            "locked": best if best < u else 0,
+        }
+    gens = sorted(final)[-n:] if n else []
+    if not n or len(gens) < n or gens != list(range(gens[0], gens[0] + n)):
         return None
-    return [final[g] for g in gens]
+    out = [final[g] for g in gens]
+    for lock, frame in zip(out, frames):
+        if lock["kept"]:
+            fits = abs(frame - lock["locked"]) <= 0.03 * lock["locked"]
+        else:
+            fits = 0.98 * lock["unlocked"] <= frame <= 1.1 * lock["unlocked"]
+        if not fits:
+            return None
+    return out
 
 
 def lock_summary_line(s: dict[str, int]) -> str:
