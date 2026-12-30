@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create, fromBinary, toBinary, toJson } from "@bufbuild/protobuf";
-import { WelcomeSchema } from "../src/gen/ledmapper_pb";
+import { SafeStartSchema, WelcomeSchema } from "../src/gen/ledmapper_pb";
 import type { ServerMessage } from "@ledmapper/protocol";
 import { LedMapperClient, type SocketLike } from "../src/net/client";
-import { onlyUpdates } from "../src/net/otaUpdate";
-import { encodeServer } from "../src/net/proto";
+import { MANIFEST_LEN, OtaError, onlyUpdates, updateFirmware, type OtaDevice } from "../src/net/otaUpdate";
+import { decodeServer, encodeServer, type OtaStatusFlat } from "../src/net/proto";
 import { safeStartNote, usableWelcome, waitsForUpdate, WAITING_TEXT, type SafeStartFields } from "../src/net/safeStart";
 
 test("a normal start, or older firmware: nothing", () => {
@@ -67,6 +67,49 @@ test("waiting for an update: only that text and the update, as the lamp's bytes 
   assert.equal(note.body, WAITING_TEXT);
   assert.deepEqual(note.action, { label: "Update", hash: null });
   assert.equal(waitsForUpdate({ safeStart: { reason: 2, failedStarts: 3 } }), false, "a safe start still takes everything");
+});
+
+/** The bytes safe_start.cpp puts together for this state (reason, failed starts, waiting). */
+test("the lamp's own safe_start bytes", () => {
+  const safe = [0x08, 2, 0x18, 6, 0x20, 1];
+  const w = toJson(WelcomeSchema, create(WelcomeSchema, { safeStart: fromBinary(SafeStartSchema, new Uint8Array(safe)) })) as SafeStartFields;
+  assert.equal(waitsForUpdate(w), true);
+  assert.equal(safeStartNote(w)!.body, "This lamp couldn't start and is waiting for an update.");
+  const safeOnly = toJson(WelcomeSchema, create(WelcomeSchema, { safeStart: fromBinary(SafeStartSchema, new Uint8Array(safe.slice(0, 4))) })) as SafeStartFields;
+  assert.equal(safeStartNote(safeOnly)!.title, "Started with safe settings");
+});
+
+/** The P4's refusal (ota_p4.cpp refuse(): ota_status, STATE_FAILED, the code), over the wire. */
+test("a version refused as older: words, not the code, and nothing sent after it", async () => {
+  const wire = encodeServer({
+    type: "ota_status", mode: "MODE_APP", state: "STATE_FAILED", error: "downgrade", version: 0, size: 0, offset: 0, appVersion: 1_020_000,
+    appFwVersion: "1.20.0", loaderReason: "", lastResult: "", loaderVersion: 0, maxChunk: 4096, slotSize: 0x400000,
+  } as unknown as ServerMessage);
+  const answer = decodeServer(wire) as unknown as OtaStatusFlat;
+  assert.equal(answer.error, "downgrade");
+  const pkg = new Uint8Array(MANIFEST_LEN + 10);
+  const v = new DataView(pkg.buffer);
+  v.setUint32(0, 1_019_005, true);
+  v.setUint32(4, 10, true);
+  v.setUint32(40, 16 << 24, true);
+  let chunks = 0;
+  const dev = {
+    welcome: { type: "welcome", features: ["ota", "ota_inapp"], safeStart: WAITING },
+    getOtaStatus: async () => ({ ...answer, state: "STATE_IDLE", error: "" }),
+    updateLink: async () => ({ bluetooth: false, wifi: null }),
+    otaBegin: async () => answer,
+    otaChunk: async () => (chunks++, answer),
+    otaFinish: async () => answer,
+    waitForWelcome: () => new Promise(() => undefined),
+  } as unknown as OtaDevice;
+  await assert.rejects(updateFirmware(dev, pkg), (e: unknown) => {
+    assert.ok(e instanceof OtaError);
+    assert.equal(e.code, "downgrade");
+    assert.match(e.message, /older than the one it has\. Its firmware is unchanged\. Choose another version/);
+    assert.doesNotMatch(e.message, /downgrade/);
+    return true;
+  });
+  assert.equal(chunks, 0);
 });
 
 test("a waiting lamp keeps only the features its update needs", () => {

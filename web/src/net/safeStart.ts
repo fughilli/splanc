@@ -21,7 +21,7 @@ export interface LampNote {
 
 /** The error code of a lamp that takes nothing but an update (a P4's bare start, #2435). */
 export const WAITING_ERROR = "bare_start";
-export const WAITING_TEXT = "This lamp couldn't start normally and is waiting for an update.";
+export const WAITING_TEXT = "This lamp couldn't start and is waiting for an update.";
 
 /** It couldn't start normally, even without its settings: it answers hello, its update status
  * and an update, and refuses everything else with WAITING_ERROR. */

@@ -15,6 +15,7 @@ import {
   unsteadyWifiText,
   awaitConnected,
   updateFirmware,
+  installedVersion,
   updaterText,
   type OtaDevice,
   type UpdateLink,
@@ -77,6 +78,15 @@ test("only an updater with a whole firmware offers to start it", () => {
     assert.match(updaterText("Lamp", welcome(r)), /^Lamp is .*updater/);
     assert.doesNotMatch(updaterText("Lamp", welcome(r)), /_/, "no codes in the text");
   }
+});
+
+test("the installed version is the firmware's, not the updater's; the newest one isn't called an update", () => {
+  const w = { ...welcome("crash_loop"), fwVersion: "1.18.1", ota: { mode: "MODE_LOADER", loaderReason: "crash_loop", appVersion: 1_019_005 } } as unknown as WelcomeMessage;
+  assert.equal(installedVersion(w), "1.19.5");
+  assert.equal(installedVersion(welcome("no_app")), "", "nothing it can start");
+  assert.equal(installedVersion({ type: "welcome", fwVersion: "1.20.0" } as unknown as WelcomeMessage), "1.20.0");
+  assert.match(updaterText("Lamp", w), /Install the newest version/);
+  assert.match(updaterText("Lamp", w, true), /already has the newest version: start it once more, or install it again/);
 });
 
 test("the installed firmware starts and stays up", async () => {

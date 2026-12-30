@@ -231,14 +231,25 @@ export function canStartInstalled(w: WelcomeMessage | null): boolean {
   return ["update", "requested", "crash_loop"].includes(loaderReason(w));
 }
 
-/** Why the lamp is in its updater, and what gets it out, for the update sheet. */
-export function updaterText(name: string, w: WelcomeMessage | null): string {
+/** The version of the installed firmware, "" when the lamp doesn't say. A lamp in its updater
+ * runs the updater: its fwVersion is that one's, and ota.app_version is the firmware's. */
+export function installedVersion(w: WelcomeMessage | null): string {
+  if (!inLoader(w)) return w?.fwVersion ?? "";
+  const v = (w as unknown as { ota?: { appVersion?: number } } | null)?.ota?.appVersion ?? 0;
+  return v > 0 ? `${Math.floor(v / 1_000_000)}.${Math.floor(v / 1000) % 1000}.${v % 1000}` : "";
+}
+
+/** Why the lamp is in its updater, and what gets it out, for the update sheet. `newest`: the
+ * firmware installed on it is the newest version there is. */
+export function updaterText(name: string, w: WelcomeMessage | null, newest = false): string {
   const install = "Install firmware over Wi-Fi to bring it back; its settings are kept.";
   switch (loaderReason(w)) {
     case "crash_loop":
       return (
         `${name} is in its updater because its firmware kept crashing right after it started. ` +
-        "Install the newest version over Wi-Fi, or start the installed firmware once more."
+        (newest
+          ? "It already has the newest version: start it once more, or install it again over Wi-Fi."
+          : "Install the newest version over Wi-Fi, or start the installed firmware once more.")
       );
     case "update":
     case "requested":
@@ -508,6 +519,9 @@ export const PROVING_TEXT = "Checking the lamp's new updater. The light goes off
  * as it is. */
 export const OTA_REFUSALS: Readonly<Record<string, string>> = {
   loader_unproven: LOADER_UNPROVEN_TEXT,
+  downgrade:
+    "The lamp didn't take this version because it's older than the one it has. Its firmware is unchanged. " +
+    "Choose another version, or install this one with a USB cable.",
   // An ESP32-P4 lamp (firmware 1.20.0+) offered firmware that can't update its radio chip.
   radio_layout: "This lamp can't go back to a version before 1.19.4.",
 };

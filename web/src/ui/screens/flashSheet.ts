@@ -47,9 +47,11 @@ import {
   entryFitsBoard,
   fitProblem,
   otaEntryFor,
+  otherVersion,
   unsupportedMessage,
   updateState,
   type DetectedBoard,
+  type OtherVersion,
 } from "../../flash/boardMatch";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
@@ -66,6 +68,7 @@ import {
   IMPROVE_WIFI_TEXT,
   inLoader,
   loaderReason,
+  installedVersion,
   onlyUpdates,
   keepPoweredText,
   maxManifestAsset,
@@ -246,7 +249,33 @@ async function showPicker(sheet: SheetHandle): Promise<void> {
   // newest of another board's, e.g. the C6 image for a P4 player).
   const target = otaTarget();
   const first = (target ? entriesForBoard(index.entries, deviceBoard(target.welcome))[0] : undefined) ?? index.entries[0]!;
-  renderIdle(sheet, index, first);
+  renderStart(sheet, index, first);
+}
+
+/** Versions a waiting lamp refused as older than its own (`<lamp>|<version>`): not suggested again. */
+const refusedOlder = new Set<string>();
+const refusedKey = (client: LedMapperClient, e: FirmwareEntry): string => `${client.welcome?.mac ?? client.url}|${e.version ?? ""}`;
+
+/** For a lamp that waits for an update though it has the newest version: the versions the user
+ * chooses from. Null for every other lamp. */
+function versionsToChoose(client: LedMapperClient, index: FirmwareIndex): OtherVersion | null {
+  const w = client.welcome;
+  if (!waitsForUpdate(w)) return null;
+  const c = otherVersion(index.entries, deviceBoard(w), w!.fwVersion);
+  return c?.previous && refusedOlder.has(refusedKey(client, c.previous)) ? { ...c, previous: null } : c;
+}
+
+function chooseText(c: OtherVersion): string {
+  const has = c.newest ? `the newest version, ${c.running}` : `version ${c.running}`;
+  return c.previous
+    ? `It couldn't start with ${has}, so the version before it may work better.`
+    : `It already has ${has}. ${c.again ? "You can install it again, or wait for a newer one." : "Wait for a newer one, or choose a version below."}`;
+}
+
+/** The picker with `selected` picked, or, where the user has to choose, with nothing picked. */
+function renderStart(sheet: SheetHandle, index: FirmwareIndex, selected: FirmwareEntry): void {
+  const target = otaTarget();
+  renderIdle(sheet, index, selected, target ? versionsToChoose(target, index) : null);
 }
 
 /** The "Firmware source" selector (releases vs this build), shown atop the picker. */
@@ -276,7 +305,8 @@ const FLASH_HELP =
 
 // -- idle: pick an image + flash -------------------------------------------
 
-function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: FirmwareEntry): void {
+/** `choose`: nothing is picked yet; these are offered. */
+function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: FirmwareEntry, choose: OtherVersion | null = null): void {
   sheet.body.innerHTML = "";
   sheet.body.append(intro(FLASH_HELP));
 
@@ -303,11 +333,12 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   if (listed.length > 1) {
     const sel = document.createElement("select");
     sel.className = "sheet-input";
+    if (choose) sel.append(new Option("Choose a version", "", true, true));
     for (const e of listed) {
       const opt = document.createElement("option");
       opt.value = e.id;
       opt.textContent = e.label + (cachedSet.has(e.id) ? "  ·  cached ✓" : "");
-      if (e.id === selected.id) opt.selected = true;
+      if (!choose && e.id === selected.id) opt.selected = true;
       sel.append(opt);
     }
     sel.addEventListener("change", () => {
@@ -324,7 +355,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         block: true,
         onClick: () => {
           showAllBoards = true;
-          renderIdle(sheet, index, selected);
+          renderIdle(sheet, index, selected, choose);
         },
       }),
     );
@@ -341,7 +372,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
       : kv("Built at", index.revision ? `revision ${index.revision}` : "unknown revision"),
   );
   if (cachedSet.has(selected.id)) card.append(kv("Offline", "cached — flashes without a network"));
-  sheet.body.append(card);
+  if (!choose) sheet.body.append(card);
 
   // Over the air: the connected device, if it has the OTA loader (welcome feature
   // "ota") or is sitting in its update loader right now (recovery). It only ever
@@ -350,27 +381,27 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   if (target && board) {
     const w = target.welcome!;
     const name = w.deviceName || w.mac || "the connected device";
-    // A lamp that waits for an update takes no older version: it gets the newest.
     const waiting = waitsForUpdate(w);
-    const otaEntry = otaEntryFor(index.entries, waiting ? null : selected, board);
+    const otaEntry = otaEntryFor(index.entries, selected, board);
     if (!otaEntry) {
       sheet.body.append(
         note(`No firmware release has a ${boardLabel(board)} image yet, so ${name} can't be updated over Wi-Fi from here.`),
       );
     } else {
-      const up = updateState(index.entries, board, w.fwVersion);
+      const up = updateState(index.entries, board, installedVersion(w));
       if (up.kind === "available") {
         sheet.body.append(note(`Update available for ${name} (${boardLabel(board)}): ${up.running} → ${up.entry.version}.`));
-      } else if (up.kind === "current" && otaEntry === up.entry) {
+      } else if (up.kind === "current" && otaEntry === up.entry && !waiting) {
         sheet.body.append(note(`${name} (${boardLabel(board)}) runs ${up.running}, the newest ${boardLabel(board)} firmware.`));
       }
       if (otaEntry !== selected) {
         sheet.body.append(note(`${selected.label} isn't for ${name}'s board; Wi-Fi updates use ${otaEntry.label}.`));
       }
       if (inLoader(w)) {
-        sheet.body.append(note(target.url.startsWith("ble:") ? rescueIntro(name, loaderReason(w)) : updaterText(name, w)));
+        sheet.body.append(note(target.url.startsWith("ble:") ? rescueIntro(name, loaderReason(w)) : updaterText(name, w, up.kind === "current")));
       }
       if (waiting) sheet.body.append(note(WAITING_TEXT));
+      if (choose) sheet.body.append(note(chooseText(choose)));
       // The app advertises "ota" even on the legacy (pre-OTA) partition layout, where
       // an update over Wi-Fi can only be refused: ask the device up front and, if it
       // still has the old layout, say what to do instead of offering a doomed button.
@@ -410,13 +441,17 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         slot.replaceChildren(
           note(ble ? TWO_WAYS_TEXT : powerText(target)),
           ...(ble ? [setUpWifi()] : []),
-          Button({
-            label: `Update ${name} over ${ble ? "Bluetooth" : "Wi-Fi"}`,
-            icon: "chip",
-            variant: ble ? "quiet" : "primary",
-            block: true,
-            onClick: () => void startOtaUpdate(sheet, index, otaEntry, target),
-          }),
+          ...(choose ? [choose.previous, choose.again] : [otaEntry]).filter((e) => e !== null).map((e) =>
+            Button({
+              label: !choose
+                ? `Update ${name} over ${ble ? "Bluetooth" : "Wi-Fi"}`
+                : `Install ${e.version} ${e === choose.again ? "again" : "instead"}${ble ? " over Bluetooth" : ""}`,
+              icon: "chip",
+              ...(ble ? { variant: "quiet" as const } : choose ? {} : { variant: "primary" as const }),
+              block: true,
+              onClick: () => void startOtaUpdate(sheet, index, e, target),
+            }),
+          ),
           ...(canStartInstalled(w)
             ? [Button({
                 label: "Start without updating",
@@ -453,7 +488,7 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
   }
   if (usbBlocked) {
     sheet.body.append(note(usbBlocked));
-  } else {
+  } else if (!choose) {
     sheet.body.append(
       Button({
         label: "Connect a board & flash (USB)",
@@ -996,7 +1031,8 @@ async function startOtaUpdate(
       renderPrepare(sheet, index, entry, client);
       return;
     }
-    sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderIdle(sheet, index, entry) }));
+    if (err instanceof OtaError && err.code === "downgrade" && waitsForUpdate(client.welcome)) refusedOlder.add(refusedKey(client, entry));
+    sheet.body.append(Button({ label: "Back", block: true, onClick: () => renderStart(sheet, index, entry) }));
     toast(msg, { error: true });
   } finally {
     sleepAgain();
