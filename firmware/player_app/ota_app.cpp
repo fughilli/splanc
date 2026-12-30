@@ -524,6 +524,7 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
       // After the offer check, so a package refused anyway never costs the dark visit.
       switch (lm_ldrw::update_way()) {
         case OTA_LDRW_WAY_PROVE_FIRST:
+          g_older_offer = false;  // the visit installs nothing: the offer comes again after it
           schedule_handoff(OTA_HANDOFF_PROBE);
           return status_reply(OTA_STATE_REBOOTING, "proving_loader", out, cap);
         case OTA_LDRW_WAY_WRITE_LOADER:

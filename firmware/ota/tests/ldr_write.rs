@@ -671,15 +671,15 @@ fn the_return_package_and_newer_loaders_in_every_state() {
     // with no marker, whatever loader failed (only the failed one itself is refused).
     for st in [Loader::Unproven, Loader::Broken, Loader::Failed] {
         assert_eq!(loader_offer(st, false), Ok(()), "{st:?}");
-        assert_eq!(first_block(true, false), Ok(()), "{st:?}: own, no marker");
+        assert_eq!(first_block(true, false, false), Ok(()), "{st:?}: own, no marker");
         assert!(matches!(may_write_loader(st, 3, true, Link::Wifi, false), Ok(())), "{st:?}");
     }
     assert_eq!(loader_offer(Loader::Failed, true), Err("loader_failed_here"));
     // Proven (usable): a newer signed loader with a marker is still taken; once proven, the
     // new loader is the lamp's own, so the 1.19.5 loader (no marker) is not.
     assert_eq!(loader_offer(Loader::Usable, false), Ok(()));
-    assert_eq!(first_block(false, true), Ok(()));
-    assert_eq!(first_block(false, false), Err("no_marker"));
+    assert_eq!(first_block(false, true, false), Ok(()));
+    assert_eq!(first_block(false, false, false), Err("no_marker"));
     assert_eq!(ota_ldrw_offer(Loader::Failed as u8, true), 1);
     assert_eq!(ota_ldrw_first_block(false, false), 1);
 }
@@ -704,4 +704,201 @@ fn only_the_proving_visit_proves_a_loader() {
     // Only `proven` (called when the visit's loader reported back) sets it.
     sess.proven(&mut nvs).unwrap();
     assert_eq!(nvs.get().unwrap().stage, Stage::Proven);
+}
+
+// -- the return package (FLAG_PUBLISHED): on a lamp whose own loader is another 1.1x one --
+
+fn signed_flags(img: &[u8], version: u32, flags: u32) -> Manifest {
+    Manifest { flags: flags | FLAG_LOADER | FLAG_CHAIN, ..manifest(img, version) }
+}
+
+/// A lamp cable-installed with an older published loader (not 1.19.5's), then a new loader
+/// written over the air and left `state`. Returns the store, the flash, and the own note.
+fn lamp_with_new_loader(state: Loader) -> (Nvs, Flash, Option<([u8; 32], u32)>, Vec<u8>) {
+    let old = image(BLOCK * 3 + 40, 11); // e.g. 1.16.0's loader: the lamp's own
+    let own = Some((head_of(old.len() as u32, |i| block(&old, i)), old.len() as u32));
+    let new = image(BLOCK * 4, 21);
+    let mut f = Flash(old.clone());
+    f.0.resize(BLOCK * 5, 0xFF);
+    let mut nvs = Nvs::new(None);
+    let mut sess = Session::begin(&manifest(&new, 1020000), &mut nvs).unwrap();
+    let s = stream(&new);
+    match state {
+        Loader::Broken => {
+            sess.block(&s[0].0, &s[0].1, &mut nvs, &mut f).unwrap();
+            sess.block(&s[1].0, &s[1].1, &mut nvs, &mut f).unwrap();
+        }
+        _ => assert_eq!(feed(&mut sess, &s, &mut nvs, &mut f), Ok(true)),
+    }
+    (nvs, f, own, new)
+}
+
+/// What the app judges: the record against the partition, then the state.
+fn judge(nvs: &mut Nvs, f: &Flash, own: &mut Option<([u8; 32], u32)>, failed: bool, verifies: bool) -> Loader {
+    match fix(nvs, f, *own, verifies) {
+        Fix::Forget => nvs.rec = None,
+        // The app notes the loader in place as its own (note_own); here: nothing noted.
+        Fix::NoteOwn => *own = None,
+        _ => {}
+    }
+    let torn = fix(nvs, f, *own, verifies) == Fix::Torn;
+    loader_state(nvs.get().as_ref(), !torn && verifies, failed)
+}
+
+#[test]
+fn the_return_package_over_another_1_1x_loader_in_every_unproven_state() {
+    let ret = image(BLOCK * 3 + 777, 5); // the 1.19.5 loader: not this lamp's own, no marker
+    for (st, failed) in [(Loader::Failed, true), (Loader::Broken, false), (Loader::Unproven, false)] {
+        let (mut nvs, mut f, mut own, _) = lamp_with_new_loader(st);
+        let before = loader_state(nvs.get().as_ref(), st != Loader::Broken, failed);
+        assert_eq!(before, st);
+        assert_ne!(app_update_way(before), UpdateWay::Go, "{st:?}: no app update yet");
+        // Unsigned flag or no flag: refused at block 0, as before.
+        assert_eq!(first_block(false, false, published_counts(0, st)), Err("no_marker"), "{st:?}");
+        // The return package, signed published: taken without a marker.
+        let m = signed_flags(&ret, 1019005, FLAG_PUBLISHED);
+        assert!(published_counts(m.flags, st));
+        assert_eq!(loader_offer(st, false), Ok(()));
+        assert_eq!(first_block(false, false, true), Ok(()), "{st:?}");
+        let mut sess = Session::begin_as(&m, true, &mut nvs).unwrap();
+        assert_eq!(feed(&mut sess, &stream(&ret), &mut nvs, &mut f), Ok(true));
+        assert_eq!(nvs.get().unwrap().stage, Stage::Written);
+        // Read back whole: the record goes; the loader in place is noted as the lamp's own.
+        assert_eq!(fix(&nvs, &f, own, true), Fix::Forget, "{st:?}");
+        nvs.rec = None;
+        assert_eq!(fix(&nvs, &f, own, true), Fix::NoteOwn);
+        own = Some((m.sha256, m.size));
+        assert_eq!(fix(&nvs, &f, own, false), Fix::Keep);
+        let now = loader_state(None, true, false);
+        assert_eq!(now, Loader::Usable, "{st:?}");
+        assert_eq!(app_update_way(now), UpdateWay::Go, "{st:?}: the app update goes");
+    }
+}
+
+#[test]
+fn a_proven_loader_refuses_the_return_package() {
+    let ret = image(BLOCK * 2, 5);
+    let m = signed_flags(&ret, 1019005, FLAG_PUBLISHED);
+    assert!(!published_counts(m.flags, Loader::Usable));
+    assert_eq!(first_block(false, false, published_counts(m.flags, Loader::Usable)), Err("no_marker"));
+    // Even begun (the begin stores nothing but a record), its record isn't published: a later
+    // read-back could never drop it without a visit.
+    let mut nvs = Nvs::new(None);
+    let s = Session::begin_as(&m, published_counts(m.flags, Loader::Usable), &mut nvs).unwrap();
+    assert!(!s.rec.published);
+    // And the app update still goes: the begun record at block 0 over the own loader in place.
+    let own_img = image(BLOCK * 2 + 3, 8);
+    let own = Some((head_of(own_img.len() as u32, |i| block(&own_img, i)), own_img.len() as u32));
+    let mut f = Flash(own_img);
+    f.0.resize(BLOCK * 3, 0xFF);
+    assert_eq!(fix(&nvs, &f, own, false), Fix::Keep);
+    assert_eq!(app_update_way(loader_state(nvs.get().as_ref(), true, false)), UpdateWay::Go);
+}
+
+#[test]
+fn a_power_cut_at_every_step_of_the_return_leaves_it_takeable_again() {
+    let ret = image(BLOCK * 3 + 777, 5);
+    let m = signed_flags(&ret, 1019005, FLAG_PUBLISHED);
+    let s = stream(&ret);
+    for cut in 0..=s.len() + 2 {
+        let (mut nvs, mut f, mut own, _) = lamp_with_new_loader(Loader::Failed);
+        let mut sess = Session::begin_as(&m, true, &mut nvs).unwrap();
+        // Cuts: after block `cut` (0..len-1); len: every block in, the Written store lost;
+        // len+1: Written stored, not yet dropped; len+2: dropped, own not yet noted.
+        if cut < s.len() {
+            for (b, nx) in s.iter().take(cut + 1) {
+                sess.block(b, nx, &mut nvs, &mut f).unwrap();
+            }
+        } else {
+            if cut == s.len() {
+                nvs.room = Some(s.len() as u32 - 1); // the last block's store fails
+            }
+            let r = feed(&mut sess, &s, &mut nvs, &mut f);
+            assert_eq!(r.is_ok(), cut != s.len(), "cut {cut}");
+            nvs.room = None;
+            if cut == s.len() + 2 {
+                nvs.rec = None;
+            }
+        }
+        // The next start judges it.
+        let last = cut + 1 >= s.len();
+        let st = judge(&mut nvs, &f, &mut own, false, last);
+        if !last {
+            assert_eq!(st, Loader::Broken, "cut after block {cut}: torn, never no record");
+            // Taken again: the same package resumes (published still counts: torn).
+            assert!(published_counts(m.flags, st));
+            let mut again = Session::begin_as(&m, true, &mut nvs).unwrap();
+            assert_eq!(again.rec.chain.next_block, cut as u32 + 1);
+            assert_eq!(feed(&mut again, &s, &mut nvs, &mut f), Ok(true));
+        }
+        let st = judge(&mut nvs, &f, &mut own, false, true);
+        assert_eq!(st, Loader::Usable, "cut {cut}: in place at the end");
+        assert!(nvs.get().is_none(), "cut {cut}: no record once read back whole");
+        assert_eq!(app_update_way(st), UpdateWay::Go, "cut {cut}: the app update goes");
+    }
+}
+
+#[test]
+fn a_failed_loader_is_refused_alone_then_taken_again_after_the_return() {
+    let (mut nvs, mut f, mut own, new) = lamp_with_new_loader(Loader::Failed);
+    let new_m = manifest(&new, 1020000);
+    let same = nvs.get().unwrap().head == new_m.sha256;
+    assert!(same);
+    // The identical bytes started here and gave up: refused (the way out: the return package).
+    assert_eq!(loader_offer(Loader::Failed, same), Err("loader_failed_here"));
+    // Never started again by itself.
+    for m in [
+        Moment { dark: true, ..Default::default() },
+        Moment { in_use: true, since_chance_ms: OVERDUE_MS * 10, ..Default::default() },
+    ] {
+        assert_eq!(probe_now(Loader::Failed, &m, true), None);
+    }
+    // The return package goes in.
+    let ret = image(BLOCK * 3 + 777, 5);
+    let rm = signed_flags(&ret, 1019005, FLAG_PUBLISHED);
+    let mut sess = Session::begin_as(&rm, true, &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &stream(&ret), &mut nvs, &mut f), Ok(true));
+    assert_eq!(judge(&mut nvs, &f, &mut own, false, true), Loader::Usable);
+    // The user offers the same new loader again: taken (a one-off fault isn't permanent).
+    let same = nvs.get().is_some_and(|r| r.head == new_m.sha256);
+    assert!(!same);
+    assert_eq!(loader_offer(Loader::Usable, same), Ok(()));
+    let mut sess = Session::begin(&new_m, &mut nvs).unwrap();
+    assert_eq!(sess.rec.chain.next_block, 0, "a new write from block 0");
+    assert_eq!(feed(&mut sess, &stream(&new), &mut nvs, &mut f), Ok(true));
+    assert_eq!(judge(&mut nvs, &f, &mut own, false, true), Loader::Unproven, "and visited again, as any new loader");
+}
+
+#[test]
+fn the_published_flag_survives_its_stored_form() {
+    let img = image(BLOCK * 2, 4);
+    let m = signed_flags(&img, 1019005, FLAG_PUBLISHED);
+    let mut nvs = Nvs::new(None);
+    let s = Session::begin_as(&m, true, &mut nvs).unwrap();
+    let back = Record::decode(&s.rec.encode()).unwrap();
+    assert!(back.published);
+    assert_eq!(back.stage, Stage::Writing);
+    // The same loader begun the other way starts a new record.
+    let t = Session::begin_as(&m, false, &mut nvs).unwrap();
+    assert!(!t.rec.published);
+}
+
+#[test]
+fn an_offer_refused_at_block_0_never_turns_a_failed_loader_usable() {
+    // The begin stores its record before block 0; refused there (no_marker), the record no
+    // longer says "failed". The written loader in place isn't the lamp's own: half written.
+    for st in [Loader::Failed, Loader::Unproven] {
+        let (mut nvs, f, own, _) = lamp_with_new_loader(st);
+        let plain = signed_flags(&image(BLOCK * 3 + 777, 5), 1019005, 0);
+        assert!(!published_counts(plain.flags, st));
+        let _ = Session::begin_as(&plain, false, &mut nvs).unwrap();
+        assert_eq!(first_block(false, false, false), Err("no_marker"));
+        assert_eq!(nvs.get().unwrap().chain.next_block, 0);
+        assert_eq!(fix(&nvs, &f, own, true), Fix::Torn, "{st:?}");
+        let now = loader_state(nvs.get().as_ref(), false, false);
+        assert_eq!(now, Loader::Broken, "{st:?}: never handed over to");
+        assert_eq!(probe_now(now, &Moment { dark: true, ..Default::default() }, true), None);
+        // The return package is still taken (published counts over a half-written loader).
+        assert!(published_counts(FLAG_PUBLISHED, now));
+    }
 }

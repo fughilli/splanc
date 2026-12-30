@@ -203,17 +203,35 @@ previous field release's loader), so this works without internet.
 `firmware/ota/tests/ldr_write.rs`):
 
 - A loader is proven only by the full proving visit: it started here and reported back
-  (`ldr_up`). No write sets it. Writing the lamp's own loader back doesn't set it either: its
-  write record is dropped, so the lamp is as it came, and only after the whole partition reads
-  back as that loader (a cut before that leaves the record, judged half written).
-- An unproven, half-written or failed new loader always takes the return package (the lamp's
-  own loader; only the loader that failed here is refused again).
-- Once a new loader is proven, it is the lamp's own, and the return package (the 1.19.5
-  loader, which has no marker) is refused (`no_marker`): the lamp doesn't go back to an older
-  loader once a newer one has proven itself. The return package is for an unproven or failed
-  new loader only.
+  (`ldr_up`). No write sets it. Writing back the lamp's own loader, or the return package,
+  doesn't set it either: the write record is dropped, so the lamp is as it came, and only
+  after the whole partition reads back as that loader (a cut before that leaves the record,
+  judged half written, and the same package is taken again).
+- The return package is the previous release's loader (1.19.5's), signed with
+  `FLAG_PUBLISHED` (`ota_sign sign --loader --published`; the release check allows it on
+  `loader_return_package` only, byte for byte the published loader). A lamp keeps the loader
+  of its last cable install, and every published loader differs, so on most lamps the
+  1.19.5 loader is not the lamp's own and has no marker: the flag is what lets it in. It
+  counts only when it is covered by the signature (it is part of the signed bytes) and only
+  while the loader in place is unproven, half written or failed. A missing or unknown flag
+  means not set; no other check (signature, chip, size, layout) is skipped for it.
+- So an unproven, half-written or failed new loader always takes the return package, and the
+  lamp's own loader too. The loader that failed here is refused again (`loader_failed_here`:
+  it was written and read back whole, then didn't start several times, so the same bytes
+  would only cost another dark visit); after the return package, the user may offer it
+  again, and it is written and visited as any new loader. A failed loader is never visited
+  by itself.
+- Once a new loader is proven, it is the lamp's own, and the return package is refused
+  (`no_marker`: the flag doesn't count over a proven loader): the lamp doesn't go back to an
+  older loader once a newer one has proven itself.
 - A proven loader still takes a newer signed loader, so a fault found later is fixed over the
   air.
+- An offer refused at its first block (for example `no_marker`) has already replaced the
+  record, which then no longer says what is in place: unless the partition holds the lamp's
+  own loader, the loader in place counts as half written (never handed over to, never
+  visited) until a loader is written. The same holds for a write begun but not started
+  (record at block 0) followed by another complete loader by cable: app updates wait for a
+  loader written over the air (rare, and that write is always allowed, over any link).
 
 **The record against the partition.** A cable install (web flasher) keeps NVS, so the write
 record can outlive the loader it describes. Each start, and before each loader write, the

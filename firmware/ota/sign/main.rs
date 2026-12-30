@@ -16,6 +16,8 @@
 //!       player, whose image carries the C6 front end's too).
 //!       --loader: a loader for the app to write (#1989): FLAG_LOADER | FLAG_CHAIN, and the
 //!       sha256 field holds the head of the image's block chain (ldr_write.rs).
+//!       --published (with --loader only): FLAG_PUBLISHED, a published loader that has run in
+//!       the field (the release bundle's loader_return_package and nothing else).
 //!   ota_sign stream --in loader.bin --out loader.stream
 //!       What the client sends for a --loader manifest: each 4 KiB block followed by the
 //!       next record's hash (the last by 32 zero bytes).
@@ -118,6 +120,11 @@ fn sign(a: &Args) -> Result<(), String> {
         None => keyring::flags(key_id, secv) | ((board as u32) << manifest::BOARD_SHIFT),
     };
     let loader = a.0.iter().any(|x| x == "--loader");
+    let published = a.0.iter().any(|x| x == "--published");
+    if published && !loader {
+        return Err("--published is for a --loader manifest only".into());
+    }
+    let flags = if published { flags | ldr_write::FLAG_PUBLISHED } else { flags };
     let (flags, digest) = if loader {
         let size = image.len() as u32;
         let head = ldr_write::head_of(size, |i| loader_block(&image, i));
@@ -199,10 +206,23 @@ fn verify(a: &Args) -> Result<(), String> {
     let image = fs::read(&input).map_err(|e| format!("{input}: {e}"))?;
     let sig = Signature::from_slice(&m.signature).map_err(|e| format!("bad signature encoding: {e}"))?;
     vk.verify(&m.signed_bytes(), &sig).map_err(|_| "signature does not verify".to_string())?;
-    if m.size as usize != image.len() || m.sha256 != sha256(&image) {
+    let loader = m.flags & manifest::FLAG_LOADER != 0;
+    let digest = if loader {
+        ldr_write::head_of(image.len() as u32, |i| loader_block(&image, i))
+    } else {
+        sha256(&image)
+    };
+    if m.size as usize != image.len() || m.sha256 != digest {
         return Err("image does not match the manifest".into());
     }
-    println!("ok version={} size={}", m.version, m.size);
+    println!(
+        "ok version={} size={} flags={} loader={} published={}",
+        m.version,
+        m.size,
+        m.flags,
+        loader,
+        m.flags & ldr_write::FLAG_PUBLISHED != 0
+    );
     Ok(())
 }
 
