@@ -361,6 +361,7 @@ fn schedules_end_to_end() {
         (127..=128).contains(&unsafe { lm_brightness_u8() }),
         "a catch-up brightness lands at once"
     );
+    assert_eq!(unsafe { lm_brightness_due(10_000) }, 0, "a schedule's level is not what a restart comes back with");
     // The stored effect loaded onto the hidden deck B, then crossfades in over 2 s.
     assert!(
         decks(1016).contains(&("night".to_string(), 1, true)),
@@ -417,11 +418,11 @@ fn schedules_end_to_end() {
     for t in (61_250..=183_000).step_by(250) {
         poll(t);
         frame(t);
+        assert_eq!(unsafe { lm_brightness_due(t + 10_000) }, 0, "nor one on the way of its fade");
     }
     // 07:01 power (already on), then 07:02 the brightness ramp ran to 0 over 1 s.
     assert_eq!(unsafe { lm_brightness_u8() }, 0);
     assert!(!lm_sched_ramping());
-    assert_eq!(unsafe { lm_brightness_due(10_000_000) }, 0, "a schedule's level is not what a restart comes back with");
 
     // -- a live show holds the lamp (D-567) ---------------------------------------------
     let mut hold = pb::SetSchedule::default();
