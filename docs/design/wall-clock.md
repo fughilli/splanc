@@ -256,6 +256,11 @@ no app or bridge needed. Feature `sntp`.
   (option 42, now requested), topped up with `pool.ntp.org`, resolved through the lease's
   DNS servers (option 6), else the router. `use_dhcp_ntp` turns the option-42 part off;
   `ntp_enabled` turns SNTP off. The settings persist in NVS (`clk_ntp`).
+- **In the app.** The clock card shows the stored servers and the clock chip to the owner.
+  "Use automatic time" sends the phone's time, then a `set_clock_config` that empties the
+  override, turns network time and option 42 on, sets the chip to `AUTO` and asks for a
+  round. The time goes first because an SNTP reading from the old server would otherwise
+  hold against a less certain one until it is stale.
 - **Cross-check.** A round asks two servers when it can (two option-42 servers, or one
   plus the pool, or two pool addresses) and takes the time only when they agree (offsets
   within the two error bounds + 50 ms). A lone answer counts when the round had one server

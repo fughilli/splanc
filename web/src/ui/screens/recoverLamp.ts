@@ -2,11 +2,13 @@
  * "Bring the lamp back": what to do when a lamp's update was interrupted and the lamp can't be
  * reached. A C6 waiting in its update loader has no Bluetooth; it only joins its stored Wi-Fi,
  * so when that network is gone, a network with the same name and password brings it back
- * (shown on a board with 1.19.5). A phone's own hotspot, and the app finding the lamp there by
- * itself, are not shown yet, so the text promises neither.
+ * (shown on a board with 1.19.5). An Android phone's own hotspot does it too, with the app on that
+ * same phone and no internet (one model, Android 14). The app can't find the lamp there by itself,
+ * and an iPhone's hotspot is untested: the text promises neither.
  */
 
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { Button, Sheet } from "../kit";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { installId, passwordToOffer } from "../../store/lampRecovery";
@@ -18,7 +20,9 @@ export interface RecoverText {
   power: string;
   usual: string;
   network: string;
+  hotspot: string;
   join: string;
+  address: string;
   connect: string;
   after: string;
 }
@@ -36,10 +40,19 @@ export function recoverText(lamp: Pick<KnownDevice, "label" | "unfinishedUpdate"
     network:
       "If that network is gone, set up one with exactly the same name and password, for example on another router. " +
       "It has to be a 2.4 GHz network with WPA2 (or WPA2/WPA3, but not WPA3 alone).",
-    join: "Connect this phone or computer to that network too, and give the lamp at least a minute or two to join.",
+    hotspot:
+      "An Android phone's hotspot can do it too: set its name and password in the hotspot settings. If it has no " +
+      "internet, first open this app on the phone you'll use while it's still online, so that it has the new firmware.",
+    join:
+      "Connect this phone or computer to that network too, unless it's this phone's own hotspot. Allow the lamp about " +
+      "two minutes to join.",
+    address:
+      "Look up the lamp's address: in the router's list of connected devices, or in the phone's hotspot settings (for " +
+      "example under Manage devices). The lamp may be called Unknown there. An address looks like 192.168.1.20; leave " +
+      "out a slash and what follows it.",
     connect:
-      "Connect to the lamp. If it doesn't show up, look for its address in the router's list of connected devices and " +
-      "enter it here. Then open Firmware and update again: the update continues.",
+      "Enter the address here. If the browser warns about the connection, choose Trust & connect, then Advanced and " +
+      "Proceed. Then open the lamp under Devices and update it again: the update continues.",
     after: "When the lamp is back, set it up with your new Wi-Fi network. Only then switch the temporary one off.",
   };
 }
@@ -78,8 +91,11 @@ export function openRecoverLamp(id: string): void {
         })]
       : []),
   );
-  step(t.network, networkCard(lamp));
+  const hotspot = document.createElement("p");
+  hotspot.textContent = t.hotspot;
+  step(t.network, networkCard(lamp), hotspot);
   step(t.join);
+  step(t.address);
   step(
     t.connect,
     Button({
@@ -87,7 +103,7 @@ export function openRecoverLamp(id: string): void {
       variant: "quiet",
       onClick: () => {
         sheet.close();
-        void import("./addDevice").then((m) => m.openAddDevice("manual"));
+        void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("manual"));
       },
     }),
   );

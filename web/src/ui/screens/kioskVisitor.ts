@@ -34,6 +34,7 @@ import { buildKioskLink } from "../../net/kioskLink";
 import { deviceHasLoops, flatLoopNow, loopControlMessage, NO_LOOP_NOW, type LoopNow } from "../../net/loop";
 import { deviceHasMesh } from "../../net/mesh";
 import { uniformsFromManifest } from "../../net/effectStore";
+import { CONTROLS_UNAVAILABLE_TEXT } from "../../net/uniformsGate";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import type { KioskStatusMessage, StoredEffectListMessage } from "../../net/proto";
 import { bleAvailable } from "../../net/bleTransport";
@@ -76,6 +77,9 @@ import {
 import { connectAttempt, onConnectAttempt, resetConnectAttempt, startKioskConnect } from "../../net/kioskSession";
 import { installKioskStyles } from "./kioskVisitor.css";
 import type { Router, Screen } from "../app/router";
+
+/** The line in place of the sliders when the effect has none. */
+const NO_CONTROLS_TEXT = "This effect has no controls.";
 
 // ---- seams (wired by app/main.ts and the demo) ------------------------------------------
 
@@ -302,6 +306,7 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
   controlsHead.textContent = "Adjust";
   const panelHost = document.createElement("div");
   panelHost.className = "kv-controls";
+  const panelOpts = { label: friendlyUniformName, empty: NO_CONTROLS_TEXT };
   const panel = new UniformPanel(
     panelHost,
     (slot, value) => {
@@ -310,7 +315,7 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
       c.live.setUniform(slot, value, deck);
       markTouched();
     },
-    { label: friendlyUniformName, empty: "This effect has no controls." },
+    panelOpts,
   );
   const bright = Slider({
     label: "Brightness",
@@ -494,6 +499,7 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
     try {
       const u = await once(() => c.getEffectUniforms(undefined, d));
       effectId = u.effectId ?? "";
+      panelOpts.empty = u.unavailable ? CONTROLS_UNAVAILABLE_TEXT : NO_CONTROLS_TEXT;
       panel.setManifest(uniformsFromManifest(u.manifest));
       panel.hydrate((u.current ?? []).map((x) => ({ slot: x.slot, value: x.value })));
     } catch {

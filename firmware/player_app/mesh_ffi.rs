@@ -71,6 +71,8 @@ pub mod mesh_heap;
 pub mod mesh_topic;
 /// The member records' layout (DEVICE_LOG_MEMBER), shared with the player crate.
 pub mod member_record;
+#[cfg(test)]
+mod mesh_release_files;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
@@ -2407,6 +2409,10 @@ pub(crate) mod test_fx {
         pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// When this lamp's user last chose deck A / B (esp_timer us).
+        pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
+        /// The `since_us` lm_mesh_stage was last given.
+        pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
         /// main.cpp's queued fx.pb waits for its record (lm_mesh_effect_held).
         pub static HELD: Cell<bool> = const { Cell::new(false) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
@@ -2487,8 +2493,13 @@ mod stubs {
         })
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
+    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, since_us: i64, _: *mut *const u8) -> i32 {
+        crate::test_fx::STAGE_SINCE.with(|c| c.set(Some(since_us)));
         0
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool {
+        crate::test_fx::CHOSE.with(|c| c.get()[deck as usize]) > since_us
     }
     #[no_mangle]
     extern "C" fn lm_mesh_staged_take(_: *mut *const u8) -> u32 {
@@ -3189,6 +3200,37 @@ mod tests {
         let admin = AdminSigner::from_secret(b"m7-admin-secret!", MESH);
         let mut block = vec![0u8; ns_mesh_size() as usize];
         let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        // Still waiting to be admitted (no site secret, no key yet): the admin unlocks this
+        // connection all the same and takes the lamp out again.
+        {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            let pk = admin.public();
+            let bare = frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(3, &pk);
+            });
+            assert_eq!(error(&app(m, 1, &bare)), 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 1, 1) };
+            }
+            let (me, dk) = unsafe {
+                assert_eq!((*m).stack.membership.phase(), splanc_mesh::membership::Phase::Joining);
+                ((*m).stack.me(), (*m).stack.dev.public_key())
+            };
+            let leave = frame(mesh_gw::op::LEAVE, |_| {});
+            assert_eq!(error(&app(m, 1, &leave)) as u32, mesh_gw::aerr::LOCKED);
+            let mut gb = [0u8; 200];
+            let gn = splanc_mesh::admin::SessionMsg::Grant(admin.grant(MESH, 7, me, dk, 3_600)).encode(&mut gb).unwrap();
+            assert_eq!(error(&app(m, 1, &frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn])))), 0);
+            assert_eq!(error(&app(m, 1, &leave)), 0);
+            unsafe {
+                assert!((*m).stack.membership.state.is_none());
+                ns_mesh_destroy(m);
+            }
+        }
         let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
         assert!(!m.is_null());
         let pk = admin.public();

@@ -518,6 +518,7 @@ pub unsafe extern "C" fn lm_fxs_load(
         return encode_reply(&fx_error("bad_fxb", "the stored effect is damaged"), out, cap);
     };
     let reply = submit_effect_view(&s, d, m.activate());
+    super::note_user_load(d, matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_))));
     if d == DECK_A_IDX && m.activate() && matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_))) {
         *persist_off = off;
         *persist_len = flen;

@@ -211,6 +211,8 @@ export class FakePlayer {
   }
 
   /** Serve a splanc-agent/1 manifest describing this player. */
+  /** Runs before a manifest request is answered: a test's hook into a connection attempt. */
+  beforeManifest: (() => Promise<void>) | null = null;
   serveManifest(extra: Record<string, unknown> = {}): void {
     this.manifest = {
       schema: "splanc-agent/1",
@@ -231,8 +233,9 @@ export class FakePlayer {
     const sfx = this.identity === 2 ? "2" : "";
     this.server = https.createServer(
       { cert: readFileSync(join(FIXTURES, `cert${sfx}.pem`)), key: readFileSync(join(FIXTURES, `key${sfx}.pem`)) },
-      (req, res) => {
+      async (req, res) => {
         this.connections.push("manifest");
+        await this.beforeManifest?.();
         if (req.url === "/.well-known/splanc.json" && this.manifest !== null) {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(this.manifest));

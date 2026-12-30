@@ -34,6 +34,7 @@ import { installAppLinks } from "../../net/appLinks";
 import { isIosNative, isNativePlatform } from "../../net/native";
 import { installNewFixtureWatch } from "./newFixtureWatch";
 import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "./aiSetupRoute";
+import { CREDITS_CONSENT, setCreditsConsentAsker } from "../../effects/ai/creditsConsent";
 import { KioskVisitorScreen, forgetVisitorDevices, setKioskScratchOpener } from "../screens/kioskVisitor";
 import { installKioskChip } from "../screens/kioskChip";
 import { isKioskHash, kioskRoute, LEGACY_PLAY_PATH, legacyPlayRoute, rememberTarget, takePending } from "../../net/kioskVisitor";
@@ -59,6 +60,11 @@ async function main(): Promise<void> {
     void import("../../effects/ai/generate").then(({ warmActiveProvider }) => warmActiveProvider()).catch(() => {});
     void import("../../effects/ai/tiers").then(({ refreshFreeTierLimit }) => refreshFreeTierLimit()).catch(() => {});
   };
+
+  // Asked before the first Splanc AI credits request (effects/ai/creditsConsent.ts).
+  setCreditsConsentAsker((signal) =>
+    confirmDialog({ ...CREDITS_CONSENT, onOpen: (answer) => signal?.addEventListener("abort", () => answer(false), { once: true }) }),
+  );
 
   // Diagnostics app log first, so boot errors land in it too.
   installAppLog();

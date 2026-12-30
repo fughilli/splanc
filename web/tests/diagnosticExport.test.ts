@@ -31,8 +31,9 @@ import {
   type DiagSources,
   type Poster,
 } from "../src/store/diagnosticExport";
+import { feedbackQueue } from "../src/feedback/appFeedback";
 import type { HttpResult } from "../src/net/nativeHttp";
-import { diagnosticsGroup, mergeReports, openSnapshotSheet } from "../src/ui/screens/diagnosticsSection";
+import { diagnosticsGroup, mergeReports, openSentReportsSheet, openSnapshotSheet } from "../src/ui/screens/diagnosticsSection";
 
 // -- fixture ------------------------------------------------------------------------
 
@@ -544,4 +545,34 @@ test("the app event log travels as its own category: in the file (its own IDB ho
   const sent = server.applogs.get(snap.manifest.snapshotId)!;
   assert.equal((sent[0] as { entries: unknown[] }).entries.length, 2);
   assert.ok(server.bodies.some((b) => b.path.startsWith("/applog?snapshot=")));
+});
+
+test("a sent AI problem report can be deleted; a failed try keeps it in the list", async () => {
+  const receipt = (id: string, day: number) => ({ id, receipt: `rc_${id}`, relay: "https://r", sentAt: `2026-12-0${day}T10:00:00Z`, reasons: [], surface: "web-editor", status: "received" });
+  localStorage.setItem("splanc.feedback.receipts.v1", JSON.stringify([receipt("fb_old", 1), receipt("fb_new", 2)]));
+  const button = (label: string, within = ""): HTMLButtonElement | undefined =>
+    ([...document.body.querySelectorAll(`${within} button`)] as HTMLButtonElement[]).filter((b) => b.textContent === label && !b.disabled)[0];
+  const asked: string[] = [];
+  let works = false;
+  let changes = 0;
+  openSentReportsSheet(() => changes++, async (r) => (asked.push(r.id), works));
+  const left = () => feedbackQueue().receipts().map((r) => r.id);
+
+  button("Delete")!.click(); // newest first
+  assert.deepEqual(asked, [], "asks before deleting");
+  button("Cancel", ".k-confirm")!.click();
+  await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual([asked, left()], [[], ["fb_old", "fb_new"]]);
+
+  button("Delete")!.click();
+  button("Delete", ".k-confirm")!.click();
+  await waitFor("the failed try", () => asked.length === 1);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual([left(), changes], [["fb_old", "fb_new"], 0]);
+
+  works = true;
+  button("Delete")!.click();
+  button("Delete", ".k-confirm")!.click();
+  await waitFor("the deletion", () => changes === 1);
+  assert.deepEqual([asked, left()], [["fb_new", "fb_new"], ["fb_old"]]);
 });

@@ -384,16 +384,17 @@ fn board_lists_gpio(caps: &[u8], gpio: i32) -> bool {
         let Some(key) = varint(caps, &mut o) else { return false };
         let Some(v) = value(caps, &mut o, key & 7) else { return false };
         let (2, Some(pin)) = (key >> 3, v) else { continue };
-        let mut p = 0;
-        while p < pin.len() {
-            let Some(k) = varint(pin, &mut p) else { break };
-            if k == 0x08 {
-                if varint(pin, &mut p).map(|g| g as i64) == Some(gpio as i64) {
-                    return true;
-                }
-            } else if value(pin, &mut p, k & 7).is_none() {
-                break;
-            }
+        // proto3 leaves a zero out: a pin without field 1 is GPIO 0.
+        let (mut p, mut listed) = (0, Some(0));
+        while p < pin.len() && listed.is_some() {
+            listed = match varint(pin, &mut p) {
+                Some(0x08) => varint(pin, &mut p),
+                Some(k) => value(pin, &mut p, k & 7).and(listed),
+                None => None,
+            };
+        }
+        if listed.map(|g| g as i64) == Some(i64::from(gpio)) {
+            return true;
         }
     }
     false

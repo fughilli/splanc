@@ -160,6 +160,81 @@ describe("hub TOFU", () => {
     assert.equal((await call(c, "trust_player", { player: MAC })).isError, true);
   });
 
+  /** A lamp remembered with certificate A that now has B, and a connection attempt to it
+   * that is held just before its verdict while `meanwhile` runs. */
+  async function heldAttempt(meanwhile: (hub: Hub, cfg: HubConfig) => Promise<void>, probe: (hub: Hub) => void = () => undefined) {
+    const p = await player(2);
+    cleanup.push(p);
+    const cfg = emptyConfig();
+    cfg.players[MAC] = { host: p.host, name: "Porch", pin: A };
+    const hub: Hub = new Hub({
+      root: WASM_ROOT,
+      hosts: [p.host],
+      mdns: false,
+      config: cfg,
+      persist: () => undefined,
+      registryDeps: { sweepHosts: () => [], probePort: async () => (probe(hub), true) },
+      huntBackoffMs: [],
+    });
+    await hub.ready();
+    // The attempt sees another certificate and asks the lamp who it is: hold that answer.
+    p.beforeManifest = async () => {
+      p.beforeManifest = null;
+      await meanwhile(hub, cfg);
+    };
+    const attempt = hub.session(hub.registry.get(MAC)!).then(
+      () => "connected",
+      (e: Error) => e.message,
+    );
+    return { hub, cfg, attempt };
+  }
+
+  test("a list refresh during the attempt: still refused at once, and the user's confirmation then works", async () => {
+    let confirmed: Promise<string> | undefined;
+    const confirm = (hub: Hub): void => {
+      confirmed ??= (async () => {
+        assert.equal(hub.registry.retrust(MAC), B);
+        const [r] = await hub.each(MAC, (s) => s.device());
+        return r!.ok ? "ok" : r!.error!;
+      })();
+    };
+    // The user confirms as soon as the lamp is listed as changed, even if the attempt
+    // that found out is still busy (looking for the lamp elsewhere).
+    const { hub, cfg, attempt } = await heldAttempt(
+      async (h) => void (await h.refresh()),
+      (h) => h.registry.get(MAC)?.trust?.kind === "changed" && confirm(h),
+    );
+    const said = await attempt;
+    assert.match(said, /certificate changed/);
+    confirm(hub);
+    assert.equal(await confirmed, "ok");
+    assert.doesNotMatch(said, /Not found anywhere/, "it answered: nothing to look for");
+    assert.equal(cfg.players[MAC]?.pin, B);
+    hub.close();
+  });
+
+  test("an attempt from before the confirmation can't get the lamp refused again", async () => {
+    const { hub, cfg, attempt } = await heldAttempt(async (h) => {
+      await h.refresh({ fresh: true }); // another check finds the new certificate first...
+      assert.equal(h.registry.retrust(MAC), B); // ...and the user confirms the reset
+    });
+    assert.equal(await attempt, "connected");
+    assert.equal(hub.registry.get(MAC)?.trust?.kind, "known");
+    assert.equal(cfg.players[MAC]?.pin, B);
+    hub.close();
+  });
+
+  test("a confirmation covers only the certificate it was given for", async () => {
+    const C = "c".repeat(64);
+    const { hub, cfg, attempt } = await heldAttempt(async (_h, c) => {
+      c.players[MAC] = { ...c.players[MAC]!, pin: C };
+    });
+    assert.match(await attempt, /certificate changed/);
+    assert.equal(hub.registry.get(MAC)?.trust?.kind, "changed");
+    assert.equal(cfg.players[MAC]?.pin, C);
+    hub.close();
+  });
+
   test("a known id answering at a NEW host with another certificate is refused", async () => {
     // TOFU is by device id, not by host: the player's old address is elsewhere.
     const cfg = emptyConfig();

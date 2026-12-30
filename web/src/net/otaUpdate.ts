@@ -41,6 +41,8 @@ export const MANIFEST_LEN = 108;
 /** What the updater needs from a connection (LedMapperClient has all of it). */
 export interface OtaDevice {
   readonly welcome: WelcomeMessage | null;
+  /** Its connection is up; absent: as long as there is a welcome. */
+  readonly isConnected?: boolean;
   getOtaStatus(): Promise<OtaStatusFlat>;
   /** How the device is reached, and whether it is on its own Wi-Fi (updateWifiProblem). */
   updateLink(): Promise<UpdateLink>;
@@ -446,10 +448,41 @@ async function awaitDevice(
   }
 }
 
+const connected = (dev: OtaDevice): boolean => dev.welcome !== null && dev.isConnected !== false;
+
+/** The device, connected: at once, or when its connection is back (it reconnects by itself). For
+ * the time before an update starts, when a drop must not end it. */
+export async function awaitConnected(
+  dev: OtaDevice,
+  opts: { timeoutMs?: number; onWait?: (text: string) => void; stillWanted?: () => boolean } = {},
+): Promise<WelcomeMessage> {
+  if (dev.welcome && connected(dev)) return dev.welcome;
+  opts.onWait?.("Waiting for the lamp to reconnect…");
+  return awaitDevice(dev, () => true, opts.timeoutMs ?? 180_000,
+    (sec) => opts.onWait?.(`Waiting for the lamp to reconnect (${sec} s)`),
+    "not_connected", "The lamp's connection didn't come back, so the update didn't start. Nothing was changed.", undefined, opts.stillWanted);
+}
+
+/** How often a question before the update is asked while the connection keeps dropping, and how
+ * often one that gets no answer over a connection that looks open. */
+const MAX_ASKS = 5;
+const MAX_UNANSWERED = 2;
+
 /** A request that got no reply in time (the link stalled; the socket may still
  * look open) — as opposed to one that failed because the socket closed. */
 function timedOut(e: unknown): boolean {
   return e instanceof Error && (e.name === "RequestTimeoutError" || /timed out/i.test(e.message));
+}
+
+/** What the user reads for a lamp's refusal (OtaStatus.error); a code without a text is shown
+ * as it is. */
+export const OTA_REFUSALS: Readonly<Record<string, string>> = {
+  // An ESP32-P4 lamp (firmware 1.20.0+) offered firmware that can't update its radio chip.
+  radio_layout: "This lamp can't go back to a version before 1.19.4.",
+};
+
+function refusalText(error: string, what: string): string {
+  return OTA_REFUSALS[error] ?? `${what}: ${error}`;
 }
 
 /** How many times the app is asked to restart into the updater before giving up
@@ -549,8 +582,27 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   /** From the app: ask it to restart into the loader and wait for the loader. An
    * in-app device takes the image where it is. */
   const handoff = async (): Promise<void> => {
+    let unanswered = 0;
+    /** Asked again when the connection drops meanwhile: the update hasn't started yet. */
+    const ask = async <T>(question: () => Promise<T>): Promise<T> => {
+      for (let n = 1; ; n++) {
+        await awaitConnected(dev, {
+          timeoutMs: reconnectMs,
+          onWait: (text) => report("wait", 0, text),
+          ...(opts.stillWanted ? { stillWanted: opts.stillWanted } : {}),
+        });
+        try {
+          return await question();
+        } catch (e) {
+          if (n >= MAX_ASKS) throw e;
+          if (timedOut(e) && dev.expectRestart && ++unanswered < MAX_UNANSWERED) dev.expectRestart();
+          else if (connected(dev)) throw e;
+        }
+      }
+    };
     if (inLoader(dev.welcome)) return;
-    const st = await dev.getOtaStatus();
+    const st = await ask(() => dev.getOtaStatus());
+    if (inLoader(dev.welcome)) return; // it came back there
     if (st.error === "legacy_layout") {
       throw new OtaError("legacy_layout", "This device needs a one-time USB update before it can update over Wi-Fi.");
     }
@@ -558,8 +610,9 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     // Here, so that no way to start an update can skip it (the app, the agent, the bridge).
     let link: UpdateLink;
     try {
-      link = await dev.updateLink();
+      link = await ask(() => dev.updateLink());
     } catch (e) {
+      if (e instanceof OtaError) throw e;
       throw new OtaError("needs_wifi", `The lamp didn't say whether its Wi-Fi works, so the update didn't start. Try again. (${String(e)})`);
     }
     const problem = updateWifiProblem(link);
@@ -591,7 +644,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       }
       if (failed(r)) {
         back.catch(() => undefined);
-        throw new OtaError(r.error, `The device refused the update: ${r.error}`);
+        throw new OtaError(r.error, refusalText(r.error, "The device refused the update"));
       }
       await restarting();
       const w = await awaitDevice(dev, () => true, reconnectMs, waiting("Waiting for the updater", 0),
@@ -614,7 +667,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     try {
       if (offset < 0) {
         const st = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch);
-        if (failed(st)) throw new OtaError(st.error, `The updater refused the image: ${st.error}`);
+        if (failed(st)) throw new OtaError(st.error, refusalText(st.error, "The updater refused the image"));
         offset = st.offset;
         chunk = Math.min(opts.chunkBytes ?? st.maxChunk ?? 4096, st.maxChunk || 4096);
         report("transfer", offset);
@@ -644,7 +697,7 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
             next = end;
           }
           const st = await flight.shift()!;
-          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, `Chunk at ${offset}: ${st.error}`);
+          if (failed(st) && st.error !== "out_of_order") throw new OtaError(st.error, refusalText(st.error, `Chunk at ${offset}`));
           if (failed(st)) {
             // The device wants st.offset: what's still in flight follows the gap and is
             // refused too. Let it drain, then go on from there.
@@ -693,7 +746,10 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   const transferMs = Date.now() - t0;
 
   report("verify", total, "Verifying…");
-  const backAfterInstall = dev.waitForWelcome(() => true, reconnectMs);
+  // A P4 whose new Wi-Fi chip firmware doesn't start puts the previous one back by itself, a
+  // few minutes without a network (docs/design/c6-sdio-dfu.md §2.4): wait well past that.
+  const restartMs = opts.reconnectMs ?? (inApp ? 360_000 : 180_000);
+  const backAfterInstall = dev.waitForWelcome(() => true, restartMs);
   let installed = true;
   try {
     const fin = await dev.otaFinish();
@@ -709,9 +765,10 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
   }
   report("reboot", total, "Starting the new firmware…");
   if (installed) await restarting();
-  await awaitDevice(dev, () => true, reconnectMs, waiting("Waiting for the new firmware", total),
+  await awaitDevice(dev, () => true, restartMs, waiting("Waiting for the new firmware", total),
     "reboot_timeout",
     "The image was sent and verified, but the device didn't come back on Wi-Fi after restarting into it. " +
+      (inApp ? "It keeps trying and may still come back by itself: leave it switched on. " : "") +
       "Reload this page and reconnect to check which version it runs.",
     backAfterInstall);
 
@@ -826,7 +883,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
 
   const t0 = Date.now();
   const begun = await dev.otaBegin(manifest, opts.allowDowngrade ?? false, opts.keyEpoch, opts.sourceUrl);
-  if (failed(begun)) throw new OtaError(begun.error, `The device refused the update: ${begun.error}`);
+  if (failed(begun)) throw new OtaError(begun.error, refusalText(begun.error, "The device refused the update"));
   report("download", begun.offset, "The device is downloading the firmware…");
 
   const deadline = t0 + (opts.pullMs ?? 30 * 60_000);
@@ -841,7 +898,7 @@ export async function pullUpdate(dev: OtaDevice, manifest: Uint8Array, opts: Ota
       final = st;
       const mine = st.version === info.version;
       if (st.state === "STATE_FAILED" && !installed) {
-        throw new OtaError(st.error || "failed", `The update failed on the device: ${st.error}`);
+        throw new OtaError(st.error || "failed", refusalText(st.error, "The update failed on the device"));
       } else if (st.state === "STATE_DOWNLOADING") {
         report("download", st.offset);
       } else if (st.state === "STATE_VERIFYING") {

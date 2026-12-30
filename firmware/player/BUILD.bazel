@@ -49,12 +49,42 @@ rust_library(
     ],
 )
 
+# Every board's descriptor, encoded as the images embed it.
+_BOARD_CAPS = [
+    "board_caps",
+    "board_caps_xiao",
+    "board_caps_p4",
+]
+
+[genrule(
+    name = "test_" + b,
+    testonly = True,
+    srcs = [
+        "//firmware/player_app:%s.textproto" % b,
+        "//shared/protocol/proto:ledmapper.proto",
+    ],
+    outs = [
+        "test_%s.binaryproto" % b,
+        "test_%s.textproto" % b,
+    ],
+    cmd = "cp $(location //firmware/player_app:%s.textproto) $(RULEDIR)/test_%s.textproto && " % (b, b) +
+          "$(execpath //tools/toolchains:protoc) " +
+          "-I $$(dirname $(location //shared/protocol/proto:ledmapper.proto)) " +
+          "--encode=ledmapper.v1.BoardCapabilities " +
+          "$(location //shared/protocol/proto:ledmapper.proto) " +
+          "< $(location //firmware/player_app:%s.textproto) > $(RULEDIR)/test_%s.binaryproto" % (b, b),
+    tools = ["//tools/toolchains:protoc"],
+) for b in _BOARD_CAPS]
+
 rust_test(
     name = "session_test",
     srcs = ["tests/session.rs"],
-    data = ["//firmware/pattern:testdata/golden_secded16.json"],
+    data = ["//firmware/pattern:testdata/golden_secded16.json"] +
+           [":test_%s.binaryproto" % b for b in _BOARD_CAPS] +
+           [":test_%s.textproto" % b for b in _BOARD_CAPS],
     edition = "2021",
     env = {
+        "BOARD_CAPS": " ".join(["$(rootpath :test_%s.binaryproto)" % b for b in _BOARD_CAPS]),
         "GOLDEN_SECDED16": "$(rootpath //firmware/pattern:testdata/golden_secded16.json)",
         # Envelope structs carry inline heapless storage (see
         # //shared/protocol/rust) and land on the test thread's stack.
