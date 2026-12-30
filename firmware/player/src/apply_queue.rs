@@ -69,6 +69,13 @@ impl<const N: usize, const BYTES: usize> ApplyQueue<N, BYTES> {
         }
     }
 
+    /// Every waiting frame, to change in place (its due time and length stay).
+    pub fn each_mut(&mut self, mut f: impl FnMut(&mut [u8])) {
+        for e in &self.ents[..self.len] {
+            f(&mut self.pool[e.off as usize..e.off as usize + e.len as usize]);
+        }
+    }
+
     /// Queue `frame` until `due`. Returns how many frames `apply` was called with:
     /// when the queue (or its byte pool) is full, the earliest entries are applied
     /// now — early, but in order and never lost — until the new one fits. A frame
