@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6395,
+    "test_cases": 6410,
     "test_cases_owned": 1102,
-    "test_cases_unowned": 5293,
+    "test_cases_unowned": 5308,
     "test_cases_quarantined": 0,
     "gaps": 158
   },
@@ -1607,7 +1607,7 @@
         "ran": true
       },
       "//firmware/player_app:join_guard_test": {
-        "cases": 14,
+        "cases": 28,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -2245,7 +2245,7 @@
         "ran": true
       },
       "//firmware/player_app:wifi_scan_test": {
-        "cases": 18,
+        "cases": 19,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -11653,9 +11653,117 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_checked_link_is_proven_or_left_within_seconds",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_checked_link_is_proven_or_left_within_seconds",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_lost_ap_heard_again_is_scanned_for_at_once",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_lost_ap_heard_again_is_scanned_for_at_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_new_group_key_changes_nothing",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_new_group_key_changes_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_quiet_healthy_link_stays",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_quiet_healthy_link_stays",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_restarted_ap_is_asked_at_once",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_restarted_ap_is_asked_at_once",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_router_that_never_answers_proves_nothing",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_router_that_never_answers_proves_nothing",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_router_that_stops_answering_costs_few_rejoins",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_router_that_stops_answering_costs_few_rejoins",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::a_vanished_ap_is_lost_after_unanswered_questions",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::a_vanished_ap_is_lost_after_unanswered_questions",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:join_guard_test#join_guard::alternate_mac_is_stable_laa_unicast_and_differs",
       "target": "//firmware/player_app:join_guard_test",
       "path": "join_guard::alternate_mac_is_stable_laa_unicast_and_differs",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::an_ap_restart_shows_in_its_clock",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::an_ap_restart_shows_in_its_clock",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::an_ap_that_answers_keeps_its_link",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::an_ap_that_answers_keeps_its_link",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::an_ap_that_forgot_us_is_left_within_half_a_minute",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::an_ap_that_forgot_us_is_left_within_half_a_minute",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::another_ap_has_another_clock",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::another_ap_has_another_clock",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -11737,6 +11845,24 @@
       "case": "//firmware/player_app:join_guard_test#join_guard::new_ap_forgets_answered",
       "target": "//firmware/player_app:join_guard_test",
       "path": "join_guard::new_ap_forgets_answered",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::no_verdict_while_not_listening",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::no_verdict_while_not_listening",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:join_guard_test#join_guard::not_listening_is_not_silence",
+      "target": "//firmware/player_app:join_guard_test",
+      "path": "join_guard::not_listening_is_not_silence",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -13820,6 +13946,15 @@
       "status": "passed",
       "declared": [],
       "synthetic": true
+    },
+    {
+      "case": "//firmware/player_app:wifi_scan_test#wifi_scan::a_hint_skips_the_gap_and_keeps_the_backoff",
+      "target": "//firmware/player_app:wifi_scan_test",
+      "path": "wifi_scan::a_hint_skips_the_gap_and_keeps_the_backoff",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
     },
     {
       "case": "//firmware/player_app:wifi_scan_test#wifi_scan::backoff_is_capped_and_unbounded",
