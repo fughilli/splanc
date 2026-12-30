@@ -103,7 +103,8 @@ From a release bundle (`splanc-agent-<ver>.tgz`, attached to `firmware-v<ver>`):
 From a checkout: `bazel build //agent:mcp //agent:wasm`, then
 `node bazel-bin/agent/dist-mcp/splanc-agent.mjs --bundle-root bazel-bin/agent/wasm --host <player>`.
 
-Flags: `--host <name|ip[:port]>` (repeatable; `--list` prints what mDNS sees), `--pin <sha256>`
+Flags: `--host <name|ip[:port]>` (repeatable; a CLI command without `--players` goes to
+these players only; `--list` prints what mDNS sees), `--pin <sha256>`
 (TLS pin; default: the certificate first seen, or the manifest's `tls.cert_sha256`), `--stream-hz <n>`
 (ramp stream rate, default 20), `--bundle-root <dir>` (where `compiler/` + `simulator/` live; default:
 the bundle), `--quiet` (no progress on stderr).

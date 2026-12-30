@@ -29,9 +29,9 @@ vec3 shade(Led led) { return vec3(rain, 0.2, fract(time)); }
 
 let ps: FakePlayer[] = [];
 
-function run(args: string[]): Promise<{ code: number; out: string; err: string }> {
+function run(args: string[], at: FakePlayer[] = ps): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
-    const hosts = ps.flatMap((p) => ["--host", p.host]);
+    const hosts = at.flatMap((p) => ["--host", p.host]);
     const child = spawn(process.execPath, [MCP, ...args, ...hosts, "--no-mdns", "--bundle-root", ROOT], {
       env: { ...process.env, SPLANC_CONFIG_DIR: join(SCRATCH, "cfg"), SPLANC_CACHE_DIR: join(SCRATCH, "cache"), SPLANC_BRIDGE_STATE_DIR: join(SCRATCH, "state") },
     });
@@ -186,4 +186,49 @@ test("the hub remembers players across runs (config dir)", () => {
   const cfg = join(SCRATCH, "cfg", "hub.json");
   assert.ok(existsSync(cfg));
   assert.equal(Object.keys(JSON.parse(readFileSync(cfg, "utf8")).players).length, 2);
+});
+
+test("--host without --players: only that player, not the others the hub remembers (#758)", async () => {
+  await run(["list-players"]); // both are remembered
+  await run(["set-brightness", "0.9"]);
+  const [desk, shelf] = ps as [FakePlayer, FakePlayer];
+  shelf.connections.length = 0;
+  let r = await run(["set-brightness", "0.4"], [desk]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual([desk.brightness, shelf.brightness], [0.4, 0.9]);
+  assert.deepEqual(shelf.connections, [], "the other player isn't even connected to");
+
+  // --players still reaches the others.
+  r = await run(["set-brightness", "0.6", "--players", "all"], [desk]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual([desk.brightness, shelf.brightness], [0.6, 0.6]);
+
+  // Nobody at that host: an error, not the remembered players.
+  const gone = new FakePlayer({ name: "Gone" });
+  await gone.start();
+  const host = gone.host;
+  await gone.stop();
+  r = await run(["set-brightness", "0.1", "--host", host], []);
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.deepEqual([desk.brightness, shelf.brightness], [0.6, 0.6]);
+});
+
+test("a player taken over during a call fails alone; the call ends and reports the others (#758)", async () => {
+  const [desk, shelf] = ps as [FakePlayer, FakePlayer];
+  shelf.handlers.set("set_brightness", () => {
+    shelf.takeOver(); // another client gets the session; this call is never answered
+    return null;
+  });
+  try {
+    const t0 = performance.now();
+    const r = await run(["set-brightness", "0.35"]);
+    const took = performance.now() - t0;
+    assert.equal(r.code, 2, r.out + r.err);
+    assert.match(JSON.parse(r.out).summary, /1 ok, 1 failed/);
+    assert.match(r.out, /taken over by another client/);
+    assert.equal(desk.brightness, 0.35);
+    assert.ok(took < 60_000, `${took} ms`);
+  } finally {
+    shelf.handlers.delete("set_brightness");
+  }
 });
