@@ -7989,6 +7989,10 @@ void setup() {
 #if defined(LM_BOARD_SPLANC_MINI)
   lm_set_supply_gpio(lm_pins::kMiniSupplyGpio);
 #endif
+#if defined(LM_BOOT_BRIGHTNESS_PCT)
+  lm_set_boot_brightness(LM_BOOT_BRIGHTNESS_PCT);  // before the stored effect starts
+  poll_brightness();
+#endif
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't

@@ -1841,6 +1841,7 @@ NETSTACK_VARIANTS = [
         [
             "LM_BOARD_SPLANC_MINI=1",
             "LM_MINI_DEMO=1",
+            "LM_BOOT_BRIGHTNESS_PCT=25",
             "LM_MINI_BUS_TEST=1",
             "LM_SENSOR_SDA=2",
             "LM_SENSOR_SCL=3",
@@ -1853,6 +1854,7 @@ NETSTACK_VARIANTS = [
             "LM_BOARD_SPLANC_MINI=1",
             # TEST ONLY (never merged): leave a stored mesh once, at the first start.
             "LM_MINI_DEMO=1",
+            "LM_BOOT_BRIGHTNESS_PCT=25",
             "LM_SENSOR_SDA=2",
             "LM_SENSOR_SCL=3",
             "LM_SENSOR_INT=-1",

@@ -2101,6 +2101,13 @@ pub extern "C" fn lm_set_supply_gpio(gpio: i32) {
     unsafe { player() }.set_supply_gpio(gpio);
 }
 
+/// The output brightness this build starts with, in percent (a demo build's setting). Not a
+/// user's choice: it goes past the set_brightness message.
+#[no_mangle]
+pub extern "C" fn lm_set_boot_brightness(pct: u32) {
+    unsafe { player() }.set_output_brightness(f64::from(pct.min(100)) / 100.0);
+}
+
 /// Install this board's static capability descriptor: `data` is a serialized
 /// `BoardCapabilities` (the board textproto compiled to a binaryproto at build
 /// time and embedded in the image). Kept encoded and echoed in
