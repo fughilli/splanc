@@ -77,6 +77,8 @@ def test_boot_state_reads_the_latest_line():
     )
     assert bs((PROBATION_BOOT + VALID).encode()) == ("valid", "")
     assert bs(b"[ota] layout=loader+app slot=app pending=0 net_required=0\n") == ("valid", "")
+    # the app's own trial (stored Wi-Fi): valid already, no "marked valid" line to wait for
+    assert bs(b"[ota] layout=loader+app slot=app pending=2 net_required=1\n") == ("valid", "")
 
 
 def test_loader_layout_from_the_manifest():
