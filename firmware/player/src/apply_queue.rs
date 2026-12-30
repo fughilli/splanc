@@ -76,6 +76,33 @@ impl<const N: usize, const BYTES: usize> ApplyQueue<N, BYTES> {
         }
     }
 
+    /// The due time of the first frame `pick` accepts (None: none waits).
+    pub fn due_of(&self, pick: impl Fn(&[u8]) -> bool) -> Option<i64> {
+        let waits = |e: &&Ent| pick(&self.pool[e.off as usize..(e.off + e.len) as usize]);
+        self.ents[..self.len].iter().find(waits).map(|e| e.due)
+    }
+
+    /// Move the first frame `pick` accepts to `due` (None: take it out, unapplied). `pick` may
+    /// rewrite the frame's bytes, once it accepts it. False when none matches.
+    pub fn retime(&mut self, due: Option<i64>, mut pick: impl FnMut(&mut [u8]) -> bool) -> bool {
+        for i in 0..self.len {
+            let e = self.ents[i];
+            if !pick(&mut self.pool[e.off as usize..(e.off + e.len) as usize]) {
+                continue;
+            }
+            let Some(due) = due else {
+                self.remove(i);
+                return true;
+            };
+            self.ents.copy_within(i + 1..self.len, i);
+            let at = self.ents[..self.len - 1].iter().position(|e| e.due > due).unwrap_or(self.len - 1);
+            self.ents.copy_within(at..self.len - 1, at + 1);
+            self.ents[at] = Ent { due, ..e };
+            return true;
+        }
+        false
+    }
+
     /// Queue `frame` until `due`. Returns how many frames `apply` was called with:
     /// when the queue (or its byte pool) is full, the earliest entries are applied
     /// now — early, but in order and never lost — until the new one fits. A frame
@@ -117,12 +144,17 @@ impl<const N: usize, const BYTES: usize> ApplyQueue<N, BYTES> {
     /// Apply + remove the earliest entry (the queue is non-empty).
     fn pop_front(&mut self, apply: &mut impl FnMut(&[u8])) {
         let e = self.ents[0];
-        let (off, len) = (e.off as usize, e.len as usize);
-        apply(&self.pool[off..off + len]);
+        apply(&self.pool[e.off as usize..(e.off + e.len) as usize]);
+        self.remove(0);
+    }
+
+    /// Take entry `i` out.
+    fn remove(&mut self, i: usize) {
+        let (off, len) = (self.ents[i].off as usize, self.ents[i].len as usize);
         // Close the gap in the pool; later bytes slide down.
         self.pool.copy_within(off + len..self.used, off);
         self.used -= len;
-        self.ents.copy_within(1..self.len, 0);
+        self.ents.copy_within(i + 1..self.len, i);
         self.len -= 1;
         for x in &mut self.ents[..self.len] {
             if x.off as usize > off {

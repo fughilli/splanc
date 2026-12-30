@@ -83,6 +83,31 @@ fn shift_and_clear() {
 }
 
 #[test]
+fn retime_moves_or_takes_out_one_frame() {
+    let mut q = Q::new();
+    push(&mut q, 100, b"aa");
+    push(&mut q, 200, b"b");
+    push(&mut q, 300, b"ccc");
+    // Later, past a tie (it queues behind it), and its bytes may change.
+    assert!(q.retime(Some(300), |f| f == b"aa" && {
+        f[1] = b'!';
+        true
+    }));
+    assert_eq!(q.next_due(), Some(200));
+    assert_eq!(q.due_of(|f| f == b"a!"), Some(300));
+    assert_eq!(q.due_of(|f| f == b"aa"), None);
+    // Earlier, to the front.
+    assert!(q.retime(Some(50), |f| f == b"ccc"));
+    assert_eq!(drain(&mut q, 199), vec![b"ccc".to_vec()]);
+    // Taken out: never applied, and its bytes are free again.
+    assert!(q.retime(None, |f| f == b"b"));
+    assert!(!q.retime(Some(1), |f| f == b"b"));
+    assert!(push(&mut q, 400, b"0123456789abcd").is_empty());
+    assert_eq!(drain(&mut q, 1000), vec![b"a!".to_vec(), b"0123456789abcd".to_vec()]);
+    assert!(q.is_empty());
+}
+
+#[test]
 fn due_time_rules() {
     // Unscheduled / no time base: on arrival (today's behaviour).
     assert_eq!(apply_due(None, Some(1000), 1000), None);

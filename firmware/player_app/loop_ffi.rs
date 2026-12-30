@@ -28,7 +28,7 @@
 
 use core::ptr::{addr_of, addr_of_mut};
 
-use ledmapper_schedule::loops::{self as lp, Run, MAX_LOOPS, MAX_LOOP_NAME};
+use ledmapper_schedule::loops::{self as lp, Pos, Run, MAX_LOOPS, MAX_LOOP_NAME};
 use ledmapper_schedule::Writer;
 
 use super::{
@@ -70,6 +70,8 @@ const A_RESUME: i32 = 5;
 pub const MANUAL_RESUME_US: i64 = 15 * 60 * 1_000_000;
 /// Boundaries are staged this far ahead, µs (a load + keypoint read fits easily).
 const HORIZON_US: i64 = 2_000_000;
+/// A step stays with the run this far ahead of its instant, µs (the clock went back).
+const KEEP_US: i64 = 2 * HORIZON_US;
 /// The planner is polled this often, ms.
 const POLL_MS: i64 = 250;
 /// loop_state pushes at most this often, ms.
@@ -131,8 +133,22 @@ struct Stage {
     fade_ms: u32,
     deck: u8,
     catch_up: bool,
+    /// The step before it, and whether `due_ms` is on the mesh's show grid ([`Queued`]).
+    prev: Option<Pos>,
+    grid: bool,
 }
 static mut STAGE: Option<Stage> = None;
+
+/// The boundary waiting for its frame (the run's last step, staged and queued): it moves
+/// with the clock until it is applied ([`follow_clock`]).
+#[derive(Clone, Copy)]
+struct Queued {
+    /// The step it follows (None: the run's first).
+    prev: Option<Pos>,
+    /// On the mesh's show grid.
+    grid: bool,
+}
+static mut QUEUED: Option<Queued> = None;
 /// The showing entry's effect id (loop_state.now.effect_id).
 static mut SHOWING_ID: [u8; lp::MAX_EFFECT_ID] = [0; lp::MAX_EFFECT_ID];
 static mut SHOWING_ID_LEN: u8 = 0;
@@ -167,6 +183,8 @@ const N_STOP: u8 = 6;
 const N_XF_DONE: u8 = 7;
 const N_ANCHOR: u8 = 8;
 const N_APPLIED: u8 = 9;
+const N_MOVE: u8 = 10;
+const N_WITHDRAW: u8 = 11;
 
 unsafe fn note(what: u8, a: i64, b: i64, c: i64) {
     if let Some(s) = (*addr_of_mut!(NOTES)).iter_mut().find(|n| n.is_none()) {
@@ -302,6 +320,7 @@ pub(crate) unsafe fn stop() {
     }
     RUN = None;
     STAGE = None;
+    QUEUED = None;
     PAUSE = PAUSE_NONE;
     RESUME_AT_MS = None;
     RECORD_CHANGED = true;
@@ -313,6 +332,7 @@ unsafe fn set_pause(p: u8) {
     if run().is_some() && PAUSE != p {
         PAUSE = p;
         STAGE = None;
+        QUEUED = None;
         note(N_PAUSE, p as i64, 0, 0);
         EVENT = EV_PAUSED;
     }
@@ -324,6 +344,8 @@ unsafe fn resume(at_ms: Option<i64>, fade_ms: Option<u32>) {
     PAUSE = PAUSE_NONE;
     rs.run.rejoin();
     STAGE = None;
+    QUEUED = None;
+    sched_ffi::drop_loop_steps();
     LAST_POLL_MS = i64::MIN; // plan on the next pass
     RESUME_AT_MS = at_ms;
     RESUME_FADE_MS = fade_ms;
@@ -467,6 +489,8 @@ pub unsafe extern "C" fn lm_loop_start(file: *const u8, len: usize, now_ms: i64)
     };
     RUN = Some(RunState { run: Run::new(info, anchor_us), slot: slot as u8, source, uptime, wall_anchor_ms: wall_ms });
     STAGE = None;
+    QUEUED = None;
+    sched_ffi::drop_loop_steps();
     PAUSE = PAUSE_NONE;
     if !from_record {
         RECORD_CHANGED = true;
@@ -494,13 +518,14 @@ unsafe fn track_clock(rs: &mut RunState) {
                 rs.wall_anchor_ms = (rs.run.anchor_us + (utc - mono)).div_euclid(1000);
                 RECORD_CHANGED = true;
             }
+            withdraw(rs, mono);
             rs.run.reanchor(rs.wall_anchor_ms.saturating_mul(1000), utc);
             rs.uptime = false;
             note(N_ANCHOR, rs.wall_anchor_ms, 0, 0);
         }
         (false, None) => {
             if let Some(off) = UTC_MINUS_MONO {
-                rs.run.anchor_us -= off;
+                rs.run.shift(off);
                 rs.uptime = true;
             }
         }
@@ -509,6 +534,56 @@ unsafe fn track_clock(rs: &mut RunState) {
     if let Some(utc) = wall {
         UTC_MINUS_MONO = Some(utc - mono);
     }
+}
+
+/// Take the queued boundary out again: the entry showing stays, and the run goes on from
+/// it, or from the entry in force at `now_us` when that is another one.
+unsafe fn withdraw(rs: &mut RunState, now_us: i64) {
+    let (Some(q), Some(step)) = ((*addr_of_mut!(QUEUED)).take(), rs.run.last) else { return };
+    let id = rs.run.info.id;
+    let Some(due) = sched_ffi::loop_step_due(id, step.entry) else { return };
+    sched_ffi::move_loop_step(id, step.entry, due, None);
+    let shows = if hidden_deck() == DECK_A_IDX { DECK_B_IDX } else { DECK_A_IDX };
+    if let Some(d) = deck(shows) {
+        set_showing((*d).effect_id().as_bytes());
+    }
+    let cur = lp::position(&rs.run.info, rs.run.anchor_us, now_us);
+    rs.run.last = q.prev.filter(|p| cur.is_some_and(|c| p.same_step(&c)));
+    LAST_POLL_MS = i64::MIN; // plan on this pass
+    note(N_WITHDRAW, step.entry as i64, 0, 0);
+}
+
+/// Keep the queued boundary on its instant when the clock is corrected (network time after
+/// a restart, a time set by hand, the mesh's): it was turned into device time once, up to
+/// 2 s ahead. Within a frame and a half it stays, so members of a mesh, whose correction is
+/// the same, all move it or all keep it. One the correction puts out of reach (its entry
+/// over already, or again more than [`KEEP_US`] ahead) is taken out and planned anew.
+unsafe fn follow_clock(now_ms: i64) {
+    let Some(q) = (*addr_of_mut!(QUEUED)).as_mut() else { return };
+    let Some(rs) = run().filter(|r| !r.uptime) else { return };
+    let Some(step) = rs.run.last else { return };
+    let Some(due) = sched_ffi::loop_step_due(rs.run.info.id, step.entry) else {
+        QUEUED = None; // applied
+        return;
+    };
+    let (now_us, _) = now_on(rs);
+    let lead_us = step.start_us - now_us;
+    let period_us = 1_000_000 / i64::from((*addr_of!(super::FPS)).rung_fps().max(1));
+    let mesh = clock_ffi::mesh_due_ms(step.start_us, now_ms, period_us);
+    let want = mesh.map_or(now_ms + lead_us.div_euclid(1000), |(d, _)| d);
+    // Onto the grid of a mesh that came after the staging: to the very frame.
+    let joined = !q.grid && mesh.is_some_and(|(_, k)| k.is_some());
+    q.grid |= joined;
+    let keep_us = if joined { 0 } else { period_us * 3 / 2 };
+    if (want - due).abs() * 1000 <= keep_us || want.max(due) <= now_ms {
+        return;
+    }
+    if now_us >= step.end_us || (lead_us > KEEP_US && q.prev.is_some()) {
+        withdraw(rs, now_us);
+        return;
+    }
+    sched_ffi::move_loop_step(rs.run.info.id, step.entry, due, Some(want.max(now_ms)));
+    note(N_MOVE, step.entry as i64, want - due, want - now_ms);
 }
 
 /// Plan the next step (a boundary within the horizon, or the catch-up): stage it.
@@ -536,15 +611,26 @@ unsafe fn plan(now_ms: i64) -> u32 {
     if target == DECK_B_IDX && power_ffi::owns_deck_b() {
         return 0;
     }
+    let prev = rs.run.last;
+    // The clock went back past the entry showing: back to the one in force, else the run
+    // would wait for its time to come again.
+    if (*addr_of!(QUEUED)).is_none() && prev.is_some_and(|p| {
+        p.start_us - now_us > KEEP_US
+            && !lp::position(&rs.run.info, rs.run.anchor_us, now_us).is_some_and(|c| p.same_step(&c))
+    }) {
+        rs.run.rejoin();
+    }
     let Some(step) = rs.run.plan(now_us, HORIZON_US) else { return 0 };
     let lead_ms = (step.at_us - now_us).max(0) / 1000;
     let mut due = now_ms + lead_ms;
+    let mut grid = false;
     if !rs.uptime && !step.catch_up {
         // On a mesh: through the mesh's wall-clock record onto the show grid (the same
         // frame on every member).
         let period_us = 1_000_000 / i64::from((*addr_of!(super::FPS)).rung_fps().max(1));
-        if let Some((d, _)) = clock_ffi::mesh_due_ms(step.at_us, now_ms, period_us) {
+        if let Some((d, k)) = clock_ffi::mesh_due_ms(step.at_us, now_ms, period_us) {
             due = d.max(now_ms);
+            grid = k.is_some();
         }
     }
     let mut fade = step.fade_ms;
@@ -556,7 +642,7 @@ unsafe fn plan(now_ms: i64) -> u32 {
             fade = f;
         }
     }
-    STAGE = Some(Stage { entry: step.pos.entry, due_ms: due, fade_ms: fade, deck: target as u8, catch_up: step.catch_up });
+    STAGE = Some(Stage { entry: step.pos.entry, due_ms: due, fade_ms: fade, deck: target as u8, catch_up: step.catch_up, prev, grid });
     note(N_STAGE, step.pos.entry as i64, due - now_ms, target as i64);
     TICK_NEED_FILE | TICK_LOG
 }
@@ -568,6 +654,7 @@ unsafe fn plan(now_ms: i64) -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn lm_loop_tick(now_ms: i64, wss_open: bool, ble_connected: bool) -> u32 {
     let mut bits = 0;
+    follow_clock(now_ms);
     if !wss_open {
         SUBS &= !(1 << kiosk_ffi::SRC_WSS);
     }
@@ -771,6 +858,7 @@ pub unsafe extern "C" fn lm_loop_finish(file: *const u8, flen: usize, kp: *const
         }
     }
     sched_ffi::queue_loop_step(id, st.entry, st.due_ms, st.deck as usize == DECK_B_IDX, st.fade_ms, curve, mode, level);
+    QUEUED = (!st.catch_up).then_some(Queued { prev: st.prev, grid: st.grid });
 }
 
 /// Render: a loop glide started on this frame (sched_ffi's K_LOOP frame).
@@ -1162,6 +1250,8 @@ pub unsafe extern "C" fn lm_loop_status_line(out: *mut u8, cap: usize) -> usize 
         N_RESUME => write!(l, "[loop] resume id={id}"),
         N_STOP => write!(l, "[loop] stop"),
         N_XF_DONE => write!(l, "[loop] xf_done id={} idx={} ms={b} lag_ms={c}", a & 0xff, a >> 8),
+        N_MOVE => write!(l, "[loop] move id={id} idx={a} by_ms={b} in_ms={c}"),
+        N_WITHDRAW => write!(l, "[loop] withdraw id={id} idx={a}"),
         N_ANCHOR => write!(l, "[loop] anchor id={id} anchor_ms={a}"),
         _ => write!(l, "[loop] boundary id={} idx={} late_ms={b} unix_ms={c}", a & 0xff, a >> 8),
     };
@@ -1186,6 +1276,7 @@ pub unsafe extern "C" fn lm_loop_test_reset() {
     UTC_MINUS_MONO = None;
     LAST_POLL_MS = i64::MIN;
     STAGE = None;
+    QUEUED = None;
     XF = None;
     APPLIED = None;
     RECORD_CHANGED = false;
