@@ -328,7 +328,7 @@ shebang are what make `npx -y <tgz url>` work. `site_test` checks all of this.
 `release.yaml` (firmware-v\* tags) builds
 `bazel build -c opt --//agent:bundle_version=<ver> //agent:bundle` →
 `splanc-agent-<ver>.tgz` + `.tgz.sha256` (reproducible: sorted tar, mtime 0,
-`gzip -n`), attaches both to the release, and — because it runs BEFORE the
+`gzip -n`), attaches both to the draft release, and — because it runs BEFORE the
 firmware build — exports `AGENT_BUNDLE_URL` / `AGENT_BUNDLE_SHA256` to the job.
 The device side's manifest takes them as build settings:
 
@@ -344,7 +344,7 @@ step when it lands). No npm publish: the bundle is the distribution.
 ship between firmware releases: `release.yaml` job `agent` builds the same bundle
 and publishes it as release `agent-vX.Y.Z`. The bundle's compiler + VM are built
 from that commit, so `--//agent:bundle_firmware` records which released firmware
-they match: the newest `firmware-v*` in history when the compiler's and VM's repo
+they match: the newest published `firmware-v*` in history when the compiler's and VM's repo
 sources (their bazel deps, plus `MODULE.bazel`, its lock and `.bazelrc`) are
 unchanged since that tag, or its bundle's `compiler/` and `simulator/` are
 byte-identical, else `none` (`bundle.json` `"firmware": null`),

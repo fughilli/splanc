@@ -3,9 +3,11 @@
 # see test.yaml / macos.yaml, which only build + preview per commit):
 #
 #   firmware-vX.Y.Z  -> build the ESP32-C6 and ESP32-P4 players' flashbundles,
-#                       attach them and their signed .ota packages as Release assets;
+#                       put them and their signed .ota packages on a DRAFT release;
 #                       then (job `max`) the signed Splanc MAX over-the-air images
-#                       (docs/design/max-ota.md), one per board, on the same release.
+#                       (docs/design/max-ota.md), one per board, on the same draft.
+#                       A person publishes it after the board tests, no job does
+#                       (docs/firmware-release.md).
 #   agent-vX.Y.Z     -> the agent bundle alone (splanc-agent-X.Y.Z.tgz), between
 #                       firmware releases; job `agent` says which firmware its
 #                       compiler matches. splanc.io then serves the newest bundle.
@@ -42,7 +44,7 @@ jobs:
   # bundle still carries a compiler + VM (built from this commit), and bundle.json
   # must say which released firmware they match (agent/bundle.bzl): their repo
   # sources (bazel deps of the compiler + VM, MODULE.bazel(.lock), .bazelrc)
-  # unchanged since the newest firmware-v* tag, or their files byte-identical to
+  # unchanged since the newest published firmware-v*, or their files byte-identical to
   # that release's bundle -> that version, else "none" (the
   # agent then compiles each release player's effects with the player's own
   # bundle, toolchain.ts). A wrong "none" only costs a download; a wrong version
@@ -119,7 +121,12 @@ jobs:
               | grep '^//' | sed -E 's#^//##; s#:#/#; s#^/##'
             echo MODULE.bazel; echo MODULE.bazel.lock; echo .bazelrc
           }
-          FW=$(git tag -l 'firmware-v*' --merged HEAD --sort=-v:refname | head -1 | sed 's/^firmware-v//')
+          # Published ones only: a tag's release is a draft until its board tests passed, and
+          # may never ship. Fails the job if GitHub can't be asked: guessing could name a
+          # wrong version.
+          FW=$(python3 tools/firmware_release.py newest-published \
+            $(git tag -l 'firmware-v*' --merged HEAD --sort=-v:refname))
+          FW="${FW#firmware-v}"
           MATCH=none
           WHY="no firmware release in history"
           if [ -n "$FW" ]; then
@@ -333,19 +340,18 @@ jobs:
             --pubkey firmware/ota/keys/release.pub --key-epoch firmware/ota/keys/epoch.bin \
             --out-dir _assets
 
-      - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            _assets/*.tar
-            _assets/*.ota
-            _assets/key-epoch.bin
-            _assets/*.tgz
-            _assets/*.tgz.sha256
-          generate_release_notes: true
-          # Record the exact tagged commit so the webapp can show + link the build
-          # each firmware asset was cut from (githubReleaseRepo reads this).
-          target_commitish: ${{ github.sha }}
+      # On a draft: nothing the app, the agent, a bridge or splanc.io reads shows it. The
+      # signed files are tested on boards as they lie there, then a person publishes the
+      # draft (docs/firmware-release.md). No job does, and a re-run can't replace a file.
+      - name: Put the files on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          python3 tools/firmware_release.py stage --tag "$GITHUB_REF_NAME" --target "$GITHUB_SHA" \
+            _assets/*.tar _assets/*.ota _assets/key-epoch.bin _assets/*.tgz _assets/*.tgz.sha256 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   # --- firmware-v* : Splanc MAX over-the-air images (docs/design/max-ota.md) ---
   # One signed image per board, on the SAME release as the C6 firmware, so "latest"
@@ -360,7 +366,7 @@ jobs:
   # --key-id 1 without --key-file (docs/design/ota.md "Key rotation").
   max:
     if: startsWith(github.ref, 'refs/tags/firmware-v')
-    needs: firmware # publish onto the release the firmware job created
+    needs: firmware # onto the draft the firmware job made
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -449,12 +455,14 @@ jobs:
             --key-env OTA_SIGNING_KEY --out-dir _assets
           ls -l _assets
 
-      - name: Publish onto the release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            _assets/max-*.nixclosure
-            _assets/max-*.manifest
+      - name: Put the image on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s failglob
+          python3 tools/firmware_release.py stage --tag "$GITHUB_REF_NAME" --existing \
+            _assets/max-*.nixclosure _assets/max-*.manifest | tee -a "$GITHUB_STEP_SUMMARY"
 
   # --- pi-v* : Pi 3 player SD image + wiring README ---------------------------
   # Native aarch64 build on GitHub's arm64 Linux runner (the SD image is an
