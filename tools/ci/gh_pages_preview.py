@@ -15,7 +15,7 @@ push must not lose anyone else's work:
 - a rejected push means someone else pushed first: fetch the new tip, re-apply
   our directory on top of it (a re-apply, not a rebase: the change is "this
   directory is exactly these files", so it never conflicts) and push again,
-  backing off exponentially with jitter.
+  backing off exponentially with jitter. A fetch that breaks off is retried the same way.
 
 What is published later differs from what is pushed here: gh_pages_slim.py moves what the
 previews have in common out of the directory. The next deploy replaces it as a whole.
@@ -51,6 +51,7 @@ class Options:
     branch: str = "gh-pages-next"
     umbrella: str = "pr-preview"
     attempts: int = 8
+    fetch_attempts: int = 4
     base_delay: float = 2.0
     max_delay: float = 30.0
     message: str = ""
@@ -84,21 +85,33 @@ class _Tree:
         _git(self.dir, "sparse-checkout", "set", "--no-cone", f"/{path}/")
 
     def fetch(self) -> bool:
-        """Fetch the branch tip; False if the branch doesn't exist yet."""
-        r = _git(
-            self.repo,
-            "fetch",
-            "--no-tags",
-            "--depth=1",
-            self.opts.remote,
-            f"+refs/heads/{self.opts.branch}:{self.ref}",
-            check=False,
+        """Fetch the branch tip; False if the branch doesn't exist yet. A download that breaks
+        off ("early EOF") is tried again."""
+        for attempt in range(self.opts.fetch_attempts):
+            r = _git(
+                self.repo,
+                "fetch",
+                "--no-tags",
+                "--depth=1",
+                self.opts.remote,
+                f"+refs/heads/{self.opts.branch}:{self.ref}",
+                check=False,
+            )
+            if r.returncode == 0:
+                return True
+            if "couldn't find remote ref" in r.stderr:
+                return False
+            why = r.stderr.strip()
+            if attempt + 1 < self.opts.fetch_attempts:
+                delay = backoff(attempt, self.opts)
+                self.opts.log(
+                    f"fetch {self.opts.branch} failed (attempt {attempt + 1}), "
+                    f"retrying in {delay:.1f}s: {why}"
+                )
+                self.opts.sleep(delay)
+        raise PublishError(
+            f"fetch {self.opts.branch} failed {self.opts.fetch_attempts} times: {why}"
         )
-        if r.returncode == 0:
-            return True
-        if "couldn't find remote ref" in r.stderr:
-            return False
-        raise PublishError(f"fetch {self.opts.branch} failed: {r.stderr.strip()}")
 
     def reset_to_tip(self, exists: bool) -> None:
         if exists:
