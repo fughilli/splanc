@@ -200,7 +200,23 @@ class Queue {
     }
     return nullptr;
   }
-  bool in_flight(const char *path) const { return flight_ != nullptr && strcmp(flight_->path, path) == 0; }
+  // The record `path` riding on a queued leader, taken off it (free it), or nullptr: the
+  // leader goes on alone, no longer waiting.
+  Op *drop_record(const char *path) {
+    for (int i = 0; i < n_; i++) {
+      Op *rec = q_[i]->pair;
+      if (rec == nullptr || strcmp(rec->path, path) != 0) continue;
+      q_[i]->pair = nullptr;
+      q_[i]->hold = 0;
+      return rec;
+    }
+    return nullptr;
+  }
+  // `path` is being written or removed now, on its own or as a leader's record.
+  bool in_flight(const char *path) const {
+    return flight_ != nullptr && (strcmp(flight_->path, path) == 0 ||
+                                  (flight_->pair != nullptr && strcmp(flight_->pair->path, path) == 0));
+  }
 
   // A queued (not in-flight) op of `path` lent under `tag`, taken out to be freed (its lender
   // gets the buffer back), or nullptr. A newer write of the same path must follow (its file is
@@ -323,6 +339,26 @@ int step_path(Queue<N> &q, const char *path, Lock lock, Unlock unlock, Apply app
   unlock();
   release(op);
   return 1;
+}
+
+// Before a synchronous write or removal of `path`: what is queued for it is dropped and one in
+// flight is waited for (`wait`, at most `max_waits` times), so the older data never lands
+// after it. `release` is the free that ends an op everywhere else: a lent op's buffer goes back
+// to its lender and a leader's record goes with it. false: still in flight after the waits.
+template <int N, typename Lock, typename Unlock, typename Free, typename Wait>
+bool supersede(Queue<N> &q, const char *path, Lock lock, Unlock unlock, Free release, Wait wait, int max_waits) {
+  for (;;) {
+    lock();
+    Op *gone = q.drop(path);
+    Op *rec = q.drop_record(path);
+    const bool flying = q.in_flight(path);
+    unlock();
+    release(gone);
+    release(rec);
+    if (!flying) return true;
+    if (max_waits-- <= 0) return false;
+    wait();
+  }
 }
 
 // Everything pending onto the flash, on the calling task (a planned reboot / an OTA
