@@ -942,6 +942,16 @@ fn new_wifi_while_half_written_finishes_over_bluetooth_or_the_new_wifi() {
 
 /// The app's check before a hand-over: reconcile until settled, then the state.
 fn before_handover(nvs: &mut Nvs, f: &Flash, own: &mut Option<([u8; 32], u32)>, verifies: bool) -> Result<(), &'static str> {
+    before_handover_f(nvs, f, own, verifies, false)
+}
+
+fn before_handover_f(
+    nvs: &mut Nvs,
+    f: &Flash,
+    own: &mut Option<([u8; 32], u32)>,
+    verifies: bool,
+    failed: bool,
+) -> Result<(), &'static str> {
     let mut first = Fix::Keep;
     let mut torn = false;
     for _ in 0..3 {
@@ -954,7 +964,9 @@ fn before_handover(nvs: &mut Nvs, f: &Flash, own: &mut Option<([u8; 32], u32)>, 
             Fix::Forget => nvs.rec = None,
             Fix::Written => {}
             Fix::NoteOwn => {
-                *own = None;
+                // note_own: the loader in place is the lamp's own from now on
+                let size = own.map(|o| o.1).unwrap_or(BLOCK as u32);
+                *own = Some((head(f, size), size));
                 break;
             }
             Fix::Torn => {
@@ -964,48 +976,96 @@ fn before_handover(nvs: &mut Nvs, f: &Flash, own: &mut Option<([u8; 32], u32)>, 
         }
     }
     handover_check(first)?;
-    match app_update_way(loader_state(nvs.get().as_ref(), !torn, false)) {
+    match app_update_way(loader_state(nvs.get().as_ref(), !torn, failed)) {
         UpdateWay::Go => Ok(()),
         UpdateWay::ProveFirst => Err("proving_loader"),
         UpdateWay::WriteLoader => Err("loader_unproven"),
     }
 }
 
+/// A lamp with `new` written over the air and proven (record Proven, own = new).
+fn proven_lamp(new: &[u8]) -> (Nvs, Flash, Option<([u8; 32], u32)>) {
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(image(BLOCK * 3 + 9, 1));
+    f.0.resize(BLOCK * 6, 0xFF);
+    let mut sess = Session::begin(&manifest(new, 1020000), &mut nvs).unwrap();
+    assert_eq!(feed(&mut sess, &stream(new), &mut nvs, &mut f), Ok(true));
+    sess.proven(&mut nvs).unwrap();
+    let own = Some((head_of(new.len() as u32, |i| block(new, i)), new.len() as u32));
+    (nvs, f, own)
+}
+
 #[test]
-fn a_cable_installed_loader_is_noticed_before_the_hand_over() {
+fn a_lamp_reinstalled_by_cable_after_an_air_write_carries_on() {
+    let new = image(BLOCK * 4, 21);
+    // Unchanged: the update goes.
+    let (mut nvs, f, mut own) = proven_lamp(&new);
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Ok(()));
+    assert_eq!(nvs.get().unwrap().stage, Stage::Proven);
+    // Proven record, another loader put on by cable that verifies: the record goes, the lamp
+    // is one that never had a loader written over the air, and the update goes on at once.
+    let (mut nvs, mut f, mut own) = proven_lamp(&new);
+    f.0[..BLOCK * 3].copy_from_slice(&image(BLOCK * 3, 55));
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Ok(()));
+    assert!(nvs.get().is_none(), "the old record is dropped");
+    // Proven record, a changed loader that doesn't verify: refused, the app keeps running.
+    let (mut nvs, mut f, mut own) = proven_lamp(&new);
+    f.0[100] ^= 0x10;
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, false), Err("loader_unproven"));
+    // No record, a foreign verifying loader by cable: goes on; a damaged one: refused.
     let own_img = image(BLOCK * 3 + 9, 1);
     let own_head = head_of(own_img.len() as u32, |i| block(&own_img, i));
-    let mk = || {
-        let mut f = Flash(own_img.clone());
-        f.0.resize(BLOCK * 5, 0xFF);
-        f
-    };
-    // No record, the own loader in place: hand over.
+    let mut f = Flash(image(BLOCK * 4, 77));
+    f.0.resize(BLOCK * 6, 0xFF);
     let mut own = Some((own_head, own_img.len() as u32));
-    assert_eq!(before_handover(&mut Nvs::new(None), &mk(), &mut own, true), Ok(()));
-    // No record, a foreign loader by cable (verifies): noticed, no hand-over this time; it is
-    // the lamp's own from now on, so the next offer goes.
-    let mut f = mk();
-    f.0[..BLOCK * 4].copy_from_slice(&image(BLOCK * 4, 77));
-    let mut own = Some((own_head, own_img.len() as u32));
-    let mut nvs = Nvs::new(None);
-    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Err("loader_changed"));
-    // No record, a damaged loader (doesn't verify): no hand-over, a loader has to be written.
-    let mut f = mk();
+    assert_eq!(before_handover(&mut Nvs::new(None), &f, &mut own, true), Ok(()));
+    let mut f = Flash(own_img.clone());
     f.0[100] ^= 0x10;
     let mut own = Some((own_head, own_img.len() as u32));
     assert_eq!(before_handover(&mut Nvs::new(None), &f, &mut own, false), Err("loader_unproven"));
-    // A proven record over a loader changed by cable: noticed, no hand-over.
+}
+
+#[test]
+fn unproven_torn_and_failed_records_are_never_made_trusted_at_the_hand_over() {
+    let old = image(BLOCK * 3 + 9, 1);
     let new = image(BLOCK * 4, 21);
+    let own = Some((head_of(old.len() as u32, |i| block(&old, i)), old.len() as u32));
+    // Unproven: written whole, not started here yet: the update proves it first.
     let mut nvs = Nvs::new(None);
-    let mut f = mk();
+    let mut f = Flash(old.clone());
+    f.0.resize(BLOCK * 6, 0xFF);
     let mut sess = Session::begin(&manifest(&new, 1020000), &mut nvs).unwrap();
     assert_eq!(feed(&mut sess, &stream(&new), &mut nvs, &mut f), Ok(true));
-    sess.proven(&mut nvs).unwrap();
-    let mut own = Some((head_of(new.len() as u32, |i| block(&new, i)), new.len() as u32));
-    assert_eq!(before_handover(&mut nvs, &f, &mut own.clone(), true), Ok(()), "unchanged: hand over");
+    assert_eq!(before_handover(&mut nvs, &f, &mut own.clone(), true), Err("proving_loader"));
+    // Failed: the same, after it gave up here: a loader has to be written.
+    assert_eq!(before_handover_f(&mut nvs, &f, &mut own.clone(), true, true), Err("loader_unproven"));
+    // Torn: cut half way: no hand-over.
+    let mut nvs = Nvs::new(None);
+    let mut f = Flash(old.clone());
+    f.0.resize(BLOCK * 6, 0xFF);
+    let mut sess = Session::begin(&manifest(&new, 1020000), &mut nvs).unwrap();
+    let s = stream(&new);
+    for k in 0..2 {
+        assert_eq!(sess.block(&s[k].0, &s[k].1, &mut nvs, &mut f), Ok(false));
+    }
+    assert_eq!(before_handover(&mut nvs, &f, &mut own.clone(), false), Err("loader_unproven"));
+}
+
+#[test]
+fn a_power_cut_between_dropping_the_record_and_the_hand_over_carries_on_after_it() {
+    let new = image(BLOCK * 4, 21);
+    let (mut nvs, mut f, own) = proven_lamp(&new);
     f.0[..BLOCK * 3].copy_from_slice(&image(BLOCK * 3, 55));
-    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Err("loader_changed"));
+    // The check drops the record, then the power goes before the hand-over (or the own note).
+    assert_eq!(fix(&nvs, &f, own, true), Fix::Forget);
+    nvs.rec = None;
+    // The next start: no record, the old own note: the next offer notes the cable loader
+    // as the lamp's own and goes on, as for a lamp that never had one written.
+    assert!(!start_reads_head(nvs.get().as_ref()));
+    let mut own = own;
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Ok(()));
+    assert_eq!(own.map(|o| o.0), Some(head(&f, own.unwrap().1)));
+    assert_eq!(before_handover(&mut nvs, &f, &mut own, true), Ok(()), "and settled");
 }
 
 #[test]

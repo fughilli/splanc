@@ -52,9 +52,10 @@ bool poll(uint32_t now, bool stable, const Situation &sit);
 uint8_t update_way();
 
 // Right before an app update hands over (for the update or a proving visit within it): the
-// whole check of the loader in place (≈1 s; the lamp is about to go dark anyway). nullptr:
-// go by update_way(); else the reason for the client (loader_changed: changed since the
-// record or the own note, e.g. by cable; loader_unproven: none that verifies).
+// whole check of the loader in place (the heads read in the background, else ≈1 s; the lamp
+// is about to go dark anyway). nullptr: go by update_way() (a verifying loader put on by
+// cable since is taken as the lamp's own); else the reason for the client (loader_unproven:
+// none that verifies).
 const char *handover_check();
 
 // The app may hand over to the loader in place: the one the lamp came with, a written one

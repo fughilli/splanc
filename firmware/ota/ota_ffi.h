@@ -274,8 +274,8 @@ int32_t ota_ldrw_head_step(const OtaLdrIo *io, OtaLdrwWalk *w, uint32_t n, uint8
 // ota_ldrw_reconcile, taking a head from `heads` (may be NULL) before reading it.
 uint8_t ota_ldrw_reconcile_cached(const OtaLdrIo *io, const uint8_t *own36, bool (*verify)(void),
                                   const OtaLdrwHeads *heads);
-// Right before an app update hands over: NULL to hand over, else the reason (loader_changed,
-// loader_unproven). fix: the first OTA_LDRW_FIX_* of the check just made.
+// Right before an app update hands over: NULL to go on (by the loader's state), else the
+// reason (loader_unproven: none that verifies). fix: the first OTA_LDRW_FIX_* of the check.
 const char *ota_ldrw_handover(uint8_t fix);
 // A loader offer: 0 take it, 1 loader_failed_here (the one that gave up here).
 uint8_t ota_ldrw_offer(uint8_t state, bool same_as_failed);
