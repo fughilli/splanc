@@ -127,6 +127,14 @@ py_library(
     imports = ["."],
 )
 
+# Which tests a repeated job of a pull request still has to run (hitl.yaml).
+py_library(
+    name = "repeat_run",
+    srcs = ["repeat_run.py"],
+    imports = ["."],
+    deps = [":verdict_core"],
+)
+
 # Merge trains in hitl.yaml: what a train's diff is taken against, and the post-merge gate
 # (did a train already test this main commit's tree?).
 py_library(

@@ -117,6 +117,12 @@ failure is still main's and pauses merges. The next push to main cancels it if i
 (all pushes share one concurrency group). Nothing is lost: the next hardware train's base stays
 behind the `nohitl` change (3. above), so its selection covers it, and any other push runs the suite.
 
+**A repeated job runs only what is open** (`repeat_run.py`, pull requests only). "Re-run failed
+jobs" tests the same commit again, so a test that an earlier attempt of the run passed (PASS or
+FLAKY) stands and books no board. The others run: failed, rig down, never got a board, or missing
+from the earlier verdict. The new `hitl-verdict` holds both, and the summary lists the tests not
+repeated. If the earlier verdict can't be read, everything runs. Runs on main always run everything.
+
 **What this does not catch.** An input the selection can't see (that is what `overrides.toml` is
 for), and a flaky failure that happened to pass. The full run on main every 6 hours is the backstop
 for both; it always runs every test.
