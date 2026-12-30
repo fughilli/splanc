@@ -15,7 +15,8 @@ Writes, for release X.Y.Z:
                               It also carries two packages for the app to replace the
                               updater (the loader) on lamps in use, named in flash.json:
                               `loader_package`, this release's loader, and
-                              `loader_return_package`, the one before it, the way back.
+                              `loader_return_package`, the one before it, the way back
+                              while the new one hasn't proven itself.
 
 The way back must be byte for byte the published loader (a lamp takes its own old loader
 back only then), so it is never rebuilt: --loader-return-bundle is the published bundle,
