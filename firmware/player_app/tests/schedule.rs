@@ -21,7 +21,7 @@ use ledmapper_player_ffi::sched_ffi::{
     lm_sched_ramping, lm_sched_resolve, lm_sched_status_line, lm_sched_tick, FILE_CAP,
     TICK_NEED_FILE,
 };
-use ledmapper_player_ffi::{lm_brightness_u8, lm_player_handle, lm_player_init, lm_sched_apply};
+use ledmapper_player_ffi::{lm_brightness_due, lm_brightness_u8, lm_player_handle, lm_player_init, lm_sched_apply};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
@@ -421,6 +421,7 @@ fn schedules_end_to_end() {
     // 07:01 power (already on), then 07:02 the brightness ramp ran to 0 over 1 s.
     assert_eq!(unsafe { lm_brightness_u8() }, 0);
     assert!(!lm_sched_ramping());
+    assert_eq!(unsafe { lm_brightness_due(10_000_000) }, 0, "a schedule's level is not what a restart comes back with");
 
     // -- a live show holds the lamp (D-567) ---------------------------------------------
     let mut hold = pb::SetSchedule::default();

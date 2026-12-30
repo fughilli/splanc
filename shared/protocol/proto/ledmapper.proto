@@ -2780,19 +2780,23 @@ message ColorCorrectionState {
 
 // Global output brightness — a single scalar applied to every LED's rendered
 // colour just before the strip write (0.0 = fully dark, 1.0 = the effect's own
-// output, the default). Runtime-only (NOT persisted): a reboot returns to full
-// brightness, so a device can never get stuck dark. Two uses: a user "master
-// dimmer" in the device settings, and the phone's performance-measurement
-// driver, which sets it to 0 while it runs the calibration effects (so a fixture
-// on a low-ampacity supply — e.g. USB from the phone — doesn't brown out and
-// drop its wireless link on the changing pattern) and restores the user setpoint
-// when done. Does NOT affect the camera-calibration patterns (gray-code /
-// counting probe), which must reach the camera unscaled.
+// output, the default). The last one a user set and left for a few seconds comes
+// back after a restart (feature "brightness_kept"), at 5 % or more, never dark, so
+// a device can't get stuck dark. Two uses: a user "master dimmer", and values
+// that are only for now (`commit` = false): the phone's performance-measurement
+// driver sets 0 while it runs the calibration effects (so a fixture on a
+// low-ampacity supply — e.g. USB from the phone — doesn't brown out and drop its
+// wireless link on the changing pattern), and "which lamp is this" blinks it.
+// Does NOT affect the camera-calibration patterns (gray-code / counting probe),
+// which must reach the camera unscaled.
 message SetBrightness {
   // Output scale in 0.0 .. 1.0 (clamped by the player). 1.0 is unattenuated.
   double brightness = 1;
   // Scheduled apply time: as SetUniforms.apply_at_ms.
   optional uint32 apply_at_ms = 2;
+  // false = only for now: a restart comes back with the brightness set before.
+  // Unset = true. Older firmware ignores it (and comes back at full brightness).
+  optional bool commit = 3;
 }
 
 // Configure an LED output channel's HARDWARE wiring: which GPIO drives its data
