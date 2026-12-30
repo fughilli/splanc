@@ -776,6 +776,7 @@ static bool fs_ok = false;
 static const int32_t kArmSubmitMap = 13;
 static const int32_t kArmSubmitTopology = 16;
 static const int32_t kArmGetStoredMap = 20;
+static const int32_t kArmGetEffectUniforms = 24;
 static const int32_t kArmSubmitGroups = 143;
 static const int32_t kArmSubmitModule = 144;
 static const int32_t kArmResultReady = 8;
@@ -3490,6 +3491,10 @@ static int ws_reply_tail(const uint8_t *msg, size_t len) {
   return dispatch_plain(msg, len);
 }
 
+// ... or kReplyTooLarge: the reply doesn't fit tx. That fails the request, never the
+// connection (big_reply, lm_encode_reply_too_large).
+static const int kReplyTooLarge = -2;
+
 static int ws_compute_reply_body(const uint8_t *msg, size_t len) {
   int n = 0;
   if (ws_reply_pre(msg, len, &n)) return n;
@@ -3533,7 +3538,8 @@ static int kiosk_gate(const uint8_t *msg, size_t len) {
 static int ws_compute_reply(const uint8_t *msg, size_t len) {
   int g = kiosk_gate(msg, len);
   if (g > 0) return g;
-  return ws_compute_reply_body(msg, len);
+  g = ws_compute_reply_body(msg, len);
+  return g == kReplyTooLarge ? lm_encode_reply_too_large(tx, sizeof tx) : g;
 }
 
 static void ws_dispatch_message() {
@@ -3583,8 +3589,50 @@ static const uint32_t kKioskReturnLeadMs = 300;
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 
+// A reply in a buffer of its own, until the next message or loop pass (transports send a
+// reply before either).
+static uint8_t *g_big_reply = nullptr;
+static void big_reply_free() {
+  if (g_big_reply == nullptr) return;
+  free(g_big_reply);
+  g_big_reply = nullptr;
+}
+
+// The reply to `in` doesn't fit tx: an effect with many controls. Answered from a buffer of
+// exactly its size over Wi-Fi; with no heap for it, or for anything else, error{too_large}.
+// (So does a mesh_send whose own answer doesn't fit.) Not over BLE (the controller drops
+// packets past its pool, so a long reply could arrive cut) nor on the P4 (its front end takes
+// replies up to its own tx).
+__attribute__((noinline, cold)) static int big_reply(const uint8_t *in, size_t len, const uint8_t **reply) {
+#if !defined(LM_LINK)
+  if (g_kiosk_src == LM_KIOSK_SRC_WSS && lm_envelope_arm(in, len) == kArmGetEffectUniforms) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const size_t need = lm_effect_uniforms_need(in, len);
+    uint8_t *b = need ? static_cast<uint8_t *>(malloc(kWsSendHeadroom + need)) : nullptr;
+    int n = 0;
+    if (b != nullptr) {
+      const int64_t now = (int64_t)millis();
+      n = lm_player_handle(in, len, now, now, b + kWsSendHeadroom, need);
+    }
+    xSemaphoreGive(player_mutex);
+    if (n > 0) {
+      g_big_reply = b;
+      *reply = b + kWsSendHeadroom;
+      return n;
+    }
+    free(b);
+  }
+#endif
+  Log().printf("[reply] arm=%d: the answer doesn't fit (too_large)\n", (int)lm_envelope_arm(in, len));
+  *reply = tx;
+  return lm_encode_reply_too_large(tx, sizeof tx);
+}
+
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
+  big_reply_free();
   int n = ws_dispatch(in, len, reply);
+  // Here, not where the reply is made: that is loopTask's deepest path (stack_bound).
+  if (n == kReplyTooLarge) return big_reply(in, len, reply);
   // Every reply to a live move is best-effort (C8, ctrldrop): its ControlAck, an error, and
   // as a gateway its mesh_send result, including the MESH_SEND_BUSY refusal of a slider
   // batch. Nobody waits on one (the app frees its in-flight slot after 100 ms), and a
@@ -8553,6 +8601,9 @@ static void modules_publish() {
 
 void loop() {
   boot_mark_poll();
+#if defined(LM_NETSTACK)
+  big_reply_free();
+#endif
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
   {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
