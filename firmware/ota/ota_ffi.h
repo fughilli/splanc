@@ -243,6 +243,14 @@ uint8_t ota_ldrw_loader_state(const OtaLdrIo *io, bool factory_verifies, bool fa
 #define OTA_LDRW_WAY_PROVE_FIRST 1
 #define OTA_LDRW_WAY_WRITE_LOADER 2
 uint8_t ota_ldrw_update_way(uint8_t state);
+// A user's "restart into the updater": 0 stay, 1 prove and stay (a written loader not started
+// here yet), 2 refuse (loader_unproven).
+#define OTA_LDRW_RECOVERY_STAY 0
+#define OTA_LDRW_RECOVERY_PROVE_AND_STAY 1
+#define OTA_LDRW_RECOVERY_REFUSE 2
+uint8_t ota_ldrw_recovery_way(uint8_t state);
+// Back after a prove-and-stay visit: NULL if the loader proved itself, else why not.
+const char *ota_ldrw_after_stay_visit(uint8_t state);
 // 0 may, 1 not proven, 2 Wi-Fi only. link: 0 Wi-Fi, 1 Bluetooth, 2 staged.
 uint8_t ota_ldrw_may_write(uint8_t state, uint8_t good_starts, bool stable, uint8_t link, bool big_flash);
 bool ota_ldrw_forget_waits(uint8_t state);

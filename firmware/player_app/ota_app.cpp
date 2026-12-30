@@ -497,7 +497,7 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
   if (ota_parse_client(msg, len, &m) != 0) return 0;  // let the player answer it
   switch (m.arm) {
     case OTA_ARM_GET_STATUS:
-      return status_reply(OTA_STATE_IDLE, ota_layout() ? nullptr : "legacy_layout", out, cap);
+      return status_reply(OTA_STATE_IDLE, ota_layout() ? lm_ldrw::stay_visit_why() : "legacy_layout", out, cap);
     case OTA_ARM_BEGIN: {
       if (!ota_layout()) return status_reply(OTA_STATE_FAILED, "legacy_layout", out, cap);
       if (lm_ldrw::is_loader(msg + m.manifest_off, m.manifest_len)) {
@@ -554,11 +554,22 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
     case OTA_ARM_REBOOT:
       if (m.target == 1) {
         if (!ota_layout()) return status_reply(OTA_STATE_FAILED, "legacy_layout", out, cap);
-        if (!lm_ldrw::loader_ok()) return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
+        switch (lm_ldrw::recovery_way()) {
+          case OTA_LDRW_RECOVERY_PROVE_AND_STAY:
+            // The user asked for the dark time: the visit proves the written loader and the
+            // lamp stays in it; if it doesn't prove itself it comes back and says why.
+            schedule_handoff(OTA_HANDOFF_STAY);
+            return status_reply(OTA_STATE_REBOOTING, "proving_loader", out, cap);
+          case OTA_LDRW_RECOVERY_REFUSE:
+            return status_reply(OTA_STATE_FAILED, "loader_unproven", out, cap);
+          default:
+            break;
+        }
         schedule_handoff(OTA_HANDOFF_STAY);
         return status_reply(OTA_STATE_REBOOTING, nullptr, out, cap);
       }
       g_handoff_at = 0;
+      lm_ldrw::cancel_stay();
       return status_reply(OTA_STATE_IDLE, nullptr, out, cap);
     default:
       return 0;

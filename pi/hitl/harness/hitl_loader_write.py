@@ -297,6 +297,39 @@ def phase_crash(h: Hold, a) -> None:
     h.update(a.app_ota, "an update through the loader written again")
 
 
+def phase_stay(h: Hold, a) -> None:
+    """A user's "restart into the updater" with a written loader not started here yet: the visit
+    proves it and the lamp stays in the loader; nothing going on, it comes back by itself."""
+    good_m, good_s = a.signed_good
+    import ota_core as oc
+
+    h.write(good_m, good_s)
+    h.check(
+        h.con.ask("", r"\[ldrw\] loader v\d+ written and verified", 30) is not None,
+        "the loader is written and verified",
+    )
+    t0 = time.monotonic()
+    st = asyncio.run(h._rpc(oc.client(ota_reboot=oc.pb.OtaReboot(target=1))))
+    h.check(
+        st.state == oc.REBOOTING and st.error == "proving_loader",
+        f"restart into the updater with the loader unproven is taken ({st.error or 'no reason'})",
+    )
+    h.check(
+        h.con.ask("", r"serving: .*ble=1 wifi=1", 120, since=t0) is not None,
+        "the written loader starts with both radios",
+    )
+    h.check(
+        h.con.ask("", r"returning to the app", 420, since=t0) is not None,
+        "nothing going on, the loader gives the lamp back by itself",
+    )
+    h.check(
+        h.con.ask("", r"\[ldrw\] restart into the updater with loader v\d+: proven", 120, since=t0)
+        is not None,
+        "back in the app: the stay proved the loader",
+    )
+    h.update(a.app_ota, "an update through the loader the stay proved")
+
+
 def phase_full(h: Hold, a, r) -> None:
     good_m, _ = a.signed_good
     ssid, psk = r.wifi()
@@ -386,6 +419,7 @@ def run(a) -> int:
                     "write": lambda: phase_write(h, a),
                     "crash": lambda: phase_crash(h, a),
                     "full": lambda: phase_full(h, a, r),
+                    "stay": lambda: phase_stay(h, a),
                 }[phase]()
             except Exception as e:  # noqa: BLE001
                 (h.fails if h else fails).append(f"{phase}: {e!r}")

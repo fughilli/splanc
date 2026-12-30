@@ -498,3 +498,23 @@ fn only_c6_loaders() {
     m.flags |= (splanc_ota::manifest::BOARD_P4 as u32) << splanc_ota::manifest::BOARD_SHIFT;
     assert!(!loader_acceptable(&m, 0));
 }
+
+/// A user's "restart into the updater" with a written loader not started here yet: the visit
+/// proves it and the lamp stays (it no longer answers loader_unproven). Both outcomes of the
+/// visit come back to the app with a reason, never a dead end.
+#[test]
+fn restart_into_the_updater_proves_a_written_loader_and_stays() {
+    assert_eq!(recovery_way(Loader::Usable), RecoveryWay::Stay);
+    assert_eq!(recovery_way(Loader::Unproven), RecoveryWay::ProveAndStay);
+    assert_eq!(recovery_way(Loader::Failed), RecoveryWay::Refuse);
+    assert_eq!(recovery_way(Loader::Broken), RecoveryWay::Refuse);
+    // Proven: the stay simply ended. Not proven: the app says why.
+    assert_eq!(after_stay_visit(Loader::Usable), None);
+    assert_eq!(after_stay_visit(Loader::Unproven), Some("loader_not_proven"));
+    assert_eq!(after_stay_visit(Loader::Failed), Some("loader_failed_here"));
+    // The C side reads the same.
+    assert_eq!(ota_ldrw_recovery_way(Loader::Unproven as u8), 1);
+    assert!(ota_ldrw_after_stay_visit(Loader::Usable as u8).is_null());
+    let why = unsafe { core::ffi::CStr::from_ptr(ota_ldrw_after_stay_visit(Loader::Unproven as u8)) };
+    assert_eq!(why.to_str().unwrap(), "loader_not_proven");
+}

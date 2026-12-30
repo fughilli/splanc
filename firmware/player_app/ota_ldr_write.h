@@ -55,6 +55,15 @@ uint8_t update_way();
 // that started here and reported back, or one a write hasn't touched yet.
 bool loader_ok();
 
+// A user's "restart into the updater": OTA_LDRW_RECOVERY_STAY, _PROVE_AND_STAY (a written
+// loader not started here yet: noted, so the app says afterwards how the visit went), _REFUSE.
+uint8_t recovery_way();
+// After a prove-and-stay visit that didn't prove the loader: why (ota_status error until the
+// next update or loader write); nullptr otherwise.
+const char *stay_visit_why();
+// The restart into the updater called off (ota_reboot target=0 before the handoff).
+void cancel_stay();
+
 // A user's "forget Wi-Fi" waits: no loader in place (half written, or failed here).
 bool forget_waits();
 
