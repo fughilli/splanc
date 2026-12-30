@@ -851,6 +851,15 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         }
         return;
     }
+    if catch_up && keeps_known_look(m, msg) {
+        m.bs.applied += 1;
+        m.bs.catchups_kept += 1;
+        m.log(format_args!("[mesh] scene apply op={:x} catch_up=1 kept this look: the gateway doesn't know when its own changed", msg.op_id));
+        if msg.want_reply() {
+            reply(m, origin, msg.op_id, Status::Ok, 0, arm::SUBMIT_EFFECT as u8);
+        }
+        return;
+    }
     let now = msg.flags & SceneMsg::NOW != 0 || visitor;
     let (mut status, mut code) = (Status::Ok, 0u16);
     let (mut staged, mut late, mut skipped, mut frames) = (false, false, 0u8, 0);
@@ -1267,6 +1276,24 @@ fn catch_up_flags(g: &GroupLook) -> u8 {
     SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY | if g.known() { SceneMsg::GROUP } else { 0 }
 }
 
+/// When the look this gateway hands out last changed (mesh seconds + 1, 0 unknown). No scene
+/// seen since the start and no group look known (a record of 1.19.x): its own effect's time from
+/// the record, not 0, which a 1.19.x member takes as newer than its own choice.
+fn catch_up_time(m: &Mesh) -> u32 {
+    if m.bs.group.known() {
+        m.bs.group.at_s
+    } else if m.stack.scene_s != 0 {
+        m.stack.scene_s
+    } else if m.bs.look_synced {
+        // Later than now: from before the mesh's clock started again, and not judged yet
+        // (judge_kept_times waits up to FRESH_S).
+        let latest = look_now_s(m, m.blobs.now_us).saturating_add(CLOCK_SLACK_S);
+        m.bs.look.filter(|l| l.at_s <= latest).map_or(0, |l| l.at_s)
+    } else {
+        0
+    }
+}
+
 /// Send `node` the catch-up of `blobs` (the gateway's look, or the cued scene). False: the outbox
 /// is full.
 fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)], now_us: i64) -> bool {
@@ -1281,7 +1308,7 @@ fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)],
     // member's ordering rule (LocalLook; older members ignore it).
     // (The effect's: a brightness move for everyone since doesn't make the group's effect
     // newer than one the member was given in between.)
-    let change_s = if m.bs.group.known() { m.bs.group.at_s } else { m.stack.scene_s };
+    let change_s = catch_up_time(m);
     let Some(msg) = SceneMsg::new(op, flags, change_s, t, blobs) else { return true };
     // (Any other refusal: the member or the session is gone; it gets one when it is back.)
     if m.stack.share(now_us, conn, &msg, 20_000_000) == Err(SendError::QueueFull) {
@@ -1621,6 +1648,15 @@ fn keeps_group_look(m: &Mesh, msg: &SceneMsg) -> bool {
         })
     };
     msg.apply_at.saturating_add(SAME_S) < g.at_s && !msg.blobs().iter().any(|(h, _)| same(h))
+}
+
+/// A catch-up with neither the group's flag nor a time (a 1.19.x gateway after a restart) must
+/// not replace a look whose time this lamp knows. The effect showing already goes on: with it
+/// come the group's settings. After [`keeps_local_look`], which brings the record up to date.
+#[inline(never)]
+fn keeps_known_look(m: &Mesh, msg: &SceneMsg) -> bool {
+    let Some(l) = m.bs.look.filter(|l| l.at_s != 0 && shown_hash(m) == Some(l.hash)) else { return false };
+    msg.apply_at == 0 && msg.flags & SceneMsg::GROUP == 0 && !msg.blobs().iter().any(|(h, _)| *h == l.hash)
 }
 
 /// The render task applied our staged frame: it is a plain held blob again.
@@ -2731,6 +2767,69 @@ mod tests {
             assert_eq!(catch_up_flags(&m.bs.group) & SceneMsg::GROUP != 0, group);
             assert_eq!(test_fx::LOOK.with(|l| decode_record(&l.borrow()).1), want, "stored");
         }
+    }
+
+    /// #2347: what a gateway that knows no group look (its record is 1.19.x's) hands out after a
+    /// restart carries its own effect's time. Not one from before the mesh's clock started again.
+    #[test]
+    fn a_restarted_gateways_catch_up_has_its_records_time() {
+        for (synced_s, want) in [(900, 101), (20, 0)] {
+            let mut gw = Lamp::new();
+            gw.own(101, &fx_pb(b'1', 0x10));
+            gw.off();
+            gw.idle(0);
+            assert_eq!(catch_up_time(gw.m.as_mut().unwrap().m()), 0, "mesh time unknown");
+            gw.idle(synced_s);
+            assert_eq!(catch_up_time(gw.m.as_mut().unwrap().m()), want);
+            // A scene seen since then counts, as ever.
+            gw.m.as_mut().unwrap().m().stack.scene_s = 950;
+            assert_eq!(catch_up_time(gw.m.as_mut().unwrap().m()), 950);
+        }
+    }
+
+    /// #2347: the catch-up of a restarted gateway that says neither whose look it is nor when it
+    /// changed (time 0: 1.19.x; its effect's time: this version, on a 1.19.x record).
+    #[test]
+    fn a_restarted_gateway_does_not_undo_a_newer_look() {
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        let catch_up = |b: &mut Lamp, fx: &[u8], change_s: u32| {
+            let fx = fx.to_vec();
+            b.at(900, |m, t| {
+                m.tick(t);
+                m.catch_up(&fx, change_s, 0x77);
+                m.tick(t + 1000);
+                if m.outcome().0 > 0 {
+                    test_fx::write(&fx, true);
+                }
+            });
+        };
+        for change_s in [0, 101] {
+            // This lamp was given its own effect.
+            let mut b = Lamp::new();
+            b.own(161, &e2);
+            catch_up(&mut b, &e1, change_s);
+            assert_eq!(b.shows(), &e2[..], "own choice, change_s={change_s}");
+        }
+        // The group's look changed while the gateway was off.
+        let mut b = Lamp::new();
+        b.share(301, &e2, Targets::All, 301);
+        assert!(b.announces().known());
+        catch_up(&mut b, &e1, 0);
+        assert_eq!(b.shows(), &e2[..], "the group's change");
+        // No time known here either (the mesh's clock started again): the gateway's look.
+        let mut b = Lamp::new();
+        b.own(5000, &e2);
+        b.off();
+        catch_up(&mut b, &e1, 0);
+        assert_eq!(b.shows(), &e1[..], "both unknown");
+        // A change after this lamp's own still reaches it, and a new lamp takes what it gets.
+        let mut b = Lamp::new();
+        b.own(161, &e2);
+        catch_up(&mut b, &e1, 801);
+        assert_eq!(b.shows(), &e1[..], "a newer change");
+        let mut b = Lamp::new();
+        catch_up(&mut b, &e1, 0);
+        assert_eq!(b.shows(), &e1[..], "a lamp without an effect");
     }
 
     /// load_stored_effect for the whole mesh names no bytes: the effect that turns up next is
