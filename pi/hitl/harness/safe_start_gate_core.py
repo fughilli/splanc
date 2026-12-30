@@ -27,6 +27,25 @@ _START = re.compile(r"\[boot\] reset_reason=")
 _BLE = re.compile(r"advertising\b.*?\bas\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})")
 
 
+def flash_cmd(image: str, monitor_s: int) -> str:
+    """The rig command that wipes the board, flashes `image` and reads its console for a while."""
+    return (
+        f"HITL_FLASH_MONITOR=full hitl-flash {image} "
+        f"--erase-fs --monitor --monitor-seconds {monitor_s}"
+    )
+
+
+def flash_output(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    """The tails of what a flash printed. Its own errors (a missing bundle, the port) are on stderr."""
+
+    def tail(x: str | bytes | None) -> str:
+        text = x.decode(errors="replace") if isinstance(x, bytes) else (x or "")
+        return text.strip()[-3000:]
+
+    out, err = tail(stdout), tail(stderr)
+    return "\n".join(x for x in (out, err and f"[stderr] {err}") if x) or "(it printed nothing)"
+
+
 def ble_address(log: str) -> str:
     m = _BLE.search(log)
     return m.group(1).lower() if m else ""
