@@ -38,6 +38,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
@@ -562,18 +563,90 @@ def _read_counters(server: str) -> tuple[float, float] | None:
         return None
 
 
+# POST /reserve: a rig with a free unit starts the containers before it answers (one
+# after another for a gang), which takes up to ~20 s on a rig whose CPU is held back
+# (rig-5, 12-30). A client that gives up first leaves a booking nobody holds until its
+# lease runs out. So the answer gets 60 s; reaching the rig keeps the short limit, so a
+# rig that is down still fails fast.
+RESERVE_READ_TIMEOUT_S = float(os.environ.get("HITL_RESERVE_READ_TIMEOUT") or 60)
+CONNECT_TIMEOUT_S = 15.0
+
+# Opens the TCP connection (socket.create_connection); tests swap in a fake rig.
+_create_connection = socket.create_connection
+
+
+class ConnectTimeout(TimeoutError):
+    """The host could not be reached in time: no request was sent."""
+
+
+class ReserveTimeout(ReserveError):
+    """The rig took the request but sent no answer in time. It may have booked anyway:
+    never book again blindly after this (the booking would be doubled)."""
+
+
+class _SplitTimeoutHTTPConnection(http.client.HTTPConnection):
+    """An HTTP connection with one limit for reaching the host and another for its
+    answer (urllib has a single timeout for both)."""
+
+    def __init__(self, host, *, connect_timeout: float, read_timeout: float, **kw):
+        kw.pop("timeout", None)  # urllib passes its own; ours win
+        super().__init__(host, timeout=connect_timeout, **kw)
+        self._read_timeout = read_timeout
+        self._create_connection = _create_connection
+
+    def connect(self):
+        try:
+            super().connect()
+        except (TimeoutError, socket.timeout) as e:
+            raise ConnectTimeout(f"could not reach {self.host}: {e}") from e
+        self.sock.settimeout(self._read_timeout)
+
+
+class _SplitTimeoutHandler(urllib.request.HTTPHandler):
+    def __init__(self, connect_timeout: float, read_timeout: float):
+        super().__init__()
+        self._limits = {"connect_timeout": connect_timeout, "read_timeout": read_timeout}
+
+    def http_open(self, req):
+        return self.do_open(
+            lambda host, **kw: _SplitTimeoutHTTPConnection(host, **self._limits, **kw), req
+        )
+
+
 def _post(url: str, body: dict | None = None, timeout: float = 15.0) -> dict:
+    """POST `body` as JSON. A POST /reserve waits RESERVE_READ_TIMEOUT_S for the answer
+    (reaching the rig keeps `timeout`), and a lost answer raises ReserveTimeout."""
     data = json.dumps(body).encode() if body is not None else b""
     req = urllib.request.Request(
         url, data=data, method="POST", headers={"Content-Type": "application/json"}
     )
+    reserve = urllib.parse.urlsplit(url).path.endswith("/reserve")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+        if reserve:
+            handler = _SplitTimeoutHandler(min(timeout, CONNECT_TIMEOUT_S), RESERVE_READ_TIMEOUT_S)
+            r = urllib.request.build_opener(handler).open(req)
+        else:
+            r = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+        with r:
             raw = r.read()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")
         raise ReserveError(f"{url}: {e.code} {detail}") from e
+    except Exception as e:
+        if not (reserve and _is_answer_timeout(e)):
+            raise  # unreachable, refused, or another request: as before
+        raise ReserveTimeout(
+            f"{url}: no answer within {RESERVE_READ_TIMEOUT_S:.0f}s; if the rig booked "
+            "anyway, that booking is released when its lease runs out"
+        ) from e
+
+
+def _is_answer_timeout(e: BaseException) -> bool:
+    """A timeout after the request went out (not one reaching the host)."""
+    if isinstance(e, urllib.error.URLError):
+        e = e.reason
+    return isinstance(e, (TimeoutError, socket.timeout)) and not isinstance(e, ConnectTimeout)
 
 
 def unit_health(u: dict) -> str:
@@ -1221,6 +1294,8 @@ class Reservation:
                 old = self.id
                 try:
                     res = _post(f"{self.server}/reserve", self._reserve_body)
+                except ReserveTimeout:
+                    raise  # it may have booked: booking again would double it
                 except ReserveError as re_err:
                     if re.search(r": 4\d\d ", str(re_err)):
                         raise  # rejected (e.g. the pinned unit is gone): a real error
