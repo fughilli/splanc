@@ -871,6 +871,12 @@ Mesh time must not depend on any single peer (owner, 2026-11-17).
     algorithm. With `n ≥ 2f + 1` sources and at least `n - f` of them agreeing, up to `f`
     liars cannot move the estimate.
   - Without such a quorum the estimate falls back to the median at **low confidence**.
+  - A lamp fits at most 8 neighbours. If it hears more, it keeps the 7 lowest ids, so lamps in
+    one room share their sources instead of falling into groups. The eighth place goes round
+    among the rest, 16 s each. A neighbour whose beacon shows a time more than 0.2 s away gets
+    it within 3 s, so two full rooms joined by one lamp settle on one time.
+  - A lamp that gave up its time for another's ignores neighbours still on the old one for
+    30 s. Otherwise their majority would take it back before they follow.
   - Per-peer rate is still fitted over a 5 min window, rejecting outliers by residual, like
     `TimeDiscipline`.
 - **Steps and slews**:
