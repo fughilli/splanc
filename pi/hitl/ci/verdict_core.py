@@ -618,6 +618,36 @@ def suspended_markdown(rows: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+_NO_BOARD = (
+    "ci_deadline",
+    "queue_stalled",
+    "gang_deadline",
+    "reservation_timeout",
+    "killed_while_queued",
+)
+
+
+def never_got_a_board(results: Iterable[Result]) -> list[Result]:
+    """Failed tests whose every attempt ended while still waiting for a board: they tested
+    nothing, so they say nothing about the firmware."""
+    return [
+        r
+        for r in results
+        if r.verdict == RIG_DOWN
+        and r.attempts
+        and all(str(a.get("why", "")).split(" on ")[0] in _NO_BOARD for a in r.attempts)
+    ]
+
+
+def starved_text(results: list[Result], starved: list[Result]) -> str:
+    other = len(gating_failures(results)) - len(starved)
+    n = len(starved)
+    return (
+        f"{n} test{'s' if n != 1 else ''} never got a board and tested nothing: too few boards, "
+        f"not a firmware failure. Failed for another reason: {other}."
+    )
+
+
 def summary_markdown(
     results: list[Result], quarantine: Mapping[str, Entry], today: _dt.date
 ) -> str:
@@ -632,6 +662,8 @@ def summary_markdown(
     rigs = down_rigs(results)
     if rigs:
         lines += [f"**Rig availability failure on: {', '.join(rigs)}**", ""]
+    if starved := never_got_a_board(results):
+        lines += [f"**{starved_text(results, starved)}**", ""]
     lines += ["| test | verdict | bazel | why |", "|---|---|---|---|"]
     for r in results:
         v = icon[r.verdict]
