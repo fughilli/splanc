@@ -336,10 +336,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="hitl_ble_player")
     sub = ap.add_subparsers(dest="cmd", required=True)
     ex = sub.add_parser("exchange")
-    ex.add_argument(
+    src = ex.add_mutually_exclusive_group(required=True)
+    src.add_argument(
         "--frames-b64",
-        required=True,
         help="comma-separated base64 ClientMessage frames, sent in order (one reply each)",
+    )
+    src.add_argument(
+        "--frames-file",
+        help="the same, one base64 frame per line, for sequences past the argument limit "
+        "(an update's chunks)",
     )
     ex.add_argument("--address", help="target this BLE address (else scan for the Improv service)")
     ex.add_argument("--name", default="", help="only match devices whose name contains this")
@@ -374,7 +379,11 @@ def main() -> int:
     )
     a = ap.parse_args()
     try:
-        frames = [base64.b64decode(f) for f in a.frames_b64.split(",") if f]
+        if a.frames_file:
+            with open(a.frames_file, encoding="ascii") as fh:
+                frames = [base64.b64decode(f) for f in fh.read().split() if f]
+        else:
+            frames = [base64.b64decode(f) for f in a.frames_b64.split(",") if f]
         # The rig's adapter lock for the scan and the link, as Improv provisioning takes it:
         # BlueZ refuses a second discovery on the adapter (org.bluez.Error.InProgress), so
         # an unlocked exchange failed other runs' provisioning on the same rig.

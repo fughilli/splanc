@@ -169,3 +169,10 @@ cc_library(
 )
 
 exports_files(glob(["keys/*"]) + ["loader_return.json"])
+
+# OTA_MAX_CHUNK and the session's PERSIST_EVERY, read by //pi/hitl/tests:p4_bare_start_test
+# (its fake lamp).
+exports_files([
+    "ota_ffi.h",
+    "src/session.rs",
+])

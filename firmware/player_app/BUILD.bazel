@@ -113,6 +113,7 @@ exports_files([
     "board_caps.textproto",
     "board_caps_p4.textproto",
     "board_caps_xiao.textproto",
+    "main.cpp",  # read by //pi/hitl/tests:p4_bare_start_test (the test image's crash line)
 ])
 
 # The C ABI over the player stack, as the firmware links it. Bare-metal
@@ -2594,6 +2595,7 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        "//firmware/blehost:ble_frame",  # max_chunk on a Bluetooth link
         "//firmware/loader:loader_marker",
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/ota:ota_key",
@@ -2729,6 +2731,7 @@ cc_library(
     deps = [
         ":improv_codec",
         "//firmware/blehost:ble_ffi",  # heapless BLE host (GAP/GATT/ATT/Improv), no Bluedroid
+        "//firmware/blehost:ble_frame",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:ble",
     ],
@@ -3102,6 +3105,7 @@ P4_PLAYER_MODULES = select({
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
         ":wifi_creds",
         ":ws_codec",
+        "//firmware/blehost:ble_frame",  # max_chunk on a Bluetooth link
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
         "//firmware/ota:ota_ffi_hdr",
@@ -3123,6 +3127,12 @@ P4_PLAYER_MODULES = select({
         "player_app_link_sdio_fxdg",
         ["LM_FXDG"],
         [":fxdg_fxb_res"],
+    ),
+    # The bare start's test image (below).
+    (
+        "player_app_link_sdio_crash",
+        ["LM_P4_CRASH_UNLESS_BARE"],
+        [],
     ),
 ]]
 
@@ -3198,6 +3208,39 @@ p4_flash(
     tool_from = ":flash_esp32c6_frontend",
 )
 
+# TEST IMAGE (-DLM_P4_CRASH_UNLESS_BARE, #2435): the P4 player crashing in every normal and
+# safe start, so that it reaches its bare start; pi/hitl/harness/hitl_p4_bare_start.py.
+# Never shipped.
+firmware_binary(
+    name = "esp32p4_player_c6_crash",
+    binary = ":player_app_link_sdio_crash",
+    board = "esp32p4",
+    flash_size = "16MB",
+    image_zero_sections = IMAGE_ZERO_SECTIONS,
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+p4_flash(
+    name = "flash_esp32p4_player_c6_crash",
+    app = ":esp32p4_player_c6_crash",
+    baud = P4_FLASH_BAUD,
+    extra_images = {"//firmware/p4/c6flash:c6_bundle_frontend": "0x700000"},
+    partitions = "//firmware/p4:partitions_p4_ota_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_frontend",
+)
+
+flash_bundle(
+    name = "esp32p4_player_c6_crash_flashbundle",
+    extra_json = json.encode({"chip_rev": {
+        "max": 399,
+        "min": 301,
+    }}),
+    flash = ":flash_esp32p4_player_c6_crash",
+    tags = ["manual"],
+)
+
 # The same flash as a bundle (flash.json + bins), for the app's USB flasher and the
 # release workflow, which signs its app image and publishes both as
 # esp32p4-player-<ver>.tar / .ota (tools/ota_release.py --target p4). One USB flash of
@@ -3248,6 +3291,18 @@ ota_package(
     manifest_key = "//firmware/ota:keys/test.key",
     tags = ["manual"],
     version = "900101",
+)
+
+# The same package at a version above any build's own (999.0.0): a USB-flashed lamp in a bare
+# start (#2435) takes only updates at or above the version it was built as. For
+# hitl_p4_bare_start.py; a later USB flash clears the recorded version again.
+ota_package(
+    name = "esp32p4_player_c6_ota_test_next",
+    app = ":esp32p4_player_c6_payload",
+    board = 16,
+    manifest_key = "//firmware/ota:keys/test.key",
+    tags = ["manual"],
+    version = "999000000",
 )
 
 # -- On-device OSC bench image (FUG-121) -------------------------------------
