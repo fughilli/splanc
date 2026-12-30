@@ -19,6 +19,8 @@ import sys
 import types
 from pathlib import Path
 
+import safe_start_gate_core as core
+
 
 def _repo_file(relpath):
     try:
@@ -519,10 +521,15 @@ def test_a_boot_that_never_completes_gives_up_and_leaves_the_full_window(monkeyp
 
 
 def test_tests_about_the_flash_or_the_boot_keep_the_second_boot():
-    for f in ("board_apply", "ota", "safe_start", "stable_identity", "device_cert"):
+    for f in ("board_apply", "ota", "stable_identity", "device_cert"):
         src = _repo_file(f"pi/hitl/harness/hitl_{f}.py")
         if src is not None:
             assert "HITL_FLASH_MONITOR=full" in src.read_text(), f
+    # safe_start_gate and crash_guard_check: every flash command comes from flash_cmd.
+    assert core.flash_cmd("fw.tar", 25).startswith("HITL_FLASH_MONITOR=full hitl-flash fw.tar ")
+    src = _repo_file("pi/hitl/harness/hitl_safe_start.py")
+    if src is not None:
+        assert "core.flash_cmd(" in src.read_text() and " hitl-flash " not in src.read_text()
 
 
 # -- the storage rule (#2041): clear another firmware's storage area, never a lamp's --------

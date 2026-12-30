@@ -10,7 +10,7 @@ import urllib.error
 
 import hitl_client
 import pytest
-from hitl_client import Reservation, RigLost
+from hitl_client import GangMember, Reservation, RigLost
 
 
 class _Proc:
@@ -75,6 +75,31 @@ def test_ssh_failure_with_the_reservation_no_longer_active_is_rig_lost(monkeypat
 )
 def test_a_restarting_or_healthy_daemon_is_not_a_loss(monkeypatch, daemon):
     assert _res(monkeypatch, 255, daemon).ssh("true").returncode == 255
+
+
+def _member(monkeypatch, state):
+    """Board 1 of a gang whose ssh fails, over a daemon that, like the real one, knows
+    the reservation by the parent's id only."""
+
+    def daemon(url, timeout=10.0):
+        if state and url.endswith("/reservation/ab12"):
+            return {"state": state}
+        return _http(404)(url)
+
+    parent = _res(monkeypatch, 255, daemon)
+    m = GangMember.__new__(GangMember)
+    vars(m).update(vars(parent), parent=parent, id="ab12-1", port=2223)
+    return m
+
+
+def test_a_dropped_connection_to_a_gang_member_is_not_a_loss(monkeypatch):
+    assert _member(monkeypatch, "active").ssh("true").returncode == 255
+
+
+@pytest.mark.parametrize("state", [None, "released"])
+def test_a_gang_member_whose_reservation_ended_is_rig_lost(monkeypatch, state):
+    with pytest.raises(RigLost, match=r"^rig-lost: reservation ab12 on "):
+        _member(monkeypatch, state).ssh("true")
 
 
 def test_a_failing_command_is_never_checked(monkeypatch):

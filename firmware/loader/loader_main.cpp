@@ -51,6 +51,7 @@
 #include "firmware/loader/ota_kat.h"
 #include "firmware/loader/start_guard.h"
 #include "firmware/player_app/boot_mark.h"
+#include "firmware/player_app/wifi_creds.h"
 
 extern "C" uint32_t g_saved_pc __attribute__((weak));  // esp32c6.rom.ld: the ROM sets it at boot
 
@@ -803,10 +804,9 @@ int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
   Preferences p;
   if (!p.begin("ledmapper", false)) return false;
-  size_t sn = p.putString("ssid", ssid);
-  size_t pn = p.putString("pass", pass);
+  const bool ok = lm_wifi::store_pair(p, ssid, pass);
   p.end();
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return ok;
 }
 
 // The board's own pins (the XIAO's RF switch and antenna), before the radios start, as the
@@ -924,7 +924,8 @@ void setup() {
   loader_set_identity(g_mac, g_name, ver);
   Preferences p;
   String ssid, pass;
-  if (p.begin("ledmapper", true)) {
+  if (p.begin("ledmapper", false)) {
+    lm_wifi::finish_pair(p);
     ssid = p.getString("ssid", "");
     pass = p.getString("pass", "");
     p.end();

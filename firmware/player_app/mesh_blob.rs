@@ -51,9 +51,13 @@ extern "C" {
     fn lm_mesh_effect_unread() -> u32;
     // main.cpp: stage an effect frame for the render task (under the player mutex):
     // 1 staged (*replaced: an earlier one handed back), 0 its time has passed, -1 refused.
-    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, replaced: *mut *const u8) -> i32;
+    // `since_us`: when the share reached this fixture; a choice its user makes later wins.
+    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, since_us: i64, replaced: *mut *const u8) -> i32;
+    // main.cpp: whether this fixture's user chose something for `deck` after `since_us`
+    // (relay_main.cpp: never, the P4 knows).
+    fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool;
     // main.cpp: the staged frame the render task applied, if any (persisted when it
-    // loaded): 1 loaded, 2 refused, 0 none yet (or the player is busy: try again).
+    // loaded): 1 loaded, 2 refused, 3 the user chose since, 0 none yet (or the player is busy: try again).
     fn lm_mesh_staged_take(frame: *mut *const u8) -> u32;
     // main.cpp: this fixture's look as a state blob (lm_fx_scene_frames, under the mutex).
     fn lm_mesh_scene_frames(out: *mut u8, cap: u32) -> i32;
@@ -154,7 +158,7 @@ fn encode_record(l: &LocalLook, g: &GroupLook) -> [u8; RECORD_LEN] {
     b
 }
 
-fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
+pub(crate) fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
     let look = b.get(..LocalLook::LEN).and_then(LocalLook::decode);
     let mut g = GroupLook::default();
     if let (Some(_), RECORD_LEN) = (look, b.len()) {
@@ -638,6 +642,8 @@ pub struct BlobState {
     /// The lowest free heap seen while a blob was in flight, and since when one was.
     pub heap_min: u32,
     pub fetch_since: Option<i64>,
+    /// The op ([`op_key`]) of the scene this member heard of last, and when (esp_timer us).
+    pub op_since: Option<(u32, i64)>,
     pub applied: u32,
     pub staged: u32,
     pub loaded: u32,
@@ -687,6 +693,41 @@ impl BlobState {
     }
 }
 
+/// A two-phase share's fetch and its switch are one op (`MeshStack::distribute` sets the top
+/// bit of the fetch's).
+fn op_key(op: u32) -> u32 {
+    op & 0x7fff_ffff
+}
+
+/// When this member first heard of `op` (its fetch included); now, if this is the first time.
+fn heard_of(m: &mut Mesh, op: u32, now_us: i64) -> i64 {
+    match m.bs.op_since {
+        Some((k, t)) if k == op_key(op) => t,
+        _ => {
+            m.bs.op_since = Some((op_key(op), now_us));
+            now_us
+        }
+    }
+}
+
+/// Whether this fixture's user chose something for the deck `frame` (a submit_effect) loads
+/// onto after `since_us`: what they chose stays.
+fn user_chose_since(frame: &[u8], since_us: i64) -> bool {
+    let deck = submit_field(frame, 4).map_or(0, |(v, _)| v).min(1) as u32;
+    unsafe { lm_mesh_user_chose_since(deck, since_us) }
+}
+
+/// The share of slot `i` is not loaded here, the user chose something newer: the group's look
+/// is the share's all the same, since `change_s` (None: now).
+#[inline(never)]
+fn passed_over(m: &mut Mesh, i: usize, group: bool, change_s: Option<u32>, now_us: i64) {
+    m.log(format_args!("[mesh] share not loaded: a newer choice was made here"));
+    if group && submit_field(m.blobs.s[i].bytes(), 4).map_or(0, |(v, _)| v) != 1 {
+        let g = GroupLook { id: GroupLook::id_of(m.blobs.s[i].bytes()), at_s: change_s.unwrap_or_else(|| look_now_s(m, now_us)) };
+        set_group(m, g);
+    }
+}
+
 fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8) {
     let _ = m.stack.reply(origin, &ReplyMsg { op_id: op, status, arm: a, code });
 }
@@ -696,6 +737,7 @@ fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8
 #[inline(never)]
 fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     m.blobs.now_us = now_us;
+    let since_us = heard_of(m, msg.op_id, now_us);
     let fetch_ms = m.bs.fetch_since.take().map_or(0, |t| (now_us - t) / 1000);
     let heap_min = core::mem::replace(&mut m.bs.heap_min, u32::MAX);
     let heap = unsafe { esp_get_free_heap_size() };
@@ -791,6 +833,13 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
                 skipped += 1;
                 continue;
             }
+            if !visitor && user_chose_since(bytes, since_us) {
+                // (Answered ok: nothing failed.)
+                let change_s = Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0);
+                passed_over(m, i, matches!(msg.targets, Targets::All) && !catch_up, change_s, now_us);
+                skipped += 1;
+                continue;
+            }
             if !visitor && submit_field(bytes, 4).map_or(0, |(v, _)| v) != 1 {
                 // A deck-A load from the mesh: when fx.pb turns into it, it is the group's
                 // look, not this fixture's own ([`LocalLook::observe`]). One sent to some
@@ -804,7 +853,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             }
             if !now {
                 let mut replaced: *const u8 = core::ptr::null();
-                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, &mut replaced) } {
+                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, since_us, &mut replaced) } {
                     1 => {
                         staged = true;
                         m.blobs.s[i].state = SlotState::Staged;
@@ -951,7 +1000,7 @@ fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
     }
     // This fixture switches on the same frame.
     let local = match i.filter(|_| sh.local) {
-        Some(i) => stage_local(m, i, at, sh.group),
+        Some(i) => stage_local(m, i, at, sh.group, sh.started_us, now_us),
         None => "none",
     };
     let ms = (now_us - sh.started_us) / 1000;
@@ -1028,12 +1077,17 @@ pub fn lone_share(m: &mut Mesh, inner: &[u8]) {
 
 /// The gateway loads its own copy (slot `i`) at `at` on the show clock (None, or passed:
 /// now, through the dispatch queue). Returns what it did, for the log.
-fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool) -> &'static str {
+/// `since_us`: when the app asked for it.
+fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool, since_us: i64, now_us: i64) -> &'static str {
     let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
+    if user_chose_since(m.blobs.s[i].bytes(), since_us) {
+        passed_over(m, i, group, Some(m.stack.scene_s), now_us);
+        return "newer choice";
+    }
     m.bs.mesh_fx = group.then_some(MeshFx { hash: m.blobs.s[i].hash, change_s: Some(m.stack.scene_s), group: true });
     let mut replaced: *const u8 = core::ptr::null();
     let st = match at {
-        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
+        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, since_us, &mut replaced) },
         None => 0,
     };
     if st == 1 {
@@ -1159,6 +1213,9 @@ pub const CATCH_UP_OP: u32 = 0x8c00_0000;
 pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     m.blobs.now_us = now_us;
     staged_poll(m, now_us);
+    if let Some((op, _)) = m.stack.scene_pending() {
+        heard_of(m, op, now_us);
+    }
     if m.stack.blobs.fetching().is_some() {
         m.bs.fetch_since.get_or_insert(now_us);
         m.bs.heap_min = m.bs.heap_min.min(esp_get_free_heap_size());
@@ -1399,6 +1456,11 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
             }
             if r == 1 {
                 m.bs.loaded += 1;
+            } else if r == 3 {
+                let (group, change_s) = m.bs.mesh_fx.take().map_or((false, None), |f| (f.group, f.change_s));
+                if let Some(i) = m.blobs.s.iter().position(|s| s.ptr as *const u8 == f) {
+                    passed_over(m, i, group, change_s, now_us);
+                }
             } else {
                 m.bs.refused += 1;
             }
@@ -1472,7 +1534,7 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1548,7 +1610,7 @@ pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1651,7 +1713,7 @@ pub fn visitor_share(m: &mut Mesh, conn: usize, op: u32, inner: &[u8], targets: 
     if unsafe { lm_fx_check_effect(inner.as_ptr(), inner.len(), false) } != 0 || inner.len() > blob::BLOB_MAX {
         return Ok(());
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() {
         return Err(SendError::QueueFull);
     }
     let Some(i) = m.blobs.put(inner, false) else { return Err(SendError::QueueFull) };
@@ -1727,7 +1789,7 @@ fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::S
         }
         "none"
     } else {
-        stage_local(m, i, Some(at), group)
+        stage_local(m, i, Some(at), group, now_us, now_us) // (the switch is asked for now)
     };
     let ms = (now_us - h.since_us) / 1000;
     m.log(format_args!("[mesh] gw cue apply op={op:x} at={at} cued_ms={ms} local={local}"));
@@ -2770,6 +2832,39 @@ mod tests {
             b.tick(3_000_000);
             assert_eq!(b.outcome(), want, "a catch-up of a change at {change_s}");
         }
+    }
+
+    /// A share this member heard of before its user chose something else isn't loaded over that
+    /// choice, also when the choice came between the fetch and the switch (two messages, whose
+    /// op ids differ in the top bit). One heard of after it is.
+    #[test]
+    fn a_share_older_than_the_users_choice_is_not_staged() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        test_fx::write(&e2, true);
+        let mut b = Member::boot();
+        let share = |b: &mut Member, op: u32, flags: u8| {
+            let m = b.m();
+            let i = m.blobs.held(&sha256(&e1)).unwrap_or_else(|| m.blobs.put(&e1, false).expect("room"));
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, e1.len() as u16);
+            m.bs.work.scene = Some((7, SceneMsg { op_id: op, flags, apply_at: 9_000, targets: Targets::All, n: 1, blobs }));
+        };
+        let staged = || test_fx::STAGE_SINCE.with(|c| c.take());
+        staged();
+        share(&mut b, 0x8000_0061, SceneMsg::WANT_REPLY);
+        b.tick(1_000_000);
+        test_fx::CHOSE.with(|c| c.set([2_000_000, i64::MIN]));
+        b.m().stack.share_at = (splanc_mesh::stack::hash_tag(&sha256(&e1)), 77);
+        share(&mut b, 0x61, SceneMsg::APPLY);
+        b.tick(3_000_000);
+        assert_eq!((staged(), b.m().bs.dq_n), (None, 0), "neither staged nor loaded");
+        assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1), "the group's look all the same");
+        assert_eq!(b.m().bs.group.at_s, 77, "since the share's own time");
+        share(&mut b, 0x62, SceneMsg::APPLY);
+        b.tick(4_000_000);
+        assert_eq!(staged(), Some(4_000_000), "sent after the choice");
+        test_fx::CHOSE.with(|c| c.set([i64::MIN; 2]));
     }
 
     /// No time known at all (no record, never synced): as before, the record has no time and
