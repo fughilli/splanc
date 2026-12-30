@@ -629,6 +629,10 @@ py_test(
         "wss",
         "--groups",
         "$(rootpath benchmarks_groups/groups.json)",
+        # The C6 decides on its cache lock within about 3 s of a new effect (measured: 2.8 s
+        # at most); read earlier, a lamp still trying is measured without its lock, 9 % slower.
+        "--settle-ms",
+        "5000",
     ],
     data = [
         "benchmarks_groups/groups.json",
