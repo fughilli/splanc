@@ -4,9 +4,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Mesh M7: real membership and signed admin sessions" href="mesh-m7.html"><link rel="prev" title="Mesh M5: gateway fan-out from the phone" href="mesh-m5.html">
-        <link rel="prefetch" href="../../../../shared/files/e6d4293788d6b12de2e2.svg" as="image">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
 
-    <link rel="shortcut icon" href="../../../../shared/files/e6d4293788d6b12de2e2.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
         <title>Mesh M6: effect sharing, scenes and catch-up - splanc developer docs</title>
       <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
     <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
@@ -192,7 +192,7 @@
       
       <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
   <div class="sidebar-logo-container">
-    <img class="sidebar-logo" src="../../../../shared/files/e6d4293788d6b12de2e2.svg" alt="Logo"/>
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
   </div>
   
   <span class="sidebar-brand-text">splanc developer docs</span>
@@ -273,6 +273,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../firmware-release.html">Firmware releases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -517,6 +518,13 @@ first grid frame at/after <code class="docutils literal notranslate"><span class
 time loads it at once (late) and says so. The loaded deck-A effect is persisted on
 loopTask like a deck-A upload (it resumes at boot).</p></li>
 </ol>
+<p>Both messages are single broadcasts that no radio confirms, so the gateway sends each again
+to the members that have not answered (<code class="docutils literal notranslate"><span class="pre">share_again</span></code>, #2332): the first after 2, 4.5 and 8 s,
+the second after 80 and 160 ms, before the switch, and after 600 ms. A copy is one packet per
+16 members, one a tick, and a member that has the message already ignores it. A cue
+(<code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>) and a shared driver module are still sent once (#2379). When the second message
+is due, the receipts for a large mesh’s “have” answers can fill the send queue: the message
+then goes out the same way from the next ticks on (#2386).</p>
 </section>
 <section id="catch-up-members-that-join-or-reboot-later">
 <h3>Catch-up (members that join or reboot later)<a class="headerlink" href="#catch-up-members-that-join-or-reboot-later" title="Link to this heading">¶</a></h3>
@@ -600,9 +608,14 @@ time at the sync. Left open: a lamp that was away during the cut, and comes back
 time has passed its old time, looks newer; the app is told, nothing is overwritten.</p></li>
 <li><p><strong>Scenes</strong> are compared by the scene cued and when, never by the entry a lamp shows.</p></li>
 <li><p><strong>A member’s word is not an admin’s.</strong> A lamp that is behind takes the change only from a
-gateway with an admin’s session. With the phone on the lamp that is behind, the app has to
-send the change again; <code class="docutils literal notranslate"><span class="pre">newer_look</span></code> says which: it can compute an effect’s id half from its
-<code class="docutils literal notranslate"><span class="pre">effect_id</span></code>.</p></li>
+gateway with an admin’s session. With the phone on the lamp that is behind, nothing
+would happen. So once the same <code class="docutils literal notranslate"><span class="pre">newer_look</span></code> has lasted 70 s, the app opens a second
+connection to the lamp it names, unlocks the mesh there and waits up to 150 s: that lamp
+sends the catch-up at the next announcement, and no other lamp reloads anything
+(web/src/store/meshNewerLook.ts). The 70 s are for a phone that is on that lamp already: it
+would have settled this. A second try follows after 10 min, then none until the next change or
+connection. <code class="docutils literal notranslate"><span class="pre">own</span></code> lamps are never asked. What can’t be corrected is one entry in the lamp’s
+Events.</p></li>
 </ul>
 </section>
 <section id="firmware-firmware-player-app-mesh-blob-rs">
