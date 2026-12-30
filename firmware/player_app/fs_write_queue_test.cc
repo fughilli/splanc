@@ -627,6 +627,76 @@ int main() {
     assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release_pair, [] {}, 0));
     assert(f.files[kFx] == "fxB");
   }
+  {  // A synchronous write or removal of a path with a save queued (supersede, main.cpp
+     // fs_remove / fs_write_parts): the save is ended by the same free as everywhere else, so a
+     // lent half goes back to its lender and a frame's record goes with it. (A plain free() of
+     // the dropped op kept the half lent until the next restart.)
+    Queue<8> q;
+    const std::string map(1500, 'm');
+    g_returned.clear();
+    const int live = g_live;
+    put(q, fs_wq::make_lent(count_alloc, "/lfs/map.pb", reinterpret_cast<const uint8_t *>(map.data()), map.size(), 1));
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 100);
+    int waits = 0;
+    auto wait = [&] { waits++; };
+    assert(fs_wq::supersede(q, "/lfs/map.pb", nolock, nolock, release, wait, 5));
+    assert((g_returned == std::vector<int>{1}) && q.find("/lfs/map.pb") == nullptr);
+    assert(fs_wq::supersede(q, kFx, nolock, nolock, release, wait, 5));
+    assert(q.find(kFx) == nullptr && q.find(kLook) == nullptr && waits == 0);
+    assert(fs_wq::supersede(q, kSel, nolock, nolock, release, wait, 5));
+    assert(q.idle() && g_live == live);
+    g_returned.clear();
+  }
+  {  // The record alone superseded while it rides on its frame: it comes off, the frame goes on.
+    Queue<8> q;
+    PairFlash f;
+    save_effect(q, "fxA", 0);
+    record_arrives(q, "fxA", 100);
+    assert(fs_wq::supersede(q, kLook, nolock, nolock, release, [] {}, 0));
+    f.files[kLook] = "newer";
+    while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, 0, 3000) == 1) {
+    }
+    assert(f.files[kFx] == "fxA" && f.files[kLook] == "newer" && !f.files.count(kSide));
+    // ...and one being written with its frame is waited for.
+    save_effect(q, "fxB", 0);
+    record_arrives(q, "fxB", 200);
+    assert(q.begin(0, 3000) != nullptr);
+    int waits = 0;
+    assert(fs_wq::supersede(q, kLook, nolock, nolock, release, [&] { if (++waits == 2) release(q.end()); }, 5));
+    assert(waits == 2);
+    assert(fs_wq::drain(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release, [] {}, 0));
+  }
+  {  // A driver removed right after its upload stays gone: whether the save was still queued or
+     // being written, and wherever the power goes after the removal.
+    const char *drv = "/lfs/driver.pb";
+    for (int flying = 0; flying < 2; flying++) {
+      Queue<8> q;
+      Flash f;
+      f.files[drv] = "old";
+      put(q, w(drv, "new"));
+      put(q, w(kSel, "s"));  // something else behind it
+      Op *op = flying ? q.begin() : nullptr;
+      const bool ok = fs_wq::supersede(q, drv, nolock, nolock, release, [&] {
+        f.apply(*op);  // the writer finishes the one in flight
+        release(q.end());
+      }, 5);
+      assert(ok);
+      f.files.erase(drv);  // main.cpp fs_remove
+      assert(!f.files.count(drv) && q.find(drv) == nullptr);
+      while (fs_wq::step(q, nolock, nolock, [&](const Op &o) { f.apply(o); }, release) == 1) {
+        assert(!f.files.count(drv));  // (a cut after any later write)
+      }
+      assert(f.files[kSel] == "s");
+    }
+    // One that never ends is given up on after the waits, and stays with its writer.
+    Queue<8> q;
+    put(q, w(drv, "new"));
+    assert(q.begin() != nullptr);
+    int waits = 0;
+    assert(!fs_wq::supersede(q, drv, nolock, nolock, release, [&] { waits++; }, 3) && waits == 3);
+    release(q.end());
+  }
   assert(g_live == 0);
   printf("fs_write_queue_test: PASS\n");
   return 0;
