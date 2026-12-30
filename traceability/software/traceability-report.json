@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6483,
+    "test_cases": 6487,
     "test_cases_owned": 1102,
-    "test_cases_unowned": 5381,
+    "test_cases_unowned": 5385,
     "test_cases_quarantined": 0,
     "gaps": 161
   },
@@ -7746,6 +7746,15 @@
         "owners": [
           "PR-33"
         ],
+        "synthetic": false,
+        "ran": true,
+        "in_lane": true
+      },
+      "//web:privacyLinks_test": {
+        "cases": 4,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
         "synthetic": false,
         "ran": true,
         "in_lane": true
@@ -70191,6 +70200,46 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/previewTileBudget.test.js"
+    },
+    {
+      "case": "//web:privacyLinks_test#privacyLinks::About links the privacy notice",
+      "target": "//web:privacyLinks_test",
+      "path": "privacyLinks::About links the privacy notice",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/privacyLinks.test.js"
+    },
+    {
+      "case": "//web:privacyLinks_test#privacyLinks::Settings \u25b8 AI links the privacy notice",
+      "target": "//web:privacyLinks_test",
+      "path": "privacyLinks::Settings \u25b8 AI links the privacy notice",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/privacyLinks.test.js"
+    },
+    {
+      "case": "//web:privacyLinks_test#privacyLinks::Settings \u25b8 Behavior links the privacy notice",
+      "target": "//web:privacyLinks_test",
+      "path": "privacyLinks::Settings \u25b8 Behavior links the privacy notice",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/privacyLinks.test.js"
+    },
+    {
+      "case": "//web:privacyLinks_test#privacyLinks::the AI credits flow links it before an account is created",
+      "target": "//web:privacyLinks_test",
+      "path": "privacyLinks::the AI credits flow links it before an account is created",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/privacyLinks.test.js"
     },
     {
       "case": "//web:profileValidation_test#profileValidation::a biased model reports the error and can fail the tolerance",
