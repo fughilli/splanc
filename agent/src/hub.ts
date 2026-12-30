@@ -766,6 +766,10 @@ export class Hub {
             throw new ToolError(`${name} (${id}) isn't at ${host} any more: ${elsewhere(other!.manifest!.device!.name, oid)} answers there now`);
           }
         }
+        // The user confirmed exactly this certificate while the attempt was under way
+        // (trust_player): its verdict is out of date, so connect with the new pin.
+        const stored = this.config.players[id]?.pin;
+        if (stored && stored !== pin && stored === fp) return this.dial(host, name, stored, opts);
         const v = decideTrust({ id, presented: fp, known: pin });
         if (v.kind === "legacy-repin") {
           progress(`${name}: now has its own TLS certificate (was the shared legacy one); re-pinned`);
@@ -810,7 +814,9 @@ export class Hub {
           throw new ToolError(`${p.name} (${p.id}) isn't at ${p.host} any more: ${elsewhere(w.deviceName, w.mac.toUpperCase())} answers there now`);
         }
       } catch (e) {
-        if (p.trust && !trusted(p.trust) && p.trust.kind !== "unverified") throw e; // refused: don't hunt for it
+        // Refused: don't hunt for it. (Ask the registry: a refresh during the dial replaced `p`.)
+        const verdict = this.registry.get(p.id)?.trust;
+        if (verdict && !trusted(verdict) && verdict.kind !== "unverified") throw e;
         if (!isMacId(p.id)) throw e;
         // Busy with another client (it refused): it is right there. Never sweep, hunt or
         // mark it unreachable. Only mDNS (which connects to no player) may say it moved and
