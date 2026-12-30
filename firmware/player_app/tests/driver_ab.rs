@@ -54,7 +54,13 @@ const ALIGN: usize = 16;
 /// Heap bytes the driver host holds now, and bus_ensure calls (the I2C bus brought up).
 static LIVE: AtomicI32 = AtomicI32::new(0);
 static ENSURES: AtomicI32 = AtomicI32::new(0);
+/// Refuse allocations of at least this many bytes (a tight heap); 0 = never.
+static REFUSE_FROM: AtomicI32 = AtomicI32::new(0);
 unsafe extern "C" fn h_alloc(n: usize) -> *mut c_void {
+    let r = REFUSE_FROM.load(Ordering::SeqCst);
+    if r > 0 && n >= r as usize {
+        return core::ptr::null_mut();
+    }
     LIVE.fetch_add(n as i32, Ordering::SeqCst);
     // Size header in front so free knows the layout.
     let p = alloc_zeroed(Layout::from_size_align(n + ALIGN, ALIGN).unwrap());
@@ -407,6 +413,44 @@ fn driver_vm_and_the_mpu6050_ab() {
         o => panic!("{o:?}"),
     }
     assert_eq!(LIVE.load(Ordering::SeqCst), live0, "remove_driver frees the slot and the program");
+
+    // Replacing a running driver on a heap with no room for a second slot (HITL c6-86ff9c,
+    // 560+560 with the mesh on: "not enough heap for the driver VM", and the touch switch
+    // was gone until a restart). The same driver sent again reuses its slot and program.
+    let st = submit(TOUCH_DRIVER, 10, false);
+    assert!(st.r#running);
+    let held = LIVE.load(Ordering::SeqCst);
+    REFUSE_FROM.store(1, Ordering::SeqCst); // nothing at all can be allocated
+    let again = submit(TOUCH_DRIVER, 20, false);
+    assert!(again.r#running, "the same driver again needs no new memory");
+    assert_eq!(LIVE.load(Ordering::SeqCst), held, "nothing allocated, nothing lost");
+    let polls = driver_state().r#polls;
+    poll(t0 + 700_000);
+    poll(t0 + 720_000);
+    assert!(driver_state().r#polls > polls, "the replacement polls");
+    // A different program that the heap can't hold is refused, and the old driver keeps running.
+    let c = ledmapper_fx_compiler::compile(MPU_DRIVER).unwrap();
+    let mut m = pb::SubmitDriver { r#poll_interval_ms: 10, ..Default::default() };
+    m.r#fxb.extend_from_slice(&c.fxb).unwrap();
+    match handle(CMsg::SubmitDriver(m)) {
+        Some(SMsg::Error(e)) => assert_eq!(e.r#code.as_str(), "no_memory"),
+        o => panic!("a refused replacement -> {o:?}"),
+    }
+    let after = driver_state();
+    assert!(after.r#running, "a refused replacement leaves the old driver running");
+    assert_eq!(LIVE.load(Ordering::SeqCst), held);
+    poll(t0 + 740_000);
+    assert!(driver_state().r#polls > after.r#polls, "and polling");
+    // Room for the program but never a second slot: a different driver replaces it in its slot.
+    REFUSE_FROM.store(2048, Ordering::SeqCst);
+    let mpu = submit(MPU_DRIVER, 10, false);
+    assert!(mpu.r#running, "a replacement never needs a second slot");
+    REFUSE_FROM.store(0, Ordering::SeqCst);
+    match handle(CMsg::RemoveDriver(pb::RemoveDriver::default())) {
+        Some(SMsg::DriverState(s)) => assert!(!s.r#running),
+        o => panic!("{o:?}"),
+    }
+    assert_eq!(LIVE.load(Ordering::SeqCst), live0, "every replacement freed what it replaced");
     // An I2C driver brings the bus up at its first transaction.
     let _ = submit(MPU_DRIVER, 10, false);
     poll(t0 + 600_000);

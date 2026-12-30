@@ -7,6 +7,7 @@
  */
 
 import { appState } from "../app/state";
+import { openScreen } from "../app/openScreen";
 import { Button, Sheet } from "../kit";
 import { deviceStore, type KnownDevice } from "../../store/deviceStore";
 import { installId, passwordToOffer } from "../../store/lampRecovery";
@@ -87,7 +88,7 @@ export function openRecoverLamp(id: string): void {
       variant: "quiet",
       onClick: () => {
         sheet.close();
-        void import("./addDevice").then((m) => m.openAddDevice("manual"));
+        void openScreen(() => import("./addDevice"), (m) => m.openAddDevice("manual"));
       },
     }),
   );

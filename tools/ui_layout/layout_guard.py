@@ -336,6 +336,9 @@ IN_VIEW_JS = """
 """
 
 
+TOPS_JS = "(els, n) => els.slice(0, n).map((e) => Math.round(e.getBoundingClientRect().top))"
+
+
 def run_steps(page, steps: list[tuple]) -> None:
     for i, st in enumerate(steps):
         try:
@@ -379,6 +382,10 @@ def run_step(page, st: tuple) -> None:
         clipped = _ready(what, lambda: page.locator(sel).first.evaluate(IN_VIEW_JS, timeout=T))
         if clipped:
             raise AssertionError(f"{sel} is not fully on screen: {clipped}")
+    elif op == "side_by_side":  # the first st[2] matches share a row (tiles, not full-width rows)
+        tops = _ready(what, lambda: page.locator(sel).evaluate_all(TOPS_JS, st[2]))
+        if len(tops) < st[2] or max(tops) - min(tops) > 1:
+            raise AssertionError(f"the first {st[2]} {sel} are not side by side: tops {tops}")
     elif op == "wait":
         page.wait_for_timeout(st[1])  # a settle delay (animations), never a readiness wait
     elif op == "wait_for":

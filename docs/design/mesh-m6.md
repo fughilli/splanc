@@ -114,6 +114,14 @@ held), `WANT_REPLY`, `CATCH_UP` (an effect equal to what the member shows is not
    time loads it at once (late) and says so. The loaded deck-A effect is persisted on
    loopTask like a deck-A upload (it resumes at boot).
 
+Both messages are single broadcasts that no radio confirms, so the gateway sends each again
+to the members that have not answered (`share_again`, #2332): the first after 2, 4.5 and 8 s,
+the second after 80 and 160 ms, before the switch, and after 600 ms. A copy is one packet per
+16 members, one a tick, and a member that has the message already ignores it. A cue
+(`mesh_cue`) and a shared driver module are still sent once (#2379). When the second message
+is due, the receipts for a large mesh's "have" answers can fill the send queue: the message
+then goes out the same way from the next ticks on (#2386).
+
 ### Catch-up (members that join or reboot later)
 
 The gateway counts scene changes made through its session (shares, relayed control). A
@@ -149,6 +157,47 @@ ignored by older members); one without the flag (older gateways, which may send 
 effect) applies as before but teaches a member nothing about the group. For the record this
 is one flash write per change, as before, except on a gateway that the app loaded itself
 (`skip_gateway`): one more.
+
+### A lamp that missed a change (`splanc_mesh::look`)
+
+A lamp out of reach for a change, with its session intact, neither reboots nor rejoins, so the
+catch-up above never comes. Each lamp therefore announces the group's last change it knows
+(id, mesh second; and since when it shows an effect of its own) behind its capabilities: on
+a change, and once a minute. 16 bytes; older gateways ignore them. The gateway compares when
+it arrives and keeps nothing per lamp:
+
+| The other lamp | The gateway |
+|---|---|
+| knows an older change (or one whose time is unknown) | sends it a catch-up |
+| shows its own effect, chosen after the group's last change | leaves it; the group's next change is for it too |
+| knows a newer change than the gateway | sends nothing; `MeshState.newer_look` tells the app |
+| announces nothing (older firmware), or the gateway's own time is unknown | does nothing |
+
+- **One time for a change.** The first phase of a share carries the gateway's mesh second
+  (`apply_at`, unused without `APPLY` until now), and every lamp stores that. A cue or a
+  relayed control is stamped by each lamp when it arrives; changes at most 2 s apart
+  can't be ordered, and the gateway's wins.
+- **Nor the other way round.** A lamp doesn't take a catch-up of a change older than the one it
+  knows (its gateway missed that), nor one stamped later than now: that gateway is on another
+  mesh time still, as two parts of a mesh are for some seconds after they meet. Once they share
+  one time, the stored times move along and the announcements settle it.
+- **Repeats.** Not within 10 s of a change; then at once, and again after 1, 2 and every
+  10 minutes for as long as the lamp says it is behind. The next change starts afresh.
+- **The power went on every lamp.** Mesh time starts near 0 again, and the stored times are
+  from before. At the first sync after a boot, a stored time later than mesh time becomes
+  unknown, so any change from then on is newer. An effect picked before that sync gets its
+  time at the sync. Left open: a lamp that was away during the cut, and comes back once mesh
+  time has passed its old time, looks newer; the app is told, nothing is overwritten.
+- **Scenes** are compared by the scene cued and when, never by the entry a lamp shows.
+- **A member's word is not an admin's.** A lamp that is behind takes the change only from a
+  gateway with an admin's session. With the phone on the lamp that is behind, nothing
+  would happen. So once the same `newer_look` has lasted 70 s, the app opens a second
+  connection to the lamp it names, unlocks the mesh there and waits up to 150 s: that lamp
+  sends the catch-up at the next announcement, and no other lamp reloads anything
+  (web/src/store/meshNewerLook.ts). The 70 s are for a phone that is on that lamp already: it
+  would have settled this. A second try follows after 10 min, then none until the next change or
+  connection. `own` lamps are never asked. What can't be corrected is one entry in the lamp's
+  Events.
 
 ### Firmware (firmware/player_app/mesh_blob.rs)
 

@@ -16,6 +16,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
+import { CREDITS_CONSENT, CreditsConsentDeclined, hasCreditsConsent, setCreditsConsentAsker } from "../src/effects/ai/creditsConsent";
 import { defaultConfig, isAiConfigured, kindLabel, normalizeConfig, type SendOptions } from "../src/effects/ai/provider";
 import { makeAnthropicProvider, messagesRequestBody } from "../src/effects/ai/providers/anthropic";
 import {
@@ -59,6 +60,7 @@ class MemStore {
 const g = globalThis as unknown as { localStorage: MemStore; Capacitor?: unknown };
 
 beforeEach(() => {
+  setCreditsConsentAsker(async () => true);
   g.localStorage = new MemStore();
   delete g.Capacitor;
 });
@@ -102,6 +104,46 @@ test("flag on: ready only with a session", () => {
   setCreditsSession({ account_id: "acct_x", token: "sst1.t" });
   assert.equal(isAiConfigured(c), true);
   assert.equal(kindLabel("credits"), "Splanc AI credits");
+});
+
+test("the first credits request asks before anything is sent, once per account", async () => {
+  g.localStorage.setItem("splanc.flags.aiCredits", "1");
+  setCreditsSession({ account_id: "acct_x", token: "sst1.session" });
+  const f = captureFetch();
+  const p = makeCreditsProvider({ model: "", fetchImpl: f.fn });
+  let asked = 0;
+  let answer = false;
+  setCreditsConsentAsker(async () => (asked++, assert.equal(f.calls.length, asked === 3 ? 3 : 0, "asked before sending"), answer));
+
+  await assert.rejects(p.send(MSGS, OPTS), (e: unknown) => e instanceof CreditsConsentDeclined && /Nothing was sent/.test(e.message));
+  assert.equal(f.calls.length, 0);
+  answer = true;
+  await Promise.all([p.send(MSGS, OPTS), p.send(MSGS, OPTS)]); // a no is not remembered; two at once ask once
+  assert.deepEqual([asked, f.calls.length], [2, 2]);
+  await p.send(MSGS, OPTS);
+  assert.deepEqual([asked, f.calls.length], [2, 3]);
+  setCreditsSession({ account_id: "acct_y", token: "sst1.other" });
+  await p.send(MSGS, OPTS);
+  assert.deepEqual([asked, f.calls.length], [3, 4]);
+});
+
+test("no dialog available, or the request is cancelled while it is open: nothing is sent", async () => {
+  g.localStorage.setItem("splanc.flags.aiCredits", "1");
+  setCreditsSession({ account_id: "acct_x", token: "sst1.session" });
+  const f = captureFetch();
+  const p = makeCreditsProvider({ model: "", fetchImpl: f.fn });
+  setCreditsConsentAsker(null);
+  await assert.rejects(p.send(MSGS, OPTS), CreditsConsentDeclined);
+  const stop = new AbortController();
+  setCreditsConsentAsker(async () => (stop.abort(), true));
+  await assert.rejects(p.send(MSGS, { ...OPTS, signal: stop.signal }), { name: "AbortError" });
+  assert.equal(f.calls.length, 0);
+  assert.equal(hasCreditsConsent("acct_x"), false);
+});
+
+test("the question names who gets the data, what is sent and for how long it is kept", () => {
+  const t = CREDITS_CONSENT.title + CREDITS_CONSENT.message;
+  for (const w of [/Anthropic/, /what you type/, /effect code/, /fixture/, /picture/, /30 days/, /2 years/, /doesn't train/]) assert.match(t, w);
 });
 
 test("the credits provider calls our proxy with the session token only", async () => {

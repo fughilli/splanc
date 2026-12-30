@@ -726,18 +726,52 @@ unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), (&'st
     // here: a GPIO-only driver (a touch module) never pays for the I2C controller. No bus
     // (pins disabled or conflicting) is not fatal: an I2C driver's ops then fail, which
     // driver_state reports as bus errors (last_outcome 3).
-    free_driver();
-    let bytes = alloc(fxb.len().max(1)) as *mut u8;
-    if bytes.is_null() {
-        return Err(("no_memory", "not enough heap for the driver program"));
-    }
-    let p = alloc(core::mem::size_of::<Driver>()) as *mut Driver;
-    if p.is_null() {
+    //
+    // A replacement keeps the running driver's slot (every slot is the same size) and, for
+    // a program of the same size (the same driver sent again), its program block: it never
+    // needs a second slot, and a refusal (a different program the heap can't hold) leaves
+    // the old driver running. Freeing first and allocating again could fail on a tight
+    // heap (the program landing in the slot's hole) and leave the lamp without its driver,
+    // its touch switch dead until a restart (HITL c6-86ff9c, 560+560 with the mesh on).
+    let free = |q: *mut c_void| {
         if let Some(f) = host.free {
-            f(bytes as *mut c_void);
+            f(q);
         }
-        return Err(("no_memory", "not enough heap for the driver VM"));
-    }
+    };
+    let old = DRV;
+    let (p, bytes) = if old.is_null() {
+        uniform_pool::clear_dynamic();
+        // The slot (the big block) first, so the program can't split the hole it needs.
+        let p = alloc(core::mem::size_of::<Driver>()) as *mut Driver;
+        if p.is_null() {
+            return Err(("no_memory", "not enough heap for the driver VM"));
+        }
+        let bytes = alloc(fxb.len().max(1)) as *mut u8;
+        if bytes.is_null() {
+            free(p as *mut c_void);
+            return Err(("no_memory", "not enough heap for the driver program"));
+        }
+        (p, bytes)
+    } else {
+        let old_bytes = (*old).bytes;
+        let bytes = if (*old).len == fxb.len() {
+            old_bytes
+        } else {
+            let b = alloc(fxb.len().max(1)) as *mut u8;
+            if b.is_null() {
+                return Err(("no_memory", "not enough heap for the driver program"));
+            }
+            b
+        };
+        // Nothing past here can fail: the old driver goes, its slot is reused.
+        DRV = core::ptr::null_mut();
+        core::ptr::drop_in_place(old);
+        if bytes != old_bytes {
+            free(old_bytes as *mut c_void);
+        }
+        uniform_pool::clear_dynamic();
+        (old, bytes)
+    };
     core::ptr::copy_nonoverlapping(fxb.as_ptr(), bytes, fxb.len());
     // Field-by-field init in place: no 6+ KB Driver temporary on this stack.
     FxVm::init_in_place(addr_of_mut!((*p).vm));

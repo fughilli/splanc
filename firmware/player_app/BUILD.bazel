@@ -129,6 +129,7 @@ rust_static_library(
         "loop_ffi.rs",
         "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
         "scene_ffi.rs",
         "sched_ffi.rs",
@@ -217,6 +218,7 @@ rust_library(
         "loop_ffi.rs",
         "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
         "scene_ffi.rs",
         "sched_ffi.rs",
@@ -277,6 +279,7 @@ rust_library(
         "loop_ffi.rs",
         "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
         "scene_ffi.rs",
         "sched_ffi.rs",
@@ -340,6 +343,7 @@ rust_library(
         "loop_ffi.rs",
         "member_record.rs",
         "power_ffi.rs",
+        "ram.rs",
         "rtc_ffi.rs",
         "scene_ffi.rs",
         "sched_ffi.rs",
@@ -981,6 +985,24 @@ rust_test(
     ],
 )
 
+# Feature state on the heap only while used (ram.rs): the topic mailbox with a reader, the
+# scene state with a scene; clean refusals without room. Own binary: process-global state.
+rust_test(
+    name = "feature_state_heap_test",
+    size = "small",
+    srcs = ["tests/feature_state_heap.rs"],
+    crate_root = "tests/feature_state_heap.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//firmware/schedule",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The agent's view of a member (docs/design/mesh-messaging.md §5): set_topic and the member
 # records (DEVICE_LOG_MEMBER rows) through the C ABI. Own binary: process-global FFI state.
 rust_test(
@@ -1460,6 +1482,15 @@ cc_test(
     name = "incident_ring_test",
     srcs = ["incident_ring_test.cc"],
     deps = [":incident_ring"],
+)
+
+# How long a frame holds the player lock (long_frame.h).
+cc_test(
+    name = "long_frame_test",
+    srcs = [
+        "long_frame.h",
+        "long_frame_test.cc",
+    ],
 )
 
 # A capture allocates nothing (malloc / new counted on the host).
@@ -2092,6 +2123,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "cache_lock.h",
+        "long_frame.h",
         "main.cpp",
         "safe_start.cpp",
         "safe_start.h",
@@ -2172,6 +2204,7 @@ cc_library(
         ":device_cert",  # per-device TLS key + cert (first-boot keygen, littlefs-persisted)
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
         # The LM_CTRL_TRACE / LM_MESH_SPIKE images link their transport twin (see below).
         ":netstack_transport" + (sfx if sfx in _TRANSPORT_TWINS else ""),
         ":ota_app",  # OTA handoff + health (docs/design/ota.md)
@@ -2321,6 +2354,7 @@ cc_binary(
         ":mesh_grid",
         ":improv_ble_netstack",
         ":improv_codec",
+        ":wifi_creds",
         ":incident",  # the incident ring (docs/design/device-log.md)
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
         # and forwards control for its own P4 over the link (relay_main.cpp).
@@ -2818,6 +2852,7 @@ P4_PLAYER_MODULES = select({
         "led_config.h",
         "link_stubs.cpp",
         "link_transport.cpp",
+        "long_frame.h",
         "main.cpp",
         "mini_board.cpp",
         "mini_board.h",
@@ -2891,6 +2926,7 @@ P4_PLAYER_MODULES = select({
         ":player_ffi",
         ":restart_eth_p4",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "//firmware/netout:netout_ffi_hdr",
@@ -3074,6 +3110,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3110,6 +3147,7 @@ cc_binary(
         ":ota_app",
         ":player_ffi",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3176,6 +3214,7 @@ cc_binary(
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
+        "long_frame.h",
         "main.cpp",
         "never_pins.h",
         "pdm.h",
@@ -3212,6 +3251,7 @@ cc_binary(
         ":ota_app",
         ":player_ffi",
         ":welcome_address",  # the greeting of a direct Wi-Fi connection (#2168)
+        ":wifi_creds",
         ":ws_codec",
         "//firmware/landing:landing_page",
         "@embedded//libs/board:arduino_core",
@@ -3824,6 +3864,30 @@ py_test(
     main = "tests/test_tls_abi.py",
     # Linux CI, as stack_bound_test: the macOS runner's riscv objdump exits 101 in the
     # sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+filegroup(
+    name = "esp32c3_netstack_elf",
+    srcs = [":esp32c3_netstack"],
+    output_group = "elf",
+)
+
+# The C3 image has no atomic instructions (#2292): //firmware/c3/rust.
+py_test(
+    name = "c3_no_atomics_test",
+    srcs = ["tests/test_no_atomics.py"],
+    data = [
+        ":esp32c3_netstack_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c3_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+    },
+    main = "tests/test_no_atomics.py",
+    # Linux CI, as tls_abi_test.
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_python//python/runfiles"],
 )
