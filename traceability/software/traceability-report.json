@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6401,
+    "test_cases": 6405,
     "test_cases_owned": 1099,
-    "test_cases_unowned": 5302,
+    "test_cases_unowned": 5306,
     "test_cases_quarantined": 0,
     "gaps": 158
   },
@@ -2497,7 +2497,7 @@
         "in_lane": true
       },
       "//firmware/player_app:wifi_creds_test": {
-        "cases": 16,
+        "cases": 20,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -14639,6 +14639,15 @@
       "synthetic": true
     },
     {
+      "case": "//firmware/player_app:wifi_creds_test#wifi_creds::a_left_record_never_undoes_a_later_change",
+      "target": "//firmware/player_app:wifi_creds_test",
+      "path": "wifi_creds::a_left_record_never_undoes_a_later_change",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:wifi_creds_test#wifi_creds::failed_write_retries_after_grace",
       "target": "//firmware/player_app:wifi_creds_test",
       "path": "wifi_creds::failed_write_retries_after_grace",
@@ -14684,6 +14693,24 @@
       "declared": []
     },
     {
+      "case": "//firmware/player_app:wifi_creds_test#wifi_creds::old_network_stays_until_the_new_one_leases",
+      "target": "//firmware/player_app:wifi_creds_test",
+      "path": "wifi_creds::old_network_stays_until_the_new_one_leases",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:wifi_creds_test#wifi_creds::pair_record_edge_cases",
+      "target": "//firmware/player_app:wifi_creds_test",
+      "path": "wifi_creds::pair_record_edge_cases",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
       "case": "//firmware/player_app:wifi_creds_test#wifi_creds::persist_is_wrap_safe",
       "target": "//firmware/player_app:wifi_creds_test",
       "path": "wifi_creds::persist_is_wrap_safe",
@@ -14696,6 +14723,15 @@
       "case": "//firmware/player_app:wifi_creds_test#wifi_creds::persist_waits_for_central_or_grace",
       "target": "//firmware/player_app:wifi_creds_test",
       "path": "wifi_creds::persist_waits_for_central_or_grace",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": []
+    },
+    {
+      "case": "//firmware/player_app:wifi_creds_test#wifi_creds::power_cut_never_mixes_two_networks",
+      "target": "//firmware/player_app:wifi_creds_test",
+      "path": "wifi_creds::power_cut_never_mixes_two_networks",
       "owner": null,
       "via": null,
       "status": "passed",
