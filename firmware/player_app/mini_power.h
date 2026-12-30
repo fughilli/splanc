@@ -434,13 +434,13 @@ class Rail {
           want_12v_ = false;  // and on to 5 V
           refused_ = true;
         }
-        have_w_ = false;
         if (!have_t_) {
           t_ = now;
           have_t_ = true;
         }
         if ((int32_t)(now - t_) >= (int32_t)kDrainMs) {
           select(now, want_12v_);
+          have_w_ = false;
           st_ = kSettling;
           t_ = now;
         }

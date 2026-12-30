@@ -340,6 +340,17 @@ static void test_rail_fault_wires(uint32_t t0) {
   c.r.start(true, false);
   c.run(7000, true);
   assert(c.to_12 == 0 && c.r.refused_12v() && c.en);
+  // Wires that say "off" for a round now and then don't start the time limit again.
+  Rail e;
+  uint32_t u = t0;
+  e.start(true, false);
+  bool lit = false;
+  for (int i = 0; i < 140; i++) {
+    const Rail::Out o = e.step(u += 50, !lit, 5000, true, i % 20 == 7);
+    assert(!o.sel_12v);
+    lit = o.ports_allowed;
+  }
+  assert(e.refused_12v() && lit);
   // The time limit counts only while the expander confirms the ports are off, and in one piece.
   Rail d;
   uint32_t t = t0;

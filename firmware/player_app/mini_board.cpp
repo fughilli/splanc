@@ -617,14 +617,18 @@ void task(void *) {
         nvs_put("mini_r12try", 1);
         r12_try = true;
       }
-      g_trace.magic = kTraceMagic;
-      g_trace.to_12v = ro.sel_12v;
-      g_trace.done = 0;
-      g_trace.n = 0;
-      trace_t0 = now;
-      tracing = true;
-      g_sel_12v = ro.sel_12v;
+      // Only the way up is traced. A fault at 12 V comes through here too: nothing may take time
+      // between it and "ports off" below (tests/test_never_pins.py).
       if (ro.sel_12v) {
+        g_trace.magic = kTraceMagic;
+        g_trace.to_12v = 1;
+        g_trace.done = 0;
+        g_trace.n = 0;
+        trace_t0 = now;
+        tracing = true;
+      }
+      if (ro.sel_12v) {
+        g_sel_12v = true;
         ceiling_note();
         rail_soft_ramp(trace_t0);
       } else {
@@ -633,30 +637,14 @@ void task(void *) {
       sel_out = ro.sel_12v;
       Log().printf("[mini] rail switch -> %s (GPIO15=%d)\n", sel_out ? "12 V" : "5 V", sel_out);
     }
+    // The ceiling at 12 V stays until the rail has really come down.
+    if (!ro.sel_12v && rail.state() == Rail::kReady) g_sel_12v = false;
     if (r12_try && rail.held_12v()) {
       nvs_put("mini_r12try", 0);
       r12_try = false;
       if (!r12_ok) nvs_put("mini_r12ok", 1);
       r12_ok = true;
       Log().printf("[mini] 12 V rail held 5 s: confirmed\n");
-    }
-    while (tracing) {
-      uint16_t sh = 0, bus = 0;
-      const uint32_t t = millis();
-      if (rd16be(kInas[2].addr, kInaRegShunt, &sh) && rd16be(kInas[2].addr, kInaRegBus, &bus) &&
-          g_trace.n < kTraceN) {
-        g_trace.dt_ms[g_trace.n] = (uint16_t)(t - trace_t0);
-        g_trace.mv[g_trace.n] = (uint16_t)ina_bus_mv(bus);
-        g_trace.ma[g_trace.n] = (int16_t)ina_current_ma((int16_t)sh, kInas[2].shunt_uohm);
-        g_trace.n++;
-      }
-      if (t - trace_t0 >= 600 || g_trace.n >= kTraceN) {
-        g_trace.done = 1;
-        tracing = false;
-        trace_print("live");
-        break;
-      }
-      vTaskDelay(pdMS_TO_TICKS(5));
     }
     // Ports.
     pol.ramp_ms = ro.sel_12v ? 100 : 60;
@@ -680,6 +668,25 @@ void task(void *) {
         if (exp_written) out1 = o;
       }
       if (!exp_writes.round(now, exp_written)) exp_lost(now, "takes no writes");
+    }
+    // After the ports: this takes 0.6 s.
+    while (tracing) {
+      uint16_t sh = 0, bus = 0;
+      const uint32_t t = millis();
+      if (rd16be(kInas[2].addr, kInaRegShunt, &sh) && rd16be(kInas[2].addr, kInaRegBus, &bus) &&
+          g_trace.n < kTraceN) {
+        g_trace.dt_ms[g_trace.n] = (uint16_t)(t - trace_t0);
+        g_trace.mv[g_trace.n] = (uint16_t)ina_bus_mv(bus);
+        g_trace.ma[g_trace.n] = (int16_t)ina_current_ma((int16_t)sh, kInas[2].shunt_uohm);
+        g_trace.n++;
+      }
+      if (t - trace_t0 >= 600 || g_trace.n >= kTraceN) {
+        g_trace.done = 1;
+        tracing = false;
+        trace_print("live");
+        break;
+      }
+      vTaskDelay(pdMS_TO_TICKS(5));
     }
     // Soft start: a port that just came on starts at 1/10 scale and the limiter releases from
     // there, so a full-white frame on a newly powered strip can't brown out the input before

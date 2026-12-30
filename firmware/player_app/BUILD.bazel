@@ -3750,6 +3750,7 @@ py_test(
     data = [
         "board_caps.textproto",
         "board_caps_p4.textproto",
+        "mini_board.cpp",
         "mini_power.h",
         "never_pins.h",
         "sensor_bus.cpp",

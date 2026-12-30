@@ -54,6 +54,18 @@ class NeverPins(unittest.TestCase):
         # A driver's input would do too: the pull-up beats the board's pull-down.
         self.assertIn("!lm_pins::mini_power(pin)", read("sensor_bus.cpp"))
 
+    def test_a_rail_fault_reaches_the_ports_first(self):
+        # From the rail's decision to the write that switches the ports off nothing may wait,
+        # apart from the way up to 12 V, which starts with the ports off.
+        task = read("mini_board.cpp")
+        start = task.index("rail.step(now, ports_off")
+        write = task.index("wr8(kAddrExpander, kExpRegOut1, o)", start)
+        between = re.sub(r"//.*", "", task[start:write])
+        self.assertNotRegex(between, r"vTaskDelay|delay\w*\(|while \(|trace_print")
+        self.assertEqual(between.count("rail_soft_ramp("), 1)
+        self.assertRegex(between, r"if \(ro\.sel_12v\) \{[^}]*rail_soft_ramp\(")
+        self.assertGreater(task.index("while (tracing)"), write)
+
     def test_no_recommended_pin_is_taken_away(self):
         for name, caps in (
             ("kNeverC6", "board_caps.textproto"),
