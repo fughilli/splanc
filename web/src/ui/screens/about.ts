@@ -19,6 +19,7 @@ import { installAboutStyles } from "./about.css";
 import type { Router, Screen } from "../app/router";
 import { isNativePlatform } from "../../net/native";
 import { APP_BASE } from "../../kits/kits";
+import { privacyLink } from "../privacyLink";
 
 const GITHUB_URL = "https://github.com/fughilli/splanc";
 const STUDIO_URL = "https://fug.studio";
@@ -172,6 +173,7 @@ function aboutBody(): HTMLElement {
   links.append(
     linkRow("Source code", extLink("github.com/fughilli/splanc", GITHUB_URL)),
     linkRow("Studio", extLink("fug.studio", STUDIO_URL)),
+    linkRow("Privacy", privacyLink()),
     linkRow("Version", versionValue(appBuildInfo.version || "unknown")),
     linkRow("Build", buildValue(appBuildInfo.gitCommit, appBuildInfo.gitDirty)),
   );
