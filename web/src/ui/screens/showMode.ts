@@ -633,7 +633,7 @@ export function ShowModeScreen(_router: Router): Screen {
         if (gone()) return;
         const id = r?.effectId || null;
         empties.read(deck, id, asked);
-        followDeck(deck, id === BLACK_ID ? null : id, id === BLACK_ID ? [] : r?.current ?? [], asked, unread[deck]);
+        followDeck(deck, id === BLACK_ID ? null : id, id === BLACK_ID ? [] : r?.current ?? [], asked, unread[deck], r?.unavailable !== undefined);
         unread[deck] = false;
       }
       if (first) restFader();
@@ -671,12 +671,14 @@ export function ShowModeScreen(_router: Router): Screen {
 
   function followDeck(
     deck: 0 | 1, id: string | null, values: { slot: number; value: number[] }[], asked: number, first: boolean,
+    unsent = false,
   ): void {
     const d = decks[deck];
     if (id !== null && id === d.effectId) {
       if (!d.playing && asked - changedAt[deck] > SETTLE_MS) setDeck(deck, { ...d, playing: true }, false);
       // Not the values from before a cue or a change made here.
       if (asked < changedAt[deck]) return;
+      if (unsent) return; // the lamp can't send them: keep what is shown
       lampValues[deck] = values;
       if (d.playing && adjust[deck].follow(values, asked)) {
         previews.setValues(deck, values);
