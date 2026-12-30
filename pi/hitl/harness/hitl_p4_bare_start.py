@@ -35,17 +35,23 @@ from ble_link_core import MAX_LINK_LOSSES
 from ble_lock_core import PROVISION_LOCK_WAIT_S
 from hitl_client import ReserveError
 from hitl_p4_release_gate import (
-    C6_UP_RE,
+    EFFECT_SRC,
     Conn,
     Gate,
     IdentityMismatch,
     Phase,
     WssLink,
+    _b64,
+    compile_fx,
     crashes,
     log,
 )
 from p4_eth_runtime_core import ble_address
 from provision import HarnessError, dut_target, ensure_booted, provision_dut
+
+# Both spellings: "... up over SDIO (image 769e919c)" and "... up over SDIO, image 769e919c (matches)".
+C6_UP_RE = re.compile(r"C6 front end up over SDIO\W+image ([0-9a-f]{8})")
+KIOSK_LEDS = 16
 
 SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this board for this run
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
@@ -97,8 +103,36 @@ class BareGate(Gate):
         return ph
 
     async def _kiosk_on(self) -> dict:
+        # The kiosk captures deck A as its attract show: load a small map and an effect first.
         self._c = None
         try:
+            await self._ask(
+                {"type": "set_led_count", "led_count": KIOSK_LEDS}, "led_count_state", 15
+            )
+        finally:
+            await self._drop()
+        await asyncio.sleep(15.0)  # a new LED count restarts the player to size its buffers
+        leds = [{"id": i, "xyz": [i / (KIOSK_LEDS - 1), 0.0, 0.0]} for i in range(KIOSK_LEDS)]
+        try:
+            r = await self._submit_map(
+                {
+                    "type": "submit_map",
+                    "map": {"map_id": "__bare", "led_count": KIOSK_LEDS, "leds": leds},
+                }
+            )
+            log(f"[setup] map: {str(r)[:160]}")
+            r = await self._ask(
+                {
+                    "type": "submit_effect",
+                    "effect_id": "__bare_attract",
+                    "name": "bare start test",
+                    "fxb": _b64(compile_fx(self.args.fx_compile, EFFECT_SRC)),
+                    "activate": True,
+                },
+                "result_ready",
+                30,
+            )
+            log(f"[setup] effect: {str(r)[:160]}")
             return await self._ask(
                 {
                     "type": "set_kiosk_config",
@@ -380,6 +414,11 @@ class BareGate(Gate):
     def _ble_ota_status(self):
         from server import proto_wire
 
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.res.scp_to(
+            [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")]
+        )
+
         frames = [
             proto_wire.encode_client(
                 {"type": "hello", "client": "hitl-p4-bare", "appVersion": "1"}
@@ -450,6 +489,16 @@ class BareGate(Gate):
         return 0 if all(p.verdict == "PASS" for p in self.phases) else 1
 
 
+def _fx_compile_default() -> str:
+    try:
+        from python.runfiles import runfiles
+
+        p = runfiles.Create().Rlocation("_main/fx_compiler/fx_compile")
+    except Exception:  # noqa: BLE001
+        p = None
+    return p if p and os.path.exists(p) else "fx_compile"
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -465,6 +514,7 @@ def parse_args(argv=None):
     ap.add_argument("--cleanup-version", default="1.19.5")
     ap.add_argument("--cleanup-commit", default="5cace5a7c5")
     ap.add_argument("--log-dir", required=True)
+    ap.add_argument("--fx-compile", default=_fx_compile_default())
     ap.add_argument("--min-console-lines", type=int, default=10)
     ap.add_argument("--scheme", default="wss", help=argparse.SUPPRESS)
     return ap.parse_args(argv)
