@@ -5511,6 +5511,18 @@ fn two_full_rooms_joined_by_one_lamp_share_one_time() {
     }
 }
 
+/// Every member answers the controls it got (as the firmware does), each once.
+fn answer_controls(w: &mut World, seen: &mut std::collections::BTreeSet<(usize, u32)>) {
+    for i in 1..w.nodes.len() {
+        for (_, origin, op_id, inner) in w.nodes[i].controls() {
+            if seen.insert((i, op_id)) {
+                let arm = splanc_mesh::gateway::relay_arm(&inner).map_or(0, |a| a as u8);
+                let _ = w.nodes[i].stack.reply(origin, &ReplyMsg { op_id, status: Status::Ok, arm, code: 0 });
+            }
+        }
+    }
+}
+
 /// The firmware's own 802.11 backhaul, at the pace of real boards: four lamps join and
 /// every one answers every command in time.
 #[test]
@@ -5533,14 +5545,7 @@ fn a_small_room_answers_over_the_firmware_radio() {
             let mut done = None;
             for ms in 1..2_500 {
                 w.run_ms(1);
-                for i in 1..5 {
-                    for (_, origin, op_id, inner) in w.nodes[i].controls() {
-                        if seen.insert((i, op_id)) {
-                            let arm = splanc_mesh::gateway::relay_arm(&inner).map_or(0, |a| a as u8);
-                            let _ = w.nodes[i].stack.reply(origin, &ReplyMsg { op_id, status: Status::Ok, arm, code: 0 });
-                        }
-                    }
-                }
+                answer_controls(&mut w, &mut seen);
                 if let Some(r) = w.nodes[GW].stack.fanout.take_done_op(op) {
                     done = Some((ms, (0..r.n).filter(|&k| r.status[k] == Status::Ok).count()));
                     break;
@@ -5552,4 +5557,111 @@ fn a_small_room_answers_over_the_firmware_radio() {
             w.run_ms(1_000);
         }
     }
+}
+
+/// More than four answers wait when the gateway's pass begins. It confirmed all of them, kept
+/// four and dropped the others for good: the app was told that lamps didn't answer although
+/// they had carried the command out (#2386).
+#[test]
+fn an_answer_the_gateway_confirms_is_never_dropped() {
+    for members in [4, 5, 8, 15] {
+        let n = members + 1;
+        let mut w = room(n, 9_200);
+        let c = creds(&w);
+        let all: Vec<usize> = (0..n).collect();
+        form(&mut w, &all, &c, 300, 60_000);
+        w.unlock_and_sync(GW, SESSION, &all, 60_000).expect("session");
+        (1..n).for_each(|i| report_status(&mut w, i));
+        w.run_until(60_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).count() == members).expect("listed");
+        w.run_ms(1_000);
+        let (mut seen, op) = (std::collections::BTreeSet::new(), 101);
+        let (acked, failed) = (|w: &World| (1..n).map(|i| w.nodes[i].stack.node.net.mesh.stats.acked).sum::<u32>(), |w: &World| (1..n).map(|i| w.nodes[i].stack.node.net.mesh.stats.failed).sum::<u32>());
+        let (a0, f0) = (acked(&w), failed(&w));
+        let t = w.local(GW);
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &[0xfa, 0x01, 5, 0x0d, 0, 0, 0, 0x3f], 31, 2_000_000).expect("send");
+        w.run_until(500, |w| (1..n).all(|i| w.nodes[i].controls().iter().any(|c| c.2 == op))).expect("everyone got it");
+        w.busy = Some(GW);
+        answer_controls(&mut w, &mut seen);
+        w.run_ms(150);
+        w.busy = None;
+        w.run_ms(200);
+        let r = w.nodes[GW].stack.fanout.take_done_op(op).unwrap_or_else(|| panic!("{members} answers: some are missing"));
+        assert_eq!((0..r.n).filter(|&k| r.status[k] == Status::Ok).count(), members);
+        // Every lamp has its receipt in the end, and then nothing is said again.
+        w.run_ms(5_000);
+        assert_eq!((acked(&w) - a0, failed(&w) - f0), (members as u32, 0), "{members} answers: confirmed, given up");
+    }
+}
+
+/// 32 lamps, the firmware's radio code: while all answer, the gateway still hears time
+/// beacons, a command to one lamp gets through, and no lamp keeps repeating its answer.
+#[test]
+fn a_room_of_32_answers_and_everything_else_goes_on() {
+    for gateway_ms in [2, 4] {
+        room_of_32(gateway_ms);
+    }
+}
+
+fn room_of_32(gateway_ms: i64) {
+    let (members, n) = (32, 33);
+    let mut w = World::new(RadioModel::default(), 9_300);
+    w.real_radio();
+    let mut w = room_in(w, n);
+    let c = creds(&w);
+    let all: Vec<usize> = (0..n).collect();
+    form(&mut w, &all, &c, 300, 60_000);
+    w.unlock_and_sync(GW, SESSION, &all, 60_000).expect("session");
+    (1..n).for_each(|i| report_status(&mut w, i));
+    w.run_until(60_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).count() == members).expect("listed");
+    w.like_boards(gateway_ms);
+    w.run_ms(10_000);
+    let beacons = |w: &World| w.nodes[GW].stack.node.stats.time_rx;
+    let tries = |w: &World| (1..n).map(|i| w.nodes[i].stack.node.net.mesh.stats.retries).sum::<u32>();
+    let b0 = beacons(&w);
+    w.run_ms(20_000);
+    let quiet = beacons(&w) - b0;
+    let mut seen: std::collections::BTreeSet<(usize, u32)> = Default::default();
+    let (b0, t0, mut missing, mut one, mut full) = (beacons(&w), w.now(), 0, Vec::new(), 0);
+    for op in 101..=110u32 {
+        for (op, to) in [(op, Targets::All), (op + 100, Targets::nodes(&[id(32)]).unwrap())] {
+            let ms = w.now();
+            // (Its receipts for the last answers may still fill the outbox: the app tries again.)
+            loop {
+                let t = w.local(GW);
+                if w.nodes[GW].stack.send_control_collect(t, CONN, op, to.clone(), &[0xfa, 0x01, 5, 0x0d, 0, 0, 0, 0x3f], 31, 2_000_000).is_ok() {
+                    break;
+                }
+                w.run_ms(1);
+                full = full.max((w.now() - ms) / 1_000);
+                assert!(full < 1_000, "op {op}: the outbox stays full");
+            }
+            let r = loop {
+                w.run_ms(1);
+                answer_controls(&mut w, &mut seen);
+                if let Some(r) = w.nodes[GW].stack.fanout.take_done_op(op) {
+                    break r;
+                }
+                assert!(w.now() - ms < 3_000_000, "op {op}: no result");
+            };
+            let bad = (0..r.n).filter(|&k| r.status[k] != Status::Ok).count();
+            if op > 200 {
+                assert_eq!(bad, 0, "the command to one lamp");
+                one.push((w.now() - ms) / 1_000);
+            } else {
+                missing += bad;
+            }
+        }
+        w.run_ms(1_000);
+    }
+    let busy = (beacons(&w) - b0) as f64 * 20e6 / (w.now() - t0) as f64;
+    // The last answers' second and third tries, then quiet.
+    w.run_ms(5_000);
+    let r0 = tries(&w);
+    w.run_ms(10_000);
+    let later = tries(&w) - r0;
+    eprintln!("32 lamps, gateway every {gateway_ms} ms: {missing} of 320 answers missing; one lamp alone within {} ms, outbox full for up to {full} ms; {busy:.0} beacons in 20 s, {quiet} when idle; {later} repeats later", one.iter().max().unwrap());
+    assert!(missing <= 3, "{missing} of 320 missing");
+    // (Command after command leaves the air little room for them, with #2386's fault or without.)
+    assert!(busy > 100.0, "{busy:.0} beacons, {quiet} when idle");
+    assert_eq!(later, 0, "answers repeated without end");
 }

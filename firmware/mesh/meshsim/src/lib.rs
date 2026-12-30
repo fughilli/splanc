@@ -1133,6 +1133,8 @@ pub struct World {
     pub mesh_id: u32,
     pub ble: BleSim,
     real_radio: bool,
+    /// A device whose main loop is held up elsewhere: it receives, but its mesh doesn't run.
+    pub busy: Option<usize>,
 }
 
 /// The BLE side of the world (design §7): who hears whose adverts, and the links.
@@ -1422,6 +1424,7 @@ impl World {
             mesh_id,
             // (Seeded, or every run would see the same packets on its links.)
             real_radio: false,
+            busy: None,
             ble: BleSim { rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, late_most: 1, interval_us: BLE_INTERVAL_US, ..BleSim::default() },
         }
     }
@@ -1596,7 +1599,7 @@ impl World {
                 if !self.air.0.borrow().st[i].online {
                     continue;
                 }
-                if self.now < self.nodes[k].next_pass {
+                if self.busy == Some(i) || self.now < self.nodes[k].next_pass {
                     continue;
                 }
                 let local = self.local(i);

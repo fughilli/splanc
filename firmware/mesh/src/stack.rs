@@ -1409,6 +1409,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let link = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).map(|b| b.peer());
         self.node.net.mesh.relays_owed = link.is_some_and(|p| p.is_none_or(|p| !self.node.backhaul.reaches_directly(p, now_us)));
         loop {
+            // More application packets in one pass than the queue holds (a room's answers to one
+            // command, #2386): hand over what is there and read on.
+            if !self.node.net.app_room() {
+                self.deliver_apps(now_us, store, on);
+            }
             let before = self.node.guard.stats;
             match self.node.poll_rx(now_us, flash, scratch) {
                 Rx::Idle => break,
@@ -1762,13 +1767,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             on(Event::DevLogTimeout { read });
         }
         // 7. Deliver application packets through the port policy.
-        while let Some(pkt) = self.node.net.next_app() {
-            if pkt.hops >= self.hops_seen.0 || now_us - self.hops_seen.1 >= DIAMETER_WINDOW_US {
-                self.hops_seen = (pkt.hops, now_us);
-            }
-            self.rx_hops = pkt.hops;
-            self.deliver(now_us, pkt.origin, pkt.port, &pkt.payload[..pkt.len], store, on);
-        }
+        self.deliver_apps(now_us, store, on);
         // 8. Scenes (M6): the member's blobs, the gateway's share and its catch-ups.
         self.scene_step(now_us, store, on);
         if let Some(d) = self.dist.as_mut().filter(|d| !d.fetched && !d.applying) {
@@ -1788,6 +1787,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         // A key this tick installed (a join, a rotation): its frames are queued from now on.
         let readable = self.node.guard.readable();
         self.node.backhaul.set_readable(readable);
+    }
+
+    /// Hand the queued application packets over, in order of arrival.
+    fn deliver_apps(&mut self, now_us: i64, store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+        while let Some(pkt) = self.node.net.next_app() {
+            if pkt.hops >= self.hops_seen.0 || now_us - self.hops_seen.1 >= DIAMETER_WINDOW_US {
+                self.hops_seen = (pkt.hops, now_us);
+            }
+            self.rx_hops = pkt.hops;
+            self.deliver(now_us, pkt.origin, pkt.port, &pkt.payload[..pkt.len], store, on);
+        }
     }
 
     fn is_neighbour(&self, now_us: i64, id: NodeId) -> bool {
