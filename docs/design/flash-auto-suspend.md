@@ -414,6 +414,30 @@ spread over at least 36 frames. Usually there are 2 relocks per generation. If t
 is faster than unlocked but never agreed, it is kept as before and logged `keep-last`. The
 log line also carries `best=` and `redone=` (locks relocked because they did not agree).
 
+**Two are not enough for a light effect (#2404).** Some relocks catch a worse set of lines even
+when nothing disturbs them. In `relock_force_netstack` a good lock probes at 140 k and a bad one at
+153 k. One board, one hold, images in turn: 15 of 338 relocks were bad as shipped, 11 of 325 with
+interrupts off from the end of the frame to the lock, and 13 of 255 with interrupts off for the
+whole relock frame. The relock frame of a bad one takes no longer (`r`), and the bad costs are a
+few fixed levels, so two bad relocks can agree. How often it happens depends on the image: 1-3 % of
+the relocks on main, with 0-3 bad locks kept per run of 100; 8 % and 3-7 on train 1229-629.
+
+One relock says nothing about the next: after a bad first one, 5 of 104 second ones were bad,
+after a good one 63 of 1718. So the best of several is a good lock. A light effect (unlocked frame
+at most `kBoostMaxCycles`) relocks at least `kConfirm` = 4 times and keeps a lock that is within
+1/40 of the best and that one more relock agrees with. A best from lighter frames is outvoted when
+`kOutvote` = 4 relocks agree with the slower one. There are at most `kLightTries` = 8 relock
+frames, about 12 ms of boosted time in single frames at least 8 frames apart; usually 4. Drawn from
+the logged costs, that keeps a bad lock in 0.01 % of the generations on train 1229-629's image
+(two agreeing relocks: 1.9 %). A heavy effect keeps the two-relock rule.
+
+**A kept lock is rechecked.** `kRecheckFrames` = 240 frames after a light effect's lock was kept,
+in a quiet stretch with no flash write in progress, one more relock frame runs. As fast as the old
+lock: done. Faster by more than 1/40: the old one was bad, and is now repaired (`recheck-repaired`
+in the log). Slower: this relock was a bad one, and the recheck runs again in the next quiet
+stretch, 4 times at most; then the generation is probed afresh. There are two rechecks per
+generation, the second 2400 frames after the first.
+
 **The boost is capped to light frames.** The serial logs from #1628's merge train showed
 that a heavy effect's relock frame holds the top priority for a whole heavy frame. The worst
 `r` per test was wifi_cadence 147.7 ms, fx_bench 122.5 ms, loaded_tls 66.9 ms and
