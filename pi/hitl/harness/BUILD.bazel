@@ -1465,6 +1465,7 @@ py_test(
 py_binary(
     name = "loader_write",
     srcs = [
+        "hitl_led_capture.py",
         "hitl_led_timing.py",
         "hitl_loader_write.py",
         "hitl_ota.py",
