@@ -1,10 +1,11 @@
 """HITL check: a lamp in a crash loop that safe settings don't cure stays reachable (#1974).
 
-The update loader has no Bluetooth and joins only the stored Wi-Fi. So (safe_start_core.h,
+The update loader answers over Bluetooth and joins the stored Wi-Fi. So (safe_start_core.h,
 SafeStart::begin):
 
-  a. no stored Wi-Fi: never the loader; the lamp keeps starting and answers over Bluetooth
-     between crashes, long enough to be rescued;
+  a. no stored Wi-Fi: one loader visit, as in (b). The loader answers over Bluetooth and is
+     told over it to give the lamp back; the app is then rescued over Bluetooth, without a
+     second visit;
   b. stored Wi-Fi out of reach, Bluetooth usable before each crash: one loader visit, back by
      itself after 5 minutes, then the app only, rescued over Bluetooth;
   c. stored Wi-Fi out of reach, a crash before Bluetooth is up: loader visits without end;
@@ -43,7 +44,7 @@ LOADER_UP = r"serving: fs="
 LOADER_ENTRY = r"\[loader\] recovery: reason=(\w+)"
 FAULT6 = r"\[safe\] fault 6"
 START = r"\[boot\] reset_reason="
-LOADER_IDLE_S = 300  # boot.rs idle_timeout_ms
+LOADER_IDLE_S = 300  # idle_return.h
 WINDOW_S = 30  # fault 6: the crash this long after setup
 
 
@@ -135,11 +136,43 @@ class Guard(Gate):
         self.arm(6, nowhere=False)
         t0 = time.monotonic()
         self.restart()
-        wait_count(self.con, START, 8, 8 * (WINDOW_S + 15), t0)
-        n = count(self.con, START, t0)
-        self.check(n >= 7, f"{what}: still starting after 6 failed starts ({n} starts)")
-        self.check(count(self.con, HANDOVER, t0) == 0, f"{what}: never the loader")
+        if not self.check(
+            wait_count(self.con, HANDOVER, 1, 8 * (WINDOW_S + 15), t0),
+            f"{what}: one loader visit after 6 failed starts",
+        ):
+            return
+        t_ld = time.monotonic()
+        self.check(wait_count(self.con, LOADER_UP, 1, 60, t_ld), f"{what}: the loader runs")
+        if not self.loader_over_ble(what):
+            return
+        t_back = time.monotonic()
         self.rescue(what, 120)
+        self.check(count(self.con, HANDOVER, t_back) == 0, f"{what}: no second loader visit")
+
+    def loader_over_ble(self, what: str) -> bool:
+        """The loader answers over Bluetooth, and gives the lamp back when asked to."""
+        import ota_core as oc
+
+        hello = oc.client(hello=oc.pb.Hello(client="crash_guard", app_version="1"))
+        back = oc.client(ota_reboot=oc.pb.OtaReboot(target=oc.pb.OtaReboot.TARGET_APP))
+        r = {}
+        for i in range(3):
+            r = self.exchange(hello)
+            _log(f"{what}: loader try {i + 1}: ok={r.get('ok')} {r.get('error', '')}")
+            if r.get("ok"):
+                break
+        arm, w = oc.server(base64.b64decode(r["replies_b64"][0])) if r.get("ok") else ("", None)
+        ok = arm == "welcome" and oc.in_loader(w)
+        if not self.check(ok, f"{what}: the loader answers over Bluetooth ({arm or 'no reply'})"):
+            return False
+        t0 = time.monotonic()
+        for _ in range(3):
+            self.exchange(back)  # the restart can take the link with it: the console decides
+            if wait_count(self.con, START, 1, 20, t0):
+                break
+        return self.check(
+            count(self.con, START, t0) > 0, f"{what}: back in the app when told so over Bluetooth"
+        )
 
     def nowhere_bt(self) -> None:
         what = "b: stored Wi-Fi out of reach, Bluetooth usable"

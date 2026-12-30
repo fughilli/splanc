@@ -178,7 +178,7 @@ int main() {
     for (int i = 0; i < 70; i++) l.start();
     assert(l.loader_visits == 10);
   }
-  {  // Without stored Wi-Fi (has_loader false in the glue): never the loader.
+  {  // No way into the loader (has_loader false in the glue): never the loader.
     Lamp l;
     l.always_crash_ms = 1000;
     for (int i = 0; i < 40; i++) l.start();

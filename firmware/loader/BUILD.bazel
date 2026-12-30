@@ -8,6 +8,8 @@ app is bad. Same heapless netstack + TLS identity as the player
 
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
 load("//tools/build_info:build_info.bzl", "build_info_file")
@@ -46,33 +48,59 @@ rust_static_library(
 [cc_binary(
     name = "loader_netstack" + suffix,
     srcs = [
-        "improv_ble_none.cpp",
+        "idle_return.h",
+        "loader_led_core.h",
         "loader_main.cpp",
         "ota_kat.h",
+        "radio_quiesce.cpp",
+        "start_guard.cpp",
+        "start_guard.h",
+        "start_guard_core.h",
         ":build_info_h",
     ],
     # (The mbedtls config arrives with @embedded's mbedtls_src as a propagated define.)
-    copts = ["-fno-rtti"],
+    copts = ["-fno-rtti"] + fault,
     # Two no_std Rust staticlibs (the netstack's wifi_sta_ffi + loader_ffi) each define
     # the panic handler / compiler-builtins; take the first (as the player does).
-    linkopts = ["-Wl,--allow-multiple-definition"],
+    # radio_quiesce.cpp: reset the modem before the heap exists (wraps esp_perip_clk_init).
+    linkopts = [
+        "-Wl,--allow-multiple-definition",
+        "-Wl,--wrap=esp_perip_clk_init",
+        "-Wl,--wrap=app_main",  # start_guard.cpp
+        "-Wl,-u,g_marker",  # loader_marker.h: nothing refers to it, --gc-sections drops it
+    ],
     target_compatible_with = _ESP,
     deps = [
         ":loader_ffi",
+        ":loader_marker",
         key,
         "//firmware/ota:ota_ffi_hdr",
+        "//firmware/player_app:board_id",
         "//firmware/player_app:boot_mark",
         "//firmware/player_app:device_cert",
         "//firmware/player_app:fs_mount",
+        "//firmware/player_app:improv_ble_netstack",
         "//firmware/player_app:improv_codec",
         "//firmware/player_app:netstack_transport",
+        "//firmware/player_app:never_pins",
         "//firmware/player_app:wifi_creds",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],
-) for suffix, key in [
-    ("", "//firmware/ota:ota_key"),
-    ("_testkey", "//firmware/ota:ota_key_test"),
+) for suffix, key, fault in [
+    ("", "//firmware/ota:ota_key", []),
+    ("_testkey", "//firmware/ota:ota_key_test", []),
+    # HITL: a loader that crashes / hangs in every start, right behind its start count.
+    (
+        "_testkey_crash",
+        "//firmware/ota:ota_key_test",
+        ["-DLM_LOADER_FAULT=1"],
+    ),
+    (
+        "_testkey_hang",
+        "//firmware/ota:ota_key_test",
+        ["-DLM_LOADER_FAULT=2"],
+    ),
 ]]
 
 # The loader that trusts --//firmware/ota:trust (release by default).
@@ -91,6 +119,48 @@ firmware_binary(
     board = "esp32c6",
     opt_mode = "opt",
     tags = ["manual"],
+)
+
+# HITL only: loaders that never start (start_guard.h).
+[firmware_binary(
+    name = "esp32c6_loader_testkey_" + fault,
+    binary = ":loader_netstack_testkey_" + fault,
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+) for fault in [
+    "crash",
+    "hang",
+]]
+
+# What a loader can do, for the app to read from flash.
+cc_library(
+    name = "loader_marker",
+    hdrs = ["loader_marker.h"],
+)
+
+cc_test(
+    name = "start_guard_test",
+    srcs = [
+        "loader_led_core.h",
+        "start_guard_core.h",
+        "start_guard_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
+    deps = [
+        ":loader_marker",
+        "//firmware/player_app:board_id",
+        "//firmware/player_app:never_pins",
+    ],
+)
+
+cc_test(
+    name = "idle_return_test",
+    srcs = [
+        "idle_return.h",
+        "idle_return_test.cc",
+    ],
+    copts = ["-UNDEBUG"],  # its asserts are the test, -c opt too
 )
 
 # -- the flash layout ----------------------------------------------------------------

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "firmware/player_app/build_info.h"
+#include "firmware/loader/loader_marker.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/trial.h"
@@ -84,6 +85,14 @@ void disarm_health_deadline() {
 }
 
 bool ota_layout() { return g_loader != nullptr && g_slot != nullptr; }
+
+// What the loader on this lamp can do; false: one from before the marker.
+bool loader_marker(lm_loader::Marker *m) {
+  uint8_t raw[sizeof *m];
+  return g_loader != nullptr &&
+         esp_partition_read(g_loader, lm_loader::kMarkerOffset, raw, sizeof raw) == ESP_OK &&
+         lm_loader::read_marker(raw, sizeof raw, m);
+}
 
 // Leave a note for the loader and make the next boot the loader (selecting the
 // factory app erases otadata).
@@ -282,6 +291,7 @@ void ota_app_boot() {
   const esp_partition_t *running = esp_ota_get_running_partition();
   g_slot = running && running->subtype == ESP_PARTITION_SUBTYPE_APP_OTA_0 ? running : nullptr;
 
+  uint32_t loader_failed = 0;
   Preferences p;
   if (p.begin(kOtaNs, true)) {
     p.getString("last", g_last, sizeof g_last);
@@ -290,6 +300,7 @@ void ota_app_boot() {
     g_key_epoch = p.getUInt("kepoch", 0);
     g_revoked = p.getUInt("krevoked", 0);
     g_floor = p.getUChar("sfloor", 0);
+    loader_failed = p.getUInt("ldr_fail", 0);
     p.end();
   }
 
@@ -311,12 +322,27 @@ void ota_app_boot() {
   Log().printf("[ota] layout=%s slot=%s pending=%d net_required=%d last=%s\n",
                ota_layout() ? "loader+app" : "legacy", g_slot ? g_slot->label : "-", g_pending,
                g_network_required, g_last);
+  // Its own line about this is lost over USB: a watchdog reset takes the port away.
+  if (loader_failed)
+    Log().printf("[ota] loader v%lu failed 3 starts in a row and selected the app\n",
+                 (unsigned long)loader_failed);
 }
 
 // An install that is still pending verify is the bootloader's to roll back if it crashes.
 bool ota_app_has_loader() { return ota_layout() && g_pending != kOldRule; }
 
 bool ota_app_loader_reachable() {
+  lm_loader::Marker m;
+  if (loader_marker(&m)) {
+    // It noted itself that it can't start: no way in there, whatever it could do.
+    Preferences o;
+    if (o.begin(kOtaNs, true)) {
+      const uint32_t failed = o.getUInt("ldr_fail", 0);
+      o.end();
+      if (failed != 0 && failed == m.version) return false;
+    }
+    if (m.features & lm_loader::kFeatureBle) return true;
+  }
   // The loader joins with what the app stored (NVS "ledmapper" ssid/pass, loader_main.cpp).
   Preferences p;
   if (!p.begin("ledmapper", true)) return false;
@@ -342,7 +368,11 @@ void ota_app_to_loader() {
     // app by itself after 5 minutes without an update session (boot.rs idle_timeout_ms), and
     // at any reset (the note is one-shot). A crash loop then never ends in a lamp that can't
     // be reached: Wi-Fi in the loader for 5 minutes, Bluetooth in the app between loops.
-    w.putUChar("handoff", OTA_HANDOFF_UPDATE);
+    // A loader that returns from every reason (loader_marker.h) gets the real one: then it
+    // also takes new Wi-Fi details, which this app can't any more.
+    lm_loader::Marker m;
+    const bool returns = loader_marker(&m) && (m.features & lm_loader::kFeatureReturns);
+    w.putUChar("handoff", returns ? OTA_HANDOFF_CRASH_LOOP : OTA_HANDOFF_UPDATE);
     lm_trial::note_hand_over(w, g_pending >= kTrial);
     w.end();
   }

@@ -51,6 +51,9 @@ pub enum Handoff {
     Stay,
     /// The app's crash-loop guard tripped.
     CrashLoop,
+    /// The app just wrote this loader and wants to see it start once: bring the radios
+    /// up, note it (NVS `ldr_up`) and go straight back.
+    Probe,
 }
 
 impl Handoff {
@@ -60,6 +63,7 @@ impl Handoff {
             Handoff::Update => 1,
             Handoff::Stay => 2,
             Handoff::CrashLoop => 3,
+            Handoff::Probe => 4,
         }
     }
 
@@ -68,6 +72,7 @@ impl Handoff {
             1 => Handoff::Update,
             2 => Handoff::Stay,
             3 => Handoff::CrashLoop,
+            4 => Handoff::Probe,
             _ => Handoff::None,
         }
     }
@@ -80,9 +85,17 @@ pub struct LoaderInputs {
     pub update_incomplete: bool,
     pub handoff: Handoff,
     pub reset: Reset,
-    /// The power-loss retry was already spent on the pending image.
-    pub retry_spent: bool,
+    /// How many times this install's aborted app was already given another go
+    /// (NVS, counted before the app is selected, cleared at install).
+    pub retries: u8,
 }
+
+/// An aborted app is booted again up to this many times per install, whatever
+/// reset aborted it: a power cut, a USB reset, a watchdog or a crash of the old
+/// loader all look alike from here, and a lamp must not end up in recovery
+/// because of a reset the app didn't cause. A really broken app aborts every time
+/// and ends in recovery after the last try.
+pub const MAX_APP_RETRIES: u8 = 3;
 
 /// Why the loader stays up (`ota_status.loader_reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +111,7 @@ pub enum Reason {
     /// healthy; the bootloader (or the app) rolled it back.
     RolledBack,
     CrashLoop,
+    Probe,
 }
 
 impl Reason {
@@ -109,26 +123,39 @@ impl Reason {
             Reason::NoApp => "no_app",
             Reason::RolledBack => "rolled_back",
             Reason::CrashLoop => "crash_loop",
+            Reason::Probe => "probe",
         }
     }
 
-    /// How long recovery waits with no update session before it gives the app
-    /// another go (None: until an update or an explicit ota_reboot). Only a
-    /// handoff whose client never arrived returns by itself; a failed app
-    /// stays failed.
-    pub fn idle_timeout_ms(self) -> Option<u32> {
+    /// How long recovery waits with nothing going on before it gives the app another go,
+    /// whatever brought it here: a lamp must not stay in recovery for good while it holds an
+    /// app. If that app is really broken it fails again and comes back. The loader returns
+    /// only if the slot holds an image that verifies; if not, it stays, without a limit.
+    pub fn idle_timeout_ms(self) -> u32 {
         match self {
-            Reason::Update => Some(5 * 60 * 1000),
-            _ => None,
+            Reason::Probe => 0,
+            _ => RETURN_AFTER_MS,
         }
     }
+
+    /// Whether the loader takes new Wi-Fi details over Bluetooth. `app_starts`: the slot
+    /// holds an app nothing speaks against (an accepted offer ends that: the slot is the
+    /// transfer's). Such an app takes them itself, by its own rules, so a visit for an
+    /// update (or one somebody asked for) is no way around those.
+    pub fn takes_wifi(self, app_starts: bool) -> bool {
+        !(app_starts && matches!(self, Reason::Update | Reason::Requested | Reason::Probe))
+    }
 }
+
+/// Recovery with nothing to do returns to a verified app after this long.
+pub const RETURN_AFTER_MS: u32 = 5 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoaderAction {
     BootApp,
-    /// Boot the aborted app once more: it was rolled back by a power cut
-    /// during its verify window, not by anything it did.
+    /// Boot the aborted app once more (try `retries + 1` of
+    /// [`MAX_APP_RETRIES`]): a reset in its verify window is not proof that it
+    /// is broken.
     RetryApp,
     Recover(Reason),
 }
@@ -141,12 +168,13 @@ pub fn loader_decide(i: &LoaderInputs) -> LoaderAction {
         Handoff::Update => return LoaderAction::Recover(Reason::Update),
         Handoff::Stay => return LoaderAction::Recover(Reason::Requested),
         Handoff::CrashLoop => return LoaderAction::Recover(Reason::CrashLoop),
+        Handoff::Probe => return LoaderAction::Recover(Reason::Probe),
         Handoff::None => {}
     }
     match i.app {
         AppState::Missing => LoaderAction::Recover(Reason::NoApp),
         AppState::Invalid => LoaderAction::Recover(Reason::RolledBack),
-        AppState::Aborted if i.reset.is_power_loss() && !i.retry_spent => LoaderAction::RetryApp,
+        AppState::Aborted if i.retries < MAX_APP_RETRIES => LoaderAction::RetryApp,
         AppState::Aborted => LoaderAction::Recover(Reason::RolledBack),
         AppState::Bootable => LoaderAction::BootApp,
     }

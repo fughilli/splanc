@@ -96,16 +96,18 @@ loader (firmware/loader/loader_main.cpp), every boot:
        resume record in NVS (a transfer in progress)      -> recovery "incomplete"
        app handed over (NVS handoff): update / stay / crash loop -> recovery
        slot has no valid image                            -> recovery "no_app"
-       app aborted/invalid (rolled back):
-           power-on/brownout/external reset and retry unused -> boot it once more
-           otherwise                                       -> recovery "rolled_back"
+       app aborted (reset before it marked itself valid)  -> boot it again, 3 times per install
+       ... after that, or invalid                          -> recovery "rolled_back"
        else                                                -> select the app, restart
   2. recovery: join Wi-Fi with the stored credentials (NVS "ledmapper"/ssid,pass,
-     #311's keys; no BLE: a wired PROV line also works), serve wss:443 with the device's
+     #311's keys) and answer over Bluetooth as the app does, serve wss:443 with the device's
      own TLS identity (littlefs /lfs/tls_id.bin), answer mDNS (_splanc._tcp, TXT
      mode=loader), take an image (ota_begin/ota_chunk/ota_finish).
-     Reason "update" returns to the app after 5 min with no session, or 30 s after
-     a refused offer.
+     Back to the app after 5 min with nothing going on, whatever the reason, if it verifies;
+     30 s after a refused offer. Clients that connect or offer again put this off to 15 min
+     after the loader's start at most (after a refusal not at all); only an image that really
+     comes in puts it off further (idle_return.h). Without an intact app it stays, without a
+     limit.
 
 app (firmware/player_app/ota_app.cpp):
   boot, first thing in setup(): the trial (trial.h, "The app's own trial" below): clear the
@@ -128,7 +130,7 @@ app (firmware/player_app/ota_app.cpp):
 
 Pending verify alone locked lamps out: any second reset before the app had been healthy for
 20 s (two short power cuts, a cut and a restart after a changed setting) left the lamp in the
-loader for good, and the loader has no Bluetooth. So the app marks itself valid at once and
+loader for good, and the loader had no Bluetooth then. So the app marks itself valid at once and
 keeps the trial in its own NVS note. A power cut or a planned restart just continues it, and
 a router that is gone fails nobody. An image that dies before `setup()` is still the
 bootloader's to roll back. Safe start counts right behind the mark, so an image that crashes
@@ -146,9 +148,84 @@ safe start's decision the app puts the version back if no other image was instal
 update that was offered and never finished leaves nothing behind, and no image proves itself
 without a version.
 
-What it can't cover: two early deaths in a row, both before the image is marked valid. That
-needs a loader that retries more than once. Builds without a loader slot (legacy layout, the
+What it can't cover: two early deaths in a row, both before the image is marked valid. The
+loader's three retries do, and its return after 5 minutes. Builds without a loader slot (legacy layout, the
 P4's radio-chip program) keep the old rule: `boot.rs` health, invalid at 120 s.
+
+### No way into a dead end
+
+Every state a lamp can be in with a loader of this version, and how its user gets back. No
+row needs a cable. "Bluetooth" and "Wi-Fi" are both ways into the loader: over either it
+takes a signed package and, where the table says so, new Wi-Fi details.
+
+| State | Loader starts because | What happens | The way back |
+|---|---|---|---|
+| App intact | `update` (the app handed over) | takes the package; nothing for 5 min: back to the app | by itself |
+| App intact | `requested` | the same | by itself |
+| App intact | `crash_loop` | also takes new Wi-Fi details; 5 min: the app again | by itself; install another version over either way in |
+| App rolled back, image intact | reset during its start | tried again, 3 times per install, each counted before it starts | by itself |
+| App rolled back, image intact | `rolled_back` (tries used up) | takes package and Wi-Fi details; 5 min: the app again, and back here if it fails | by itself if the app can start; else install over either way in |
+| ... and the settings store is full | the try can't be counted | counts as used up: the row above | as above |
+| Slot half written | `incomplete` (power cut, link lost) | the transfer goes on where it stopped, over either way in; no time limit | finish the update |
+| No app, or one that doesn't verify | `no_app`, or any other | stays reachable, no time limit | install over either way in |
+| Stored Wi-Fi gone or changed, no app | any | Bluetooth takes new details or the whole package | over Bluetooth |
+| Kiosk on, no app, its network there | any | no new Wi-Fi details; packages over either way in | finish the update over Wi-Fi or Bluetooth |
+| **Kiosk on, no app, its network gone** | any | no new Wi-Fi details, but packages over Bluetooth: signed, not older; settings and lock stay as they are | finish the update over Bluetooth |
+| **The loader can't start**, app intact | any | 3 failed starts (crash or hang), then the app is selected in flash; `ldr_fail` | by itself |
+| ... and the power goes while the app is being selected | any | the selection has a checksum and counts whole or not at all: if not, the loader starts, fails 3 times and selects again | by itself |
+| The loader can't start, no app | any | the next starts leave out Wi-Fi (3), then Bluetooth (3), then try both (3), and so on; one that works with one radio tries both again after 5 min with nothing going on | install over the way in that works |
+| ... and it fails with Wi-Fi alone and with Bluetooth alone too | any | goes on trying, 3 starts each, without an end | none while both radios fail; the first start in which one works is the way in |
+
+The last row is the only one without a sure way back. It takes a lamp whose app is gone and a
+loader that fails with either radio alone, though it brought up both when it was written
+(`probe`): in practice broken hardware.
+
+A loader that dies before it has counted its start (its first instructions, a damaged image)
+is not in the table: the bootloader starts it again and again, and no app code runs any more,
+so nothing on the lamp can bring the app back, the trial start (`probe`) included. Only
+prevention helps: the app checks a new loader's image header against the board before it
+erases the old one, and the release tests start every signed loader, `probe` included, on
+every board class.
+
+### A loader that can't start
+
+The bootloader starts the loader again and again, whatever happens to it, so the loader
+counts its own starts (`start_guard_core.h`, host-tested): in RTC memory, right before the
+heap exists and before Wi-Fi, Bluetooth, the settings store and the file system. The RTC
+watchdog runs from the first line of the main task, so a start that hangs is one more
+failed start after 2 minutes. Serving for 30 s with both ways in, or handing over to the app,
+ends the row. A power-on clears the count, so switching a lamp off and on quickly is never
+taken for failed starts; the choice "the app first" is in otadata and
+outlives it.
+
+### The XIAO's antenna switch
+
+A XIAO ESP32-C6 needs two pins driven before its radio reaches the antenna (`board_id.h`).
+The app always did that; loaders up to 1.19.5 don't, so such a lamp may hear its network, or
+a phone's hotspot, less far in recovery than in the app. This loader drives them too.
+
+### The loader's LED
+
+Only without an intact app: the first LED on the lamp's stored pins, dim white. It blinks
+slowly while the loader waits, and is steady while it receives. It starts after the start
+count and both radios, and not at all after a bad start, without stored pins (the default differs per build, and the
+loader can't tell them apart), or on a pin no
+setting may take.
+
+### Bluetooth in the loader
+
+The same services as in the app. It takes only packages signed for this lamp, with the same
+version rules as over Wi-Fi. New Wi-Fi details: never from a kiosk, and not while the
+installed app can start and the loader is only here for an update or because somebody asked.
+Somebody within Bluetooth range can therefore do no more than with the app: install an
+official version that isn't older, or point a lamp that is already in trouble at another
+network.
+
+### The loader's marker
+
+`loader_marker.h`: 20 bytes at 0x120 of the loader's image say what it can do (Bluetooth,
+probe, returns by itself), so that the app doesn't send a lamp without stored Wi-Fi into a
+loader that only knows Wi-Fi. No marker: a loader from before it.
 
 ### Keeping the IP across the handoff
 
@@ -164,15 +241,17 @@ then drops the association before the same MAC comes back.
 | Key | Written by | Meaning |
 |---|---|---|
 | `job` | loader | resume record: the 108-byte manifest + the persisted offset (112 B) |
-| `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop); one-shot |
+| `handoff` | app | why the app restarted into the loader (1 update, 2 stay, 3 crash loop, 4 probe); one-shot |
 | `app_ver`, `app_size`, `app_sha` | loader | the installed image's manifest version, size and digest; the app clears and restores `app_ver` ("The app's own trial") |
 | `app_was` | app | the cleared `app_ver` and which image it was for, until the next start |
 | `pending` | loader / app | version installed but not yet proven healthy |
-| `retry` | loader / app | the one power-loss retry was used; the app clears it at its first step |
+| `retry` | loader / app | retries of the aborted app given for this install (at most 3); the app clears it at its first step |
 | `trial` | app | this image's ELF hash (8 bytes), low bit 1 = it proved itself |
 | `net` | loader | the loader had a lease when it booted the app |
 | `last` | both | `installed` → `ok` / `unconfirmed` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
+| `ldr_up` | loader | its own version, once it served for 30 s or started for a probe with both radios up |
+| `ldr_fail` | loader | its own version when it couldn't start 3 times in a row; a later good start removes it |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
 | `sfloor` | loader | security-version floor, raised at every install |
 

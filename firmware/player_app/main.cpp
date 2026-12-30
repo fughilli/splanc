@@ -8401,7 +8401,7 @@ void setup() {
   boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
   {
-    // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+    // The loader only if it can be reached there: else a crash loop stays in the
     // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
     const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
     if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();

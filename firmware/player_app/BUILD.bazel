@@ -2535,6 +2535,7 @@ cc_library(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
+        "//firmware/loader:loader_marker",
         "//firmware/ota:ota_ffi_hdr",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
@@ -3779,6 +3780,11 @@ cc_test(
         ":join_guard",
         "@rules_requirements//cc:case",
     ],
+)
+
+cc_library(
+    name = "never_pins",
+    hdrs = ["never_pins.h"],
 )
 
 cc_library(
