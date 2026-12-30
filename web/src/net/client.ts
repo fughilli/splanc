@@ -3280,8 +3280,17 @@ export class LedMapperClient {
       await this.fxDebugControl({ action: FX_DEBUG_ACTION.status }, MESH_REPLY_MS);
       return;
     }
+    if (type !== "set_uniforms" && (this.welcome_?.features ?? []).includes("list_effects")) {
+      // Which effect runs: a small answer, also for one with more controls than the lamp can send.
+      this.resend.asks("effect_uniforms");
+      const r = (await this.request({ type: "list_effects" } as unknown as ClientMessage, "effect_list", MESH_REPLY_MS)) as unknown as EffectListMessage;
+      const on = (r.effects ?? []).find((x) => (x.deck ?? 0) === (deck ?? 0) && x.active);
+      this.resend.saw({ type: "effect_uniforms", deck: deck ?? 0, effectId: on?.effectId ?? "" } as { type: string });
+      return;
+    }
     try {
-      await this.getEffectUniforms(undefined, deck ?? 0, MESH_REPLY_MS);
+      const r = await this.getEffectUniforms(undefined, deck ?? 0, MESH_REPLY_MS);
+      if (r.unavailable) throw new Error("the lamp can't say what its controls are set to");
     } catch (e) {
       if (!(e instanceof ServerErrorReply) || e.code !== "no_effect") throw e;
       this.resend.saw({ type: "effect_uniforms", deck: deck ?? 0 } as { type: string });

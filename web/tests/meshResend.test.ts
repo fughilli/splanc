@@ -54,6 +54,10 @@ class Mesh {
   /** The lamp doesn't answer questions. */
   mute = false;
   asked = 0;
+  /** More controls than its firmware can send: error{too_large}. */
+  tooMany = false;
+  features: string[] = [];
+  questions: string[] = [];
   client = new LedMapperClient("wss://lamp.test/ws", {
     socketFactory: () => {
       const s = new FakeSocket();
@@ -81,7 +85,7 @@ class Mesh {
     this.s.readyState = 1;
     this.s.onSend = (m) => this.lamp(m);
     this.s.onopen?.();
-    this.s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+    this.s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null, features: this.features });
   }
   /** The connected lamp: takes what goes to the mesh too, and says what it has. */
   lamp(m: Msg): void {
@@ -95,8 +99,13 @@ class Mesh {
     else if (m.type === "set_crossfade") h.crossfade = m["position"] as number;
     else if (m.type === "set_effect") this.play(m["effectId"] as string);
     else if (this.mute) this.asked++;
-    else if (m.type === "get_effect_uniforms") {
+    else if (m.type === "list_effects") {
+      this.questions.push(m.type);
+      answer({ type: "effect_list", effects: h.effect === "" ? [{ effectId: "rain", active: false, deck: 0 }] : [{ effectId: h.effect, active: true, deck: 0 }] });
+    } else if (m.type === "get_effect_uniforms") {
       this.asked++;
+      this.questions.push(m.type);
+      if (this.tooMany) return answer({ type: "error", code: "too_large", message: "too many controls" });
       if (h.effect === "") answer({ type: "error", code: "no_effect", message: "nothing runs" });
       else answer({ type: "effect_uniforms", effectId: h.effect, manifest: "", current: [...h.sliders].map(([slot, v]) => ({ slot, value: [v] })), deck: 0 });
     } else if (m.type === "fx_debug_control") {
@@ -155,7 +164,7 @@ class Mesh {
   brightness(v: number): void {
     void this.client.setBrightness(v).catch(() => undefined);
     // The connected lamp's own reply, at once.
-    this.s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+    this.s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null, features: this.features });
   }
 }
 
@@ -529,4 +538,28 @@ test("with every lamp answering nothing is asked and nothing sent again", async 
   m.wait(20_000);
   await settle();
   assert.deepEqual([m.all().length, m.asked, m.reports.length], [1, 0, 1]);
+});
+
+test("an effect with more controls than the lamp can send: asked by the small list, and a slider isn't repeated unseen", async () => {
+  const start = async (change: (m: Mesh) => void, meanwhile: (m: Mesh) => void): Promise<Mesh> => {
+    const m = new Mesh();
+    m.features = ["list_effects"];
+    m.tooMany = true;
+    await m.open();
+    change(m);
+    meanwhile(m);
+    await m.silentAfter2s(m.last().op, [A], [B]);
+    m.wait(400);
+    await settle();
+    return m;
+  };
+  const effect = (m: Mesh): void => void m.client.setEffect("storm").catch(() => undefined);
+  const same = await start(effect, () => undefined);
+  assert.equal(same.all().length, 2);
+  assert.deepEqual(same.questions, ["list_effects"], "never the question it can't answer");
+  assert.equal((await start(effect, (m) => m.play("fire"))).all().length, 1, "someone chose another one");
+  assert.equal((await start(effect, (m) => m.play("", []))).all().length, 1, "someone switched it off");
+  const slider = await start((m) => m.letGo(1, 0.5), () => undefined);
+  assert.equal(slider.all().length, 1);
+  assert.deepEqual(slider.reports.map(statuses), [[[A, true], [B, false]]]);
 });
