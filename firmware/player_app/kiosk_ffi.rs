@@ -626,11 +626,12 @@ unsafe fn write_status(src: u8, now_ms: u32, event: u8, reply: bool, out: *mut u
     write_status_for(src, now_ms, event, reply, false, out, cap)
 }
 
-/// The P4's bare start (#2435): what it answers. Status (hello, get_ota_status) and an update
-/// (ota_begin / chunk / finish / abort; ota_p4.cpp takes only the same version or newer then),
-/// whoever asks: the kiosk lock isn't read in a bare start, and none of these change a setting.
+/// The P4's bare start (#2435): what it answers. Status (hello, time_sync_ping, which apps send
+/// right after the welcome, get_ota_status) and an update (ota_begin / chunk / finish / abort;
+/// ota_p4.cpp takes only the same version or newer then), whoever asks: the kiosk lock isn't
+/// read in a bare start, and none of these change a setting.
 pub fn bare_start_allows(arm: u32) -> bool {
-    matches!(arm, 1 | 70 | 71 | 72 | 73 | 74)
+    matches!(arm, 1 | 2 | 70 | 71 | 72 | 73 | 74)
 }
 
 /// The bare start's gate (main.cpp, ahead of the kiosk gate): 0 to let it through, or the

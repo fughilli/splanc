@@ -7,13 +7,12 @@
            while it loops: USB flashing must work on a looping P4. If this fails, nothing
            after it runs (the board is cleaned up).
   bare     after 3 + 3 crashes the P4 is in its bare start: the console says so, Welcome
-           carries safe_start.waiting_for_update, set_brightness / kiosk_unlock / ota_reboot
-           come back Error "bare_start", get_ota_status answers.
-  ble      over Bluetooth (the app's offline path): hello, the update status, a refused
-           setting, and the start of the signed update (begin + 4 chunks), then aborted.
-  update   the in-app update over the C6's Wi-Fi (a test-signed package of this branch's
-           normal image) from the bare start: installed, healthy, a normal start, and the
-           kiosk still locked (a rename is refused "kiosk_locked").
+           carries safe_start.waiting_for_update, set_brightness / kiosk_unlock / ota_reboot /
+           a rename come back Error "bare_start", get_ota_status answers, and over Wi-Fi (the
+           C6's) a signed update begins and takes 4 chunks, then is aborted.
+  ble      the whole signed update over Bluetooth (the way in with no router): hello, the
+           update status, a refused setting, begin, every chunk, finish; then a normal start,
+           healthy, and the kiosk still locked (a rename is refused "kiosk_locked").
   cleanup  kiosk unlock + off, then USB-flash the published 1.19.5 bundle (--erase-fs) and read
            back its version and commit.
 
@@ -36,6 +35,7 @@ from ble_link_core import MAX_LINK_LOSSES
 from ble_lock_core import PROVISION_LOCK_WAIT_S
 from hitl_client import ReserveError
 from hitl_p4_release_gate import (
+    C6_UP_RE,
     Conn,
     Gate,
     IdentityMismatch,
@@ -43,13 +43,13 @@ from hitl_p4_release_gate import (
     WssLink,
     crashes,
     log,
-    push_inapp,
 )
 from p4_eth_runtime_core import ble_address
 from provision import HarnessError, dut_target, ensure_booted, provision_dut
 
 SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this board for this run
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
+CRASH_RE = re.compile(r"\[safe\] test image: crashing on purpose")
 START_RE = re.compile(r"\[safe\] start=(\w+) failed=(\d+)")
 
 
@@ -114,25 +114,24 @@ class BareGate(Gate):
     # --- USB flashing while the P4 loops --------------------------------------------
     def usb(self) -> Phase:
         ph = Phase("usb")
-        rc, flog = self.flash_tar(ph, self.args.crash_tar, "crash", erase_fs=False, seconds=20)
+        rc, flog = self.flash_tar(ph, self.args.crash_tar, "crash", erase_fs=False, seconds=25)
         if rc != 0:
             return ph
-        starts = START_RE.findall(flog)
-        ph.check(
-            "loops",
-            len(starts) >= 1 or bool(crashes(flog)),
-            f"starts {starts} crashes {crashes(flog)}",
-        )
+        n = len(CRASH_RE.findall(flog))
+        ph.check("loops", n >= 2, f"{n} test-image crashes in the 25 s after the flash")
+        # The second flash starts while it still loops (6 crashes, ~8 s each, before the bare
+        # start; the image stops crashing by itself after 16 in any case).
         rc, flog2 = self.flash_tar(
             ph, self.args.crash_tar, "crash-again", erase_fs=False, seconds=20
         )
+        ph.note(f"after the second flash: {len(CRASH_RE.findall(flog2))} crashes in 20 s")
         ph.check("usb_flash_while_looping", rc == 0, f"rc={rc}")
         return ph
 
     # --- the bare start ------------------------------------------------------------
     def bare(self) -> Phase:
         ph = Phase("bare")
-        text, deadline = "", time.monotonic() + 240
+        text, deadline = "", time.monotonic() + 300
         while time.monotonic() < deadline and not BARE_RE.search(text):
             text += self.console(20, f"bare-wait-{int(time.monotonic())}")
         m = BARE_RE.search(text)
@@ -172,6 +171,29 @@ class BareGate(Gate):
             out["ota_status_answers"] = (st.get("type") == "ota_status", str(st)[:200])
         finally:
             await self._drop()
+        # Over Wi-Fi too: the start of the signed update (begin + 4 chunks), then aborted. The
+        # whole install runs over Bluetooth next (one install writes the slot once).
+        pkg = open(self.args.update_pkg, "rb").read()
+        manifest, image, _m = oc.split_package(pkg)
+        link = WssLink(self)
+        await link.open(time.monotonic() + 120)
+        try:
+            st = await oc.rpc(
+                link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False))
+            )
+            out["wifi_begin_accepted"] = (st.state == oc.RECEIVING, str(oc.status_dict(st)))
+            off = st.offset
+            for _ in range(4):
+                st = await oc.rpc(
+                    link,
+                    oc.client(ota_chunk=oc.pb.OtaChunk(offset=off, data=image[off : off + 4096])),
+                )
+                off = st.offset
+            out["wifi_chunks_taken"] = (off >= 4 * 4096, f"offset {off}")
+            st = await oc.rpc(link, oc.client(ota_abort=oc.pb.OtaAbort()))
+            out["wifi_abort"] = (st.state != oc.RECEIVING, str(oc.status_dict(st)))
+        finally:
+            await link.close()
         return out
 
     def _port_wait(self, seconds: float) -> int:
@@ -184,12 +206,12 @@ class BareGate(Gate):
                     raise
                 time.sleep(5)
 
-    # --- Bluetooth in the bare start ------------------------------------------------------
+    # --- the update over Bluetooth, out of the bare start ------------------------------------
     def ble(self) -> Phase:
-        """The app's offline path: over Bluetooth, the bare start answers hello and the
-        update status, refuses a setting with "bare_start", and takes the start of a signed
-        update (begin + four chunks), which is then aborted. The whole install runs over
-        Wi-Fi in the next phase: one update writes the slot once."""
+        """The app's offline path (no router needed): over Bluetooth, the bare start answers
+        hello and the update status, refuses a setting with "bare_start", and takes the whole
+        signed update (this branch's normal image, test-signed). Then a normal start, healthy,
+        with the kiosk lock still in force."""
         from server import proto_wire
 
         ph = Phase("ble")
@@ -203,37 +225,40 @@ class BareGate(Gate):
             oc.client(get_ota_status=oc.pb.GetOtaStatus()),
             oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False)),
         ]
-        off = 0
-        for _ in range(4):
+        first_chunk = len(frames)
+        for off in range(0, m.size, 4096):
             frames.append(
                 oc.client(ota_chunk=oc.pb.OtaChunk(offset=off, data=image[off : off + 4096]))
             )
-            off += 4096
-        frames.append(oc.client(ota_abort=oc.pb.OtaAbort()))
+        frames.append(oc.client(ota_finish=oc.pb.OtaFinish()))
         here = os.path.dirname(os.path.abspath(__file__))
+        local = os.path.join(self.args.log_dir, "ble-frames.txt")
+        os.makedirs(self.args.log_dir, exist_ok=True)
+        with open(local, "w", encoding="ascii") as f:
+            f.write("\n".join(base64.b64encode(x).decode("ascii") for x in frames))
         self.res.scp_to(
             [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")]
+            + [local]
         )
-        b64 = ",".join(base64.b64encode(f).decode("ascii") for f in frames)
         cmd = (
             f"PYTHONPATH={self.res.tmp} python3 {self.res.tmp}/hitl_ble_player.py exchange "
-            f"--frames-b64 {b64} --timeout 40 --lock-wait {PROVISION_LOCK_WAIT_S:g} "
-            f"--max-link-losses {MAX_LINK_LOSSES} --address {self.ble_addr}"
+            f"--frames-file {self.res.tmp}/ble-frames.txt --timeout 120 "
+            f"--lock-wait {PROVISION_LOCK_WAIT_S:g} --max-link-losses {MAX_LINK_LOSSES} "
+            f"--address {self.ble_addr}"
         )
-        p = self.res.ssh(cmd, capture=True, timeout=40 * len(frames) + 300 + PROVISION_LOCK_WAIT_S)
+        log(f"[ble] {len(frames)} frames ({m.size} B image) over Bluetooth")
+        t0 = time.monotonic()
+        p = self.res.ssh(cmd, capture=True, timeout=1500 + PROVISION_LOCK_WAIT_S)
         out = (p.stdout or "").strip()
-        self.save("ble-exchange.log", out + "\n" + (p.stderr or ""))
+        self.save("ble-exchange.log", out[-20000:] + "\n" + (p.stderr or "")[-20000:])
+        ph.note(f"Bluetooth exchange took {time.monotonic() - t0:.0f} s")
         try:
             r = json.loads(out.splitlines()[-1])
         except (ValueError, IndexError):
             ph.check("exchange", False, f"no JSON result (rc={p.returncode})")
             return ph
         replies = [base64.b64decode(x) for x in r.get("replies_b64") or []]
-        ph.check(
-            "exchange",
-            bool(r.get("ok")) and len(replies) == len(frames),
-            f"{len(replies)}/{len(frames)} replies; {r.get('error')}",
-        )
+        ph.note(f"link losses ridden out: {len(r.get('link_losses') or [])}")
         dec = [oc.server(x) for x in replies]
         if len(dec) >= 1:
             arm, w = dec[0]
@@ -258,44 +283,45 @@ class BareGate(Gate):
                 arm == "ota_status" and st.state == oc.RECEIVING,
                 f"{arm} {oc.status_dict(st) if arm == 'ota_status' else ''}",
             )
-        if len(dec) >= 8:
-            arm, st = dec[7]
-            ph.check(
-                "chunks_taken",
-                arm == "ota_status" and st.offset == 4 * 4096,
-                f"{arm} offset {getattr(st, 'offset', '?')}",
-            )
-        return ph
-
-    # --- the update from the bare start ---------------------------------------------------
-    def update(self) -> Phase:
-        ph = Phase("update")
-        pkg = open(self.args.update_pkg, "rb").read()
-        r = asyncio.run(push_inapp(WssLink(self), pkg, allow_downgrade=False))
-        self.save("ota-update.json", json.dumps(r, indent=1))
+        last = dec[-1] if len(dec) == len(frames) else ("", None)
         ph.check(
-            "outcome",
-            r.get("outcome") == "ok",
-            f"{r.get('outcome')} transfer {r.get('transfer_s')}s",
+            "installed",
+            bool(r.get("ok")) and last[0] == "ota_status" and last[1].state == oc.INSTALLED,
+            f"{len(replies)}/{len(frames)} replies (chunks from {first_chunk}); "
+            f"{r.get('error')}; last {last[0]} {oc.status_dict(last[1]) if last[0] == 'ota_status' else ''}",
         )
-        txt = self.console_since("update")
-        ph.check(
-            "normal_start_after",
-            "bare start" not in txt.split("[ota]")[-1],
-            "no bare start after the install",
-        )
+        if ph.verdict != "PASS":
+            return ph
         res = asyncio.run(self._locked_checks())
         for k, (ok, detail) in res.items():
             ph.check(k, ok, detail)
+        txt = self.console_since("after-update")
+        ph.check("no_crash_after_update", not crashes(txt), str(crashes(txt)))
         return ph
 
     async def _locked_checks(self) -> dict:
+        """After the install: the new image's trial start (healthy, so confirmed), no bare
+        start any more, and the kiosk lock still in force."""
         out: dict = {}
         self._c = None
-        port = await asyncio.to_thread(self._port_wait, 180)
-        self._c, w = await Conn.open(port, 60, self.verify)
+        end = time.monotonic() + 420
+        w: dict = {}
+        while time.monotonic() < end:
+            try:
+                port = await asyncio.to_thread(self._port_wait, 60)
+                self._c, w = await Conn.open(port, 60, self.verify)
+            except Exception:  # noqa: BLE001 -- restarting into the new image
+                await asyncio.sleep(10)
+                continue
+            if not (w.get("safeStart") or {}).get("waitingForUpdate"):
+                break
+            await self._drop()
+            await asyncio.sleep(10)
+        if self._c is None:
+            out["back_after_update"] = (False, "no welcome within 420 s")
+            return out
         try:
-            out["no_safe_start"] = (
+            out["no_bare_start"] = (
                 not (w.get("safeStart") or {}).get("waitingForUpdate"),
                 str(w.get("safeStart")),
             )
@@ -318,12 +344,11 @@ class BareGate(Gate):
         except Exception as e:  # noqa: BLE001
             ph.note(f"kiosk off over the network failed ({type(e).__name__}); --erase-fs clears it")
         rc, flog = self.flash_tar(ph, self.args.cleanup_tar, "cleanup", erase_fs=True, seconds=60)
-        ok = self.args.cleanup_version in flog and self.args.cleanup_commit[:10] in flog
-        ph.check(
-            "read_back",
-            ok,
-            f"want {self.args.cleanup_version} {self.args.cleanup_commit[:10]} on the console",
-        )
+        flog = ensure_booted(self.res, flog, 60)
+        ok = f"build {self.args.cleanup_commit[:8]}" in flog or self.args.cleanup_commit[:8] in flog
+        ph.check("read_back_p4", ok, f"want build {self.args.cleanup_commit[:8]} on the console")
+        fe = C6_UP_RE.findall(flog)
+        ph.check("read_back_c6", bool(fe), f"C6 front end up, image {fe[-1:] or '?'}")
         return ph
 
     async def _kiosk_off(self) -> None:
@@ -340,7 +365,7 @@ class BareGate(Gate):
             self.res.acquire()
             log(f"[bare] reserved {self.res.id} on {self.res.host} unit {self.res._unit}")
             try:
-                for step in (self.setup, self.usb, self.bare, self.ble, self.update):
+                for step in (self.setup, self.usb, self.bare, self.ble):
                     ph = step()
                     self.phases.append(ph)
                     if ph.verdict != "PASS":

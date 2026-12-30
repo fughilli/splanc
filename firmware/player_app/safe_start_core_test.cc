@@ -331,6 +331,15 @@ int main() {
     l.why = Reset::kPlanned;
     l.start(60 * 1000);
     assert(l.s.bare() && l.trials == 0);
+    // A bare start that crashes kFails times in a row can't be what holds the lamp: a trial
+    // normal start follows, without the pause (each boot would start the pause again).
+    l.bare_crash_ms = 3000;
+    for (int i = 0; i < kFails; i++) assert(!l.start() && l.s.bare() && l.trials == 0);
+    l.bare_crash_ms = 0;
+    assert(!l.start() && l.trials == 1);  // the trial (crashing, as always_crash_ms says)
+    assert(l.rtc.tries == 1);
+    l.start(60 * 1000);
+    assert(l.s.bare());
   }
   {  // The way back without hands: a trial normal start after 10, 20, 40, then every 120
      // minutes of nothing going on; each crashes, and it is straight back in the bare stage.
@@ -372,11 +381,46 @@ int main() {
     l.always_crash_ms = 0;
     l.radio_dead = true;
     assert(!l.start() && l.trials == 1);
+    assert(l.rtc.tries == 0);
+    const uint64_t t0 = l.ms;
+    assert(!l.start(200 * 60 * 1000) && l.s.bare());
+    // It counts as a failed trial: the next pause is the longer one.
+    assert(l.rtc.tries == 1 && (l.ms - t0) / 60000 == 20);
+  }
+  {  // A planned restart during a healthy trial (a setting that needs one, in its first minute)
+     // is not a failure of it: a trial again, the pause count unchanged.
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    k.tries = 1;
+    k.flags = kTrialNext;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kPlanned, false, true, false, false, true) == Start::kNormal && s.trial());
+    for (uint32_t t = 0; t < 30 * 1000; t += 10) assert(s.poll(k, t, t > 3000, t > 500, true) == Act::kNone);
+    SafeStart n;  // restarted 30 s in, by a setting
+    assert(n.begin(k, Reset::kPlanned, false, true, false, false, true) == Start::kNormal && n.trial());
+    assert(k.tries == 1 && k.bare == 1);
+    for (uint32_t t = 0; t <= kStableMs + 5000; t += 10) n.poll(k, t, t > 3000, t > 500, true);
+    assert(n.stable() && k.bare == 0 && k.tries == 0);
+  }
+  {  // Three starts without a way out, then a safe start that lasts: the streak is over, and a
+     // later crash streak reaches the bare start again (the no-way flag doesn't outlive it).
+    Lamp l;
+    l.bare_ok = true;
+    l.settings_block = true;
+    assert(l.settle() == Start::kSafe && l.s.stable());
+    assert(!(l.rtc.flags & kNoWayStreak));
+    l.settings_block = false;
+    l.always_crash_ms = 2000;
+    l.remembered = false;
+    for (int i = 0; i < 6; i++) l.start();
     l.start(60 * 1000);
     assert(l.s.bare());
   }
-  {  // A client or an update starts the pause again; an idle client holds it off for at most
-     // kBareHoldMs (a forgotten browser tab doesn't keep the lamp dark).
+  {  // An update that moves on holds the trial off past the pause, an idle client for at most
+     // kBareHoldMs (a forgotten browser tab doesn't keep the lamp dark), both from one hold.
     Kept k;
     memset(&k, 0, sizeof k);
     clear(k);
@@ -387,17 +431,77 @@ int main() {
     uint32_t t = 0;
     const uint32_t min = 60 * 1000;
     for (; t < 9 * min; t += 1000) assert(s.poll(k, t, true, false, true, false, false) == Act::kNone);
-    // An update begins at 9 min and moves on for 15 min: no trial while it runs, nor 10 min after.
-    for (; t < 24 * min; t += 1000) assert(s.poll(k, t, true, false, true, true, true) == Act::kNone);
-    for (; t < 34 * min - 1000; t += 1000) assert(s.poll(k, t, true, false, true, false, false) == Act::kNone);
-    // A client connects at ~34 min and stays, idle: the pause (10) is over, the hold (30) isn't.
-    assert(s.poll(k, t, true, false, true, true, true) == Act::kNone);
-    const uint32_t c = t;
-    for (t += 1000; t < c + kBareHoldMs; t += 1000) assert(s.poll(k, t, true, false, true, true, false) == Act::kNone);
+    // An update begins at 9 min and moves on (a new offset every 5 s) until 24 min: no trial.
+    for (; t < 24 * min; t += 1000)
+      assert(s.poll(k, t, true, false, true, true, t % 5000 == 0) == Act::kNone);
+    // It stops; its client stays connected, idle: the hold (from 10 min) runs out at 40 min.
+    for (; t < 10 * min + kBareHoldMs; t += 1000) assert(s.poll(k, t, true, false, true, true, false) == Act::kNone);
     assert(s.poll(k, t, true, false, true, true, false) == Act::kTrial);
     assert(k.flags & kTrialNext);
     SafeStart n;
     assert(n.begin(k, Reset::kPlanned, false, true, false, false, true) == Start::kNormal && n.trial());
+  }
+  {  // An update that goes on and on (or updates one after another) holds the trial off for at
+     // most kBareUpdateHoldMs after the pause; then it comes even during the update.
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kCrash, false, true, false, false, true) == Start::kBare);
+    uint32_t t = 0, trial_at = 0;
+    for (; t < 24 * 3600 * 1000u && !trial_at; t += 1000)
+      if (s.poll(k, t, true, false, true, true, t % 5000 == 0) == Act::kTrial) trial_at = t;
+    assert(trial_at == kBarePauseMs[0] + kBareUpdateHoldMs);
+  }
+  {  // Endless begin/chunk/abort from a client: no new offset, so no update hold; the client's
+     // own hold ends it. (The glue counts only a new, higher offset of one update as `active`.)
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kCrash, false, true, false, false, true) == Start::kBare);
+    uint32_t t = 0, trial_at = 0;
+    for (; t < 24 * 3600 * 1000u && !trial_at; t += 1000)
+      if (s.poll(k, t, true, false, true, true, false) == Act::kTrial) trial_at = t;
+    assert(trial_at == kBarePauseMs[0] + kBareHoldMs);
+  }
+  {  // An update moving on during the pause doesn't stretch the pause; the hold starts when the
+     // pause ends and the trial comes once the update stops moving for kBareQuietMs.
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kCrash, false, true, false, false, true) == Start::kBare);
+    const uint32_t min = 60 * 1000;
+    uint32_t t = 0, trial_at = 0;
+    for (; t < 24 * 3600 * 1000u && !trial_at; t += 1000) {
+      const bool moved = t >= 5 * min && t < 12 * min && t % 5000 == 0;
+      if (s.poll(k, t, true, false, true, false, moved) == Act::kTrial) trial_at = t;
+    }
+    assert(trial_at >= 12 * min - 5000 + kBareQuietMs && trial_at <= 12 * min + kBareQuietMs);
+  }
+  {  // Clients that keep coming and going (a bridge, an app that reconnects every 5 min) share
+     // one hold: the trial comes kBareHoldMs after the pause at the latest.
+    Kept k;
+    memset(&k, 0, sizeof k);
+    clear(k);
+    k.bare = 1;
+    seal(k);
+    SafeStart s;
+    assert(s.begin(k, Reset::kCrash, false, true, false, false, true) == Start::kBare);
+    const uint32_t min = 60 * 1000;
+    uint32_t trial_at = 0;
+    for (uint32_t t = 0; t < 24 * 60 * min && !trial_at; t += 1000) {
+      const bool busy = (t / min) % 5 != 4;  // connected 4 min of every 5
+      if (s.poll(k, t, true, false, true, busy, false) == Act::kTrial) trial_at = t;
+    }
+    assert(trial_at && trial_at <= kBarePauseMs[0] + kBareHoldMs);
   }
   {  // A confirmed new image installed from the bare stage (bare_ok false while it is pending):
      // it starts normally and its health check decides; nothing of the bare stage is left.
@@ -410,6 +514,14 @@ int main() {
     SafeStart s;
     assert(s.begin(k, Reset::kPlanned, false, true, false, false, false) == Start::kNormal);
     assert(!s.trial() && k.bare == 0 && k.tries == 0);
+  }
+  {  // The version floor of a bare start's update: NVS's, else the built version.
+    assert(bare_floor(1019005, "1.18.0") == 1019005);
+    assert(bare_floor(0, "1.19.5") == 1019005);
+    assert(bare_floor(0, "v1.20.0-rc1") == 1020000);
+    assert(bare_floor(0, "0.0.0-dev") == 0);
+    assert(bare_floor(0, "dev") == 0 && bare_floor(0, "") == 0 && bare_floor(0, nullptr) == 0);
+    assert(bare_floor(0, "1.2") == 0 && bare_floor(0, "1.2.3.4") == 0 && bare_floor(0, "1.1000.0") == 0);
   }
   puts("safe_start_core_test: ok");
 }
