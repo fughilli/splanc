@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6421,
+    "test_cases": 6429,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5318,
+    "test_cases_unowned": 5326,
     "test_cases_quarantined": 0,
     "gaps": 159
   },
@@ -6485,6 +6485,14 @@
         "ran": true
       },
       "//web:meshNoGateway_test": {
+        "cases": 8,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:meshOlderKey_test": {
         "cases": 8,
         "owned": 0,
         "quarantined": 0,
@@ -64881,6 +64889,86 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/meshNoGateway.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::a lamp alone on an older key: said after a minute, then removed with its token",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::a lamp alone on an older key: said after a minute, then removed with its token",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::a phone without the mesh's key gets no hint and no removal",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::a phone without the mesh's key gets no hint and no removal",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::no hint: the same key, a newer one, or other lamps in sight",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::no hint: the same key, a newer one, or other lamps in sight",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::still joining, another phone's mesh: only with the lamp's own token",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::still joining, another phone's mesh: only with the lamp's own token",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::still joining, no token or an old one: unlocks with the admin key first",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::still joining, no token or an old one: unlocks with the admin key first",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::still joining: removed with the token, without unlocking",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::still joining: removed with the token, without unlocking",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::the minute starts again when the lamp stops answering, not when the sheet is drawn again",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::the minute starts again when the lamp stops answering, not when the sheet is drawn again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
+    },
+    {
+      "case": "//web:meshOlderKey_test#meshOlderKey::which key number is older, also across the wrap from 255 to 1",
+      "target": "//web:meshOlderKey_test",
+      "path": "meshOlderKey::which key number is older, also across the wrap from 255 to 1",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/meshOlderKey.test.js"
     },
     {
       "case": "//web:meshSectionRecovery_test#meshSectionRecovery::a failed first read hides the Mesh section, and the next poll brings it back",
