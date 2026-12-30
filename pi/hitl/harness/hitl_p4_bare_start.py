@@ -72,6 +72,8 @@ FIRST_CHUNKS = 80  # timed before the drop: 80 KB, past the first 64 KB resume r
 AFTER_INSTALL_S = 180  # the two reconnects, the restart into the new image and its checks
 CLEANUP_RESERVE_S = 6 * 60  # the clean-up flash and its read-back (hold 5: under 4 min)
 HOLD_S = 30 * 60
+WIFI_CHECK_S = 30.0  # part C: one welcome over wss, no retries
+CLEANUP_NET_S = 30.0  # the clean-up's kiosk unlock over Wi-Fi: one try, at most this long
 SECRET = "bare-start-test-0"  # a throwaway kiosk owner secret, only on this board for this run
 BARE_RE = re.compile(r"\[safe\] bare start \(try (\d+)\)")
 CRASH_RE = re.compile(r"\[safe\] test image: crashing on purpose")
@@ -367,9 +369,22 @@ def poweron_count(st: list[tuple[str, str]]) -> int:
     return sum(1 for r, _ in st if r == "POWERON")
 
 
+def real_run_problems(args, real: bool) -> list[str]:
+    """Flags only the host test's fake may take: a rig run with one would talk past the board
+    (hold 6A: --scheme ws sent plain HTTP to the lamp's TLS port, and every Wi-Fi step failed)."""
+    out = []
+    if real and getattr(args, "scheme", "wss") != "wss":
+        out.append(
+            f"--scheme {args.scheme} is for the host test's fake board; a rig run is wss only"
+        )
+    return out
+
+
 class BareGate(Gate):
     def __init__(self, args, res=None) -> None:
         super().__init__(args, res)
+        self.real = res is None  # a rig reservation (not the host test's fake)
+        self.minimal = getattr(args, "part", "all") == "C"
         self.ble_addr: str | None = None
         self.usb_loop_text = ""
         self.deadline: float | None = None  # monotonic end of the hold (set once reserved)
@@ -418,6 +433,10 @@ class BareGate(Gate):
         redirect = provision_dut(self.res, creds[0], creds[1], 120, address=addr)
         self.host, _ = dut_target(redirect, "wss")
         ph.note(f"provisioned at {self.host}")
+        if self.minimal:
+            ph.note("part C: no kiosk set-up (the lock after an update is not part of this run)")
+            self.console_since("setup")
+            return ph
         s = asyncio.run(self._kiosk_on())
         ph.check(
             "kiosk_on", s.get("type") == "kiosk_status" and bool(s.get("enabled")), str(s)[:300]
@@ -571,6 +590,11 @@ class BareGate(Gate):
             ln for ln in text[m.start() :].splitlines() if "littlefs" in ln.lower() or "/lfs" in ln
         ]
         ph.note(f"file-system lines after the bare start: {fs[:5] or 'none'}")
+        if self.minimal:
+            # One welcome over wss within WIFI_CHECK_S, no retries: a failure is recorded and
+            # the run goes on with Bluetooth.
+            ph.check(*self._wifi_welcome_check())
+            return ph
         if not self.args.bare_wifi_checks:
             ph.note("the Wi-Fi checks in bare start: not repeated (hold 5 passed them)")
             return ph
@@ -718,10 +742,11 @@ class BareGate(Gate):
         chunk = min(ble_chunk_max, BLE_APP_CHUNK)
         pkg = open(self.args.update_pkg, "rb").read()
         manifest, image, m = oc.split_package(pkg)
+        hello = proto_wire.encode_client(
+            {"type": "hello", "client": "hitl-p4-bare", "appVersion": "1"}
+        )
         frames = [
-            proto_wire.encode_client(
-                {"type": "hello", "client": "hitl-p4-bare", "appVersion": "1"}
-            ),
+            hello,
             proto_wire.encode_client({"type": "set_brightness", "brightness": 0.5}),
             oc.client(get_ota_status=oc.pb.GetOtaStatus()),
             # One byte over the limit: skipped whole, answered, and the next frame still parses.
@@ -730,7 +755,11 @@ class BareGate(Gate):
             ],
         ]
         i_older = None
-        if self.args.older_pkg:
+        if self.minimal:
+            # Part C: only what no board has shown (hold 6A showed the refusals, max_chunk, the
+            # older package and the too-long frame): the install itself.
+            frames = [hello]
+        elif self.args.older_pkg:
             old_manifest, _i, _m2 = oc.split_package(open(self.args.older_pkg, "rb").read())
             i_older = len(frames)
             frames += [
@@ -739,7 +768,6 @@ class BareGate(Gate):
             ]
         i_begin = len(frames)
         begin = oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False))
-        hello = frames[0]
 
         def chunks(start: int, stop: int) -> list[bytes]:
             return [
@@ -756,7 +784,7 @@ class BareGate(Gate):
         every = (
             [f for f in frames] + chunks(half, m.size) + [oc.client(ota_finish=oc.pb.OtaFinish())]
         )
-        big = max(len(f) for k, f in enumerate(every) if k != 3)
+        big = max(len(f) for k, f in enumerate(every) if self.minimal or k != 3)
         ph.check("frames_fit", big <= frame_max, f"largest frame {big} B, limit {frame_max} B")
         log(
             f"[ble] {len(every)} frames ({m.size} B image in {chunk} B chunks) over Bluetooth, a drop at {half}"
@@ -777,24 +805,25 @@ class BareGate(Gate):
             arm == "welcome" and w.safe_start.waiting_for_update,
             f"{arm} safe_start={w.safe_start if arm == 'welcome' else ''}",
         )
-        arm, e = reply(1)
-        ph.check(
-            "refuse_brightness",
-            arm == "error" and e.code == "bare_start",
-            f"{arm} {getattr(e, 'code', '')}",
-        )
-        arm, st = reply(2)
-        ph.check(
-            "ble_max_chunk",
-            arm == "ota_status" and st.max_chunk == ble_chunk_max,
-            f"{arm} max_chunk={getattr(st, 'max_chunk', '')}, want {ble_chunk_max} (ble_frame.h)",
-        )
-        arm, e = reply(3)
-        ph.check(
-            "frame_too_large_answered",
-            arm == "error" and e.code == "frame_too_large",
-            f"{arm} {getattr(e, 'code', '')} {getattr(e, 'message', '')}",
-        )
+        if not self.minimal:
+            arm, e = reply(1)
+            ph.check(
+                "refuse_brightness",
+                arm == "error" and e.code == "bare_start",
+                f"{arm} {getattr(e, 'code', '')}",
+            )
+            arm, st = reply(2)
+            ph.check(
+                "ble_max_chunk",
+                arm == "ota_status" and st.max_chunk == ble_chunk_max,
+                f"{arm} max_chunk={getattr(st, 'max_chunk', '')}, want {ble_chunk_max} (ble_frame.h)",
+            )
+            arm, e = reply(3)
+            ph.check(
+                "frame_too_large_answered",
+                arm == "error" and e.code == "frame_too_large",
+                f"{arm} {getattr(e, 'code', '')} {getattr(e, 'message', '')}",
+            )
         if i_older is not None:
             arm, st = reply(i_older)
             why = ota_refusal(st) if arm == "ota_status" else None
@@ -875,11 +904,16 @@ class BareGate(Gate):
         )
         if not installed:
             return ph
-        if self.host is None:
+        self.update_version = m.version
+        if self.minimal:
+            # Over Bluetooth, not Wi-Fi: the new version answering is the point of this run,
+            # whatever the Wi-Fi check said.
+            res = self._ble_new_version(m.version)
+        elif self.host is None:
             ph.check("locked_checks", False, "no provisioned address (setup did not provision)")
             return ph
-        self.update_version = m.version
-        res = asyncio.run(self._locked_checks())
+        else:
+            res = asyncio.run(self._locked_checks())
         for k, (ok, detail) in res.items():
             ph.check(k, ok, detail)
         if "new_version_runs" in res and res["new_version_runs"][0]:
@@ -894,6 +928,47 @@ class BareGate(Gate):
         txt = self.console_since("after-update")
         ph.check("no_crash_after_update", not crashes(txt), str(crashes(txt)))
         return ph
+
+    def _ble_new_version(self, version: int) -> dict:
+        """After the install, over Bluetooth: the lamp restarts into the new image; within
+        AFTER_INSTALL_S its welcome no longer waits for an update and its status names the new
+        version (hello + get_ota_status, a new connection every 10 s while it restarts)."""
+        from server import proto_wire
+
+        out: dict = {}
+        frames = [
+            proto_wire.encode_client(
+                {"type": "hello", "client": "hitl-p4-bare", "appVersion": "1"}
+            ),
+            oc.client(get_ota_status=oc.pb.GetOtaStatus()),
+        ]
+        end = time.monotonic() + min(AFTER_INSTALL_S, max(30.0, self.time_left()))
+        last = "no answer"
+        n = 0
+        while time.monotonic() < end:
+            n += 1
+            r, dec, _t = self._exchange(frames, f"ble-after-install-{n}")
+            if (
+                r is not None
+                and len(dec) == 2
+                and dec[0][0] == "welcome"
+                and dec[1][0] == "ota_status"
+            ):
+                w, st = dec[0][1], dec[1][1]
+                last = f"waiting_for_update={w.safe_start.waiting_for_update} app_version {st.app_version}"
+                if not w.safe_start.waiting_for_update and st.app_version == version:
+                    self.new_version_at = time.monotonic()
+                    out["new_version_runs"] = (
+                        True,
+                        f"app_version {st.app_version}, want {version}",
+                    )
+                    out["no_bare_start"] = (True, "welcome: waiting_for_update false")
+                    return out
+            else:
+                last = (r or {}).get("error") or f"{len(dec)} replies"
+            time.sleep(10)
+        out["new_version_runs"] = (False, f"not within {AFTER_INSTALL_S} s: last {last}")
+        return out
 
     async def _locked_checks(self) -> dict:
         """After the install: the new image's trial start (healthy, so confirmed), no bare
@@ -965,11 +1040,32 @@ class BareGate(Gate):
         ph.note(f"Improv to the bare start answering over Wi-Fi: {time.monotonic() - t0:.0f} s")
         return ph
 
-    async def _bare_welcome(self) -> dict:
+    def _wifi_welcome_check(self) -> tuple[str, bool, str]:
+        if self.host is None:
+            return (
+                "bare_start_over_wifi",
+                False,
+                "no provisioned address (setup did not provision)",
+            )
+        try:
+            ss = asyncio.run(asyncio.wait_for(self._bare_welcome(WIFI_CHECK_S), WIFI_CHECK_S))
+        except Exception as e:  # noqa: BLE001
+            return (
+                "bare_start_over_wifi",
+                False,
+                f"no wss welcome within {WIFI_CHECK_S:.0f} s ({type(e).__name__}: {e}); on with Bluetooth",
+            )
+        return (
+            "bare_start_over_wifi",
+            bool(ss.get("waitingForUpdate")),
+            f"wss welcome safeStart={ss}",
+        )
+
+    async def _bare_welcome(self, within: float = 60.0) -> dict:
         self._c = None
         try:
-            port = await asyncio.to_thread(self._port_wait, 120)
-            self._c, w = await Conn.open(port, 60, self.verify)
+            port = await asyncio.to_thread(self._port_wait, 120.0 if within >= 60 else within)
+            self._c, w = await Conn.open(port, within, self.verify)
             return w.get("safeStart") or {}
         finally:
             await self._drop()
@@ -1025,7 +1121,7 @@ class BareGate(Gate):
         try:
             if self.host is None:
                 raise HarnessError("no provisioned address")
-            asyncio.run(self._kiosk_off())
+            asyncio.run(asyncio.wait_for(self._kiosk_off(), CLEANUP_NET_S))
         except Exception as e:  # noqa: BLE001
             ph.note(f"kiosk off over the network failed ({type(e).__name__}); --erase-fs clears it")
         rc, flog = self.flash_tar(ph, self.args.cleanup_tar, "cleanup", erase_fs=True, seconds=60)
@@ -1080,8 +1176,19 @@ class BareGate(Gate):
     async def _kiosk_off(self) -> None:
         self._c = None
         try:
-            await self._ask({"type": "kiosk_unlock", "secret": SECRET}, "kiosk_status")
-            await self._ask({"type": "set_kiosk_config", "enabled": False}, "kiosk_status")
+            # One try each, inside the clean-up's CLEANUP_NET_S: its flash must keep its reserve.
+            await self._ask(
+                {"type": "kiosk_unlock", "secret": SECRET},
+                "kiosk_status",
+                tries=1,
+                within=CLEANUP_NET_S,
+            )
+            await self._ask(
+                {"type": "set_kiosk_config", "enabled": False},
+                "kiosk_status",
+                tries=1,
+                within=CLEANUP_NET_S,
+            )
         finally:
             await self._drop()
 
@@ -1131,6 +1238,10 @@ class BareGate(Gate):
 
     def run(self) -> int:
         a = self.args
+        bad = real_run_problems(a, self.real)
+        if bad:
+            log(f"[bare] nothing reserved: {'; '.join(bad)}")
+            return 1
         pre = self.preflight()
         log(pre.line())
         for n in pre.notes:
@@ -1148,6 +1259,9 @@ class BareGate(Gate):
                 "A": (self.setup, self.usb, self.bare, self.wifi_setup, self.ble),
                 # B: the usb phase in full, the older package and max_chunk over Wi-Fi.
                 "B": (self.setup, self.usb, self.bare, self.wifi),
+                # C: only what no board has shown yet: one Wi-Fi welcome in the bare start, and
+                # the Bluetooth install with a drop and a resume, to the new version running.
+                "C": (self.setup, self.usb, self.bare, self.ble),
                 "all": (self.setup, self.usb, self.bare, self.wifi_setup, self.ble, self.wifi),
             }[a.part]
             log(f"[bare] part {a.part}: {', '.join(f.__name__ for f in steps)}, then the clean-up")
@@ -1256,10 +1370,11 @@ def parse_args(argv=None):
     )
     ap.add_argument(
         "--part",
-        choices=("A", "B", "all"),
+        choices=("A", "B", "C", "all"),
         default="all",
         help="A: bare start, Wi-Fi step, Bluetooth install; B: usb in full, older package and "
-        "max_chunk over Wi-Fi (implies --usb-repeat); each ends with the clean-up",
+        "max_chunk over Wi-Fi (implies --usb-repeat); C: the bare start, one Wi-Fi welcome, the "
+        "Bluetooth install to the new version; each ends with the clean-up",
     )
     ap.add_argument(
         "--bare-wifi-checks",
