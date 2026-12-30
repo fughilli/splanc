@@ -296,7 +296,7 @@ Built on two firmware pieces (feature `mesh_topics`):
   heard (origin "control", never re-published; the next real value replaces it); `publish`
   replaces the member's publish settings (hz 0..50, scope, prefix ≤ 11 bytes; a prefix
   past 4 bytes pushes the IMU's last topics out of its packet, and the records say which
-  were sent). No reply.
+  were sent). The member keeps these settings across a restart. No reply.
 - A gateway shares `mesh_send{inner: submit_driver}` to the named members as a blob, like
   a group module; each loads it on arrival and answers (`submit_driver.name` is what the
   records report).

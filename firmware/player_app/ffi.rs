@@ -60,7 +60,7 @@ pub use sensor_ffi::*;
 // uniforms by name (docs/design/sensor-core.md).
 mod uniform_pool;
 // A member's IMU over the mesh (mesh_ffi.rs drives these; host tests too).
-pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_reads};
+pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_pub_gen, lm_topic_pub_record, lm_topic_pub_restore, lm_topic_reads};
 // The member records (DEVICE_LOG_MEMBER; the mesh crate shares the layout): lm_member_row.
 pub mod member_record;
 // The driver VM host (FUG-107): one `.fxb` I2C driver, exports into the pool.
@@ -5669,14 +5669,39 @@ unsafe fn write_arm(out: *mut u8, out_cap: usize, field: u32, body: impl FnOnce(
     (hn + n) as i32
 }
 
+/// The pieces of the uniform manifest `m` (the compiler's JSON) with each uniform's
+/// description (its last key, `"doc":"..."`) left out. The key can't start inside a string:
+/// the compiler escapes the quotes there.
+fn without_docs(m: &[u8], mut put: impl FnMut(&[u8])) {
+    const KEY: &[u8] = b",\"doc\":\"";
+    let mut rest = m;
+    while let Some(k) = rest.windows(KEY.len()).position(|w| w == KEY) {
+        put(&rest[..k]);
+        let mut i = k + KEY.len();
+        while rest.get(i).is_some_and(|&c| c != b'"') {
+            i += if rest[i] == b'\\' { 2 } else { 1 };
+        }
+        rest = rest.get(i + 1..).unwrap_or(&[]);
+    }
+    put(rest);
+}
+
 /// The EffectUniforms fields (effect_id, manifest, current, textures, deck) of
-/// deck `d`'s loaded effect, into `w`.
-unsafe fn write_effect_uniforms(w: &mut PbOut, d: usize, p: *mut DeckState, prog: &Program) {
+/// deck `d`'s loaded effect, into `w`; `docs`: with the uniforms' descriptions.
+unsafe fn write_effect_uniforms(w: &mut PbOut, d: usize, p: *mut DeckState, prog: &Program, docs: bool) {
     let id = &(*p).id[..(*p).id_len];
     if !id.is_empty() {
         w.bytes(1, id);
     }
-    w.bytes(2, prog.manifest);
+    if docs {
+        w.bytes(2, prog.manifest);
+    } else {
+        let mut n = 0;
+        without_docs(prog.manifest, |b| n += b.len());
+        w.key(2, 2);
+        w.varint(n as u64);
+        without_docs(prog.manifest, |b| b.iter().for_each(|&x| w.byte(x)));
+    }
     // current = 3: each manifest uniform's live value, read back from the VM.
     write_current(w, 3, d, p);
     // textures = 4: the declared 2D textures (buffer kind=1), so a texture source
@@ -5721,25 +5746,65 @@ unsafe fn write_current(w: &mut PbOut, field: u32, d: usize, p: *mut DeckState) 
     }
 }
 
-/// get_effect_uniforms: the deck's EffectUniforms (its id, the uniform manifest
-/// from its .fxb, each uniform's current value, its texture ports), encoded
-/// straight into `out` — the manifest is effect-sized, well past the firmware
-/// profile's inline bytes cap. Error `no_effect` when the deck has nothing active.
-unsafe fn handle_get_effect_uniforms(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
-    let no_effect = || encode_reply(&fx_error("no_effect", "no active effect to describe"), out, out_cap);
+/// The deck a get_effect_uniforms asks about and its program; None when nothing renders there.
+unsafe fn effect_uniforms_of(frame: &[u8]) -> Option<(usize, *mut DeckState, Program<'static>)> {
     let d = match client_arm(frame) {
         Some(CArm::GetEffectUniforms(m)) => deck_index(m.deck()),
         _ => DECK_A_IDX,
     };
-    let Some(p) = deck(d) else { return no_effect() };
+    let p = deck(d)?;
     if !(*p).renders() {
-        return no_effect();
+        return None;
     }
-    let bytes = &(*p).bytes[..(*p).len];
-    let Ok(prog) = Program::parse(bytes) else {
-        return no_effect();
+    let bytes: &'static [u8] = &(&(*p).bytes)[..(*p).len];
+    Some((d, p, Program::parse(bytes).ok()?))
+}
+
+/// get_effect_uniforms: the deck's EffectUniforms (its id, the uniform manifest
+/// from its .fxb, each uniform's current value, its texture ports), encoded
+/// straight into `out` — the manifest is effect-sized, well past the firmware
+/// profile's inline bytes cap. Too large for `out`: without the uniforms' descriptions,
+/// which no control needs. Error `no_effect` when the deck has nothing active.
+unsafe fn handle_get_effect_uniforms(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
+    let Some((d, p, prog)) = effect_uniforms_of(frame) else {
+        return encode_reply(&fx_error("no_effect", "no active effect to describe"), out, out_cap);
     };
-    write_arm(out, out_cap, 16, |w| write_effect_uniforms(w, d, p, &prog))
+    let reply = |docs: bool| write_arm(out, out_cap, 16, |w| write_effect_uniforms(w, d, p, &prog, docs));
+    match reply(true) {
+        -2 => reply(false),
+        n => n,
+    }
+}
+
+/// The buffer [`lm_player_handle`] needs to answer the get_effect_uniforms `frame` without
+/// the descriptions (what it falls back to), for one that outgrew the transport's reply
+/// buffer. 0: nothing to describe.
+///
+/// # Safety
+/// `data` must point to `len` readable bytes. Under the player lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_effect_uniforms_need(data: *const u8, len: usize) -> usize {
+    if data.is_null() {
+        return 0;
+    }
+    let Some((d, p, prog)) = effect_uniforms_of(core::slice::from_raw_parts(data, len)) else { return 0 };
+    let mut w = PbOut { buf: None, n: 0, ok: true };
+    write_effect_uniforms(&mut w, d, p, &prog, false);
+    w.n + 4 // write_arm's header
+}
+
+/// Encode the `error{too_large}` reply to a request whose answer outgrew the reply buffer
+/// (-2 from [`lm_player_handle`] and the other handlers): the request fails, the connection
+/// stays. Returns the encoded length.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_reply_too_large(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(&fx_error("too_large", "the answer exceeds this player's reply buffer"), out, out_cap)
 }
 
 /// set_fps: pin the effect framerate to `target_fps` (snapped to the 5-fps

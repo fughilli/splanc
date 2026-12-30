@@ -357,6 +357,13 @@ int32_t lm_encode_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out,
 // player's buffer mid-way, so the client never waits on a dropped window.
 int32_t lm_encode_effect_too_large(uint8_t *out, size_t out_cap);
 
+// ServerMessage{error{too_large}}: the answer to a request whose reply doesn't fit the reply
+// buffer (-2 from lm_player_handle and the other handlers).
+int32_t lm_encode_reply_too_large(uint8_t *out, size_t out_cap);
+// The buffer lm_player_handle needs to answer this get_effect_uniforms (without the uniforms'
+// descriptions); 0 = nothing to describe. Under the player lock.
+size_t lm_effect_uniforms_need(const uint8_t *data, size_t len);
+
 // Refill callback for lm_decode_upload_stream: write up to `cap` bytes at `buf`
 // from the caller's source (a LittleFS read of the reassembled upload) and
 // return how many; 0 signals EOF. Not called again after returning 0 until a
@@ -722,6 +729,11 @@ void lm_map_replaced(void);
 void lm_capture_profile_seed(const uint8_t *p, size_t len);
 uint32_t lm_capture_profile_gen(void);
 size_t lm_capture_profile_get(uint8_t *out, size_t cap);
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix;
+// uniform_pool.rs): the record to store when the generation moves, and back at boot.
+uint32_t lm_topic_pub_gen(void);
+size_t lm_topic_pub_record(uint8_t *out, size_t cap);
+bool lm_topic_pub_restore(const uint8_t *p, size_t n);
 // Install bus callbacks without probing (the driver VM's lazy bus).
 void lm_sensor_set_ops(const LmI2cOps *ops);
 
