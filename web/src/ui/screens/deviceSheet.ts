@@ -57,6 +57,7 @@ import { MeshSection, meshListenNoteEl } from "./meshSection";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
+import { countLooks, deviceHasLookCleanup, looksText } from "../../net/savedLooks";
 import { deviceHasStorage, storageSummary, type StorageSummary } from "../../net/storage";
 import { PowerSection } from "./powerSection";
 import { deviceHasPower } from "../../power/power";
@@ -1180,7 +1181,12 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   const storageNote = document.createElement("div");
   storageNote.className = "sheet-stack";
   let storage: StorageSummary | null = null;
-  info.append(infoTitle, facts, storageNote, meshNote);
+  // Looks the lamp keeps for effects this app doesn't know (savedLooksSheet.ts): only while
+  // it has any.
+  const looksNote = document.createElement("div");
+  looksNote.className = "sheet-stack";
+  looksNote.style.marginTop = "var(--sp-3)";
+  info.append(infoTitle, facts, storageNote, looksNote, meshNote);
   // What happened to this lamp (restarts and why), with Report on anything
   // abnormal (deviceEventsSheet.ts). Kept on the phone, so offline lamps have it too.
   const history = document.createElement("div");
@@ -1235,6 +1241,20 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     if (s?.note) info.open = true;
   }
 
+  async function showUnknownLooks(client: NonNullable<typeof appState.client>): Promise<void> {
+    const { looksToCleanUp, openSavedLooksSheet } = await import("./savedLooksSheet");
+    const sets = await looksToCleanUp(client);
+    if (closed || shownClient !== client) return;
+    looksNote.replaceChildren();
+    if (sets.length === 0) return;
+    looksNote.append(SheetRow({
+      label: "Clean up saved looks",
+      value: looksText(countLooks(sets)),
+      icon: "trash",
+      onClick: () => openSavedLooksSheet(client, sets, () => void showUnknownLooks(client)),
+    }));
+  }
+
   let shownClient: typeof appState.client = null;
   function sync(): void {
     const cur = current();
@@ -1248,6 +1268,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     shownClient = client;
     storage = null;
     storageNote.replaceChildren();
+    looksNote.replaceChildren();
     renderRecord(); // the boot facts follow the connection
     live.replaceChildren();
     settings.replaceChildren();
@@ -1379,6 +1400,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         () => undefined, // an older or busy lamp: no storage line
       );
     }
+    if (deviceHasLookCleanup(w)) void showUnknownLooks(client);
     if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));
     if (deviceHasKiosk(w)) extras.append(KioskSection(client));
   }
