@@ -106,6 +106,7 @@ _RIG_DOWN = [
 # count against the test: a later passing attempt makes it a plain PASS. Only when
 # EVERY attempt lost the rig is it RIG_DOWN (it still gates, like any outage).
 _RIG_LOST = re.compile(r"\brig-lost: ")
+_NEVER_ACTIVATED = re.compile(r"\breservation (?:gang of \d+|\S+) did not activate\b")
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
 )
@@ -173,6 +174,14 @@ def classify_attempt(log: str) -> tuple[str, str]:
         (i for i, ln in enumerate(lines) if any(rx.search(ln) for _, rx in _RIG_DOWN)), len(lines)
     )
     rest = "\n".join(lines[:first_rig])
+    # The mesh drivers print the summary ("RESULT x verdict=FAIL peers=None") just BEFORE the
+    # line that names the reservation. An attempt that never got a board has no failure of its own.
+    if (
+        first_rig < len(lines)
+        and _NEVER_ACTIVATED.search(lines[first_rig])
+        and not re.search(r"(?m)^(?:reserved|rebalanced): ", rest)
+    ):
+        rest = ""
     lost = next((i for i, ln in enumerate(lines) if _RIG_LOST.search(ln)), None)
     if lost is not None and not _TEST_FAILURE.search("\n".join(lines[: min(lost, first_rig)])):
         rig = rig_of(own)
