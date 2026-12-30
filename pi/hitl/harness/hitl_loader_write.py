@@ -433,7 +433,9 @@ def ft_window(h: Hold, t_from: float, t_to: float) -> list[tuple[int, int, int]]
 WALK = re.compile(r"\[ldrw\] head walk of (\d+) B (begins|done|failed)")
 
 
-def walk_window(h: Hold, since: float, what: str, ref: tuple[float, float] | None = None, timeout: float = 60) -> None:
+def walk_window(
+    h: Hold, since: float, what: str, ref: tuple[float, float] | None = None, timeout: float = 60
+) -> None:
     """The head walk that follows `since` (a start, or the end of a write): it ends, and the
     effect keeps its frames and control its loop while it runs. `ref`: the window of the
     frame reference (else 5 to 15 s after the walk). The longest loop gap of the same start
@@ -464,20 +466,32 @@ def walk_window(h: Hold, since: float, what: str, ref: tuple[float, float] | Non
         f"longest loop gap of the same window outside the walk {max((x[2] for x in outside), default=None)} ms"
     )
     gap = max((x[2] for x in during), default=None)
-    h.check(gap is not None and gap <= 500, f"control waits at most 500 ms during the walk after {what} ({gap} ms)")
+    h.check(
+        gap is not None and gap <= 500,
+        f"control waits at most 500 ms during the walk after {what} ({gap} ms)",
+    )
     if base and during:
         rf = sorted(x[0] for x in base)[len(base) // 2]
         low = min(x[0] for x in during)
-        h.check(low >= rf * 0.9, f"the effect keeps its frame rate during the walk after {what} ({low} vs {rf})")
+        h.check(
+            low >= rf * 0.9,
+            f"the effect keeps its frame rate during the walk after {what} ({low} vs {rf})",
+        )
     else:
-        h.check(False, f"frame rate during the walk after {what} measured ([ft] lines: {len(base)} reference, {len(during)} during)")
+        h.check(
+            False,
+            f"frame rate during the walk after {what} measured "
+            f"([ft] lines: {len(base)} reference, {len(during)} during)",
+        )
 
 
 def start_gap(h: Hold, since: float, what: str) -> None:
     """The longest loop gap in the first 30 s of a start (join, TLS), for comparison."""
     time.sleep(max(0.0, since + 31 - time.monotonic()))
     w = ft_window(h, since, since + 30)
-    _log(f"START gaps {what}: longest {max((x[2] for x in w), default=None)} ms over {len(w)} [ft] lines")
+    _log(
+        f"START gaps {what}: longest {max((x[2] for x in w), default=None)} ms over {len(w)} [ft] lines"
+    )
 
 
 def phase_handover(h: Hold, a, r) -> None:
@@ -490,11 +504,20 @@ def phase_handover(h: Hold, a, r) -> None:
     from hitl_led_timing import _setup
 
     good_m, good_s = a.signed_good
-    base = [int(m.group(2)) for _, x in h.con.lines for m in [JUDGED_START.search(x)] if m and m.group(1) == "0"]
+    base = [
+        int(m.group(2))
+        for _, x in h.con.lines
+        for m in [JUDGED_START.search(x)]
+        if m and m.group(1) == "0"
+    ]
     older_first(h, a, r)
     # The effect running for everything that follows (it resumes at each start).
     port = h.tunnel()
-    asyncio.run(_setup(f"wss://localhost:{port}/ws", base64.b64encode(open(a.fxb, "rb").read()).decode(), 64, 0))
+    asyncio.run(
+        _setup(
+            f"wss://localhost:{port}/ws", base64.b64encode(open(a.fxb, "rb").read()).decode(), 64, 0
+        )
+    )
     time.sleep(8)
     # A start with no record, for comparison (join and TLS stalls without a record's walk;
     # if the lamp has an own-loader note, its walk is logged and kept apart).
@@ -519,7 +542,9 @@ def phase_handover(h: Hold, a, r) -> None:
     m = h.con.ask("", JUDGED_START.pattern, 5, since=t1)
     ms = int(m.group(2)) if m else None
     b = min(base) if base else 0
-    _log(f"START judge with a proven record: {ms} ms (stage {m.group(1) if m else '?'}); no record: {base} ms")
+    _log(
+        f"START judge with a proven record: {ms} ms (stage {m.group(1) if m else '?'}); no record: {base} ms"
+    )
     h.check(
         m is not None and m.group(1) == "3" and ms <= b + 50,
         f"a start with a proven record reads no head ({ms} ms, no record {b} ms)",
@@ -535,16 +560,27 @@ def phase_handover(h: Hold, a, r) -> None:
     stat = h.status()
     before = ft_window(h, t2 - 6, t2 - 0.5)
     during = ft_window(h, t2 - 0.5, t3 + 1.5)
-    _log(f"OFFER reply {t3 - t2:.2f} s ({st.state}/{st.error or '-'}); [ft] before {before}; during {during}")
+    _log(
+        f"OFFER reply {t3 - t2:.2f} s ({st.state}/{st.error or '-'}); [ft] before {before}; during {during}"
+    )
     h.check(stat is not None, "the control link answers right after the offer")
     gap = max((x[2] for x in during), default=None)
-    h.check(gap is not None and gap <= 500, f"control waits at most 500 ms during the offer (longest loop gap {gap} ms)")
+    h.check(
+        gap is not None and gap <= 500,
+        f"control waits at most 500 ms during the offer (longest loop gap {gap} ms)",
+    )
     if before and during:
         ref = sorted(x[0] for x in before)[len(before) // 2]
         low = min(x[0] for x in during)
-        h.check(low >= ref * 0.9, f"the effect keeps its frame rate during the offer ({low} vs {ref} fps)")
+        h.check(
+            low >= ref * 0.9,
+            f"the effect keeps its frame rate during the offer ({low} vs {ref} fps)",
+        )
     else:
-        h.check(False, f"frame rate during the offer measured ([ft] lines: {len(before)} before, {len(during)} during)")
+        h.check(
+            False,
+            f"frame rate during the offer measured ([ft] lines: {len(before)} before, {len(during)} during)",
+        )
     # An app update through the proven loader.
     h.update(a.app_ota, "an app update through the proven loader")
     # A damaged loader by cable: refused before the hand-over, the app keeps running.
@@ -562,8 +598,14 @@ def phase_handover(h: Hold, a, r) -> None:
         asyncio.run(oc.push(h.link(), open(a.app_ota, "rb").read(), allow_downgrade=True))
         h.check(False, "an update over a damaged loader is refused before the hand-over")
     except oc.OtaError as e:
-        h.check(e.code == "loader_unproven", f"an update over a damaged loader is refused before the hand-over ({e.code})")
-    h.check(not any("restarting into the loader" in x for at, x in h.con.lines if at >= t4), "no hand-over")
+        h.check(
+            e.code == "loader_unproven",
+            f"an update over a damaged loader is refused before the hand-over ({e.code})",
+        )
+    h.check(
+        not any("restarting into the loader" in x for at, x in h.con.lines if at >= t4),
+        "no hand-over",
+    )
     h.check(h.status() is not None, "the app keeps running")
     # A verifying loader by cable (the published 1.18.1, release key only): over the proven
     # record of the written one, the update goes on in the same request (the published,
@@ -572,7 +614,9 @@ def phase_handover(h: Hold, a, r) -> None:
     h.con.ask("SAFE", r"\[safe\] active=0", 90)
     h.con.ask("", core.LEASE.pattern, 90, since=0)
     time.sleep(20)
-    h.update(a.app_1195_ota, "after a cable install of a verifying loader the update goes on at once")
+    h.update(
+        a.app_1195_ota, "after a cable install of a verifying loader the update goes on at once"
+    )
 
 
 def phase_stay(h: Hold, a, r) -> None:
@@ -827,7 +871,9 @@ def main() -> int:
     ap.add_argument("--old-loader")
     ap.add_argument("--return-loader")
     ap.add_argument("--app-1195-ota")
-    ap.add_argument("--fxb", default="_main/pi/hitl/harness/plasmaHueFixed.fxb")  # the handover phase's effect
+    ap.add_argument(
+        "--fxb", default="_main/pi/hitl/harness/plasmaHueFixed.fxb"
+    )  # the handover phase's effect
     ap.add_argument("--loader-version", default="1020000")
     ap.add_argument("--restore-version", default="1.19.5")
     ap.add_argument("--restore-build", default="5cace5a7")  # firmware-v1.19.5
