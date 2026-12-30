@@ -209,3 +209,29 @@ py_test(
     env = {"WORKFLOWS": ".github/workflows"},
     imports = ["."],
 )
+
+# The signed C6 bundle: the app's package, and the two loader packages the app writes onto
+# lamps in use (docs/design/ota.md). With the real signer and the TEST key.
+py_test(
+    name = "ota_release_test",
+    size = "small",
+    srcs = [
+        "ota_release.py",
+        "ota_release_test.py",
+    ],
+    data = [
+        "//:github_workflows",
+        "//firmware/ota:keys/test.key",
+        "//firmware/ota:keys/test.pub",
+        "//firmware/ota:loader_return.json",
+        "//firmware/ota:ota_sign",
+    ],
+    env = {
+        "OTA_SIGN": "$(rootpath //firmware/ota:ota_sign)",
+        "PIN": "$(rootpath //firmware/ota:loader_return.json)",
+        "TEST_KEY": "$(rootpath //firmware/ota:keys/test.key)",
+        "TEST_PUB": "$(rootpath //firmware/ota:keys/test.pub)",
+        "WORKFLOWS": ".github/workflows",
+    },
+    imports = ["."],
+)

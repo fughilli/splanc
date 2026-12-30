@@ -296,6 +296,17 @@ jobs:
           fi
           echo "OTA signing key matches release.pub"
 
+      # The way back from this release's loader: the published loader before it, exactly as
+      # published (never rebuilt). ota_release.py checks the file against the pinned
+      # checksum, so a wrong or changed download fails the job.
+      - name: Fetch the published loader for the way back
+        run: |
+          set -euo pipefail
+          pin() { python3 -c 'import json,sys; print(json.load(open("firmware/ota/loader_return.json"))[sys.argv[1]])' "$1"; }
+          mkdir -p _return
+          curl -fsSL --retry 5 --retry-all-errors -o "_return/$(pin bundle)" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v$(pin version)/$(pin bundle)"
+
       - name: Sign the OTA package
         env:
           OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
@@ -307,6 +318,7 @@ jobs:
           fi
           python3 tools/ota_release.py \
             --bundle bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar \
+            --loader-return-bundle _return/esp32c6-ota-*.tar \
             --version "${VER}" --signer bazel-bin/firmware/ota/ota_sign \
             --pubkey firmware/ota/keys/release.pub --key-epoch firmware/ota/keys/epoch.bin \
             --out-dir _assets

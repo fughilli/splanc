@@ -3,7 +3,8 @@
   OTA_SIGNING_KEY=<hex> python3 tools/ota_release.py \\
       --bundle bazel-bin/firmware/player_app/esp32c6_ota_flashbundle.tar \\
       --version 1.9.0 --signer bazel-bin/firmware/ota/ota_sign \\
-      --pubkey firmware/ota/keys/release.pub --out-dir _assets
+      --pubkey firmware/ota/keys/release.pub --out-dir _assets \\
+      --loader-return-bundle esp32c6-ota-1.19.5.tar
 
 Writes, for release X.Y.Z:
   esp32c6-netstack-X.Y.Z.ota  the signed package (108-byte manifest || app image),
@@ -11,6 +12,15 @@ Writes, for release X.Y.Z:
   esp32c6-ota-X.Y.Z.tar       the OTA-layout USB bundle (loader + app + migration
                               hints) with the same package inside, so the web app's
                               Flash screen can update over USB or Wi-Fi from one asset.
+                              It also carries two packages for the app to replace the
+                              updater (the loader) on lamps in use, named in flash.json:
+                              `loader_package`, this release's loader, and
+                              `loader_return_package`, the one before it, the way back.
+
+The way back must be byte for byte the published loader (a lamp takes its own old loader
+back only then), so it is never rebuilt: --loader-return-bundle is the published bundle,
+and firmware/ota/loader_return.json pins its checksum. A C6 release without both packages,
+or with one that differs from its loader by a byte, fails here.
 
 With --target p4 (the ESP32-P4 player, docs/design/p4-c6-split.md section 5.1), from
 //firmware/player_app:esp32p4_player_c6_flashbundle:
@@ -26,9 +36,11 @@ loader in the field. Stdlib only; the signing itself is //firmware/ota:ota_sign.
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
+import struct
 import subprocess
 import sys
 import tarfile
@@ -58,6 +70,98 @@ TARGETS = {
 }
 
 
+LOADER, LOADER_RETURN = "esp32c6-loader.ota", "esp32c6-loader-return.ota"
+MANIFEST_LEN = 108
+BLOCK = 4096  # firmware/ota/src/ldr_write.rs: each block travels with the next one's hash
+FLAG_LOADER_CHAIN = 0b11  # manifest.rs FLAG_LOADER, ldr_write.rs FLAG_CHAIN
+MARKER_OFFSET, MARKER_MAGIC = 0x120, b"SPLD"  # firmware/loader/loader_marker.h
+FEATURE_PROBE = 1 << 1  # the loader reports that it started; a lamp takes no other
+
+
+def version_number(v):
+    major, minor, patch = (int(x) for x in v.split("."))
+    return major * 1000000 + minor * 1000 + patch
+
+
+def image_at(manifest, members, offset, what):
+    found = [i for i in manifest["images"] if int(i["offset"], 16) == offset]
+    if len(found) != 1:
+        sys.exit(f"ota_release: the bundle has no {what} image at {offset:#x}")
+    return members[found[0]["file"]]
+
+
+def read_bundle(path):
+    with tarfile.open(path) as t:
+        members = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+    return members, json.loads(members["flash.json"])
+
+
+def loader_of(manifest, members):
+    """The loader image of a C6 bundle: the factory partition, right before the app."""
+    return image_at(manifest, members, 0x10000, "loader")
+
+
+def return_loader(path, pin):
+    """(version, image) of the pinned published loader; exits unless `path` is that file."""
+    with open(path, "rb") as f:
+        got = hashlib.sha256(f.read()).hexdigest()
+    if got != pin["sha256"]:
+        sys.exit(
+            f"ota_release: {path} is not the published {pin['bundle']}: "
+            f"sha256 {got}, pinned {pin['sha256']}"
+        )
+    members, manifest = read_bundle(path)
+    return pin["version"], loader_of(manifest, members)
+
+
+def check_marker(image, version):
+    """A lamp refuses a loader without this marker, and knows it by the marker's version."""
+    magic, _, board, _, got, features = struct.unpack_from("<4sHBBII", image, MARKER_OFFSET)
+    if magic != MARKER_MAGIC or board != 0 or not features & FEATURE_PROBE:
+        sys.exit("ota_release: the new loader has no marker a lamp accepts (loader_marker.h)")
+    if got != version_number(version):
+        sys.exit(f"ota_release: the new loader says version {got}, the release is {version}")
+
+
+def unpack_loader(package):
+    """(manifest, version, image) of a loader package, checked the way a lamp does: every
+    block against the hash before it, the first against the signed manifest."""
+    man = package[:MANIFEST_LEN]
+    version, size = struct.unpack_from("<II", man)
+    expect, flags = man[8:40], struct.unpack_from("<I", man, 40)[0]
+    if flags & FLAG_LOADER_CHAIN != FLAG_LOADER_CHAIN:
+        raise ValueError("not a loader package")
+    image, at = b"", MANIFEST_LEN
+    while len(image) < size:
+        n = min(BLOCK, size - len(image))
+        record = package[at : at + n + 32]
+        if len(record) != n + 32 or hashlib.sha256(record).digest() != expect:
+            raise ValueError(f"block {len(image) // BLOCK} doesn't match its hash")
+        image, expect, at = image + record[:n], record[n:], at + n + 32
+    if expect != bytes(32) or at != len(package):
+        raise ValueError("the package doesn't end with its last block")
+    return man, version, image
+
+
+def check_bundle(path, wanted, verify):
+    """The written bundle, read back: both loader packages named, there, signed, and byte for
+    byte the loaders they stand for. `wanted`: flash.json's name -> (version, image)."""
+    members, manifest = read_bundle(path)
+    for key, (version, image) in wanted.items():
+        name = manifest["ota"].get(key)
+        if name is None or name not in members:
+            sys.exit(f"ota_release: {path} has no {key}")
+        try:
+            man, got_version, got_image = unpack_loader(members[name])
+        except (ValueError, struct.error) as e:
+            sys.exit(f"ota_release: {key}: {e}")
+        if got_image != image:
+            sys.exit(f"ota_release: {key} is not the loader it stands for")
+        if got_version != version_number(version):
+            sys.exit(f"ota_release: {key} has version {got_version}, not {version}")
+        verify(man, got_image)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", choices=sorted(TARGETS), default="c6")
@@ -73,8 +177,18 @@ def main():
     # The newest signed key-epoch record (firmware/ota/keys/epoch.bin), shipped as
     # key-epoch.bin so every client sends it with ota_begin (docs/design/ota.md).
     ap.add_argument("--key-epoch", default="")
+    # C6 only, and required there: the published bundle whose loader is the way back.
+    ap.add_argument("--loader-return-bundle", default="")
+    ap.add_argument(
+        "--loader-return-pin",
+        default=os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "../firmware/ota/loader_return.json"
+        ),
+    )
     a = ap.parse_args()
     target = TARGETS[a.target]
+    if a.target == "c6" and not a.loader_return_bundle:
+        sys.exit("ota_release: a C6 release needs --loader-return-bundle, the way back")
 
     if not os.environ.get(a.key_env):
         sys.exit(f'ota_release: ${a.key_env} is not set — see docs/design/ota.md "Signing"')
@@ -91,9 +205,7 @@ def main():
     if got != want:
         sys.exit(f"ota_release: ${a.key_env} is not the key whose public half is {a.pubkey}")
 
-    with tarfile.open(a.bundle) as t:
-        members = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
-    manifest = json.loads(members["flash.json"])
+    members, manifest = read_bundle(a.bundle)
     want_chip = "esp32" + a.target
     if manifest.get("chip") != want_chip:
         sys.exit(
@@ -103,10 +215,7 @@ def main():
         app_off = int(manifest["ota"]["app_offset"], 16)
     else:
         app_off = target["app_offset"]
-    app = [i for i in manifest["images"] if int(i["offset"], 16) == app_off]
-    if len(app) != 1:
-        sys.exit("ota_release: the bundle has no app image at the app offset")
-    image = members[app[0]["file"]]
+    image = image_at(manifest, members, app_off, "app")
     fe_off = target.get("front_end_offset")
     fe = [i for i in manifest["images"] if fe_off is not None and int(i["offset"], 16) == fe_off]
     if fe:
@@ -114,39 +223,43 @@ def main():
         image = image + b"\xff" * ((-len(image)) % 0x1000) + members[fe[0]["file"]]
 
     os.makedirs(a.out_dir, exist_ok=True)
-    with tempfile.TemporaryDirectory() as d:
-        img_path = os.path.join(d, "app.bin")
-        man_path = os.path.join(d, "app.manifest")
-        open(img_path, "wb").write(image)
-        out = subprocess.run(
-            [
-                a.signer,
+
+    def signer(*args):
+        r = subprocess.run([a.signer, *args], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"ota_release: ota_sign {args[0]}: {r.stderr.strip()}")
+        print(r.stdout.strip())
+
+    def verify(man, data):
+        with tempfile.TemporaryDirectory() as d:
+            paths = [os.path.join(d, n) for n in ("manifest", "image")]
+            for p, b in zip(paths, (man, data)):
+                with open(p, "wb") as f:
+                    f.write(b)
+            signer("verify", "--pubkey", want, "--manifest", paths[0], "--in", paths[1])
+
+    def sign(data, version, loader=False):
+        """The package: the signed manifest, then the image (a loader: its block stream)."""
+        with tempfile.TemporaryDirectory() as d:
+            img, man, stream = (os.path.join(d, n) for n in ("image", "manifest", "stream"))
+            with open(img, "wb") as f:
+                f.write(data)
+            signer(
                 "sign",
-                "--key-env",
-                a.key_env,
-                "--version",
-                a.version,
-                "--key-id",
-                "0",
-                "--security-version",
-                a.security_version,
-                "--board",
-                str(target["board"]),
-                "--in",
-                img_path,
-                "--out",
-                man_path,
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        print(out.stdout.strip())
-        subprocess.run(
-            [a.signer, "verify", "--pubkey", want, "--manifest", man_path, "--in", img_path],
-            check=True,
-        )
-        package = open(man_path, "rb").read() + image
+                *("--key-env", a.key_env, "--key-id", "0"),
+                *("--version", version, "--security-version", a.security_version),
+                *("--board", str(target["board"])),
+                *(["--loader"] if loader else []),
+                *("--in", img, "--out", man),
+            )
+            if loader:
+                signer("stream", "--in", img, "--out", stream)
+            with open(man, "rb") as m, open(stream if loader else img, "rb") as body:
+                head, rest = m.read(), body.read()
+        verify(head, data)
+        return head + rest
+
+    package = sign(image, a.version)
 
     pkg_name = f"{target['package']}-{a.version}.ota"
     open(os.path.join(a.out_dir, pkg_name), "wb").write(package)
@@ -157,9 +270,22 @@ def main():
         # (that block tells a USB flasher how to migrate a legacy C6); a client finds
         # its package as the bundle's one *.ota member.
         manifest["ota"]["package"] = inner
-        members["flash.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     members[inner] = package
-    extra = [inner]
+    extra = [inner]  # first: a reader that doesn't know the names takes the first *.ota
+    loaders = {}
+    if a.target == "c6":
+        with open(a.loader_return_pin) as f:
+            back = return_loader(a.loader_return_bundle, json.load(f))
+        new = loader_of(manifest, members)
+        check_marker(new, a.version)
+        loaders = {"loader_package": (a.version, new), "loader_return_package": back}
+        for key, name in (("loader_package", LOADER), ("loader_return_package", LOADER_RETURN)):
+            version, data = loaders[key]
+            members[name] = sign(data, version, loader=True)
+            manifest["ota"][key] = name
+            extra.append(name)
+    if "ota" in manifest:
+        members["flash.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     if a.key_epoch and os.path.exists(a.key_epoch):
         epoch = open(a.key_epoch, "rb").read()
         if len(epoch) != 80:
@@ -175,6 +301,7 @@ def main():
             info = tarfile.TarInfo(name)
             info.size = len(data)
             t.addfile(info, io.BytesIO(data))
+    check_bundle(tar_path, loaders, verify)
     print(f"wrote {pkg_name} ({len(package)} B) and {os.path.basename(tar_path)}")
 
 
