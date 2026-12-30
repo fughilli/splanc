@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6429,
+    "test_cases": 6441,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5326,
+    "test_cases_unowned": 5338,
     "test_cases_quarantined": 0,
     "gaps": 159
   },
@@ -4097,7 +4097,7 @@
         "ran": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1867,
+        "cases": 1870,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -6163,7 +6163,7 @@
         "ran": true
       },
       "//web:lampRecovery_test": {
-        "cases": 5,
+        "cases": 6,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -6671,7 +6671,7 @@
         "ran": true
       },
       "//web:newFixture_test": {
-        "cases": 9,
+        "cases": 10,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -7399,6 +7399,14 @@
       },
       "//web:twisterSysex_test": {
         "cases": 12,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": false,
+        "ran": true
+      },
+      "//web:uniformsGate_test": {
+        "cases": 7,
         "owned": 0,
         "quarantined": 0,
         "owners": [],
@@ -38412,9 +38420,39 @@
       "file": "pi/hitl/tests/test_rig_isolation_core.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_a_dropped_connection_to_a_gang_member_is_not_a_loss",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_a_dropped_connection_to_a_gang_member_is_not_a_loss",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_a_failing_command_is_never_checked",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_rig_lost::test_a_failing_command_is_never_checked",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_a_gang_member_whose_reservation_ended_is_rig_lost[None]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_a_gang_member_whose_reservation_ended_is_rig_lost[None]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_rig_lost.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_rig_lost::test_a_gang_member_whose_reservation_ended_is_rig_lost[released]",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_rig_lost::test_a_gang_member_whose_reservation_ended_is_rig_lost[released]",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -62165,6 +62203,16 @@
       "file": "web/dist-test/tests/lampRecovery.test.js"
     },
     {
+      "case": "//web:lampRecovery_test#lampRecovery::the guide says what was shown to work, and no more",
+      "target": "//web:lampRecovery_test",
+      "path": "lampRecovery::the guide says what was shown to work, and no more",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/lampRecovery.test.js"
+    },
+    {
       "case": "//web:lampRecovery_test#lampRecovery::the guide shows the password only after Show, and hides it again",
       "target": "//web:lampRecovery_test",
       "path": "lampRecovery::the guide shows the password only after Show, and hides it again",
@@ -66567,6 +66615,16 @@
       "file": "web/dist-test/tests/newFixture.test.js"
     },
     {
+      "case": "//web:newFixture_test#newFixture::a lamp somebody already set up is not new, whatever this phone knows of it",
+      "target": "//web:newFixture_test",
+      "path": "newFixture::a lamp somebody already set up is not new, whatever this phone knows of it",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/newFixture.test.js"
+    },
+    {
       "case": "//web:newFixture_test#newFixture::a pending name goes to the flashed board by MAC, or to the next fixture",
       "target": "//web:newFixture_test",
       "path": "newFixture::a pending name goes to the flashed board by MAC, or to the next fixture",
@@ -66607,9 +66665,9 @@
       "file": "web/dist-test/tests/newFixture.test.js"
     },
     {
-      "case": "//web:newFixture_test#newFixture::setup is offered once, only for a fixture known to have no map, from calm screens",
+      "case": "//web:newFixture_test#newFixture::setup is offered once, only for a fixture known to be new, from calm screens",
       "target": "//web:newFixture_test",
-      "path": "newFixture::setup is offered once, only for a fixture known to have no map, from calm screens",
+      "path": "newFixture::setup is offered once, only for a fixture known to be new, from calm screens",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -73012,6 +73070,76 @@
       "status": "passed",
       "declared": [],
       "file": "web/dist-test/tests/twisterSysex.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::Bluetooth: no answer ends the wait, a late one is still used",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::Bluetooth: no answer ends the wait, a late one is still used",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::Wi-Fi: after two closes in a row it stops asking and keeps the connection",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::Wi-Fi: after two closes in a row it stops asking and keeps the connection",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::a lamp without list_effects: asked again after the app starts another effect",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::a lamp without list_effects: asked again after the app starts another effect",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::another effect, an edited one, or new firmware: it asks again",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::another effect, an edited one, or new firmware: it asks again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::error too_large: said at once, and not asked again",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::error too_large: said at once, and not asked again",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::one close, or a connection lost seconds later, isn't held against the effect",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::one close, or a connection lost seconds later, isn't held against the effect",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
+    },
+    {
+      "case": "//web:uniformsGate_test#uniformsGate::other errors stay errors",
+      "target": "//web:uniformsGate_test",
+      "path": "uniformsGate::other errors stay errors",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "web/dist-test/tests/uniformsGate.test.js"
     },
     {
       "case": "//web:updaterStart_test#updaterStart::a firmware that crashes again is reported, at once or within the check",
