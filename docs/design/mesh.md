@@ -1205,6 +1205,9 @@ Implemented in `firmware/mesh/src/{envelope,replay,security}.rs`.
     spent, so the write lands long before it is needed and nothing stalls.
   - At boot the counter jumps to the stored mark. A counter is never reused, and flash sees
     one small write per 65,536 frames plus one per boot.
+  - Discovery that pauses for a phone and starts again goes on inside its block: what is left
+    of it stays in RAM (16 B), so a phone's visit causes no write. After a restart, or once
+    the lamp had a mesh key, the next start is at the stored mark.
 - **Replay window, independent of time.** Per source, the receiver keeps the highest counter,
   a 32-frame bitmap and a *synced* flag: 16 B per source, 64 members = 1 KB. It checks before
   decrypting and commits only after the MIC verifies, so a forged frame cannot move the window.
