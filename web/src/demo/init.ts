@@ -415,9 +415,12 @@ function setupSafeStart(): void {
 /** `bootwait`: a P4 lamp that couldn't start normally and only takes an update (#2435). */
 function setupBootWait(): void {
   const client = appState.client;
-  if (!client?.welcome) return;
-  const { features = [], ...rest } = client.welcome;
-  const welcome = usableWelcome({ ...rest, features: [...features, "ota", "ota_inapp"], safeStart: { reason: "CRASH_LOOP", failedStarts: 6, waitingForUpdate: true } });
+  if (!client) return;
+  const welcome = usableWelcome({
+    ...client.welcome,
+    features: ["ota", "ota_inapp"],
+    safeStart: { reason: "CRASH_LOOP", failedStarts: 6, waitingForUpdate: true },
+  });
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
 }
 
