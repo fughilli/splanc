@@ -48,7 +48,8 @@ volatile bool g_bus_dead = false, g_wdog_held = false;  // either one holds the 
 // Since the last status line: the longest gap between rounds, and the longest round itself.
 volatile uint32_t g_gap_max_ms = 0, g_round_max_us = 0;
 volatile bool g_want_12v = false;
-bool g_boot_12v = false;  // the stored setting, after the fail-safe
+bool g_boot_12v = false;     // the stored setting, after the fail-safe
+bool g_boot_12v_ok = false;  // 12 V has held since that setting was made
 volatile uint8_t g_port_want = 0x3;    // bit n = port n enabled by the user
 volatile bool g_clear = false;
 bool g_qwiic_on = true;
@@ -390,7 +391,8 @@ void task(void *) {
                  (unsigned long)exp_back.ms());
   };
   Rail rail;
-  rail.start(g_boot_12v);
+  rail.start(g_boot_12v, g_boot_12v_ok);
+  bool r12_ok = g_boot_12v_ok;  // mini_r12ok is set
   Every draining;  // marked: waiting for the ports before 12 V
   bool drain_wait = false, drain_said = false, stayed = false;
   bool r12_try = false;  // mini_r12try is set
@@ -550,7 +552,9 @@ void task(void *) {
     }
     // Any supply: the ramped switch (rail_soft_ramp) keeps the converter's inrush off the input,
     // so 12 V from a plain 5 V USB source works too (the budget then caps the strips at ~0.2 A).
-    rail.request(g_want_12v);
+    const bool wish = g_want_12v;
+    if (wish != rail.want_12v()) r12_ok = false;  // set_rail_12v cleared it
+    rail.request(wish);
     // What the expander says, not what it was told: a write can get lost, and 12 V on a port
     // that is still on destroys a 5 V strip. For 12 V both eFuses must report "off" as well.
     bool ports_off = false;
@@ -610,6 +614,8 @@ void task(void *) {
     if (r12_try && rail.held_12v()) {
       nvs_put("mini_r12try", 0);
       r12_try = false;
+      if (!r12_ok) nvs_put("mini_r12ok", 1);
+      r12_ok = true;
       Log().printf("[mini] 12 V rail held 5 s: confirmed\n");
     }
     while (tracing) {
@@ -891,6 +897,7 @@ void begin() {
     g_want_12v = p.getUChar("mini_rail", 0) != 0;
     g_port_want = p.getUChar("mini_pen", 0x3) & 0x3;
     g_qwiic_on = p.getUChar("mini_qwiic", 1) != 0;
+    g_boot_12v_ok = p.getUChar("mini_r12ok", 0) != 0;
     const bool r12_failed = p.getUChar("mini_r12try", 0) != 0;
     p.end();
     if (r12_failed) {
@@ -938,12 +945,13 @@ void snapshot(Snapshot *out) {
 }
 
 void set_rail_12v(bool v12) {
-  g_want_12v = v12;
   Preferences p;
   if (p.begin("ledmapper", false)) {
+    if (v12 != g_want_12v) p.putUChar("mini_r12ok", 0);  // before the setting: it has yet to hold
     p.putUChar("mini_rail", v12 ? 1 : 0);
     p.end();
   }
+  g_want_12v = v12;
 }
 
 void set_port(int port, bool on) {

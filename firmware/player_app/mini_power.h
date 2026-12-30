@@ -368,8 +368,11 @@ class Rail {
   // 10 s with +20 % capacitance. Calculated, not measured.
   static constexpr uint32_t kFallMs = 20000;
 
-  // Once, before the first step: the stored setting. 12 V stored has worked before.
-  void start(bool v12) { want_12v_ = ok_12v_ = v12; }
+  // Once, before the first step: the stored setting, and whether 12 V has held since it was made.
+  void start(bool v12, bool held_before) {
+    want_12v_ = v12;
+    ok_12v_ = v12 && held_before;
+  }
 
   // Called every round, so only a changed wish does anything: it must not clear a fault.
   void request(bool v12) {
@@ -429,6 +432,7 @@ class Rail {
         if (fresh && (int32_t)(now - t_) >= (int32_t)kSettleMs) {
           if (in_band(rail_mv)) {
             st_ = kReady;
+            ready_t_ = now;
             have_bad_ = false;
           } else if (!(falling_ && rail_mv > kRail5Mv)) {
             fault(now, rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5 ? kFaultOver
@@ -440,7 +444,7 @@ class Rail {
         if (!fresh) break;
         if (in_band(rail_mv)) {
           have_bad_ = false;
-          if (sel_12v_ && now - sel_t_ >= kHeldMs) held_12v_ = ok_12v_ = true;
+          if (sel_12v_ && now - ready_t_ >= kHeldMs) held_12v_ = ok_12v_ = true;
         } else if (rail_mv > rail_nominal_mv(sel_12v_) + rail_nominal_mv(sel_12v_) / 5) {
           fault(now, kFaultOver);  // over-voltage: at once
         } else {
@@ -495,7 +499,6 @@ class Rail {
  private:
   void select(uint32_t now, bool v12) {
     if (v12) {
-      if (!sel_12v_) sel_t_ = now;
       falling_ = false;
     } else if (sel_12v_) {
       falling_ = true;
@@ -515,7 +518,7 @@ class Rail {
   Fault fault_ = kFaultNone;
   bool want_12v_ = false, sel_12v_ = false, ok_12v_ = false, held_12v_ = false;
   bool started_ = false, falling_ = false;
-  uint32_t sel_t_ = 0, fall_t_ = 0;
+  uint32_t ready_t_ = 0, fall_t_ = 0;
   bool have_t_ = false, have_bad_ = false, have_good_ = false;
   uint32_t t_ = 0, bad_t_ = 0, good_at_ = 0, good_ms_ = 0;
   ComeBack back_;

@@ -265,15 +265,33 @@ static void test_rail_12v_comes_back(uint32_t t0) {
   assert(a.r.state() == Rail::kReady && a.to_12 == n && !a.r.held_12v());
   // Too much stays off, with 12 V that has held as well.
   Rig12 b(t0);
-  b.r.start(true);
+  b.r.start(true, true);
   b.run(10000, true);
   assert(b.r.held_12v() && b.writes == 2);
   b.v = 14400;
   b.run(300000, true);
   assert(b.r.stays_off() && b.r.last_fault() == Rail::kFaultOver && b.to_12 == 1);
+  // Stored, but the lamp restarted before 12 V had held: one try, then it is the user's turn.
+  Rig12 e(t0);
+  e.r.start(true, false);
+  e.run(2000, true);
+  e.run(500, true, true);
+  e.run(300000, true);
+  assert(e.r.stays_off() && e.to_12 == 1);
+  // The five seconds count from ready, not from the switch: without its monitor nothing holds.
+  Rail g;
+  uint32_t t = t0;
+  g.start(true, false);
+  for (int i = 0; i < 3; i++) g.step(t += 50, true, 5000);
+  assert(g.sel_12v());
+  for (int i = 0; i < 110; i++) g.blind(), t += 50;
+  for (int i = 0; i < 60; i++) g.step(t += 50, true, 11900);
+  assert(g.state() == Rail::kReady && !g.held_12v());
+  for (int i = 0; i < 60; i++) g.step(t += 50, true, 11900);
+  assert(g.held_12v());
   // A stored 12 V worked before: a dip right after the start comes back, with one flag write.
   Rig12 c(t0);
-  c.r.start(true);
+  c.r.start(true, true);
   c.run(1000, true);
   c.run(500, true, true);
   c.run(3000, true);
@@ -286,7 +304,7 @@ static void test_rail_falls_slowly(uint32_t t0) {
   // 12 -> 5 V, by a user and across a restart: the ports wait for the band, it is no fault.
   for (double tau : {50.0, 1000.0, 10500.0, 12600.0}) {
     Rig12 a(t0);
-    a.r.start(true);
+    a.r.start(true, true);
     a.run(10000, true);
     const int ons = a.ons;
     a.run(50, false, false, tau);
@@ -301,7 +319,7 @@ static void test_rail_falls_slowly(uint32_t t0) {
   }
   // A dip while 12 V feeds a rail that then falls slowly: still a dip.
   Rig12 d(t0);
-  d.r.start(true);
+  d.r.start(true, true);
   d.run(10000, true);
   d.v = 10000;
   for (int i = 0; i < 8; i++) d.v = 10000, d.run(50, true, false, 10500), d.v = 10000;
@@ -310,7 +328,7 @@ static void test_rail_falls_slowly(uint32_t t0) {
   assert(d.r.state() == Rail::kReady && d.r.sel_12v());
   // One that doesn't fall is over-voltage after kFallMs, ports off all along.
   Rig12 s(t0);
-  s.r.start(true);
+  s.r.start(true, true);
   s.run(10000, true);
   s.run(Rail::kFallMs - 200, false, false, 1e9);
   assert(!s.en && s.r.state() == Rail::kSettling);
