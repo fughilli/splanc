@@ -18,6 +18,12 @@
       "reserved_from": ["firmware/player_app/main.cpp", "kRenderTaskStackC6 = (\\d+);", 1]
     },
     {
+      "name": "rhythm",
+      "_doc": "The power rhythm's count during setup() (main.cpp rhythm_task): one NVS write and a log line, on the render task's stack before that task exists.",
+      "symbol": "rhythm_task(void*)",
+      "reserved_from": ["firmware/player_app/main.cpp", "kRhythmTaskStack = (\\d+);", 1]
+    },
+    {
       "name": "xmit",
       "symbol": "xmit_task(void*)",
       "reserved_from": ["firmware/player_app/main.cpp", "kXmitTaskStackC6 = (\\d+);", 1]

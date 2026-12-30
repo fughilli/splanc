@@ -39,6 +39,7 @@ import { ensureKioskSecret, kioskSecretFor, setKioskSecret } from "../../hallowe
 import { kioskStore } from "../../halloween/kioskStore";
 import { loopCompile, loopLibrary, memberList, type CompileFn, type LibraryEffect } from "./loopBuilder";
 import { GroupOutcome, sendToGroup, type GroupClient } from "../../net/groupWrite";
+import { kioskHelpButton } from "./kioskHelp";
 import { nodeLabel } from "./meshModel";
 import type { ClientMessage } from "@ledmapper/protocol";
 import { installPowerStyles } from "./power.css";
@@ -217,6 +218,11 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
     else go(ORDER[i - 1]!);
   }
 
+  /** The way back in, while the lamp's settings are locked to a password. */
+  function lockedHelp(): HTMLElement[] {
+    return v1?.enabled && !v1.ownerUnlocked ? [kioskHelpButton(() => v2?.powerUnlock)] : [];
+  }
+
   // -- steps ----------------------------------------------------------------------------
 
   function powerStep(d: KioskDraft): HTMLElement[] {
@@ -263,8 +269,24 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
         });
         parts.push(f.el);
       }
+      if (d.powerUnlock !== undefined) {
+        parts.push(
+          switchRow(
+            "Way back in with the power switch",
+            d.powerUnlock
+              ? "If you lose this phone, switching the lamp off and on in a set rhythm turns kiosk mode off. Anyone who can reach the switch can do it."
+              : "Off: a forgotten password can then only be removed over USB.",
+            d.powerUnlock,
+            (v) => {
+              d.powerUnlock = v;
+              render();
+            },
+          ),
+        );
+        if (!d.powerUnlock) parts.push(note("If you lose this phone, you'll need a USB cable and a computer to change this lamp's settings.", true));
+      }
     }
-    parts.push(footer(next(), "Cancel"));
+    parts.push(...lockedHelp(), footer(next(), "Cancel"));
     return parts;
   }
 
@@ -500,6 +522,7 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
     const err = validateDraft(d);
     if (err) parts.push(note(err, true));
     if (status) parts.push(note(status, statusErr));
+    if (statusErr) parts.push(...lockedHelp());
     parts.push(footer(Button({ label: busy ? "Saving…" : d.enabled ? "Save and make the QR code" : "Turn kiosk mode off", variant: "primary", disabled: busy || !!err, onClick: () => void save(d) })));
     return parts;
   }
@@ -647,6 +670,7 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
       visitorMesh: d.visitorMesh,
       visitorMeshGroup: 0,
     };
+    if (d.powerUnlock !== undefined) m["powerUnlock"] = d.powerUnlock;
     if (d.enabled && d.idle === "effect" && d.capture) m["captureAttractFromCurrent"] = true;
     return m as unknown as ClientMessage;
   }

@@ -878,6 +878,10 @@ message SetKioskConfig {
   // D-718: visitors may use AI authoring (the shared free relay) in the app (default
   // true). The device only stores and reports it; the visitor's app enforces it.
   optional bool visitor_ai = 13;
+  // Whoever can switch the lamp's power may turn kiosk mode off with the power rhythm
+  // (docs/design/kiosk-mode.md "Recovery"; default true). Off, a lost owner secret can only
+  // be got around over USB. Known to firmware that reports KioskStatus.power_unlock.
+  optional bool power_unlock = 14;
 }
 
 // The kiosk effects: stored effect ids, at most 8 (none = every stored effect).
@@ -965,6 +969,9 @@ message KioskStatus {
   uint32 visitor_mesh_group = 21;
   // D-718: the owner allows visitors AI authoring.
   bool visitor_ai = 22;
+  // The power rhythm turns kiosk mode off (SetKioskConfig.power_unlock). Always sent by
+  // firmware that knows it; absent = firmware without the rhythm.
+  optional bool power_unlock = 23;
 }
 
 message SetFps {

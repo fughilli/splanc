@@ -30,7 +30,7 @@ const STORED: [string, string][] = [
   ["fx-tide", "Tide pool"],
 ];
 
-export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false): void {
+export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false, kioskLocked = false, kioskOld = false): void {
   const client = appState.client;
   if (!client) return;
   const base = client.welcome;
@@ -125,7 +125,7 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false)
   c["setLoop"] = async () => loopState();
   c["deleteLoop"] = async () => loopState();
   c["loopControl"] = async () => loopState();
-  if (kiosk) setupKiosk(c);
+  if (kiosk) setupKiosk(c, kioskLocked, kioskOld);
   if (group) {
     c["meshState_"] = { on: true, member: true, node: 0x3a41, meshId: 0x5e1f00d1, members: [{ node: 0x3a41 }, { node: 0x7c02 }, { node: 0x91e4 }] };
     c["meshAll_"] = true;
@@ -152,17 +152,18 @@ export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false)
 }
 
 /** `kiosk` (with `loops`): kiosk v2 on the lamp: off at first, with a guest pass once set
- * up (the owner-unlocked replies carry it), so the setup sheet and its QR render. */
-function setupKiosk(c: Record<string, unknown>): void {
-  let enabled = false;
+ * up (the owner-unlocked replies carry it), so the setup sheet and its QR render.
+ * `kiosk-locked`: on already, by another phone; `kiosk-old`: the same without power_unlock. */
+function setupKiosk(c: Record<string, unknown>, locked = false, old = false): void {
+  let enabled = locked;
   let gen = 0;
   let pass = new Uint8Array(16);
-  let cfg: Record<string, unknown> = { idleTimeoutS: 120, loopOnIdle: true, visitorAi: true, visitorMesh: true };
+  let cfg: Record<string, unknown> = { idleTimeoutS: 120, loopOnIdle: true, visitorAi: true, visitorMesh: true, powerUnlock: true };
   const status = () => ({
     type: "kiosk_status",
     enabled,
     idleTimeoutS: cfg["idleTimeoutS"],
-    ownerUnlocked: true,
+    ownerUnlocked: !locked,
     hasSecret: enabled,
     hasAttract: true,
     attractName: "fx-embers",
@@ -173,6 +174,7 @@ function setupKiosk(c: Record<string, unknown>): void {
     loopOnIdle: cfg["loopOnIdle"],
     visitorAi: cfg["visitorAi"],
     visitorMesh: cfg["visitorMesh"],
+    ...(old ? {} : { powerUnlock: cfg["powerUnlock"] }),
   });
   c["getKioskStatus"] = async () => status();
   c["kioskUnlock"] = async () => status();
