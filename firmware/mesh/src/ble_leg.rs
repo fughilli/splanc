@@ -1094,6 +1094,10 @@ impl<B: Backhaul + LegHost, L: BorrowMut<BleLeg>> Backhaul for WithBle<B, L> {
         b.readable = r;
         self.inner.set_readable(r);
     }
+
+    fn set_mesh(&mut self, mesh_id: Option<u32>) {
+        self.inner.set_mesh(mesh_id);
+    }
 }
 
 impl LegHost for crate::wifi_p2p::WifiP2p {

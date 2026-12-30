@@ -842,6 +842,12 @@ impl Backhaul for SimPort {
             w.set_readable(r);
         }
     }
+
+    fn set_mesh(&mut self, mesh_id: Option<u32>) {
+        if let Some(w) = &mut self.wifi {
+            w.set_mesh(mesh_id);
+        }
+    }
 }
 
 impl LegHost for SimPort {
@@ -1432,7 +1438,7 @@ impl World {
     }
 
     fn make_stack(&self, index: usize, id: NodeId, class: Class, counter_mark: u64) -> Stack {
-        let mut port = WithBle::new(SimPort { air: self.air.clone(), index, wifi: self.real_radio.then(|| real_radio::wifi(id, self.mesh_id)), taken: 0 });
+        let mut port = WithBle::new(SimPort { air: self.air.clone(), index, wifi: self.real_radio.then(|| real_radio::wifi(id)), taken: 0 });
         // The firmware lends the link's memory per link; the sim keeps one lent.
         port.ble.lend(Box::leak(Box::new(LinkMem::new())));
         let fw_key = swarm_net::crypto::signing::p256_public_key(&FW_SECRET);

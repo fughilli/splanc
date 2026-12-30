@@ -52,10 +52,9 @@ pub(crate) fn mac_of(id: NodeId) -> [u8; 6] {
     mac
 }
 
-pub(crate) fn wifi(id: NodeId, mesh_id: u32) -> Box<WifiP2p> {
-    let mut cfg = P2pConfig::new(mac_of(id));
-    cfg.mesh_id = Some(mesh_id);
-    Box::new(WifiP2p::new(cfg, 1))
+/// As the firmware makes it: in no mesh until the stack says so.
+pub(crate) fn wifi(id: NodeId) -> Box<WifiP2p> {
+    Box::new(WifiP2p::new(P2pConfig::new(mac_of(id)), 1))
 }
 
 /// Station `index`'s MAC on the simulated air.

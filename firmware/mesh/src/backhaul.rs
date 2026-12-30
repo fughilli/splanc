@@ -176,6 +176,10 @@ pub trait Backhaul {
     /// The sealed frames this node can open now (the stack says so every tick). Backhauls
     /// that queue every frame keep the default.
     fn set_readable(&mut self, _r: Readable) {}
+    /// The mesh this node belongs to or is joining (None: none). The stack says so before and
+    /// after every tick, so every way in or out of a mesh ends here: a backhaul that keeps
+    /// neighbours keeps those of this mesh only (#2518).
+    fn set_mesh(&mut self, _mesh_id: Option<u32>) {}
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
     /// queue has room).
     fn may_send(&self, now_us: i64) -> bool;

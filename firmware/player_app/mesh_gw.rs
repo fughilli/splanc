@@ -1239,7 +1239,6 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
             };
             let c = Credentials { mesh_id, channel, mode, site_secret, mesh_key: None, admin_key, groups };
             m.stack.leave();
-            m.stack.node.backhaul.cfg.mesh_id = Some(mesh_id);
             m.stack.provision(now_us, &c, ProvisionSource::App);
             m.provisioned_us = Some(now_us);
             m.member_us = None;
