@@ -80,6 +80,9 @@ export class FakePlayer {
   mac = "CC:FD:49:00:3F:08";
   /** Error to answer the NEXT effect upload with (e.g. effect_too_large). */
   nextUploadError: { code: string; message: string } | null = null;
+  /** Firmware up to 1.19.5 with an effect of many controls (#2368): the connection ends
+   * instead of an answer to get_effect_uniforms. */
+  dropsOnUniforms = false;
   /** Error codes to answer whole request types with. */
   refuse = new Map<string, { code: string; message: string }>();
   perf: { budgetCycles: number; frameCyclesMean: number; frameCyclesMax: number; overruns: number; currentFps?: number } =
@@ -635,6 +638,7 @@ export class FakePlayer {
           board: { board: "ESP32-C6 SuperMini", gpioPins: [], ledModes: [], ledChannels: 2, maxLeds: 512 },
         });
       case "get_effect_uniforms": {
+        if (this.dropsOnUniforms) return ws.terminate();
         const d = (m["deck"] as number) ?? 0;
         if (d === 1 && !(this.deckB && this.deckActive[1])) {
           return this.reply(ws, { type: "error", code: "no_effect", message: "no active effect to describe" });

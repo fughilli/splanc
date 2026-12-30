@@ -144,6 +144,8 @@ interface CachedManifest {
   welcome: unknown;
   effectId: string;
   uniforms: ManifestUniform[];
+  /** The lamp's firmware can't list them (#2368). */
+  unavailable: boolean;
 }
 
 const NO_LOCK = {};
@@ -712,6 +714,10 @@ export class LiveMux {
         try {
           for (const [deck, vals] of pend.u) {
             const m = await this.manifest(s, p.id, deck);
+            if (m.unavailable) {
+              this.err(owner, "bad_uniform", `${p.name}: ${s.controlsUnavailable}`, p);
+              continue;
+            }
             const wire: UniformValueFlat[] = [];
             for (const [name, v] of vals) {
               try {
@@ -759,7 +765,7 @@ export class LiveMux {
     const gen = s.effectGen;
     const welcome = s.client.welcome;
     const raw = await s.run(() => s.client.getEffectUniforms(undefined, deck));
-    const m: CachedManifest = { gen, welcome, effectId: raw.effectId ?? "", uniforms: parseManifest(raw.manifest ?? new Uint8Array(0)) };
+    const m: CachedManifest = { gen, welcome, effectId: raw.effectId ?? "", uniforms: parseManifest(raw.manifest ?? new Uint8Array(0)), unavailable: raw.unavailable !== undefined };
     this.manifests.set(k, m);
     return m;
   }
@@ -846,6 +852,7 @@ export class LiveMux {
               return {
                 effect_id: man.effectId || null,
                 uniforms: man.uniforms.map((u) => describe(u, cur.get(u.name))),
+                ...(man.unavailable ? { note: s.controlsUnavailable } : {}),
                 keypoints,
               };
             },
