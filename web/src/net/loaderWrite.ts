@@ -19,6 +19,8 @@ export const LOADER_RECORD = BLOCK + HASH;
 /** Manifest flags: this is a loader; its hash is the head of the block chain. */
 const FLAG_LOADER = 1;
 const FLAG_CHAIN = 2;
+/** This is the published updater to go back to: a lamp takes it unless it has a proven one. */
+const FLAG_PUBLISHED = 4;
 /** Tries for one block that arrives damaged, and connections in a row that got nowhere. */
 const MAX_TRIES = 5;
 
@@ -127,6 +129,8 @@ export function prepareText(code: string): string {
       return "The lamp needs to have started up normally a few times since its last update. Switch it off and on again, then try again.";
     case "loader_failed_here":
       return "This updater didn't start on this lamp, and this firmware file has no other one. The lamp keeps running. Try again with the next firmware version.";
+    case "no_marker":
+      return "The updater in this firmware file doesn't fit this lamp. The lamp keeps running. Try again with the newest firmware version.";
     default:
       return `The lamp couldn't be prepared: ${code}. It keeps running as it is.`;
   }
@@ -153,8 +157,10 @@ export async function prepareUpdater(dev: OtaDevice, pkgs: LoaderPackages, opts:
     await writeLoader(dev, back!, opts);
     return "earlier";
   } catch (e) {
-    // The lamp takes the earlier one whenever it has no proven newer one.
-    if (e instanceof OtaError && e.code === "no_marker") return "working";
+    // The lamp takes the marked one whenever it has no proven newer one. Refusing an unmarked
+    // one says nothing about the updater in place.
+    const marked = (parseManifest(splitLoaderPackage(back!).manifest).flags & FLAG_PUBLISHED) !== 0;
+    if (marked && e instanceof OtaError && e.code === "no_marker") return "working";
     throw e;
   }
 }

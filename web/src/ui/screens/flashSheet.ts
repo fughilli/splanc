@@ -1018,7 +1018,7 @@ function renderPrepare(
         which === "new"
           ? "Now it can be updated. It first checks its new updater; the light goes off for about 8 seconds."
           : which === "earlier"
-            ? "Now it can be updated, with its earlier updater. The light may go off for a few seconds while the lamp checks it."
+            ? "Now it can be updated, with its earlier updater."
             : "This lamp already has a newer updater that works. Now it can be updated.";
       sheet.body.append(
         Button({ label: "Update now", variant: "primary", block: true, onClick: () => void startOtaUpdate(sheet, index, entry, client) }),

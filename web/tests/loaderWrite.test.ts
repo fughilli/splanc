@@ -207,8 +207,13 @@ test("a lamp with a proven newer updater refuses the earlier one: nothing left t
   const lamp = new Lamp();
   lamp.failedHere = 2;
   lamp.noMarker = 1;
-  assert.equal(await prepareUpdater(lamp, { loader: loaderPkg(2), back: loaderPkg(1) }), "working");
+  assert.equal(await prepareUpdater(lamp, { loader: loaderPkg(2), back: loaderPkg(1, 7) }), "working");
   assert.deepEqual(lamp.begins, [2, 1], "asked once");
+  // Without the mark, the refusal doesn't mean that a working updater is in place.
+  const plain = new Lamp();
+  plain.failedHere = 2;
+  plain.noMarker = 1;
+  await assert.rejects(prepareUpdater(plain, { loader: loaderPkg(2), back: loaderPkg(1) }), code("no_marker"));
   // The new updater itself refused that way is an error: the file is not right for the lamp.
   const other = new Lamp();
   other.noMarker = 2;
