@@ -120,3 +120,13 @@ jobs:
             //firmware/player_app:mini_power_test //firmware/player_app:led_ceiling_test //firmware/player_app:led_output_test //firmware/player_app:led_output_paths_test //firmware/player_app:mesh_ffi_test \
             //firmware/player_app:never_pins_test //firmware/player_app:effect_store_test //firmware/player_app:kiosk_test //firmware/player_app:reply_arms_test //firmware/player:phone_client_frames_test //firmware/player:session_test \
             //firmware/loader:layout_8mb_test
+
+      # The restored brightness (#2256), and the limits of the standard C6 image.
+      - name: Brightness and limits
+        if: always()
+        run: |
+          bazel test -c opt --keep_going --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors \
+            //firmware/player/... //firmware/player_app:kept_brightness_test \
+            //firmware/player_app:kiosk_visitor_test //firmware/player_app:schedule_test //firmware/player_app:apply_at_test \
+            //firmware/player_app:boot_heap_budget_test //firmware/player_app:stack_bound_test \
+            //firmware/player_app:data_bss_test
