@@ -20,9 +20,9 @@
     "risks_mitigated": 3,
     "mitigations": 16,
     "mitigations_verified": 3,
-    "test_cases": 6492,
+    "test_cases": 6494,
     "test_cases_owned": 1103,
-    "test_cases_unowned": 5389,
+    "test_cases_unowned": 5391,
     "test_cases_quarantined": 0,
     "gaps": 166
   },
@@ -4618,7 +4618,7 @@
         "in_lane": true
       },
       "//pi/hitl/tests:hitl_test": {
-        "cases": 1892,
+        "cases": 1894,
         "owned": 231,
         "quarantined": 0,
         "owners": [
@@ -28160,6 +28160,16 @@
       "file": "pi/hitl/tests/test_fx_bench.py"
     },
     {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_lock_by_program_takes_the_last_programs_in_order",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_fx_bench::test_lock_by_program_takes_the_last_programs_in_order",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_fx_bench.py"
+    },
+    {
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_fx_bench::test_lock_summary_counts_final_verdicts_and_bad_tries",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_fx_bench::test_lock_summary_counts_final_verdicts_and_bad_tries",
@@ -32253,6 +32263,16 @@
       "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_groups_core::test_fnv1a32_matches_the_reference_vectors",
       "target": "//pi/hitl/tests:hitl_test",
       "path": "pi.hitl.tests.test_led_groups_core::test_fnv1a32_matches_the_reference_vectors",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "file": "pi/hitl/tests/test_led_groups_core.py"
+    },
+    {
+      "case": "//pi/hitl/tests:hitl_test#pi.hitl.tests.test_led_groups_core::test_groups_acceptance_compares_like_with_like",
+      "target": "//pi/hitl/tests:hitl_test",
+      "path": "pi.hitl.tests.test_led_groups_core::test_groups_acceptance_compares_like_with_like",
       "owner": null,
       "via": null,
       "status": "passed",
@@ -86100,7 +86120,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 35,
+          "line": 36,
           "symbol": "def test_intended_led_count_parses_header"
         },
         {
@@ -86109,7 +86129,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 48,
+          "line": 49,
           "symbol": "def test_intended_led_count_default_when_absent"
         },
         {
@@ -86118,7 +86138,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 58,
+          "line": 59,
           "symbol": "def test_intended_led_count_missing_file_is_default"
         },
         {
@@ -86127,7 +86147,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 63,
+          "line": 64,
           "symbol": "def test_stable_cycles_prefers_frame_window_min"
         },
         {
@@ -86136,7 +86156,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 76,
+          "line": 77,
           "symbol": "def test_stable_cycles_frame_falls_back_to_mean_without_min"
         },
         {
@@ -86145,7 +86165,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 87,
+          "line": 88,
           "symbol": "def test_stable_cycles_falls_back_to_last_tick"
         },
         {
@@ -86154,7 +86174,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 94,
+          "line": 95,
           "symbol": "def test_stable_cycles_empty_report_is_none"
         },
         {
@@ -86163,7 +86183,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 101,
+          "line": 102,
           "symbol": "def test_sample_from_encodes_fxb_and_cycles"
         },
         {
@@ -86172,7 +86192,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 117,
+          "line": 118,
           "symbol": "def test_sample_from_none_when_no_window"
         },
         {
@@ -86181,7 +86201,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 122,
+          "line": 123,
           "symbol": "def test_cpu_hz_default"
         },
         {
@@ -86190,7 +86210,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 128,
+          "line": 129,
           "symbol": "def test_assemble_bundle_schema"
         },
         {
@@ -86199,7 +86219,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 188,
+          "line": 189,
           "symbol": "def test_golden_within_margin_passes"
         },
         {
@@ -86208,7 +86228,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 196,
+          "line": 197,
           "symbol": "def test_golden_default_margin_offender"
         },
         {
@@ -86217,7 +86237,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 204,
+          "line": 205,
           "symbol": "def test_golden_per_label_margin_is_looser_for_empty"
         },
         {
@@ -86226,7 +86246,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 211,
+          "line": 212,
           "symbol": "def test_golden_missing_label_fails"
         },
         {
@@ -86235,7 +86255,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 218,
+          "line": 219,
           "symbol": "def test_golden_margin_override"
         },
         {
@@ -86244,7 +86264,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 242,
+          "line": 243,
           "symbol": "def test_floor_is_8000_cycles_50us_at_160mhz"
         },
         {
@@ -86253,7 +86273,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 248,
+          "line": 249,
           "symbol": "def test_frame_gate_rule_prefers_margin_then_floor"
         },
         {
@@ -86262,7 +86282,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 261,
+          "line": 262,
           "symbol": "def test_pr382_sweep16_layout_shift_passes_by_floor"
         },
         {
@@ -86271,7 +86291,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 276,
+          "line": 277,
           "symbol": "def test_pr382_sweep16_would_fail_without_floor"
         },
         {
@@ -86280,7 +86300,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 284,
+          "line": 285,
           "symbol": "def test_real_regression_on_big_effect_still_fails"
         },
         {
@@ -86289,7 +86309,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 296,
+          "line": 297,
           "symbol": "def test_sweep16_beyond_floor_still_fails"
         },
         {
@@ -86298,7 +86318,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 303,
+          "line": 304,
           "symbol": "def test_floor_defaults_when_golden_has_none"
         },
         {
@@ -86307,7 +86327,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 313,
+          "line": 314,
           "symbol": "def test_committed_goldens_carry_the_floor"
         },
         {
@@ -86316,7 +86336,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 332,
+          "line": 333,
           "symbol": "def test_report_lines_name_the_rule_and_stay_ingest_parseable"
         },
         {
@@ -86325,7 +86345,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 366,
+          "line": 367,
           "symbol": "def test_bundle_to_golden_roundtrips"
         },
         {
@@ -86334,7 +86354,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_fx_bench.py",
-          "line": 387,
+          "line": 388,
           "symbol": "def test_assemble_bundle_omits_absent_optionals"
         }
       ]
