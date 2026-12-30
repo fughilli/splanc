@@ -52,6 +52,7 @@
 // this P4 carries (the first 4 bytes of each ELF SHA-256).
 p4h::LinkView link_c6_view();
 void link_c6_images(uint8_t running[4], uint8_t carried[4]);
+void link_c6_try_again();
 
 // Arduino's initArduino() marks a pending app valid at boot unless this says the app
 // will decide later. It will: ota_app_poll, once healthy.
@@ -705,6 +706,7 @@ int on_finish(uint8_t *out, size_t cap) {
   }
   // Cleared by the new image once it proves healthy; a rollback finds it still set.
   g_ota.putString("pending", g_next->label);
+  link_c6_try_again();  // the user asked: an old C6 front end gets its tries again
   forget_job();
   set_last("installed");
   g_error = nullptr;
@@ -766,6 +768,8 @@ void ota_app_boot() {
 }
 
 bool ota_app_pending() { return g_pending; }
+// This image is confirmed and nothing is being installed: the C6 may be updated now.
+bool ota_app_idle() { return !g_pending && !ota_session_active() && g_restart_at == 0; }
 
 void ota_app_poll(bool render_alive, bool, bool, bool) {
   work_release_idle();

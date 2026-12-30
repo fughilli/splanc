@@ -8999,6 +8999,12 @@ extern "C" void lm_link_identity(const char *mac, const char *name) {
 static uint32_t g_fe_bits = 0;
 static uint8_t g_fe_sha4[4] = {};
 static bool g_fe_known = false, g_fe_current = true;
+// The lamp is about to update it (link_transport.cpp older_update_poll): "fe_update" in place
+// of "fe_stale", which tells people it couldn't be updated.
+static bool g_fe_update_due = false;
+// With "fe_stale": this board has no way in for the P4 ("fe_usb"), so the next firmware
+// update won't bring it either.
+static bool g_fe_usb_only = false;
 
 static void frontend_features_apply() {
   const bool mesh = g_fe_bits & 1;  // LK_FE_MESH
@@ -9010,7 +9016,10 @@ static void frontend_features_apply() {
   int n = snprintf(f, sizeof f, "%s", gw ? "mesh,mesh_gw" : mesh ? "mesh" : "");
   if (g_fe_known) {
     n += snprintf(f + n, sizeof f - n, "%sfe:%02x%02x%02x%02x%s", n ? "," : "", g_fe_sha4[0], g_fe_sha4[1],
-                  g_fe_sha4[2], g_fe_sha4[3], g_fe_current ? "" : ",fe_stale");
+                  g_fe_sha4[2], g_fe_sha4[3], g_fe_current      ? ""
+                  : g_fe_update_due ? ",fe_update"
+                  : g_fe_usb_only   ? ",fe_stale,fe_usb"
+                                    : ",fe_stale");
   }
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(f), strlen(f));
@@ -9028,6 +9037,25 @@ extern "C" void lm_link_frontend_features(uint32_t bits) {
   frontend_features_apply();
   Log().printf("[player] front end features 0x%02x: mesh %s gateway %s\n", (unsigned)bits, mesh ? "on" : "off",
                gw ? "on" : "off");
+}
+
+extern "C" void lm_link_frontend_update_due(bool due) {
+  if (g_fe_update_due == due) return;
+  g_fe_update_due = due;
+  frontend_features_apply();
+}
+
+extern "C" void lm_link_frontend_usb_only(bool usb_only) {
+  if (g_fe_usb_only == usb_only) return;
+  g_fe_usb_only = usb_only;
+  frontend_features_apply();
+}
+
+extern "C" bool lm_link_schedule_quiet(uint32_t ms) {
+  if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return false;
+  const bool quiet = lm_sched_quiet(ms);
+  xSemaphoreGive(player_mutex);
+  return quiet;
 }
 
 extern "C" void lm_link_frontend_image(const uint8_t *sha4, int current) {

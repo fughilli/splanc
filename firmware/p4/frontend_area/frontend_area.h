@@ -162,4 +162,32 @@ inline bool for_each_chunk(uint32_t len, uint8_t *buf, uint32_t cap, Read read, 
   return true;
 }
 
+// The first place in `p[0..n)` holding `len` bytes of `what`, or nullptr.
+inline const uint8_t* find(const uint8_t* p, size_t n, const char* what, size_t len) {
+  for (const uint8_t* end = p + n; (size_t)(end - p) >= len;) {
+    p = static_cast<const uint8_t*>(memchr(p, what[0], (size_t)(end - p) - len + 1));
+    if (!p) return nullptr;
+    if (memcmp(p, what, len) == 0) return p;
+    p++;
+  }
+  return nullptr;
+}
+
+// The length of the bundle (c6_bundle.py) starting at `p`, from its own table, or 0 when there
+// is none, or not all of it within `room`.
+inline size_t bundle_length(const uint8_t* p, size_t room) {
+  if (room < 40 || memcmp(p, "C6B1", 4) != 0) return 0;
+  uint32_t count;
+  memcpy(&count, p + 4, 4);
+  if (count == 0 || count > 16) return 0;
+  uint64_t len = 40 + (uint64_t)count * 28;
+  if (len > room) return 0;
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t z;
+    memcpy(&z, p + 40 + i * 28 + 8, 4);
+    len += z;
+  }
+  return len <= room ? (size_t)len : 0;
+}
+
 }  // namespace fe_area
