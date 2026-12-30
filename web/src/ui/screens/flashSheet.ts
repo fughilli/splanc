@@ -1014,7 +1014,7 @@ function renderPrepare(
       fill.classList.add("flash-bar-fill--done");
       status.textContent = "✓ The lamp is prepared";
       status.classList.add("flash-status--ok");
-      keepOn.textContent = "Now it can be updated. It first checks its new updater and goes dark for a few seconds.";
+      keepOn.textContent = "Now it can be updated. It first checks its new updater; the light goes off for about 8 seconds.";
       sheet.body.append(
         Button({ label: "Update now", variant: "primary", block: true, onClick: () => void startOtaUpdate(sheet, index, entry, client) }),
         back,

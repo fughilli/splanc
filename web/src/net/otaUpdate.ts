@@ -477,8 +477,8 @@ export function timedOut(e: unknown): boolean {
 /** Refusal "loader_unproven": no usable updater is in place (net/loaderWrite.ts puts one there). */
 export const LOADER_UNPROVEN_TEXT =
   "Finish preparing this lamp first. Its updater, which installs new firmware, isn't ready yet. The lamp keeps running meanwhile.";
-/** The lamp starts a newly written updater once, for a few seconds, before it relies on it. */
-export const PROVING_TEXT = "Checking the lamp's updater, back in a few seconds.";
+/** The lamp starts a newly written updater once before it relies on it: 8.0 s without light, measured on four C6 boards. */
+export const PROVING_TEXT = "Checking the lamp's new updater. The light goes off for about 8 seconds.";
 
 /** What the user reads for a lamp's refusal (OtaStatus.error); a code without a text is shown
  * as it is. */
