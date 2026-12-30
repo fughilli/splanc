@@ -178,6 +178,20 @@ class BareGate(Gate):
         link = WssLink(self)
         await link.open(time.monotonic() + 120)
         try:
+            if self.args.older_pkg:
+                # Below the version the image was built as: refused, allow_downgrade or not.
+                old_manifest, _i, _m2 = oc.split_package(open(self.args.older_pkg, "rb").read())
+                try:
+                    st = await oc.rpc(
+                        link,
+                        oc.client(
+                            ota_begin=oc.pb.OtaBegin(manifest=old_manifest, allow_downgrade=True)
+                        ),
+                    )
+                    out["wifi_older_refused"] = (False, f"accepted: {oc.status_dict(st)}")
+                    await oc.rpc(link, oc.client(ota_abort=oc.pb.OtaAbort()))
+                except oc.OtaError as e:
+                    out["wifi_older_refused"] = ("downgrade" in str(e), str(e)[:200])
             st = await oc.rpc(
                 link, oc.client(ota_begin=oc.pb.OtaBegin(manifest=manifest, allow_downgrade=False))
             )
@@ -251,7 +265,10 @@ class BareGate(Gate):
         p = self.res.ssh(cmd, capture=True, timeout=1500 + PROVISION_LOCK_WAIT_S)
         out = (p.stdout or "").strip()
         self.save("ble-exchange.log", out[-20000:] + "\n" + (p.stderr or "")[-20000:])
-        ph.note(f"Bluetooth exchange took {time.monotonic() - t0:.0f} s")
+        took = time.monotonic() - t0
+        ph.note(f"Bluetooth exchange took {took:.0f} s")
+        # A real update must fit well inside the 60 min an update may hold off the trial.
+        ph.check("ble_update_time", took * 3 < 3600, f"{took:.0f} s for {m.size} B, x3 < 3600 s")
         try:
             r = json.loads(out.splitlines()[-1])
         except (ValueError, IndexError):
@@ -349,7 +366,42 @@ class BareGate(Gate):
         ph.check("read_back_p4", ok, f"want build {self.args.cleanup_commit[:8]} on the console")
         fe = C6_UP_RE.findall(flog)
         ph.check("read_back_c6", bool(fe), f"C6 front end up, image {fe[-1:] or '?'}")
+        # The update recorded 999.0.0 as the installed version; the whole-chip erase above takes
+        # NVS with it. Read back that no version is recorded (app_version 0, USB-flashed).
+        if self.ble_addr:
+            st = self._ble_ota_status()
+            ph.check(
+                "read_back_no_recorded_version",
+                st is not None and st.app_version == 0,
+                f"app_version {st.app_version if st is not None else '?'}",
+            )
         return ph
+
+    def _ble_ota_status(self):
+        from server import proto_wire
+
+        frames = [
+            proto_wire.encode_client(
+                {"type": "hello", "client": "hitl-p4-bare", "appVersion": "1"}
+            ),
+            oc.client(get_ota_status=oc.pb.GetOtaStatus()),
+        ]
+        b64 = ",".join(base64.b64encode(x).decode("ascii") for x in frames)
+        p = self.res.ssh(
+            f"PYTHONPATH={self.res.tmp} python3 {self.res.tmp}/hitl_ble_player.py exchange "
+            f"--frames-b64 {b64} --timeout 60 --lock-wait {PROVISION_LOCK_WAIT_S:g} "
+            f"--max-link-losses {MAX_LINK_LOSSES} --address {self.ble_addr}",
+            capture=True,
+            timeout=300 + PROVISION_LOCK_WAIT_S,
+        )
+        out = (p.stdout or "").strip()
+        self.save("ble-cleanup-status.log", out[-5000:] + "\n" + (p.stderr or "")[-5000:])
+        try:
+            r = json.loads(out.splitlines()[-1])
+            dec = [oc.server(base64.b64decode(x)) for x in r.get("replies_b64") or []]
+        except (ValueError, IndexError):
+            return None
+        return next((m for a, m in dec if a == "ota_status"), None)
 
     async def _kiosk_off(self) -> None:
         self._c = None
@@ -407,7 +459,8 @@ def parse_args(argv=None):
     ap.add_argument("--device", default=os.environ.get("HITL_DEVICE"))
     ap.add_argument("--normal-tar", required=True)
     ap.add_argument("--crash-tar", required=True)
-    ap.add_argument("--update-pkg", required=True)
+    ap.add_argument("--update-pkg", required=True, help="esp32p4_player_c6_ota_test_next.ota")
+    ap.add_argument("--older-pkg", help="a package below the build's version (refused in bare)")
     ap.add_argument("--cleanup-tar", required=True)
     ap.add_argument("--cleanup-version", default="1.19.5")
     ap.add_argument("--cleanup-commit", default="5cace5a7c5")
