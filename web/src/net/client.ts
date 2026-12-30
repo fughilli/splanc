@@ -3309,7 +3309,10 @@ export class LedMapperClient {
           this.events.onServerError?.("mesh", err);
         }
         for (const fn of this.meshSubs) fn(info.result);
-        if (!this.waiters.has("mesh")) return;
+        // Never the answer to a get_mesh or mesh_admin in flight: those get a state or an
+        // admin answer. Taken as one, it emptied meshState, and the next whole-mesh change
+        // went to the connected fixture alone.
+        return;
       }
     }
     if ((msg.type as string) === "kiosk_status") {
