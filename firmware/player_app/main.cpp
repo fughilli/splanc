@@ -7675,7 +7675,8 @@ static bool safe_fault_armed(uint8_t kind) {
 }
 static void safe_fault_at(uint8_t kind) {
   if (!safe_fault_armed(kind)) return;
-  Serial.printf("[safe] fault %u\n", (unsigned)kind);
+  Serial.printf("[safe] fault %u\n", (unsigned)kind);  // direct: the log task stops with the fault
+  Serial.flush();
   delay(100);
   if (kind == kSafeFaultHang) {
     portDISABLE_INTERRUPTS();
@@ -7708,10 +7709,10 @@ static void safe_console(const char *a, size_t n) {
     }
     prefs.putString("ssid", ssid);
     prefs.putString("pass", pass);
-    Serial.printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
+    Log().printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
   }
   if (strncasecmp(a, "SSID ", 5) == 0) prefs.putString("ssid", a + 5);
-  Serial.printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
+  Log().printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
                 (unsigned)prefs.getUChar("sf_kind", 0), (int)prefs.getInt("hw_len0", 0));
 }
 #endif
@@ -8020,7 +8021,7 @@ static void tx_atten_begin() {
   g_tx_atten_db = (uint8_t)(db > kTxAttenMaxDb ? kTxAttenMaxDb : db);
   uint32_t pwr = 0;
   if (!tx_atten_set(&pwr)) return;
-  Serial.printf("[wifi] TXATTEN %u dB from %s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
+  Log().printf("[wifi] TXATTEN %u dB from %s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
                 kTxAttenPath, (unsigned)pwr);
 }
 
@@ -8123,10 +8124,10 @@ void netstack_console_hook(const char *line, size_t len) {
     int32_t k = lm_kiosk_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
                                  reinterpret_cast<uint8_t *>(kr), sizeof kr);
     if (k < 0) {
-      Serial.printf("[kiosk] console: kiosk off | kiosk status\n");
+      Log().printf("[kiosk] console: kiosk off | kiosk status\n");
       return;
     }
-    Serial.printf("%s\n", kr);
+    Log().printf("%s\n", kr);
     poll_kiosk_config();  // persist an "off" now
     return;
   }
@@ -8183,7 +8184,7 @@ void netstack_console_hook(const char *line, size_t len) {
     if (len >= 14 && strncasecmp(line + 11, "NOW", 3) == 0) lm_sntp_poll_now(esp_timer_get_time());
     size_t k = lm_sntp_status_line(esp_timer_get_time(), reinterpret_cast<uint8_t *>(sl), sizeof sl);
     xSemaphoreGive(player_mutex);
-    Serial.printf("%s\n", k > 0 ? sl : "[sntp] console: CLOCK SNTP | CLOCK SNTP NOW");
+    Log().printf("%s\n", k > 0 ? sl : "[sntp] console: CLOCK SNTP | CLOCK SNTP NOW");
     return;
   }
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -8194,12 +8195,12 @@ void netstack_console_hook(const char *line, size_t len) {
     unsigned unit = 0, bit = 26;
     sscanf(line + 12, "%u %u", &unit, &bit);
     if (unit > 1 || bit < 1 || bit > 51) {
-      Serial.printf("[mono] console: CLOCK DAMAGE <0|1> <1..51>\n");
+      Log().printf("[mono] console: CLOCK DAMAGE <0|1> <1..51>\n");
       return;
     }
     const uint64_t before = cw::read_unit((int)unit);
     cw::load_unit((int)unit, before & ((1ull << bit) - 1));
-    Serial.printf("[mono] damage unit=%u bit=%u %llx->%llx\n", unit, bit,
+    Log().printf("[mono] damage unit=%u bit=%u %llx->%llx\n", unit, bit,
                   (unsigned long long)before, (unsigned long long)(before & ((1ull << bit) - 1)));
     return;
   }
@@ -8209,7 +8210,7 @@ void netstack_console_hook(const char *line, size_t len) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       lm_clock_save(g_clock_carry);
       xSemaphoreGive(player_mutex);
-      Serial.printf("[clock] restarting (soft reset)\n");
+      Serial.printf("[clock] restarting (soft reset)\n");  // direct: flushed before the restart
       Serial.flush();
       lm_planned_restart();
     }
@@ -8217,7 +8218,7 @@ void netstack_console_hook(const char *line, size_t len) {
     xSemaphoreTake(player_mutex, portMAX_DELAY);
     size_t k = lm_clock_status_line(reinterpret_cast<uint8_t *>(cl), sizeof cl);
     xSemaphoreGive(player_mutex);
-    Serial.printf("%s\n", k > 0 ? cl : "[clock] console: CLOCK STATUS | CLOCK RESTART");
+    Log().printf("%s\n", k > 0 ? cl : "[clock] console: CLOCK STATUS | CLOCK RESTART");
     return;
   }
   // "POWER ON|OFF|TOGGLE|STATUS [INSTANT]" (power_ffi.rs): the HITL / USB path.
@@ -8227,7 +8228,7 @@ void netstack_console_hook(const char *line, size_t len) {
     int32_t k = lm_power_console(reinterpret_cast<const uint8_t *>(line) + 6, len - 6, millis(),
                                  reinterpret_cast<uint8_t *>(pr), sizeof pr);
     xSemaphoreGive(player_mutex);
-    Serial.printf("%s\n", k < 0 ? "[power] console: POWER ON|OFF|TOGGLE|STATUS [INSTANT]" : pr);
+    Log().printf("%s\n", k < 0 ? "[power] console: POWER ON|OFF|TOGGLE|STATUS [INSTANT]" : pr);
     return;
   }
 #if defined(LM_BOARD_ID)
@@ -8239,11 +8240,11 @@ void netstack_console_hook(const char *line, size_t len) {
       (len == 5 || line[5] == ' ' || line[5] == '\r')) {
     lm_board::Board want = g_board;
     if (len > 6 && !lm_board::parse(line + 6, len - 6, &want)) {
-      Serial.printf("[board] console: BOARD [xiao-c6|default] (now %s)\n", lm_board::name(g_board));
+      Log().printf("[board] console: BOARD [xiao-c6|default] (now %s)\n", lm_board::name(g_board));
       return;
     }
     if (want == g_board) {
-      Serial.printf("[board] %s (active)\n", lm_board::name(g_board));
+      Log().printf("[board] %s (active)\n", lm_board::name(g_board));
       return;
     }
     if (want == lm_board::Board::kDefault) {
@@ -8252,7 +8253,7 @@ void netstack_console_hook(const char *line, size_t len) {
       prefs.putString("board", lm_board::name(want));
     }
     board_apply_live(want);
-    Serial.printf("[board] %s applied (saved for the next boot)\n", lm_board::name(want));
+    Log().printf("[board] %s applied (saved for the next boot)\n", lm_board::name(want));
     return;
   }
 #endif
@@ -8262,13 +8263,15 @@ void netstack_console_hook(const char *line, size_t len) {
     return;
   }
 #endif
+  // Console answers go through Log(): a direct Serial.printf is dropped whole when the USB
+  // buffer is full (the netstack build's TX timeout is 0), and the asker waits in vain.
   // "WIFI TXATTEN [<dB> [temp]]": the TX power cap, persisted (kTxAttenPath), "0" = full
   // power. "temp" applies it until the next reset without touching the persisted value, so
   // a test that lifts a rig's cap can't leave the board at full power if it dies: any reset
   // (the release park, a flash, a crash) brings the rig's cap back.
   if (len >= 12 && strncasecmp(line, "WIFI TXATTEN", 12) == 0) {
 #if defined(LM_LINK)
-    Serial.printf("[wifi] TXATTEN unsupported (the radio is the link's C6)\n");
+    Log().printf("[wifi] TXATTEN unsupported (the radio is the link's C6)\n");
     return;
 #endif
     bool temp = false;
@@ -8284,12 +8287,12 @@ void netstack_console_hook(const char *line, size_t len) {
         int k = snprintf(txt, sizeof txt, "%u\n", (unsigned)db);
         bool ok = fs_ok && (db == 0 ? (remove(kTxAttenPath), true)
                                     : fs_write_file(kTxAttenPath, reinterpret_cast<uint8_t *>(txt), (size_t)k));
-        if (!ok) Serial.printf("[wifi] TXATTEN: not persisted (littlefs)\n");
+        if (!ok) Log().printf("[wifi] TXATTEN: not persisted (littlefs)\n");
       }
     }
     uint32_t pwr = 0;
     tx_atten_set(&pwr);
-    Serial.printf("[wifi] TXATTEN %u dB%s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
+    Log().printf("[wifi] TXATTEN %u dB%s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
                   temp ? " until reset" : "", (unsigned)pwr);
     return;
   }
@@ -8298,12 +8301,12 @@ void netstack_console_hook(const char *line, size_t len) {
   int32_t n = lm_wifi_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
                               reinterpret_cast<uint8_t *>(reply), sizeof reply);
   if (n < 0) {
-    Serial.printf("[wifi] console: WIFI MODE <auto|fixed|manual|offline> [cap=S] [every=S] "
+    Log().printf("[wifi] console: WIFI MODE <auto|fixed|manual|offline> [cap=S] [every=S] "
                   "[decay=H] [sparse=S] [force] | WIFI REJOIN | WIFI STATUS | WIFI SCAN | "
                   "WIFI DHCP | WIFI GIVEUP | WIFI SCANMISS <n> | WIFI TXATTEN [<dB> [temp]]\n");
     return;
   }
-  Serial.printf("%s\n", reply);
+  Log().printf("%s\n", reply);
 }
 #endif
 

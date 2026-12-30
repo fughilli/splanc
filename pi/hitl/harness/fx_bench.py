@@ -73,6 +73,7 @@ from fx_bench_core import (
     cpu_hz_of,
     golden_report_lines,
     intended_led_count,
+    lock_by_program,
     lock_summary,
     lock_summary_line,
     run_health_failure,
@@ -768,6 +769,7 @@ def run_on_hardware(args) -> dict[str, Any]:
 
     res = Reservation(server=args.server, owner=args.owner)
     res.acquire()
+    bundle: dict[str, Any] | None = None
     try:
         # WiFi: default to the rig's own provisioning AP so no external net is
         # needed (the daemon serves the creds); explicit --wifi-ssid overrides.
@@ -786,12 +788,28 @@ def run_on_hardware(args) -> dict[str, Any]:
         link = RigLink(res, ssid, password, args)
         link.bring_up(flash=bool(args.bundle))
         try:
-            return bundle_from(*asyncio.run(_measure(link, fit_src, held_src, args)))
+            bundle = bundle_from(*asyncio.run(_measure(link, fit_src, held_src, args)))
         finally:
             link.close()
     finally:
         res.release()  # fetches the DUT serial log
-        _log(lock_summary_line(lock_summary("\n".join(res.serial_logs.values()))))
+        serial = "\n".join(res.serial_logs.values())
+        _log(lock_summary_line(lock_summary(serial)))
+    if args.groups:
+        samples = list(bundle["fit"]) + list(bundle["heldout"])
+        locks = None
+        if not bundle["runHealth"].get("drops"):  # a reconnect loads a program again
+            locks = lock_by_program(serial, [int(x["measuredFrameCycles"]) for x in samples])
+        if locks is None:
+            _log("[groups] cache-lock lines do not match the programs: frames compared as measured")
+        for sample, lock in zip(samples, locks or []):
+            _log(f"[groups] {sample['label']}: {sample['measuredFrameCycles']} cycles, lock {lock}")
+            sample.update(
+                lockKept=lock["kept"],
+                lockedFrameCycles=lock["locked"],
+                unlockedFrameCycles=lock["unlocked"],
+            )
+    return bundle
 
 
 def run_replay(args) -> dict[str, Any]:

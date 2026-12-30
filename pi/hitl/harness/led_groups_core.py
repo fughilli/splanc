@@ -361,18 +361,56 @@ def per_led(sample: dict) -> float | None:
     return fr / leds if leds > 0 and fr > 0 else None
 
 
+def _same_lock(test: dict, base: dict) -> tuple[list[dict] | None, str]:
+    """(test, base) as frames with the same cache-lock state, and how; the first is None when
+    they cannot be compared. The program that lost the lock had locked frames before: the best
+    of them (`lockedFrameCycles`) is within 0.5 % of what a kept lock measures. As the best of
+    several it can favour a test program that lost the lock, by up to 12 cycles per LED. When
+    that one never had a good locked frame, its unlocked frame is held against the base's
+    unlocked one, which the lamp reads a little low, so that errs towards a failure. The other
+    way round it would err towards a pass, so there is no verdict."""
+    if "lockKept" not in test or "lockKept" not in base:
+        return [test, base], ""
+    if test["lockKept"] == base["lockKept"]:
+        # Both dropped: a frame without the lock varies by 2 % from build to build and program
+        # to program, the best locked ones do not.
+        if test["lockKept"] or not (test["lockedFrameCycles"] and base["lockedFrameCycles"]):
+            return [test, base], ""
+        pair = [{**p, "measuredFrameCycles": p["lockedFrameCycles"]} for p in (test, base)]
+        return pair, "both by their best locked frame, the locks were dropped"
+    lost = base if test["lockKept"] else test
+    if lost.get("lockedFrameCycles"):
+        locked = {**lost, "measuredFrameCycles": lost["lockedFrameCycles"]}
+        how = f"{lost['label']} by its best locked frame, the lock was dropped"
+        return ([test, locked] if lost is base else [locked, base]), how
+    if lost is test and base.get("unlockedFrameCycles"):
+        base = {**base, "measuredFrameCycles": base["unlockedFrameCycles"]}
+        return [test, base], "both without the cache lock"
+    return None, f"{lost['label']} never ran well with the cache lock, nothing to compare"
+
+
 def groups_acceptance(samples: Sequence[dict]) -> dict:
     """The groups bench verdict from its samples (by label grp_base, grp_memo,
     grp_helper_base, grp_helper): G1 = grp_memo <= grp_base + max(3%, 15 cycles) per LED;
-    G2 = grp_helper <= grp_helper_base + 60 cycles per LED. A missing sample FAILS."""
-    by = {s.get("label"): per_led(s) for s in samples}
+    G2 = grp_helper <= grp_helper_base + 60 cycles per LED. A missing sample FAILS.
+
+    A C6 frame costs about 8 % less with the cache lock, and the lamp may keep the lock for one
+    program of a pair and drop it for the other. That difference is the lock's, not the
+    groups', so such a pair is compared by `_same_lock`. Same limits."""
+    raw = {s.get("label"): s for s in samples}
     rows = []
     ok = True
     for name, test, base, allow in (
         ("G1", "grp_memo", "grp_base", lambda b: max(G1_PCT * b, G1_MIN_CYCLES)),
         ("G2", "grp_helper", "grp_helper_base", lambda b: G2_CYCLES),
     ):
-        t, b = by.get(test), by.get(base)
+        pair = [raw.get(test) or {}, raw.get(base) or {}]
+        pair, how = _same_lock(*pair)
+        if pair is None:
+            rows.append({"gate": name, "ok": False, "why": how})
+            ok = False
+            continue
+        t, b = per_led(pair[0]), per_led(pair[1])
         if t is None or b is None:
             rows.append(
                 {"gate": name, "ok": False, "why": f"missing {test if t is None else base}"}
@@ -392,6 +430,7 @@ def groups_acceptance(samples: Sequence[dict]) -> dict:
                 "base_per_led": round(b, 1),
                 "delta": round(t - b, 1),
                 "limit_per_led": round(limit, 1),
+                "how": how,
             }
         )
     return {"ok": ok, "gates": rows}
@@ -406,7 +445,8 @@ def acceptance_lines(acc: dict) -> list[str]:
         out.append(
             f"[groups] {r['gate']} {'PASS' if r['ok'] else 'FAIL'}: {r['test']} "
             f"{r['test_per_led']} cy/LED vs {r['base']} {r['base_per_led']} "
-            f"(+{r['delta']}, limit {r['limit_per_led']})"
+            f"({r['delta']:+}, limit {r['limit_per_led']})"
+            + (f", {r['how']}" if r.get("how") else "")
         )
     out.append(f"RESULT fx_bench_groups verdict={'PASS' if acc['ok'] else 'FAIL'}")
     return out

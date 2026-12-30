@@ -258,3 +258,46 @@ def test_groups_acceptance_missing_sample_fails():
     assert not acc["ok"]
     assert acc["gates"][1] == {"gate": "G2", "ok": False, "why": "missing grp_helper"}
     assert core.per_led({"ledCount": 0, "measuredFrameCycles": 5}) is None
+
+
+def _locked(label, frame, kept, unlocked, locked):
+    lock = {"lockKept": kept, "unlockedFrameCycles": unlocked, "lockedFrameCycles": locked}
+    return {**_s(label, frame / 256), **lock}
+
+
+def test_groups_acceptance_compares_like_with_like():
+    """Board figures: the lamp kept the lock for grp_helper_base and dropped it for grp_helper."""
+    g1 = [
+        _locked("grp_base", 406495, True, 436348, 406138),
+        _locked("grp_memo", 397534, True, 430762, 397395),
+    ]
+    base = _locked("grp_helper_base", 573394, True, 621542, 573390)
+    acc = core.groups_acceptance([*g1, base, _locked("grp_helper", 614304, False, 589554, 557960)])
+    assert acc["ok"]
+    assert acc["gates"][1]["delta"] == -60.3  # as with both locked: about -61
+    assert "best locked frame" in core.acceptance_lines(acc)[1]
+
+    def g2(test, base=base):
+        return core.groups_acceptance([*g1, base, test])["gates"][1]
+
+    # 130 cycles per LED more in the group code fail in every state of the lock.
+    more = 130 * 256
+    unlocked_base = _locked("grp_helper_base", 628614, False, 621542, 573390)
+    assert not g2(_locked("grp_helper", 557491 + more, True, 589554 + more, 557400 + more))["ok"]
+    assert not g2(_locked("grp_helper", 614304 + more, False, 589554 + more, 557960 + more))["ok"]
+    assert not g2(_locked("grp_helper", 613496 + more, False, 1, 0), unlocked_base)["ok"]
+    assert not g2(_locked("grp_helper", 601328, False, 1, 557400 + more), unlocked_base)["ok"]
+    assert not g2(_locked("grp_helper", 557491 + more, True, 1, 1), unlocked_base)["ok"]
+    # The test program never had a good locked frame: both without the lock.
+    row = g2(_locked("grp_helper", 612436, False, 597144, 0))
+    assert row["ok"] and row["how"] == "both without the cache lock"
+    assert not g2(_locked("grp_helper", 612436 + more, False, 597144 + more, 0))["ok"]
+    # Nor had the base: comparing would hide a slow test program.
+    row = g2(
+        _locked("grp_helper", 557491, True, 589554, 557400),
+        {**unlocked_base, "lockedFrameCycles": 0},
+    )
+    assert not row["ok"] and "nothing to compare" in row["why"]
+    # Without the lock's own figures the measured ones are compared, as before.
+    plain = [_s(x["label"], x["measuredFrameCycles"] / 256) for x in (*g1, base)]
+    assert not core.groups_acceptance([*plain, _s("grp_helper", 614304 / 256)])["ok"]
