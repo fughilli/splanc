@@ -410,7 +410,8 @@ pub enum Chance {
     Overdue,
 }
 
-/// (c) is off until the dark time of a visit is measured on the boards.
+/// (c) stays off: measured at 8 s dark, a visit nobody asked for while a look runs breaks
+/// "effects keep running"; (b) already keeps an unproven loader from blocking an update.
 pub const OVERDUE_ENABLED: bool = false;
 pub const OVERDUE_MS: u64 = 24 * 3600 * 1000;
 /// Automatic visits without an answer (neither `ldr_up` nor `ldr_fail`) per written loader;
