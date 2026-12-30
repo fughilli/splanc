@@ -35,7 +35,9 @@ unsafe extern "C" fn h_free(p: *mut c_void) {
     dealloc(base, Layout::from_size_align(n + ALIGN, ALIGN).unwrap());
 }
 unsafe extern "C" fn h_lock(_: bool) {}
-unsafe extern "C" fn h_started() {}
+unsafe extern "C" fn h_started() -> bool {
+    true
+}
 unsafe extern "C" fn h_bus_ensure() -> bool {
     true
 }

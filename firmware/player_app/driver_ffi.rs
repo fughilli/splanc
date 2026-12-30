@@ -72,8 +72,9 @@ pub struct LmDrvHost {
     pub lock: Option<unsafe extern "C" fn(take: bool)>,
     /// A driver was loaded (called with the driver lock held): start the
     /// driver task if it isn't running. It exits by itself once
-    /// [`lm_drv_poll`] reports no driver.
-    pub started: Option<unsafe extern "C" fn()>,
+    /// [`lm_drv_poll`] reports no driver. false: no memory for the task, so nothing would
+    /// poll the driver: it is given back and the submit refused.
+    pub started: Option<unsafe extern "C" fn() -> bool>,
     /// The driver UART (uart_* intrinsics, UART_DEV's registers): `uart_write(reg,
     /// val)` -> the register write's result (1 = done; for reg 1, the echo matched);
     /// `uart_read(reg)` -> a byte / count, or -1 (timeout, closed). None: no UART.
@@ -863,15 +864,16 @@ pub(crate) unsafe fn handle_submit_driver(frame: &[u8], out: *mut u8, out_cap: u
         if let Err((code, message)) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
             return super::encode_reply(&fx_error(code, message), out, out_cap);
         }
+        if (*addr_of!(HOST)).started.is_some_and(|f| !f()) {
+            free_driver();
+            return super::encode_reply(&fx_error("no_memory", "not enough heap for the driver task"), out, out_cap);
+        }
         let name = m.name().as_bytes();
         let n = name.len().min(32);
         *addr_of_mut!(DRV_NAME) = [0; 32];
         (*addr_of_mut!(DRV_NAME))[..n].copy_from_slice(&name[..n]);
         DRV_NAME_LEN = n as u8;
         DRV_HASH = fnv1a(m.fxb());
-        if let Some(f) = (*addr_of!(HOST)).started {
-            f();
-        }
     }
     handle_get_driver_state(out, out_cap)
 }
