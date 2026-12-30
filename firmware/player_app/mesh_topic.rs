@@ -379,7 +379,9 @@ fn prefixed<'a>(t: &Topics, name: &[u8], buf: &'a mut [u8; topic::NAME_MAX]) -> 
 #[inline(never)]
 pub(crate) fn tx(m: &mut Mesh, now_us: i64) {
     apply_settings(st!(m));
-    if !st!(m).pacer.slot_open(now_us) || !m.stack.membership.is_member() {
+    // On a look at another channel (camp.rs) nobody of the group hears it: the slot stays open, and
+    // the newest values go out once this lamp is back (a tap is a counter, so none is lost).
+    if !st!(m).pacer.slot_open(now_us) || !m.stack.membership.is_member() || m.stack.camp.looking() {
         return;
     }
     // The IMU (or synthetic values).

@@ -110,6 +110,18 @@ inline uint32_t first_scan_gap_ms(uint32_t policy_gap_ms, bool boot_scan_missed)
   return boot_scan_missed && policy_gap_ms != 0xFFFFFFFFu ? 0 : policy_gap_ms;
 }
 
+// Whether a lamp in a mesh may look for the mesh's channel now (mesh-discovery-invite.md
+// §18.5): it has no network to join, or its network has been unseen for kMeshSearchAfterS and
+// the last sweep missed it too. The router keeps its place: its sweeps go on as scheduled, and
+// the first one that sees it ends this. Never while an Improv client waits for its join.
+constexpr uint32_t kMeshSearchAfterS = 60;
+inline bool mesh_search_wanted(bool creds_ready, bool authenticating, bool ap_seen, bool improv_waiting,
+                               uint32_t unseen_s) {
+  if (improv_waiting) return false;
+  if (!creds_ready) return true;
+  return authenticating && !ap_seen && unseen_s >= kMeshSearchAfterS;
+}
+
 // When to start the next background scan. due() is polled every loop pass with the
 // current need and the gap to wait before the first scan of it (policy_delay_ms(…, 0, …)):
 // a need that just appeared waits that long (the boot scan, or a fresh provision's latch,

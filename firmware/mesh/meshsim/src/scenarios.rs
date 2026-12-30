@@ -5252,6 +5252,114 @@ fn an_invited_member_camps_and_follows_the_mesh_to_a_new_channel() {
     assert_eq!(w.nodes[2].stack.camp.stats.sweeps, 0, "no sweep needed after the reboot");
 }
 
+/// A lamp the app added without Wi-Fi (design §18.5): the gateway is on its router's channel,
+/// the lamp on another, and it finds the mesh within the search's bound. It stays a lamp that
+/// may join a router.
+#[test]
+fn a_lamp_without_a_router_finds_the_mesh_on_its_channel() {
+    use splanc_mesh::camp::{CAMP_LOST_US, HOME_DWELL_US, SWEEP_DWELL_US};
+    let promise = (CAMP_LOST_US + HOME_DWELL_US + 12 * SWEEP_DWELL_US) / 1_000 + 1_000;
+    for to in [1u8, 6, 11, 13] {
+        let mut w = room(3, 53 + to as u64);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("all sync");
+        for i in 0..2 {
+            w.nodes[i].radio_ch = to;
+            w.nodes[i].stack.set_channel(to);
+        }
+        let own = if to == 6 { 1 } else { 6 };
+        w.nodes[2].radio_ch = own;
+        w.nodes[2].stack.set_channel(own);
+        w.run_ms(20_000);
+        let sent = control(&mut w, 0x5d00, Targets::All);
+        w.run_ms(3_000);
+        assert!(!w.nodes[2].controls().iter().any(|c| c.2 == 0x5d00), "on another channel it hears nothing (sent at {sent})");
+        w.nodes[2].stack.search = true;
+        let ms = w.run_until(40_000, |w| w.air.chan(w.nodes[2].index) == to && w.nodes[2].stack.membership.state.is_some_and(|s| s.channel == to)).expect("found");
+        eprintln!("search: ch {own} -> {to} in {ms} ms");
+        assert!(ms <= promise, "{ms} ms, bound {promise} ms");
+        w.run_ms(3_000);
+        control(&mut w, 0x5d01, Targets::All);
+        w.run_until(3_000, |w| w.nodes[2].controls().iter().any(|c| c.2 == 0x5d01)).expect("controls reach it");
+        assert!(!w.nodes[2].stack.membership.state.unwrap().camp, "not mesh-only");
+        // Its router is there again: it leaves the search and is where its AP is.
+        w.nodes[2].stack.search = false;
+        w.nodes[2].radio_ch = own;
+        w.run_ms(100);
+        assert_eq!(w.air.chan(w.nodes[2].index), own);
+    }
+}
+
+/// How often the search needs another round: the gateway stands on its router's channel, the
+/// searching lamp loses frames at random. One dwell holds about one advert, so a lost advert
+/// costs a round. `SEARCH_SEEDS` runs more of them (default 20), `SEARCH_LOSS` one loss
+/// rate in percent.
+#[test]
+fn a_search_on_a_lossy_link_finds_the_mesh_in_few_rounds() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+    let one = std::env::var("SEARCH_LOSS").ok().and_then(|s| s.parse().ok());
+    for loss in one.map_or(vec![0u32, 10, 20, 40], |l| vec![l]) {
+        let (mut times, mut rounds) = (Vec::new(), [0usize; 4]);
+        for seed in 0..seeds {
+            let mut w = room(2, 7_000 + seed);
+            let c = creds(&w);
+            form(&mut w, &[0, 1], &c, 300, 15_000);
+            let to = [1u8, 11][seed as usize % 2];
+            w.nodes[0].radio_ch = to;
+            w.nodes[0].stack.set_channel(to);
+            w.nodes[1].radio_ch = 6;
+            w.nodes[1].stack.set_channel(6);
+            w.run_ms(20_000 + (seed * 137 % 1_000) as i64);
+            w.air.link_loss(0, 1, loss as f64 / 100.0);
+            w.nodes[1].stack.search = true;
+            let ms = w.run_until(600_000, |w| w.nodes[1].stack.membership.state.is_some_and(|s| s.channel == to)).expect("found");
+            times.push(ms);
+            let d = w.nodes[1].stack.camp.stats.dwells as usize; // (12 to a round)
+            rounds[(d.saturating_sub(1) / 12).min(3)] += 1;
+        }
+        times.sort();
+        let at = |q: usize| times[(times.len() - 1) * q / 100];
+        eprintln!("loss {loss} %: {seeds} searches, rounds 1/2/3/more {rounds:?}, ms p50 {} p90 {} p95 {} p99 {} max {}", at(50), at(90), at(95), at(99), at(100));
+        if loss == 0 {
+            assert_eq!(rounds[0], seeds as usize, "nothing lost: the first round finds it");
+        }
+    }
+}
+
+/// Every lamp's router is gone and each last was on a channel of its own: they all search and
+/// all end up together. A lamp that searches never pulls one that hears its mesh away.
+#[test]
+fn lamps_that_all_lost_their_router_find_each_other() {
+    let mut times = Vec::new();
+    for seed in 0..12u64 {
+        let mut w = room(3, 900 + seed);
+        let c = creds(&w);
+        form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+        for (i, ch) in [(0, 1u8), (1, 6), (2, 11)] {
+            w.nodes[i].radio_ch = ch;
+            w.nodes[i].stack.set_channel(ch);
+        }
+        w.run_ms(20_000); // (each has forgotten what the others last announced)
+        assert_eq!((0..3).map(|i| w.air.chan(w.nodes[i].index)).collect::<Vec<_>>(), [1, 6, 11]);
+        for i in 0..3 {
+            w.nodes[i].stack.search = true;
+            w.run_ms((seed * 700 % 9_000) as i64);
+        }
+        let together = |w: &World| {
+            let ch: Vec<u8> = (0..3).map(|i| w.air.chan(w.nodes[i].index)).collect();
+            ch.iter().all(|&c| c == ch[0]) && (0..3).all(|i| !w.nodes[i].stack.camp.sweeping())
+        };
+        let ms = w.run_until(400_000, together).unwrap_or_else(|| panic!("seed {seed}: never together"));
+        assert!(ms > 0, "seed {seed}: they were apart");
+        times.push(ms);
+        w.run_ms(30_000);
+        assert!(together(&w), "seed {seed}: they stay together");
+    }
+    times.sort();
+    eprintln!("three lamps, three channels: together after {times:?} ms");
+}
+
 /// Train 1227-485 mesh_invite attempt 1: the camped member's own Bluetooth connects (two,
 /// ~7 s) kept its radio deaf; the lost clock ran through them, it swept off the mesh's channel
 /// and lost every control for the rest of the phase. Its own connect is not a lost mesh: no
@@ -5319,14 +5427,399 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     w.run_ms(500);
     assert_eq!(w.air.chan(w.nodes[2].index), 6, "not camping: the device's channel");
     let t = w.local(2);
-    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.camp_step(t, true).is_none());
     assert!(w.nodes[2].stack.membership.set_camp(true));
     w.run_ms(500);
     assert_eq!(w.air.chan(w.nodes[2].index), home, "camping: the mesh channel");
     // Leaving the mesh drops camp with the state.
     w.nodes[2].stack.leave();
     let t = w.local(2);
-    assert!(w.nodes[2].stack.camp_step(t).is_none());
+    assert!(w.nodes[2].stack.camp_step(t, true).is_none());
+}
+
+/// Lamps that hear each other but are out of touch with the router get back to the mesh (§18.5):
+/// they met off it, or stayed behind together when the gateway's router moved it, with one, two
+/// or four of them beside the gateway. Every run must end on the gateway's channel.
+/// `SEARCH_SEEDS` runs a case (default 3).
+#[test]
+fn lamps_that_hear_each_other_still_find_the_mesh() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let mut bad = Vec::new();
+    for lost in [2usize, 3, 5] {
+        for beside in [false, true] {
+            for loss in [0u32, 10, 30] {
+                let (mut times, mut off) = (Vec::new(), 0);
+                for seed in 0..seeds {
+                    let mut w = room(lost + 1, 7_000 + seed);
+                    let c = creds(&w);
+                    let all: Vec<usize> = (0..=lost).collect();
+                    w.nodes[0].stack.on_router = true;
+                    form(&mut w, &all, &c, 300, 15_000);
+                    for from in 0..=lost {
+                        for to in 0..=lost {
+                            w.air.0.borrow_mut().loss[from][to] = f64::from(loss) / 100.0;
+                        }
+                    }
+                    let gw = if beside { 11 } else { 6 };
+                    for i in 0..=lost {
+                        let ch = match (i, beside) {
+                            (0, _) => gw,
+                            (_, true) => 6,
+                            _ => [1u8, 11, 3, 13, 9][i - 1],
+                        };
+                        w.nodes[i].radio_ch = ch;
+                        w.nodes[i].stack.set_channel(ch);
+                        w.nodes[i].stack.search = i > 0;
+                    }
+                    let there = |w: &World| (1..=lost).all(|i| w.nodes[i].stack.membership.state.unwrap().channel == gw && !w.nodes[i].stack.camp.sweeping());
+                    match w.run_until(400_000, there) {
+                        Some(ms) => times.push(ms / 1000),
+                        None => off += 1,
+                    }
+                }
+                times.sort();
+                let q = |p: usize| times.get(times.len().saturating_sub(1) * p / 100).copied().unwrap_or(-1);
+                eprintln!("{lost} lost, beside {beside}, {loss} % lost: {off}/{seeds} never on the mesh's channel; p50/p95/max {}/{}/{} s", q(50), q(95), q(100));
+                if off > 0 || q(100) > 300 {
+                    bad.push((lost, beside, loss, off));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "not back in 300 s (lamps, beside, loss %, runs): {bad:?}");
+}
+
+/// The router goes and comes back on the old channel: nobody leaves. A mesh that never had a
+/// router never looks around, however long it runs.
+#[test]
+fn looking_around_leaves_a_working_mesh_alone() {
+    for lamps in [2usize, 3, 5] {
+        for router in [true, false] {
+            let mut w = room(lamps, 7_100);
+            let c = creds(&w);
+            let all: Vec<usize> = (0..lamps).collect();
+            w.nodes[0].stack.on_router = router;
+            form(&mut w, &all, &c, 300, 15_000);
+            // (On the channel the mesh has: a lamp moved by hand would follow its neighbour's
+            // last advert back.)
+            let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+            for n in w.nodes.iter_mut() {
+                n.radio_ch = ch;
+                n.stack.search = true;
+            }
+            w.nodes[0].stack.on_router = false;
+            let stays = |w: &mut World, s: i64| {
+                for k in 0..s {
+                    w.run_ms(1_000);
+                    for (i, n) in w.nodes.iter().enumerate() {
+                        let now = (n.stack.membership.state.unwrap().channel, n.stack.camp.sweeping());
+                        assert_eq!(now, (ch, false), "{lamps} lamps, router {router}: lamp {i} after {k} s");
+                    }
+                }
+            };
+            stays(&mut w, 400);
+            let looks: u32 = w.nodes.iter().map(|n| u32::from(n.stack.camp.stats.scouts)).sum();
+            assert_eq!(looks > 0, router, "{lamps} lamps, router {router}: {looks} looks");
+            w.nodes[0].stack.on_router = router;
+            w.nodes[0].stack.search = !router;
+            stays(&mut w, 20);
+            if router {
+                assert!(w.nodes.iter().all(|n| n.stack.camp.contact_age(w.local(n.index), n.stack.on_router) < 4), "in touch again");
+            }
+        }
+    }
+}
+
+/// Back from a look, a lamp is heard at once, not at its next beacon: whoever streams has stopped
+/// sending to it meanwhile and waits for that (wifi_p2p.rs AWAY_AFTER). A look takes 1.0 s.
+#[test]
+fn a_lamp_back_from_a_look_says_so() {
+    let mut w = room(2, 7_200);
+    let c = creds(&w);
+    w.nodes[0].stack.on_router = true;
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+    for n in w.nodes.iter_mut() {
+        n.radio_ch = ch;
+        n.stack.search = true;
+    }
+    w.nodes[0].stack.on_router = false;
+    let me = w.nodes[1].stack.me();
+    let (mut away, mut waits) = (0i64, Vec::new());
+    for _ in 0..300_000 {
+        w.run_ms(1);
+        if w.nodes[1].stack.camp.looking() {
+            away += 1;
+        } else if away > 0 {
+            assert!((950..=1_010).contains(&away), "away for {away} ms");
+            let back = w.local(0);
+            w.run_until(1_500, |w| w.nodes[0].stack.node.net.updater.neighbours().any(|n| n.0 == me && n.2 >= back)).expect("heard");
+            waits.push((w.local(0) - back) / 1_000);
+            away = 0;
+        }
+    }
+    eprintln!("heard after {waits:?} ms");
+    assert!(waits.len() > 20 && waits.iter().all(|&t| t <= 40), "heard after {waits:?} ms");
+}
+
+/// The router's lamp goes and comes back on another channel, while something drives the group
+/// through a lamp with an app: a control every 5 s without an end (no answers), or topics at 20 a
+/// second. The looks wait for the controls, two minutes at most, and for topics not at all; every
+/// lamp gets every control, also those sent while it was away, and all are back in time.
+#[test]
+fn a_group_that_is_driven_without_end_still_gets_back() {
+    for controls in [true, false] {
+        for seed in 0..4u64 {
+            let mut w = room(4, 7_300 + seed);
+            let c = creds(&w);
+            w.nodes[3].stack.on_router = true;
+            form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+            w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("synced");
+            let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+            for (i, n) in w.nodes.iter_mut().enumerate() {
+                n.radio_ch = ch;
+                n.stack.search = i != 3;
+            }
+            w.nodes[GW].stack.stay = true; // (the app's own lamp)
+            w.run_ms(3_000);
+            w.set_online(3, false);
+            let to = [3u8, 13, 9, 2][seed as usize];
+            let looks = |w: &World| (1..3).map(|i| u32::from(w.nodes[i].stack.camp.stats.scouts)).sum::<u32>();
+            let on = |w: &World, i: usize| w.nodes[i].stack.membership.state.unwrap().channel;
+            let got = |w: &World, i: usize, op: u32| w.nodes[i].controls().iter().filter(|x| x.2 == op).count();
+            let (mut first, mut back, mut op, mut away) = (None, None, 0u32, 0);
+            for ms in (0..400_000i64).step_by(50) {
+                if ms == 30_000 {
+                    w.set_online(3, true);
+                    w.nodes[3].radio_ch = to;
+                    w.nodes[3].stack.set_channel(to);
+                }
+                // (No multiple of the turns' 1.5 s: it falls into looks as chance has it.)
+                if controls && ms % 5_150 == 0 {
+                    op += 1;
+                    let t = w.local(GW);
+                    away += u32::from((1..3).any(|i| w.nodes[i].stack.camp.looking()));
+                    w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, op as f32)], true, 0)).expect("control");
+                }
+                if !controls {
+                    let _ = w.nodes[1].stack.send_local(Port::Topic, b"topic");
+                }
+                w.run_ms(50);
+                if first.is_none() && looks(&w) > 0 {
+                    first = Some(ms / 1000);
+                }
+                if back.is_none() && (0..3).all(|i| on(&w, i) == to) {
+                    back = Some(ms / 1000);
+                }
+            }
+            w.run_ms(3_000);
+            let (first, back) = (first.expect("looked"), back.expect("back on the router's channel"));
+            eprintln!("controls {controls}, seed {seed}: first look {first} s, back {back} s after the router went; {away} of {op} controls sent while a lamp was away, {} said again", w.nodes[GW].stack.said_again);
+            // 60 s until out of touch, two minutes more if driven, two for the search.
+            let from = if controls { 178 } else { 58 };
+            assert!((from..from + 17).contains(&first), "first look after {first} s");
+            assert!(back <= from + 122, "back after {back} s");
+            for i in 1..3 {
+                let missed: Vec<u32> = (1..=op).filter(|&o| got(&w, i, o) != 1).collect();
+                assert!(missed.is_empty(), "lamp {i}: controls {missed:?} not taken exactly once");
+                let last = w.nodes[i].controls().last().map(|x| x.3.clone());
+                assert_eq!(last, controls.then(|| set_uniforms_msg(&[(3, op as f32)], true, 0)), "lamp {i}: the last value");
+            }
+        }
+    }
+}
+
+/// What else happens to a control sent 0.3 s into a lamp's look, nobody answering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meanwhile {
+    Nothing,
+    /// The first copy after the look is lost on the air.
+    CopyLost,
+    /// An awaited control of another slider goes out before the copy: the copy is older then.
+    Awaited,
+    /// Another slider moves within the 1.3 s, nobody answering that either.
+    OtherSlider,
+    /// The same slider moves on.
+    SameSlider,
+}
+
+/// A lamp on a look misses a control. It gets it all the same, once, whatever else happens, and
+/// the gateway says nothing more than twice. (The other lamp's look follows 1.5 s after this
+/// one's: it is away when the copy goes out and passes nothing on.)
+#[test]
+fn a_control_sent_into_a_look_arrives_all_the_same() {
+    use Meanwhile::*;
+    for what in [Nothing, CopyLost, Awaited, OtherSlider, SameSlider] {
+        for seed in 0..3u64 {
+            let mut w = room(4, 7_500 + seed);
+            let c = creds(&w);
+            w.nodes[3].stack.on_router = true;
+            form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+            w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("synced");
+            let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+            for (i, n) in w.nodes.iter_mut().enumerate() {
+                n.radio_ch = ch;
+                n.stack.search = i != 3;
+            }
+            w.nodes[GW].stack.stay = true;
+            // (Below the first control a lamp takes in a session it takes none.)
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control(t, CONN, 9, Targets::All, &set_uniforms_msg(&[(9, 9.0)], true, 0)).expect("control");
+            w.run_ms(3_000);
+            w.set_online(3, false);
+            w.run_until(100_000, |w| w.nodes[1].stack.camp.looking()).expect("a look");
+            w.run_ms(300);
+            let send = |w: &mut World, op: u32, slot: u32| {
+                let t = w.local(GW);
+                w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(slot, op as f32)], true, 0)).expect("control");
+            };
+            let said = w.nodes[GW].stack.said_again;
+            send(&mut w, 1, 3);
+            for ms in 0..5_000 {
+                if ms == 500 && what == OtherSlider {
+                    send(&mut w, 2, 4);
+                }
+                if ms == 500 && what == SameSlider {
+                    send(&mut w, 2, 3);
+                }
+                if ms == 1_000 && what == Awaited {
+                    let t = w.local(GW);
+                    w.nodes[GW].stack.send_control_collect(t, CONN, 2, Targets::All, &set_uniforms_msg(&[(4, 2.0)], true, 0), 23, 3_000_000).expect("sent");
+                }
+                if what == CopyLost {
+                    let gone = (1_200..1_800).contains(&ms);
+                    for from in [GW, 2] {
+                        w.air.link_loss_oneway(from, 1, if gone { 1.0 } else { 0.0 });
+                    }
+                }
+                w.run_ms(1);
+            }
+            let got = |i: usize, op: u32| w.nodes[i].controls().iter().filter(|x| x.2 == op).count();
+            let said = w.nodes[GW].stack.said_again - said;
+            eprintln!("{what:?}, seed {seed}: the first control {}x on the lamp that looked, {}x on the other, second {}x and {}x, {said} said again", got(1, 1), got(2, 1), got(1, 2), got(2, 2));
+            if what != SameSlider {
+                assert_eq!((got(1, 1), got(2, 1)), (1, 1), "{what:?}, seed {seed}: the first control");
+            }
+            if what == SameSlider {
+                assert!(got(1, 1) <= 1, "{what:?}, seed {seed}");
+            }
+            if !matches!(what, Nothing | CopyLost) {
+                assert_eq!((got(1, 2), got(2, 2)), (1, 1), "{what:?}, seed {seed}: the second control");
+            }
+            // (The newer value of the same slider goes instead of the older one, not besides.)
+            assert!(said <= if what == OtherSlider { 4 } else { 2 }, "{what:?}, seed {seed}: {said} said again");
+        }
+    }
+}
+
+/// Two gateways set the same slider. The lamp was on a look for the first value and gets the second
+/// one: the first gateway heard that too and does not say its older value again.
+#[test]
+fn a_repeat_does_not_undo_another_gateways_newer_value() {
+    for seed in 0..3u64 {
+        let mut w = room(4, 7_600 + seed);
+        let c = creds(&w);
+        w.nodes[3].stack.on_router = true;
+        form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+        w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("synced");
+        w.unlock_and_sync(2, SESSION + 1, &[0, 1, 3], 10_000).expect("the second gateway's");
+        let ch = w.nodes[0].stack.membership.state.unwrap().channel;
+        for (i, n) in w.nodes.iter_mut().enumerate() {
+            n.radio_ch = ch;
+            n.stack.search = i != 3;
+        }
+        w.nodes[GW].stack.stay = true;
+        w.nodes[2].stack.stay = true;
+        w.run_ms(3_000);
+        w.set_online(3, false);
+        w.run_until(100_000, |w| w.nodes[1].stack.camp.looking()).expect("a look");
+        w.run_ms(300);
+        for (g, op, wait) in [(GW, 1u32, 900), (2, 2, 5_000)] {
+            let t = w.local(g);
+            w.nodes[g].stack.send_control(t, CONN, op, Targets::All, &set_uniforms_msg(&[(3, op as f32)], true, 0)).expect("control");
+            w.run_ms(wait);
+        }
+        let ops: Vec<u32> = w.nodes[1].controls().iter().map(|x| x.2).collect();
+        assert_eq!(ops, [2], "seed {seed}: only the newer value, once");
+        assert_eq!(w.nodes[GW].stack.said_again, 0, "seed {seed}");
+    }
+}
+
+/// Lamps wait on their router's channel for it to come back, and a lone lamp that was in touch
+/// more lately sweeps by. It joins them; they must not all go where it just happened to be.
+#[test]
+fn a_lamp_that_sweeps_by_does_not_draw_the_others_away() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(6);
+    let (mut moved, mut slowest) = (0, 0);
+    for seed in 0..seeds {
+        let mut w = room(4, 7_400 + seed);
+        let c = creds(&w);
+        w.nodes[0].stack.on_router = true;
+        form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+        // (The group stays on the channel the mesh has: a lamp moved by hand would follow its
+        // neighbour's last advert back.)
+        let home = w.nodes[0].stack.membership.state.unwrap().channel;
+        for i in 0..4 {
+            w.nodes[i].radio_ch = home;
+            w.nodes[i].stack.search = i > 0;
+        }
+        w.set_online(3, false);
+        w.run_ms(12_000);
+        w.set_online(0, false);
+        // Somewhere in their minutes of looking, another time for every seed.
+        w.run_ms(62_000 + seed as i64 * 1_700);
+        w.set_online(3, true);
+        let lone = [3u8, 13, 9][seed as usize % 3];
+        w.nodes[3].radio_ch = lone;
+        w.nodes[3].stack.set_channel(lone);
+        let t = w.local(3);
+        w.nodes[3].stack.camp.contact(t, 1);
+        let ch = |w: &World, i: usize| w.nodes[i].stack.membership.state.unwrap().channel;
+        let mut away = false;
+        for _ in 0..60 {
+            w.run_ms(1_000);
+            away |= ch(&w, 1) != home || ch(&w, 2) != home;
+        }
+        moved += u32::from(away);
+        w.set_online(0, true);
+        let ms = w.run_until(300_000, |w| (1..4).all(|i| ch(w, i) == home && !w.nodes[i].stack.camp.sweeping())).unwrap_or_else(|| panic!("seed {seed}: not back in 300 s"));
+        slowest = slowest.max(ms / 1000);
+    }
+    eprintln!("a lamp sweeps by: the others left in {moved} of {seeds} runs, slowest back {slowest} s");
+}
+
+/// One lamp of 1.19.5 and one new lamp stayed behind together: the old one says nothing about the
+/// router and never looks, and must not hold the new one there. Both get to the gateway.
+#[test]
+fn an_older_lamp_does_not_hold_a_new_one_off_the_mesh() {
+    let seeds: u64 = std::env::var("SEARCH_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
+    for old in [1usize, 2] {
+        for loss in [0u32, 10, 30] {
+            let mut times = Vec::new();
+            for seed in 0..seeds {
+                let mut w = room(3, 7_200 + seed);
+                let c = creds(&w);
+                w.nodes[0].stack.on_router = true;
+                w.nodes[old].old = true;
+                form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+                for from in 0..3 {
+                    for to in 0..3 {
+                        w.air.0.borrow_mut().loss[from][to] = f64::from(loss) / 100.0;
+                    }
+                }
+                for (i, ch) in [(0, 11u8), (1, 6), (2, 6)] {
+                    w.nodes[i].radio_ch = ch;
+                    w.nodes[i].stack.set_channel(ch);
+                    w.nodes[i].stack.search = i > 0;
+                }
+                let there = |w: &World| (1..3).all(|i| w.nodes[i].stack.membership.state.unwrap().channel == 11 && !w.nodes[i].stack.camp.sweeping());
+                let ms = w.run_until(1_200_000, there);
+                times.push(ms.unwrap_or_else(|| panic!("old {old}, {loss} % lost, seed {seed}: never back")) / 1000);
+            }
+            times.sort();
+            eprintln!("old {old}, {loss} % lost: {times:?} s");
+        }
+    }
 }
 
 /// Three lamps in a session, all with firmware that announces the group's last change

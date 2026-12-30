@@ -400,6 +400,11 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         self.next_slot_us = None;
     }
 
+    /// Send the next beacon at `at_us` at the latest.
+    pub fn beacon_by(&mut self, at_us: i64) {
+        self.next_beacon_us = Some(self.next_beacon_us.map_or(at_us, |t| t.min(at_us)));
+    }
+
     /// At each virtual slot boundary: advance the mesh's slot, do its housekeeping, send a
     /// due beacon and up to `frames_per_slot` frames, each sealed by the guard. Between
     /// boundaries only the mesh's timers run.

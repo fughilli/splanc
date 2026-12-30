@@ -196,6 +196,7 @@ extern "C" void sta_rx_start_handler(void *req) {
 void IRAM_ATTR sink(void *, wifi_promiscuous_pkt_type_t) {}
 
 NsRxStamps g_ns_rx_stamps = {};
+std::atomic<bool> g_lm_change_close{false};
 void (*g_ns_reply_hook)(int outcome) = nullptr;
 // The stamps are written only by the LM_CTRL_TRACE measurement build (the
 // :netstack_transport_ctrltrace library): the shipping image runs none of these timer

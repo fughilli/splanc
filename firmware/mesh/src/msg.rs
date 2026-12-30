@@ -19,6 +19,7 @@
 //! `PendingJoin` a member sends under the mesh key.
 
 use crate::backhaul::NodeId;
+use crate::camp::{NOT_SAID, NO_CONTACT};
 use crate::crypto::{KeyHash, PublicKey};
 use crate::groups::Groups;
 use crate::membership::Mode;
@@ -93,6 +94,10 @@ pub struct Advert {
     pub members: u8,
     pub mtu: u16,
     pub channel: u8,
+    /// How old the sender's contact with a lamp on a router is ([`crate::camp::NO_CONTACT`]). On
+    /// the air + 1 in the top 4 bits of `mtu`, which no firmware reads; 0 there (up to 1.19.5):
+    /// [`NOT_SAID`].
+    pub contact: u8,
     pub capacity: Capacity,
     /// The sender's estimate of the mesh diameter in hops (adaptive hop limit, §10.6).
     pub diameter: u8,
@@ -107,7 +112,7 @@ impl Advert {
             .u8(self.mode as u8)
             .u32(self.nonce)
             .u8(self.members)
-            .u16(self.mtu)
+            .u16(self.mtu & 0x0FFF | u16::from(self.contact.min(NO_CONTACT) + 1) << 12)
             .u8(self.channel)
             .u8(self.capacity.class as u8)
             .u8(self.capacity.credit)
@@ -117,16 +122,21 @@ impl Advert {
     pub fn decode(b: &[u8]) -> Option<Advert> {
         let mut r = R::new(b);
         (r.u8()? == T_ADVERT).then_some(())?;
-        let a = Advert {
+        let mut a = Advert {
             epoch: r.u8()?,
             mode: Mode::from_u8(r.u8()?)?,
             nonce: r.u32()?,
             members: r.u8()?,
             mtu: r.u16()?,
             channel: r.u8()?,
+            contact: NOT_SAID,
             capacity: Capacity { class: Class::from_u8(r.u8()?)?, credit: r.u8()? },
             diameter: r.u8()?,
         };
+        if a.mtu >> 12 != 0 {
+            a.contact = ((a.mtu >> 12) as u8 - 1).min(NO_CONTACT);
+        }
+        a.mtu &= 0x0FFF;
         r.end()?;
         Some(a)
     }
@@ -349,6 +359,21 @@ impl PendingJoin {
 mod tests {
     use super::*;
 
+    /// An advert of 1.19.5 or older says no contact (never a fresh one), and the age leaves the
+    /// channel and the length as they were for those lamps.
+    #[test]
+    fn an_older_lamps_advert_says_no_contact() {
+        let new = Advert { epoch: 3, mode: Mode::Closed, nonce: 1, members: 6, mtu: 250, channel: 6, contact: 0, capacity: Capacity::default(), diameter: 1 };
+        let mut b = [0u8; Advert::LEN];
+        for contact in 0..=NO_CONTACT {
+            let a = Advert { contact, ..new };
+            assert_eq!(a.encode(&mut b), Some(Advert::LEN));
+            assert_eq!((Advert::decode(&b), b[10]), (Some(a), 6));
+        }
+        b[8] &= 0x0F; // as an older lamp sends it
+        assert_eq!(Advert::decode(&b), Some(Advert { contact: NOT_SAID, ..new }));
+    }
+
     fn rt<T: PartialEq + core::fmt::Debug + Copy>(v: T, len: usize, enc: impl Fn(&T, &mut [u8]) -> Option<usize>, dec: impl Fn(&[u8]) -> Option<T>) {
         let mut b = [0u8; 256];
         let n = enc(&v, &mut b).unwrap();
@@ -363,7 +388,7 @@ mod tests {
     #[test]
     fn roundtrips_at_the_documented_sizes() {
         rt(
-            Advert { epoch: 3, mode: Mode::Locked, nonce: 0xdead_beef, members: 6, mtu: 250, channel: 6, capacity: Capacity { class: Class::Pi, credit: 3 }, diameter: 4 },
+            Advert { epoch: 3, mode: Mode::Locked, nonce: 0xdead_beef, members: 6, mtu: 250, channel: 6, contact: 3, capacity: Capacity { class: Class::Pi, credit: 3 }, diameter: 4 },
             Advert::LEN,
             Advert::encode,
             Advert::decode,
