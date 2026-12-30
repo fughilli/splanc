@@ -227,6 +227,40 @@ def test_a_base_nobody_knows_or_a_loop_covers_nothing():
     assert loop.run()[0]
 
 
+def over(says, passed={9, 7, 6, 5}, extra_differs=()):
+    """The chain 9 on 8 on 7 on 6, where 8's own run is red and 9's body says `says`. 5 is an
+    extra run on 9's tree."""
+    w = chain(passed)
+    w.pulls[0]["body"] += says
+    w.pulls = [*w.pulls, pr(5)]
+    if 5 in passed:
+        w.checks[5] = [check()]
+    w.changed.update({5: ["a"], (5, tip(9)): list(extra_differs)})
+    return w
+
+
+def test_a_train_that_landed_a_red_one_on_its_own_run_covers_it():
+    assert over("").run()[0]
+    assert not over("Covers: #8\n").run()[0]
+    assert not over("Covers: #8\nExtra-run: #5\n").run()[0]
+    assert not over("Covers: #8\nExtra-run: #5\n", extra_differs=[DATA]).run()[0]
+
+
+def test_covering_excuses_only_the_named_trains():
+    assert over("Covers: #7\n").run()[0]
+    assert over("Covers: #8\n", {9, 6, 5}).run()[0]  # 7 is red too
+    assert not over("Covers: #7, #8\n", {9, 6, 5}).run()[0]
+    assert over("Covers: #8\n", {7, 6, 5}).run()[0]  # the covering train itself never passed
+
+
+def test_the_extra_run_must_have_passed_on_the_same_tree():
+    says = "Covers: #8\nExtra-run: #5\n"
+    run, why = over(says, {9, 7, 6}).run()
+    assert run and "names #5, which did not pass on its tree" in why
+    assert over(says, extra_differs=["firmware/x.cpp"]).run()[0]
+    assert over("Covers: #8\nExtra-run: #4\n").run()[0]  # not among the trains
+
+
 def test_an_error_below_runs_the_suite():
     w = chain({9, 8, 7, 6})
     w.checks[7] = RuntimeError("HTTP 502")
