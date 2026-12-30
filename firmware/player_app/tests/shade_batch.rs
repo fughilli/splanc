@@ -155,6 +155,11 @@ fn lanes_status() -> String {
 /// One frame: update, then every LED through lm_fx_shade and through
 /// lm_fx_shade_batch in batches of `step`; the two must be identical.
 fn check_frame(f: u32, step: usize, what: &str) {
+    check_frame_limit(f, step, what, |_| false)
+}
+
+/// `limit`: the LEDs that run into the step limit on some deck.
+fn check_frame_limit(f: u32, step: usize, what: &str, limit: impl Fn(usize) -> bool) {
     assert!(unsafe { lm_fx_update(10.0 + f as f32 / 30.0, 1.0 / 30.0, f, N as u32) });
     let mut want = vec![None; N];
     for (i, w) in want.iter_mut().enumerate() {
@@ -170,13 +175,31 @@ fn check_frame(f: u32, step: usize, what: &str) {
         let xyz: Vec<f32> = (i0..i0 + m).flat_map(pos).collect();
         let mut rgb = vec![0u8; 3 * m];
         let ok = unsafe { lm_fx_shade_batch(i0 as u32, m as u32, xyz.as_ptr(), rgb.as_mut_ptr()) };
-        for j in 0..m {
+        // The call ends after the first LED the step limit stopped (bits 16..: LEDs not shaded).
+        let done = m - ((ok >> 16) & 31) as usize;
+        assert!(done >= 1 && done <= m);
+        let first_cut = (i0..i0 + m).position(|i| limit(i));
+        assert_eq!(done, first_cut.map_or(m, |j| j + 1), "{what}: frame {f} LEDs {i0}..");
+        assert_eq!(ok >> 31 == 1, first_cut.is_some(), "{what}: frame {f} LEDs {i0}..");
+        for j in 0..done {
             let got = (ok & (1 << j) != 0).then(|| [rgb[3 * j], rgb[3 * j + 1], rgb[3 * j + 2]]);
             assert_eq!(got, want[i0 + j], "{what}: frame {f} LED {}", i0 + j);
         }
-        i0 += m;
+        i0 += done;
     }
 }
+
+/// A loop that never ends on some LEDs: they get no colour, the others theirs.
+const LOOPY: &str = r#"
+vec3 shade(Led led) {
+  if (led.idx > 55 && led.idx < 90) {
+    float a = led.pos.x;
+    for (int i = 0; i < 2; i = i * 1) { a = a * 0.5 + sin(a); }
+    return vec3(a, 0.2, 0.0);
+  }
+  return vec3(fract(float(led.idx) * 0.13 + time), 0.4, 0.2);
+}
+"#;
 
 const PLASMA: &str = r#"
 uniform float speed : 0.0 .. 4.0 = 1.0;
@@ -239,6 +262,24 @@ fn batch_shade_matches_per_led_shade() {
         check_frame(f, 16, "rainy alone");
         f += 1;
     }
+    // A loop on some LEDs, alone and beside another deck.
+    submit(1, "loopy", LOOPY);
+    for (x, step) in [(1.0, 16), (1.0, 1), (0.35, 16), (0.35, 5)] {
+        crossfade(x, 0);
+        for _ in 0..2 {
+            check_frame_limit(f, step, "a loop on some LEDs", |i| i > 55 && i < 90);
+            f += 1;
+        }
+    }
+    // The other way round: the loop is in the effect the fade started from.
+    submit(0, "loopy", LOOPY);
+    submit(1, "rainy", RAINY);
+    for (x, step) in [(0.0, 16), (0.35, 16), (0.35, 1), (0.65, 16)] {
+        crossfade(x, 0);
+        check_frame_limit(f, step, "a loop on some LEDs of deck A", |i| i > 55 && i < 90);
+        f += 1;
+    }
+    crossfade(1.0, 0);
     // Off: all scalar.
     let mut b = [0u8; 64];
     unsafe { lm_fx_lanes(0, b.as_mut_ptr(), b.len()) };

@@ -125,8 +125,14 @@ uint32_t lm_sched_wake_ms(int64_t now_ms, uint32_t sleep_ms);
 // render task (inside lm_sched_apply, bit 4) at the first frame at/after apply_at_ms. All
 // under the player mutex. lm_fx_stage: 1 staged (*replaced: an earlier staged frame handed
 // back), 0 its time has passed (dispatch it now), -1 refused. lm_fx_staged_take: the applied
-// frame (1 loaded, 2 refused; 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
-int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, const uint8_t **replaced);
+// frame (1 loaded, 2 refused, 3 superseded by a newer direct load onto its deck: not loaded;
+// 0 none yet). lm_fx_stage_cancel: the staged frame, forgotten.
+int32_t lm_fx_stage(const uint8_t *frame, size_t len, uint32_t apply_at_ms, int64_t now_ms, int64_t since_us,
+                    const uint8_t **replaced);
+// The user's last choice per deck (#1939, ffi.rs): did one arrive after since_us (esp_timer)?
+// lm_fx_loads_not_user brackets a dispatch that is the mesh's own (a share's, a catch-up's).
+bool lm_fx_user_chose_since(uint32_t deck, int64_t since_us);
+void lm_fx_loads_not_user(bool on);
 uint32_t lm_fx_staged_take(const uint8_t **frame, size_t *len, uint32_t *deck);
 const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
@@ -336,6 +342,7 @@ typedef struct {
   uint32_t payload_len;
   uint32_t kind;  // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
   uint8_t last;
+  uint32_t total;  // the whole frame's length (first window; 0 = an older app didn't send it)
 } LmUploadChunk;
 
 // Parse a ClientMessage{upload_chunk} frame into *out. Returns: 1 = parsed an
@@ -356,6 +363,15 @@ int32_t lm_encode_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out,
 // length (-2 if it doesn't fit): the answer to an effect upload that outgrew the
 // player's buffer mid-way, so the client never waits on a dropped window.
 int32_t lm_encode_effect_too_large(uint8_t *out, size_t out_cap);
+// An effect upload the player has no room to take in right now (upload_busy).
+int32_t lm_encode_upload_busy(uint8_t *out, size_t out_cap);
+
+// ServerMessage{error{too_large}}: the answer to a request whose reply doesn't fit the reply
+// buffer (-2 from lm_player_handle and the other handlers).
+int32_t lm_encode_reply_too_large(uint8_t *out, size_t out_cap);
+// The buffer lm_player_handle needs to answer this get_effect_uniforms (without the uniforms'
+// descriptions); 0 = nothing to describe. Under the player lock.
+size_t lm_effect_uniforms_need(const uint8_t *data, size_t len);
 
 // Refill callback for lm_decode_upload_stream: write up to `cap` bytes at `buf`
 // from the caller's source (a LittleFS read of the reassembled upload) and
@@ -522,6 +538,8 @@ bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
 // The P4's batched shade (docs/design/p4-pie-simd.md): LEDs idx0..idx0+n (n <= 16)
 // at xyz[3*j..], colours to rgb[3*j..]; returns the mask of LEDs that produced a
 // colour (bit j, same meaning as lm_fx_shade's return). Bit-exact with lm_fx_shade.
+// Bits 16-20 = LEDs at the end not shaded: it ends after the first one the step limit stopped.
+// Bit 31 = there was one, on some deck (the other deck may still have given it a colour).
 uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
 // Lane executor switch: on = 1/0, < 0 report only; status line to out.
 size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
@@ -720,6 +738,11 @@ void lm_map_replaced(void);
 void lm_capture_profile_seed(const uint8_t *p, size_t len);
 uint32_t lm_capture_profile_gen(void);
 size_t lm_capture_profile_get(uint8_t *out, size_t cap);
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix;
+// uniform_pool.rs): the record to store when the generation moves, and back at boot.
+uint32_t lm_topic_pub_gen(void);
+size_t lm_topic_pub_record(uint8_t *out, size_t cap);
+bool lm_topic_pub_restore(const uint8_t *p, size_t n);
 // Install bus callbacks without probing (the driver VM's lazy bus).
 void lm_sensor_set_ops(const LmI2cOps *ops);
 
@@ -902,8 +925,12 @@ bool lm_sched_ramping(void);
 // The mesh's stored scenes live in /lfs/scenes.pb (<= LM_SCENE_FILE_CAP bytes); main.cpp
 // reads and writes it on the loop task and hands it in under the player mutex.
 #define LM_SCENE_FILE_CAP 1565  // scenes.rs FILE_CAP
-// Boot: the scenes file (this member's own entries, the scene shown last).
-void lm_scene_boot(const uint8_t *file, size_t len);
+// Boot: the scenes file (this member's own entries, the scene shown last). False: the file
+// holds scenes and there was no room for their state (heap, scene_ffi.rs SceneState).
+bool lm_scene_boot(const uint8_t *file, size_t len);
+// A store or cue (or the boot) found no room for the scene state since the last call: its
+// size in bytes (0: none).
+uint32_t lm_scene_take_no_room(void);
 // This member's mesh node and lamp sets (mesh groups).
 void lm_scene_set_member(uint16_t node, const uint8_t *groups, size_t n);
 // cue_scene / store_scene / get_scenes with the current file: the reply into out; a changed

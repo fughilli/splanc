@@ -4816,6 +4816,228 @@ fn a_resent_control_is_not_applied_twice() {
     assert!(st.resent >= 1 && w.nodes[1].stack.sessions.stats.stale > stale0, "the copy was sent and refused");
 }
 
+/// Member 2 hears nobody (member 1 passes a broadcast on, so both paths count).
+fn deaf(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(i, 2, if on { 1.0 } else { 0.0 });
+    }
+}
+
+/// Nobody hears member 2.
+fn unheard(w: &World, on: bool) {
+    for i in [GW, 1] {
+        w.air.link_loss_oneway(2, i, if on { 1.0 } else { 0.0 });
+    }
+}
+
+/// Share `op` from the gateway and run until all have applied it, calling `lose` (which
+/// sets the links' loss) every ms. How long that took, in ms.
+fn share_with(w: &mut World, op: u32, mut lose: impl FnMut(&mut World, i64)) -> i64 {
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    let mut ms = 0;
+    while !w.nodes.iter().all(|n| n.applied.iter().any(|a| a.op_id == op)) {
+        lose(w, ms);
+        w.run_ms(1);
+        ms += 1;
+        assert!(ms < 16_000, "op {op}: not applied everywhere");
+    }
+    deaf(w, false);
+    unheard(w, false);
+    w.run_ms(4_000);
+    ms
+}
+
+fn share_mesh(seed: u64) -> World {
+    share_mesh_of(3, seed)
+}
+
+/// A gateway and `n - 1` members, all in session, on mesh time and listed at the gateway.
+fn share_mesh_of(n: usize, seed: u64) -> World {
+    let mut w = room(n, seed);
+    let c = creds(&w);
+    let all: Vec<usize> = (0..n).collect();
+    form(&mut w, &all, &c, 300, 30_000);
+    w.unlock_and_sync(GW, SESSION, &all, 30_000).expect("synced");
+    w.run_until(20_000, |w| w.nodes.iter().all(|x| x.stack.time.synced())).expect("mesh time");
+    for i in 1..n {
+        report_status(&mut w, i);
+    }
+    w.run_until(20_000, |w| w.nodes[GW].stack.fanout.live(w.local(GW)).count() == n - 1).expect("listed");
+    w.run_ms(1_000);
+    w
+}
+
+/// Every node applied `op` once, on one instant, none late.
+fn applied_together(w: &World, op: u32) {
+    let a: Vec<Vec<&Applied>> = w.nodes.iter().map(|n| n.applied.iter().filter(|a| a.op_id == op).collect()).collect();
+    for (i, n) in a.iter().enumerate() {
+        assert_eq!(n.len(), 1, "op {op} node {i}: applied once");
+        assert!(!n[0].late && n[0].mesh_ms == a[0][0].mesh_ms, "op {op} node {i}: {:?}, gateway {:?}", n[0], a[0][0]);
+    }
+}
+
+/// Every node applied `op` once. Not on one instant: with 11 or more lamps in range of each
+/// other some keep their own time (#2383). Use [`applied_together`] here once that is fixed.
+fn applied_once(w: &World, op: u32) {
+    for (i, n) in w.nodes.iter().enumerate() {
+        assert_eq!(n.applied.iter().filter(|a| a.op_id == op).count(), 1, "op {op} node {i}: applied once");
+    }
+}
+
+/// #2332: both messages of a share were one unacked broadcast. A member deaf for longer than
+/// the link's retries at the first one never fetched, the gateway waited for it for
+/// FETCH_TIMEOUT_US, and the whole mesh switched 12 s late. The gateway now sends the message
+/// again to the members that have not answered.
+#[test]
+fn a_share_lost_to_a_deaf_member_is_sent_again() {
+    let mut w = share_mesh(91);
+    let resent = |w: &World| w.nodes[GW].stack.fanout.stats.resent;
+    // Nothing lost: no copy.
+    let ms0 = share_with(&mut w, 0x4000_0001, |_, _| {});
+    applied_together(&w, 0x4000_0001);
+    assert_eq!(resent(&w), 0);
+    // Deaf for 1.5 s at the first message; a control in between moves its session's sequence
+    // on, so the first message's own bytes would be refused.
+    let ms1 = share_with(&mut w, 0x4000_0002, |w, ms| {
+        deaf(w, ms < 1_500);
+        if ms == 1_600 {
+            let t = w.local(GW);
+            w.nodes[GW].stack.send_control(t, CONN, 77, Targets::All, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
+        }
+    });
+    applied_together(&w, 0x4000_0002);
+    // The control in between reached both members before the switch: the same look on both.
+    for i in 1..3 {
+        let at = w.nodes[i].controls().iter().find(|c| c.2 == 77).map(|c| c.0);
+        let on = w.nodes[i].applied.iter().find(|a| a.op_id == 0x4000_0002).map(|a| a.at);
+        assert!(at.is_some() && at < on, "node {i}: control at {at:?}, switch at {on:?}");
+    }
+    let copies = resent(&w);
+    eprintln!("share: {ms0} ms with nothing lost, {ms1} ms with a member deaf for 1.5 s, {copies} copies");
+    assert!(copies >= 1 && ms1 < 3_000, "{ms1} ms, {copies} copies");
+}
+
+#[test]
+fn a_switch_lost_to_a_deaf_member_is_sent_again_in_time() {
+    let mut w = share_mesh(92);
+    // Deaf from when it holds the effect (it still answers "have") until the first copy of the
+    // second message has gone out. Without copies it never hears of the switch.
+    let op = 0x4000_0011;
+    let hash = sha256(&effect_bytes(2_000, op as u8));
+    share_with(&mut w, op, |w, _| {
+        deaf(w, w.nodes[2].blobs.get(&hash).is_some() && w.nodes[GW].stack.fanout.stats.resent == 0);
+    });
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
+    applied_together(&w, op);
+}
+
+/// A large mesh's copy takes several packets (8 members each), more than the outbox may have
+/// room for. A copy that only partly fits is not started over: its first packets went out
+/// again on every tick while the rest found no room.
+#[test]
+fn a_copy_of_several_packets_goes_out_once() {
+    const N: usize = 33;
+    let mut w = share_mesh_of(N, 94);
+    let op = 0x4000_0031;
+    let (mut sent0, mut controls, mut copies, mut room) = (0, 0, 0, 0);
+    let ms = share_with(&mut w, op, |w, ms| {
+        // Nobody hears the gateway for 2.6 s: 32 members wait at the first copy (2 s), and
+        // nothing but controls and copies leaves the gateway.
+        for i in 1..N {
+            w.air.link_loss_oneway(GW, i, if ms < 2_600 { 1.0 } else { 0.0 });
+        }
+        if ms == 0 {
+            // The smallest packets there are (a link with a small MTU): a copy for 32 members then
+            // takes more of them than the outbox holds.
+            room = w.nodes[GW].stack.node.net.mesh.max_payload();
+            w.nodes[GW].stack.node.net.mesh.set_max_payload(0);
+        }
+        if ms == 2_600 {
+            // An effect's chunks don't fit such packets: back to the usual ones for the fetch.
+            w.nodes[GW].stack.node.net.mesh.set_max_payload(room);
+        }
+        if ms == 1_950 {
+            sent0 = w.nodes[GW].stack.node.net.mesh.stats.originated;
+        }
+        // The outbox is full when a tick begins, and has some room again when it is the copy's turn.
+        while (1_950..2_300).contains(&ms) && w.nodes[GW].stack.node.net.mesh.outbox_free() > 0 {
+            let t = w.local(GW);
+            let to = Targets::nodes(&[id(1)]).expect("one target");
+            w.nodes[GW].stack.send_control(t, CONN, 5_000 + controls, to, &set_uniforms_msg(&[(3, 0.5)], true, 0)).expect("control");
+            controls += 1;
+        }
+        if ms == 2_599 {
+            copies = w.nodes[GW].stack.node.net.mesh.stats.originated - sent0 - controls;
+            // One copy, the controls' own repeats and what a gateway says by itself in 0.65 s.
+            let resent = w.nodes[GW].stack.fanout.stats.resent;
+            eprintln!("{} members deaf: {copies} packets ({resent} of the copy) beside {controls} controls", N - 1);
+            assert!(copies <= 16, "{copies} packets");
+            assert!(resent > w.nodes[GW].stack.node.net.mesh.outbox_cap() as u32, "{resent}: the copy fits the outbox, so this tests nothing");
+        }
+    });
+    eprintln!("{} members: applied everywhere after {ms} ms", N - 1);
+    applied_once(&w, op);
+    assert!(controls >= 3, "the outbox was kept busy");
+    // The second copy (4.5 s) reaches everybody. An answer the gateway drops then (more come in
+    // one tick than it keeps, #2386) is asked for by the third one at 8 s.
+    assert!(ms < 9_000, "{ms} ms");
+}
+
+/// Copies cost a healthy large mesh little: answers of many members take longer than two.
+#[test]
+fn copies_in_a_healthy_large_mesh() {
+    for n in [17, 33] {
+        let mut w = share_mesh_of(n, 95);
+        let op = 0x4000_0041;
+        let sent0 = w.nodes[GW].stack.node.net.mesh.stats.originated;
+        let ms = share_with(&mut w, op, |_, _| {});
+        let sent = w.nodes[GW].stack.node.net.mesh.stats.originated - sent0;
+        eprintln!("{} members, nothing lost: applied everywhere after {ms} ms, {} packets of copies, {sent} sent in all", n - 1, w.nodes[GW].stack.fanout.stats.resent);
+        applied_once(&w, op);
+    }
+}
+
+/// #2386: the receipts for the members' "have" answers can fill the gateway's outbox just when
+/// the switch message is due. It was dropped then: the gateway switched, the others didn't.
+#[test]
+fn a_share_reaches_every_lamp_of_a_healthy_mesh() {
+    for n in [8, 9, 10, 13, 25] {
+        for seed in 1..=4 {
+            let mut w = share_mesh_of(n, 5_000 + seed);
+            let op = 0x4000_0051;
+            let ms = share_with(&mut w, op, |_, _| {});
+            applied_once(&w, op);
+            assert!(ms < 3_000, "{} members, seed {seed}: {ms} ms", n - 1);
+        }
+    }
+}
+
+/// Answers lost, not messages: the copies reach a member that has them already. It applies
+/// the effect once, and does not fetch it again.
+#[test]
+fn a_resent_share_is_not_applied_twice() {
+    let mut w = share_mesh(93);
+    let op = 0x4000_0021;
+    w.share_effect(GW, op, &effect_bytes(2_000, op as u8), None).expect("share");
+    // Unheard from the second message on, past the copies before the switch.
+    let mut applying = false;
+    for _ in 0..1_500 {
+        applying |= w.nodes[GW].stack.dist.is_some_and(|d| d.applying);
+        unheard(&w, applying);
+        w.run_ms(1);
+    }
+    unheard(&w, false);
+    assert!(applying, "the second message was seen going out");
+    w.run_ms(4_000);
+    let got = w.nodes[2].stack.blobs.stats.chunks_in;
+    let one = effect_bytes(2_000, 0).len().div_ceil(splanc_mesh::blob::CHUNK) as u32;
+    applied_together(&w, op);
+    assert!(w.nodes[GW].stack.fanout.stats.resent >= 1, "copies went out");
+    assert!(got < 2 * one, "{got} chunks for an effect of {one}");
+    // Kept only to know the copies: a lamp with nothing pending still heals others (on_look).
+    assert!(w.nodes[2].stack.scene_pending().is_none());
+}
+
 /// 1225-424 mesh_invite (`control to c: 7/8`): a member the gateway lists (its status was
 /// heard) but whose session handshake has not run yet, because the gateway broadcasts its grant
 /// every GRANT_EVERY_US, so up to 5 s after a join. The gateway waits for that member's answer, but
@@ -5105,4 +5327,183 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     w.nodes[2].stack.leave();
     let t = w.local(2);
     assert!(w.nodes[2].stack.camp_step(t).is_none());
+}
+
+/// Three lamps in a session, all with firmware that announces the group's last change
+/// (docs/design/mesh-m6.md "A lamp that missed a change"), showing effect 1.
+fn looks_room(seed: u64) -> World {
+    let mut w = room(3, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("b, c sync");
+    w.run_until(10_000, |w| (0..3).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    for n in &mut w.nodes {
+        n.looks = true;
+        n.stack.set_caps(splanc_mesh::gateway::CapsMsg { fx_max: 32_768, ..Default::default() });
+    }
+    w.run_ms(1_000);
+    group_shows(&mut w, 1, &[0, 1, 2]);
+    w
+}
+
+/// The gateway shares effect `k` with the whole mesh; `on` show it.
+fn group_shows(w: &mut World, k: u8, on: &[usize]) {
+    let e = effect_bytes(1_500, k);
+    w.share_effect(GW, 0x100 + u32::from(k), &e, None).expect("share");
+    let h = sha256(&e);
+    w.run_until(20_000, |w| on.iter().all(|&i| w.nodes[i].showing == Some(h))).expect("shown");
+}
+
+fn shows(w: &World, i: usize, k: u8) -> bool {
+    w.nodes[i].showing == Some(sha256(&effect_bytes(1_500, k)))
+}
+
+/// A lamp out of reach for a change, its session intact (no reboot, no rejoin): seen and
+/// caught up from its own announcement, once, and nothing is sent after that.
+#[test]
+fn a_member_that_missed_a_change_catches_up() {
+    let mut w = looks_room(71);
+    let at = w.nodes[GW].stack.look.at_s;
+    assert!((0..3).all(|i| w.nodes[i].stack.look.at_s == at && at != 0), "one time for the change, everywhere");
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.run_ms(20_000);
+    assert!(shows(&w, 2, 1));
+    let before = w.nodes[2].applied.len();
+    w.set_online(2, true);
+    let ms = w.run_until(120_000, |w| shows(w, 2, 2)).expect("caught up");
+    assert_eq!(w.nodes[2].stack.look, w.nodes[GW].stack.look);
+    w.run_ms(200_000);
+    assert_eq!(w.nodes[2].applied.len(), before + 1, "once");
+    assert_eq!(w.nodes[1].stack.behind, None);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+    eprintln!("missed change: caught up {ms} ms after it was back");
+}
+
+/// A lamp with a newer change than the gateway: the gateway's older one is not sent to it,
+/// and the gateway can say so to the app.
+#[test]
+fn a_gateway_that_is_behind_sends_nothing_and_says_so() {
+    let mut w = looks_room(72);
+    w.run_ms(12_000);
+    let newer = splanc_mesh::look::LookMsg { id: [7; 8], at_s: w.nodes[GW].stack.look.at_s + 60, own_s: 0 };
+    w.nodes[1].stack.look = newer;
+    w.run_until(3_000, |w| w.nodes[GW].stack.behind.is_some()).expect("a change is announced at once");
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.healed, 0);
+    assert!(shows(&w, 1, 1));
+    assert_eq!(w.nodes[GW].stack.behind, Some((id(1), newer)));
+    // The app sent it again: nothing to say any more.
+    group_shows(&mut w, 3, &[0, 1, 2]);
+    w.run_ms(80_000);
+    assert_eq!(w.nodes[GW].stack.behind, None);
+}
+
+/// Right after a change a lamp may still announce the one before (its share is on the way, or
+/// waits for its instant): no catch-up into that. Later it is one that missed it.
+#[test]
+fn a_catch_up_waits_until_the_change_has_settled() {
+    use splanc_mesh::stack::HEAL_QUIET_S;
+    let mut w = looks_room(75);
+    let old = w.nodes[1].stack.look;
+    w.run_ms(12_000);
+    group_shows(&mut w, 2, &[0, 1, 2]);
+    w.nodes[1].stack.look = old;
+    w.run_ms(1_000 * (HEAL_QUIET_S as i64 - 3));
+    assert_eq!(w.nodes[GW].stack.healed, 0, "not yet");
+    w.run_until(120_000, |w| w.nodes[GW].stack.healed == 1).expect("then it is");
+}
+
+/// A lamp that can't take the catch-up (its player refuses): tried again at growing gaps,
+/// not at every announcement; the next change starts afresh.
+#[test]
+fn a_catch_up_that_fails_is_repeated_ever_less_often() {
+    let mut w = looks_room(73);
+    w.run_ms(12_000);
+    w.set_online(2, false);
+    group_shows(&mut w, 2, &[0, 1]);
+    w.nodes[2].stuck = true;
+    w.set_online(2, true);
+    w.run_ms(15 * 60_000);
+    let n = w.nodes[GW].stack.healed;
+    assert!((3..=5).contains(&n), "0, 1, 2 and 10 minutes apart: {n} in 15 minutes");
+    w.nodes[2].stuck = false;
+    w.run_until(12 * 60_000, |w| w.nodes[2].stack.look == w.nodes[GW].stack.look).expect("never given up");
+}
+
+/// Members with older firmware announce nothing, and an older gateway ignores what follows
+/// the capabilities: both as before.
+#[test]
+fn older_firmware_in_the_mesh_changes_nothing() {
+    for old in [GW, 2] {
+        let mut w = looks_room(74);
+        w.nodes[old].looks = false;
+        w.nodes[old].stack.look = Default::default();
+        w.run_ms(12_000);
+        w.set_online(2, false);
+        group_shows(&mut w, 2, &[0, 1]);
+        w.set_online(2, true);
+        w.run_ms(150_000);
+        assert_eq!(w.nodes[GW].stack.healed, 0, "old={old}");
+        assert_eq!(w.nodes[GW].stack.fanout.member(w.local(GW), id(2)).and_then(|m| m.caps).map(|c| c.fx_max), Some(32_768), "old={old}: capabilities still read");
+    }
+}
+
+/// #2383: more lamps than a lamp has slots for neighbours' clocks ([`splanc_mesh::meshtime::PEERS`]).
+/// One room of `m` lamps switched on `stagger` ms apart, or two such rooms that don't hear each
+/// other, joined a minute later by `between` lamps that hear both. All on one time after what the
+/// rules allow (below), nobody more than 5 ms from another, no step after it.
+fn many_lamps_share_one_time(m: usize, between: usize, stagger: i64, seed: u64) {
+    let mut w = World::new(RadioModel::default(), 2383 + seed);
+    let n = if between > 0 { 2 * m + between } else { m };
+    for i in 0..n {
+        let r = |k: u64, of: u64| (i as u64 + 1).wrapping_mul(k).wrapping_add(seed * 40_503) % of;
+        w.add(id(i), Placement { x_m: (i % 6) as f64, y_m: (i / 6) as f64, enclosure_db: 15.0, clock_offset_us: r(2_654_435_761, 5_000_000) as i64, clock_ppm: r(48_271, 41) as f64 - 20.0, ..Placement::at(0.0, 0.0) });
+    }
+    let both: Vec<usize> = (0..between).collect();
+    for i in between..n {
+        for j in between..n {
+            if between > 0 && (i < between + m) != (j < between + m) {
+                w.air.link_loss_oneway(i, j, 1.0);
+            }
+        }
+    }
+    let c = creds(&w);
+    let rooms: Vec<usize> = (between..n).collect();
+    form(&mut w, &rooms, &c, stagger, 60_000);
+    if between > 0 {
+        form(&mut w, &both, &c, 300, 60_000);
+    }
+    // The rules one after the other (meshtime's `settle_us`): the lamp between gets the last slot,
+    // which goes round among those without one of their own (VISIT_US each); a first fit, and the
+    // hold before a group yields; a gap up to STEP_US is slewed, at MAX_SLEW_PPM less the 40 ppm
+    // two clocks here drift apart. Rooms of 10 and one between: 48 s + 9.5 s + 109 s = 166 s.
+    use splanc_mesh::meshtime::{BEACON_US, FIT_MIN, PEERS, VISIT_US, YIELD_GROUP_US};
+    use splanc_mesh::timesync::{MAX_SLEW_PPM, STEP_US};
+    let slot = if between > 0 { (m - 1 + between).saturating_sub(PEERS - 1) as i64 * VISIT_US } else { 0 };
+    let settle = slot + FIT_MIN as i64 * BEACON_US + YIELD_GROUP_US + STEP_US * 1_000_000 / (MAX_SLEW_PPM - 40);
+    w.run_ms(settle / 1_000);
+    let steps: Vec<u32> = w.nodes.iter().map(|x| x.stack.time.stats.steps).collect();
+    for s in 0..120 {
+        w.run_ms(1_000);
+        let t: Vec<i64> = (0..n).map(|i| w.nodes[i].stack.time.mesh_us(w.local(i))).collect();
+        let apart = t.iter().max().unwrap() - t.iter().min().unwrap();
+        assert!(apart < 5_000, "{m} lamps, {between} between, {stagger} ms apart, seed {seed}: {apart} us apart after {s} s");
+    }
+    assert_eq!(steps, w.nodes.iter().map(|x| x.stack.time.stats.steps).collect::<Vec<_>>(), "stepped: {m} lamps, {between} between, {stagger} ms apart, seed {seed}");
+}
+
+#[test]
+fn a_room_full_of_lamps_shares_one_time() {
+    for (m, stagger, seed) in [(12, 300, 1), (12, 20, 2), (16, 20, 3), (33, 300, 4)] {
+        many_lamps_share_one_time(m, 0, stagger, seed);
+    }
+}
+
+#[test]
+fn two_full_rooms_joined_by_one_lamp_share_one_time() {
+    for (between, seed) in [(1, 1), (1, 2), (2, 3)] {
+        many_lamps_share_one_time(10, between, 300, seed);
+    }
 }

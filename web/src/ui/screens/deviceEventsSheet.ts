@@ -114,16 +114,19 @@ const MISSED = {
   schedule: { noun: "schedule rule", open: "Open schedule", route: "#/device/schedule" },
   loop: { noun: "loop", open: "Open loops", route: "#/device/loops" },
   scene: { noun: "scene", open: "Open Show mode", route: "#/show" },
+  look: { noun: "look", open: "Open effects", route: "#/effects" },
 } as const;
 
 /** "Didn't get the schedule rule “Tree on”", or that it was deleted. */
 export function missedEventTitle(e: MissedEvent): string {
+  if (e.item === "look") return "Shows an older effect than the other lamps";
   const what = `the ${MISSED[e.item].noun}${e.name ? ` “${e.name}”` : ""}`;
   return e.deleted ? `May still have ${what}` : `Didn't get ${what}`;
 }
 
 /** What helps, in one sentence. */
 export function missedEventHelp(e: MissedEvent): string {
+  if (e.item === "look") return "The app couldn't correct it. Choose the effect or scene again for the whole mesh.";
   if (e.ask === "differs") return `This lamp has a different version. ${e.deleted ? "Delete it here too?" : "Use the one from the other lamps?"}`;
   if (e.ask === "unknown") return `This lamp is back. ${e.deleted ? "Delete the rule here too?" : "Send it the rule?"}`;
   if (e.rules) return "The app catches this up once the lamp is back on and the app is connected to another lamp of this mesh.";

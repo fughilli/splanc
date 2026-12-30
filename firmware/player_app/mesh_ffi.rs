@@ -71,6 +71,8 @@ pub mod mesh_heap;
 pub mod mesh_topic;
 /// The member records' layout (DEVICE_LOG_MEMBER), shared with the player crate.
 pub mod member_record;
+#[cfg(test)]
+mod mesh_release_files;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
@@ -332,7 +334,10 @@ pub struct Mesh {
     /// Mesh-only (design §18): the channel the camped radio belongs on (0: not camping);
     /// the transport tunes there and never associates while it is set.
     camp_ch: u8,
-    log: [u8; LOG],
+    /// The event log, its own allocation (made at create, after MESH ON's block): 1 KB out of
+    /// the block takes the block's allocation one heap class down (54,272 to 53,248 heap
+    /// bytes), so MESH ON needs a 1 KB smaller hole (the 580+580 C6 had 53,236 B).
+    log: HeapBox<[u8; LOG]>,
     log_len: usize,
     /// The transport's own words (the tick stack's mutex), and the staged tick arguments
     /// (the tick runs on a stack in this block via a no-argument function).
@@ -426,7 +431,7 @@ pub(crate) fn random_token() -> [u8; OWNER_TOKEN_LEN] {
 
 impl Mesh {
     fn log(&mut self, args: core::fmt::Arguments<'_>) {
-        let mut w = Buf { b: &mut self.log, n: self.log_len };
+        let mut w = Buf { b: &mut self.log[..], n: self.log_len };
         if w.write_fmt(args).is_ok() && w.write_str("\n").is_ok() {
             self.log_len = w.n;
         }
@@ -457,6 +462,12 @@ const ALIGN: usize = core::mem::align_of::<Mesh>();
 pub extern "C" fn ns_mesh_size() -> u32 {
     (core::mem::size_of::<Mesh>() + ALIGN) as u32
 }
+
+/// [`ns_mesh_size`] as data in the image, for the boot-heap gate's MESH ON check
+/// (tests/test_boot_heap_budget.py reads it from the ELF: MESH ON's block at 580+580).
+#[no_mangle]
+#[used]
+pub static NS_MESH_SIZE_BYTES: u32 = (core::mem::size_of::<Mesh>() + ALIGN) as u32;
 
 /// The most MESH ON's block may be on the riscv32 players: `ns_mesh_size()` rounded to 16
 /// (mesh_glue.h's block_len), without the tick stack. The block is the allocation a re-form
@@ -503,6 +514,12 @@ pub extern "C" fn ns_mesh_size() -> u32 {
 ///   times without padding and its latency in 32 bits: -112 B. The same heap class.
 /// - 39,608: what the user decided about the time and the zone, here and in the record in force
 ///   (`WallMesh`): +48 B. The same heap class.
+/// - 38,588: the 1 KB event log on its own allocation (made at create, freed at MESH OFF):
+///   -1,020 B. The whole allocation (block + tick stack + mutex) drops one heap class, 54,272
+///   to 53,248: MESH ON asks for a 53,236-byte block, not 54,260. Main had failed MESH ON at
+///   580+580 on a C6 (largest block 53,236 after ~2 KB of new statics: #1543, #1571, #1200).
+///   The class saved pays for the log (net +32 B of heap once on, against 1,024 B less hole
+///   needed).
 #[cfg(target_arch = "riscv32")]
 const BLOCK_HOLE: usize = 56_308;
 /// Kept free in that hole: the largest block moves by a few hundred bytes between runs. One
@@ -537,7 +554,7 @@ const _: () = assert!(
 /// and the largest free block with the mesh on at 580+580 LEDs, on a C6.
 /// mesh_block_budget_test prints the bytes left and checks the sum against the C++ side.
 #[cfg(any(target_arch = "riscv32", test))]
-const BLOCK_PIECE: usize = 54_260;
+const BLOCK_PIECE: usize = 53_236;
 /// The largest `ns_mesh_size()` that fits in a piece of `piece` bytes: the tick stack and the
 /// mutex's allowance off, down to block_len's 16 B.
 #[cfg(any(target_arch = "riscv32", test))]
@@ -611,6 +628,10 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     if block.is_null() || (len as usize) < core::mem::size_of::<Mesh>() + ALIGN {
         return core::ptr::null_mut();
     }
+    // The event log first (small: any hole serves it); dropped if a later step refuses.
+    let Some(log) = HeapBox::<[u8; LOG]>::zeroed() else {
+        return core::ptr::null_mut();
+    };
     let off = block.align_offset(ALIGN);
     let p = block.add(off) as *mut Mesh;
     let mac = *(mac as *const [u8; 6]);
@@ -649,7 +670,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).counter_fail), || 0);
     put(f!((*p).camp_reported), || 0);
     put(f!((*p).camp_ch), || 0);
-    f!((*p).log).write_bytes(0, 1);
+    f!((*p).log).write(log);
     put(f!((*p).log_len), || 0);
     put(f!((*p).aux), || [0; 2]);
     put(f!((*p).staged), || (0, 0, 0));
@@ -2368,8 +2389,14 @@ pub(crate) mod test_fx {
         pub static GEN: Cell<u32> = const { Cell::new(0) };
         pub static LOOK: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         pub static MESH_S: Cell<Option<u32>> = const { Cell::new(None) };
+        /// The scene cued (lm_mesh_scene_cued's frames).
+        pub static CUED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         /// fx.pb is there but lm_mesh_effect_file can't read it (no heap).
         pub static UNREAD: Cell<bool> = const { Cell::new(false) };
+        /// When this lamp's user last chose deck A / B (esp_timer us).
+        pub static CHOSE: Cell<[i64; 2]> = const { Cell::new([i64::MIN; 2]) };
+        /// The `since_us` lm_mesh_stage was last given.
+        pub static STAGE_SINCE: Cell<Option<i64>> = const { Cell::new(None) };
         /// lm_mesh_effect_file calls (each one costs the loop when memory is short).
         pub static READS: Cell<u32> = const { Cell::new(0) };
     }
@@ -2425,8 +2452,13 @@ mod stubs {
         })
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, _: *mut *const u8) -> i32 {
+    extern "C" fn lm_mesh_stage(_: *const u8, _: u32, _: u32, since_us: i64, _: *mut *const u8) -> i32 {
+        crate::test_fx::STAGE_SINCE.with(|c| c.set(Some(since_us)));
         0
+    }
+    #[no_mangle]
+    extern "C" fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool {
+        crate::test_fx::CHOSE.with(|c| c.get()[deck as usize]) > since_us
     }
     #[no_mangle]
     extern "C" fn lm_mesh_staged_take(_: *mut *const u8) -> u32 {
@@ -2437,8 +2469,13 @@ mod stubs {
         -1
     }
     #[no_mangle]
-    extern "C" fn lm_mesh_scene_cued(_: *mut u8, _: u32) -> u32 {
-        0
+    extern "C" fn lm_mesh_scene_cued(out: *mut u8, cap: u32) -> u32 {
+        crate::test_fx::CUED.with(|c| {
+            let c = c.borrow();
+            assert!(c.len() <= cap as usize);
+            unsafe { core::ptr::copy_nonoverlapping(c.as_ptr(), out, c.len()) };
+            c.len() as u32
+        })
     }
     #[no_mangle]
     extern "C" fn lm_scene_set_member(_: u16, _: *const u8, _: usize) {}
@@ -3122,6 +3159,37 @@ mod tests {
         let admin = AdminSigner::from_secret(b"m7-admin-secret!", MESH);
         let mut block = vec![0u8; ns_mesh_size() as usize];
         let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        // Still waiting to be admitted (no site secret, no key yet): the admin unlocks this
+        // connection all the same and takes the lamp out again.
+        {
+            let mut block = vec![0u8; ns_mesh_size() as usize];
+            let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+            let pk = admin.public();
+            let bare = frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(3, &pk);
+            });
+            assert_eq!(error(&app(m, 1, &bare)), 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                unsafe { ns_mesh_tick(m, t, 1, 1) };
+            }
+            let (me, dk) = unsafe {
+                assert_eq!((*m).stack.membership.phase(), splanc_mesh::membership::Phase::Joining);
+                ((*m).stack.me(), (*m).stack.dev.public_key())
+            };
+            let leave = frame(mesh_gw::op::LEAVE, |_| {});
+            assert_eq!(error(&app(m, 1, &leave)) as u32, mesh_gw::aerr::LOCKED);
+            let mut gb = [0u8; 200];
+            let gn = splanc_mesh::admin::SessionMsg::Grant(admin.grant(MESH, 7, me, dk, 3_600)).encode(&mut gb).unwrap();
+            assert_eq!(error(&app(m, 1, &frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn])))), 0);
+            assert_eq!(error(&app(m, 1, &leave)), 0);
+            unsafe {
+                assert!((*m).stack.membership.state.is_none());
+                ns_mesh_destroy(m);
+            }
+        }
         let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
         assert!(!m.is_null());
         let pk = admin.public();

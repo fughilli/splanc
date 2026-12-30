@@ -51,9 +51,13 @@ extern "C" {
     fn lm_mesh_effect_unread() -> u32;
     // main.cpp: stage an effect frame for the render task (under the player mutex):
     // 1 staged (*replaced: an earlier one handed back), 0 its time has passed, -1 refused.
-    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, replaced: *mut *const u8) -> i32;
+    // `since_us`: when the share reached this fixture; a choice its user makes later wins.
+    fn lm_mesh_stage(frame: *const u8, len: u32, apply_at_ms: u32, since_us: i64, replaced: *mut *const u8) -> i32;
+    // main.cpp: whether this fixture's user chose something for `deck` after `since_us`
+    // (relay_main.cpp: never, the P4 knows).
+    fn lm_mesh_user_chose_since(deck: u32, since_us: i64) -> bool;
     // main.cpp: the staged frame the render task applied, if any (persisted when it
-    // loaded): 1 loaded, 2 refused, 0 none yet (or the player is busy: try again).
+    // loaded): 1 loaded, 2 refused, 3 the user chose since, 0 none yet (or the player is busy: try again).
     fn lm_mesh_staged_take(frame: *mut *const u8) -> u32;
     // main.cpp: this fixture's look as a state blob (lm_fx_scene_frames, under the mutex).
     fn lm_mesh_scene_frames(out: *mut u8, cap: u32) -> i32;
@@ -105,7 +109,7 @@ pub struct GroupLook {
 impl GroupLook {
     pub const LEN: usize = 8 + 4;
     /// In the id's last byte: a scene's (the rest is the scene's own hash).
-    pub const SCENE: u8 = 0x80;
+    pub const SCENE: u8 = splanc_mesh::look::LookMsg::SCENE;
 
     pub fn known(&self) -> bool {
         self.id != [0; 8]
@@ -154,7 +158,7 @@ fn encode_record(l: &LocalLook, g: &GroupLook) -> [u8; RECORD_LEN] {
     b
 }
 
-fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
+pub(crate) fn decode_record(b: &[u8]) -> (Option<LocalLook>, GroupLook) {
     let look = b.get(..LocalLook::LEN).and_then(LocalLook::decode);
     let mut g = GroupLook::default();
     if let (Some(_), RECORD_LEN) = (look, b.len()) {
@@ -222,6 +226,10 @@ impl LocalLook {
 /// How often the member re-reads fx.pb's write counter when it isn't known yet.
 /// An effect that turns up this long after a [`BlobState::group_ctl_ms`] control isn't its.
 const GROUP_CTL_MS: u32 = 10_000;
+/// A relayed cue is dispatched within this (one per loop pass, right after the tick).
+const GROUP_SCENE_MS: u32 = 500;
+/// Lamps' mesh seconds agree to well within this.
+const CLOCK_SLACK_S: u32 = 2;
 const LOOK_POLL_US: i64 = 1_000_000;
 
 /// How long a catch-up waits for this member's fx.pb to be known ([`scene_work`]). On a P4 the
@@ -634,6 +642,8 @@ pub struct BlobState {
     /// The lowest free heap seen while a blob was in flight, and since when one was.
     pub heap_min: u32,
     pub fetch_since: Option<i64>,
+    /// The op ([`op_key`]) of the scene this member heard of last, and when (esp_timer us).
+    pub op_since: Option<(u32, i64)>,
     pub applied: u32,
     pub staged: u32,
     pub loaded: u32,
@@ -653,6 +663,10 @@ pub struct BlobState {
     pub look_floor_s: u32,
     /// fx.pb couldn't be read on the last try (no heap): the next try waits LOOK_POLL_US.
     pub look_unread: bool,
+    /// Mesh time was known at the last look ([`first_sync`] when it becomes so).
+    pub look_synced: bool,
+    /// The record's effect was loaded then, while mesh time was unknown (0: not so).
+    pub look_unsynced_us: i64,
     /// The effect the mesh last applied here for the whole group: when fx.pb turns into it,
     /// it is the group's look, not this fixture's own.
     pub mesh_fx: Option<MeshFx>,
@@ -660,6 +674,9 @@ pub struct BlobState {
     /// (load_stored_effect, set_effect) came then (ms, wrapping, never 0;
     /// 0: none): the next effect is the group's.
     pub group_ctl_ms: u32,
+    /// A scene cued for the whole mesh, until the player took it: (when, ms; the change's
+    /// mesh second).
+    pub group_scene: Option<(u32, u32)>,
     /// The last change of the group's look known here.
     pub group: GroupLook,
     pub catchups_kept: u32,
@@ -676,6 +693,41 @@ impl BlobState {
     }
 }
 
+/// A two-phase share's fetch and its switch are one op (`MeshStack::distribute` sets the top
+/// bit of the fetch's).
+fn op_key(op: u32) -> u32 {
+    op & 0x7fff_ffff
+}
+
+/// When this member first heard of `op` (its fetch included); now, if this is the first time.
+fn heard_of(m: &mut Mesh, op: u32, now_us: i64) -> i64 {
+    match m.bs.op_since {
+        Some((k, t)) if k == op_key(op) => t,
+        _ => {
+            m.bs.op_since = Some((op_key(op), now_us));
+            now_us
+        }
+    }
+}
+
+/// Whether this fixture's user chose something for the deck `frame` (a submit_effect) loads
+/// onto after `since_us`: what they chose stays.
+fn user_chose_since(frame: &[u8], since_us: i64) -> bool {
+    let deck = submit_field(frame, 4).map_or(0, |(v, _)| v).min(1) as u32;
+    unsafe { lm_mesh_user_chose_since(deck, since_us) }
+}
+
+/// The share of slot `i` is not loaded here, the user chose something newer: the group's look
+/// is the share's all the same, since `change_s` (None: now).
+#[inline(never)]
+fn passed_over(m: &mut Mesh, i: usize, group: bool, change_s: Option<u32>, now_us: i64) {
+    m.log(format_args!("[mesh] share not loaded: a newer choice was made here"));
+    if group && submit_field(m.blobs.s[i].bytes(), 4).map_or(0, |(v, _)| v) != 1 {
+        let g = GroupLook { id: GroupLook::id_of(m.blobs.s[i].bytes()), at_s: change_s.unwrap_or_else(|| look_now_s(m, now_us)) };
+        set_group(m, g);
+    }
+}
+
 fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8) {
     let _ = m.stack.reply(origin, &ReplyMsg { op_id: op, status, arm: a, code });
 }
@@ -685,6 +737,7 @@ fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8
 #[inline(never)]
 fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     m.blobs.now_us = now_us;
+    let since_us = heard_of(m, msg.op_id, now_us);
     let fetch_ms = m.bs.fetch_since.take().map_or(0, |t| (now_us - t) / 1000);
     let heap_min = core::mem::replace(&mut m.bs.heap_min, u32::MAX);
     let heap = unsafe { esp_get_free_heap_size() };
@@ -713,7 +766,22 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         return;
     }
     m.bs.dq_visitor = visitor;
+    if msg.flags & SceneMsg::CATCH_UP != 0 && msg.flags & SceneMsg::GROUP != 0 && msg.n == 1 {
+        // The group's scene (its frames alone): this lamp's own entry loads from it.
+        m.bs.group_scene = m.blobs.held(&msg.blobs[0].0).filter(|&i| client_arm(m.blobs.s[i].bytes()).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT)).map(|_| (((now_us / 1000) as u32).max(1), msg.apply_at));
+    }
     let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
+    if catch_up && keeps_group_look(m, msg) {
+        m.bs.group_scene = None;
+        m.bs.applied += 1;
+        m.bs.catchups_kept += 1;
+        let known = m.bs.group.at_s;
+        m.log(format_args!("[mesh] scene apply op={:x} catch_up=1 kept the group's look (change_s={}, known {known})", msg.op_id, msg.apply_at));
+        if msg.want_reply() {
+            reply(m, origin, msg.op_id, Status::Ok, 0, arm::SUBMIT_EFFECT as u8);
+        }
+        return;
+    }
     if catch_up && keeps_local_look(m, msg.apply_at) {
         // This fixture's own effect is newer than the gateway's look (loaded here at or
         // after that change): the catch-up leaves it, its uniforms and decks, showing.
@@ -765,6 +833,13 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
                 skipped += 1;
                 continue;
             }
+            if !visitor && user_chose_since(bytes, since_us) {
+                // (Answered ok: nothing failed.)
+                let change_s = Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0);
+                passed_over(m, i, matches!(msg.targets, Targets::All) && !catch_up, change_s, now_us);
+                skipped += 1;
+                continue;
+            }
             if !visitor && submit_field(bytes, 4).map_or(0, |(v, _)| v) != 1 {
                 // A deck-A load from the mesh: when fx.pb turns into it, it is the group's
                 // look, not this fixture's own ([`LocalLook::observe`]). One sent to some
@@ -772,13 +847,13 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
                 let all = matches!(msg.targets, Targets::All);
                 m.bs.mesh_fx = (catch_up || all).then_some(MeshFx {
                     hash: m.blobs.s[i].hash,
-                    change_s: catch_up.then_some(msg.apply_at),
+                    change_s: if catch_up { Some(msg.apply_at) } else { Some(m.stack.share_time(&m.blobs.s[i].hash)).filter(|&s| s != 0) },
                     group: !catch_up || msg.flags & SceneMsg::GROUP != 0,
                 });
             }
             if !now {
                 let mut replaced: *const u8 = core::ptr::null();
-                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, &mut replaced) } {
+                match unsafe { lm_mesh_stage(ptr, len as u32, msg.apply_at, since_us, &mut replaced) } {
                     1 => {
                         staged = true;
                         m.blobs.s[i].state = SlotState::Staged;
@@ -925,7 +1000,7 @@ fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
     }
     // This fixture switches on the same frame.
     let local = match i.filter(|_| sh.local) {
-        Some(i) => stage_local(m, i, at, sh.group),
+        Some(i) => stage_local(m, i, at, sh.group, sh.started_us, now_us),
         None => "none",
     };
     let ms = (now_us - sh.started_us) / 1000;
@@ -948,17 +1023,50 @@ fn group_changed(m: &mut Mesh, i: usize) {
 fn set_group(m: &mut Mesh, g: GroupLook) {
     let new = g.id != m.bs.group.id;
     m.bs.group = g;
-    if let Some(l) = m.bs.look.filter(|_| new) {
-        let b = encode_record(&l, &g);
-        unsafe { lm_mesh_look_store(b.as_ptr(), b.len() as u32) };
+    if new {
+        store_record(m);
     }
 }
 
 /// A control (`arm`) for the whole mesh, applied here: an effect it loads is the group's.
 pub fn note_group_control(m: &mut Mesh, a: u32, now_us: i64) {
+    let ms = ((now_us / 1000) as u32).max(1);
     if a == arm::LOAD_STORED_EFFECT || a == arm::SET_EFFECT {
-        m.bs.group_ctl_ms = ((now_us / 1000) as u32).max(1);
+        m.bs.group_ctl_ms = ms;
+    } else if a == arm::CUE_SCENE {
+        m.bs.group_scene = Some((ms, look_now_s(m, now_us)));
     }
+}
+
+/// A scene's id for the group's record, from `lm_mesh_scene_cued`'s frames (u16 length + frame:
+/// store_scene, then cue_scene{its id}): the cue's hash, the same on every lamp whichever
+/// entry it shows. Not the stored scene's: storing an edit under the cue isn't a change of
+/// what the group shows, and must not turn the group's scene into this lamp's own.
+fn scene_id(frames: &[u8]) -> [u8; 8] {
+    let store = frames.get(..2).map_or(0, |l| usize::from(u16::from_be_bytes([l[0], l[1]])));
+    let mut id = [0u8; 8];
+    id.copy_from_slice(&sha256(frames.get(2 + store..).unwrap_or(&[]))[..8]);
+    id[7] |= splanc_mesh::look::LookMsg::SCENE;
+    id
+}
+
+/// A scene was cued for the whole mesh: once the player took it, it is the group's look, not
+/// the entry this lamp shows of it.
+#[inline(never)]
+fn group_scene_poll(m: &mut Mesh, now_us: i64) {
+    let Some((ms, at_s)) = m.bs.group_scene else { return };
+    let age = ((now_us / 1000) as u32).wrapping_sub(ms);
+    if age < GROUP_SCENE_MS {
+        return; // (not dispatched yet: the scene cued before is still there)
+    }
+    let mut st = [0u8; STATE_MAX];
+    let n = unsafe { lm_mesh_scene_cued(st.as_mut_ptr(), STATE_MAX as u32) } as usize;
+    if n > 0 {
+        set_group(m, GroupLook { id: scene_id(&st[..n]), at_s });
+    } else if age < GROUP_CTL_MS {
+        return;
+    }
+    m.bs.group_scene = None;
 }
 
 /// The gateway, alone in its session, loads `inner` (an effect for the whole mesh) as the app
@@ -969,12 +1077,17 @@ pub fn lone_share(m: &mut Mesh, inner: &[u8]) {
 
 /// The gateway loads its own copy (slot `i`) at `at` on the show clock (None, or passed:
 /// now, through the dispatch queue). Returns what it did, for the log.
-fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool) -> &'static str {
+/// `since_us`: when the app asked for it.
+fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>, group: bool, since_us: i64, now_us: i64) -> &'static str {
     let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
+    if user_chose_since(m.blobs.s[i].bytes(), since_us) {
+        passed_over(m, i, group, Some(m.stack.scene_s), now_us);
+        return "newer choice";
+    }
     m.bs.mesh_fx = group.then_some(MeshFx { hash: m.blobs.s[i].hash, change_s: Some(m.stack.scene_s), group: true });
     let mut replaced: *const u8 = core::ptr::null();
     let st = match at {
-        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
+        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, since_us, &mut replaced) },
         None => 0,
     };
     if st == 1 {
@@ -1015,6 +1128,10 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     // shows its own entry, not this gateway's look.
     let cued = unsafe { lm_mesh_scene_cued(st.as_mut_ptr(), STATE_MAX as u32) } as usize;
     if cued > 0 {
+        if m.bs.group.known() && scene_id(&st[..cued]) != m.bs.group.id {
+            own_look(m, node);
+            return;
+        }
         if let Some(i) = m.blobs.put(&st[..cued], false) {
             blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
             n += 1;
@@ -1027,8 +1144,7 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
         if m.bs.group.known() && GroupLook::id_of(m.blobs.s[i].bytes()) != m.bs.group.id {
             // This fixture was given its own effect since: it can't hand out the group's, and
             // must not pass its own off as that.
-            m.bs.catchups_own += 1;
-            m.log(format_args!("[mesh] gw catch-up node={node:04x} not sent: this lamp shows its own effect"));
+            own_look(m, node);
             return;
         }
         blobs[n] = (m.blobs.s[i].hash, m.blobs.s[i].len as u16);
@@ -1056,6 +1172,12 @@ fn catch_up(m: &mut Mesh, node: NodeId, now_us: i64) {
     send_catch_up(m, conn, node, &blobs[..n], now_us);
 }
 
+/// No catch-up for `node`: this gateway shows its own look, not the group's.
+fn own_look(m: &mut Mesh, node: NodeId) {
+    m.bs.catchups_own += 1;
+    m.log(format_args!("[mesh] gw catch-up node={node:04x} not sent: this lamp shows its own effect"));
+}
+
 /// A catch-up's flags: it says it is the group's look only when this gateway knows that.
 fn catch_up_flags(g: &GroupLook) -> u8 {
     SceneMsg::APPLY | SceneMsg::NOW | SceneMsg::CATCH_UP | SceneMsg::WANT_REPLY | if g.known() { SceneMsg::GROUP } else { 0 }
@@ -1072,7 +1194,10 @@ fn send_catch_up(m: &mut Mesh, conn: usize, node: NodeId, blobs: &[(Hash, u16)],
     let op = CATCH_UP_OP | u32::from(node);
     // `apply_at` of a catch-up (NOW: no switch time): when the look changed, for the
     // member's ordering rule (LocalLook; older members ignore it).
-    let Some(msg) = SceneMsg::new(op, flags, m.stack.scene_s, t, blobs) else { return };
+    // (The effect's: a brightness move for everyone since doesn't make the group's effect
+    // newer than one the member was given in between.)
+    let change_s = if m.bs.group.known() { m.bs.group.at_s } else { m.stack.scene_s };
+    let Some(msg) = SceneMsg::new(op, flags, change_s, t, blobs) else { return };
     let r = m.stack.share(now_us, conn, &msg, 20_000_000);
     m.bs.catchups_sent += 1;
     let _ = r;
@@ -1088,6 +1213,9 @@ pub const CATCH_UP_OP: u32 = 0x8c00_0000;
 pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     m.blobs.now_us = now_us;
     staged_poll(m, now_us);
+    if let Some((op, _)) = m.stack.scene_pending() {
+        heard_of(m, op, now_us);
+    }
     if m.stack.blobs.fetching().is_some() {
         m.bs.fetch_since.get_or_insert(now_us);
         m.bs.heap_min = m.bs.heap_min.min(esp_get_free_heap_size());
@@ -1098,6 +1226,8 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
         share_apply(m, op, have, of, now_us);
     }
     observe_look(m, now_us, false);
+    group_scene_poll(m, now_us);
+    announce_look(m);
     if m.bs.work.scene.is_some() {
         scene_work(m, now_us);
     }
@@ -1132,6 +1262,16 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         let mut b = [0u8; RECORD_LEN];
         let n = unsafe { lm_mesh_look_load(b.as_mut_ptr(), b.len() as u32) } as usize;
         (m.bs.look, m.bs.group) = decode_record(&b[..n.min(RECORD_LEN)]);
+    }
+    let jump_s = core::mem::take(&mut m.stack.look_jump_s);
+    if jump_s != 0 {
+        clock_moved(m, jump_s, s);
+    }
+    if s == 0 {
+        m.bs.look_synced = false;
+    } else if !m.bs.look_synced {
+        m.bs.look_synced = true;
+        first_sync(m, s, now_us);
     }
     let mut gen = 0u32;
     let known = unsafe { lm_mesh_fx_gen(&mut gen) } != 0;
@@ -1177,6 +1317,7 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
         // The effect it shows already, now for the whole group: no longer its own.
         let prev = m.bs.look.filter(|p| mesh.is_none() || p.hash != hash || !p.local);
         let rec = LocalLook::observe(prev, hash, mesh.map(|f| f.hash), now_s, m.bs.look_floor_s.max(m.bs.look.map_or(0, |p| p.at_s)));
+        m.bs.look_unsynced_us = if now_s == 0 && m.bs.look != Some(rec) { now_us.max(1) } else { 0 };
         if let Some(f) = mesh.filter(|f| f.group) {
             let id = GroupLook::id_of(m.blobs.s[i].bytes());
             m.bs.group = GroupLook { id, at_s: f.change_s.unwrap_or(if now_s != 0 { now_s } else { rec.at_s }) };
@@ -1200,6 +1341,65 @@ fn observe_look(m: &mut Mesh, now_us: i64, force: bool) {
     }
 }
 
+/// Mesh time is known (again) at `s`: put the record's times right.
+///
+/// It starts near 0 again when every lamp lost power, while the records keep their old, large
+/// times: an effect from before would count as newer than every change for weeks. A time later
+/// than now is from before that: unknown (0). An earlier one needs nothing: every change from
+/// now on is later anyway. An effect loaded here while mesh time was unknown gets its time now,
+/// by how long ago that was.
+#[inline(never)]
+fn first_sync(m: &mut Mesh, s: u32, now_us: i64) {
+    let (look0, group0) = (m.bs.look, m.bs.group);
+    let since = core::mem::take(&mut m.bs.look_unsynced_us);
+    let old = |t: u32| if t > s.saturating_add(CLOCK_SLACK_S) { 0 } else { t };
+    if let Some(l) = m.bs.look.as_mut() {
+        let age_s = ((now_us - since) / 1_000_000).clamp(0, i64::from(u32::MAX)) as u32;
+        l.at_s = if since != 0 { s.saturating_sub(age_s).max(1) } else { old(l.at_s) };
+    }
+    m.bs.group.at_s = old(m.bs.group.at_s);
+    let (look1, group1) = (m.bs.look, m.bs.group);
+    if (look1, group1) != (look0, group0) {
+        store_record(m);
+        m.log(format_args!("[mesh] look times at sync s={s}: look {} -> {} group {} -> {}", look0.map_or(0, |l| l.at_s), look1.map_or(0, |l| l.at_s), group0.at_s, group1.at_s));
+    }
+    if m.stack.scene_s == 0 {
+        m.stack.scene_s = m.bs.group.at_s;
+    }
+}
+
+/// This group of lamps took over another's running time, `jump_s` seconds from its own: the change
+/// times kept here were made in the old one. Moved along, they still say how long ago a change
+/// was; as they are, an old change could count as newer than every one of the other group's.
+#[inline(never)]
+fn clock_moved(m: &mut Mesh, jump_s: i32, s: u32) {
+    use splanc_mesh::look::LookMsg;
+    if let Some(l) = m.bs.look.as_mut() {
+        l.at_s = LookMsg::moved(l.at_s, jump_s);
+    }
+    m.bs.group.at_s = LookMsg::moved(m.bs.group.at_s, jump_s);
+    if s == 0 {
+        m.bs.look_floor_s = LookMsg::moved(m.bs.look_floor_s, jump_s);
+    }
+    if let Some(t) = m.bs.mesh_fx.as_mut().and_then(|f| f.change_s.as_mut()) {
+        *t = LookMsg::moved(*t, jump_s);
+    }
+    store_record(m);
+    m.log(format_args!("[mesh] look times moved by {jump_s} s"));
+}
+
+fn store_record(m: &Mesh) -> u32 {
+    let Some(l) = m.bs.look else { return 0 };
+    let b = encode_record(&l, &m.bs.group);
+    unsafe { lm_mesh_look_store(b.as_ptr(), b.len() as u32) }
+}
+
+/// What this lamp announces ([`splanc_mesh::look`]).
+fn announce_look(m: &mut Mesh) {
+    let own_s = m.bs.look.filter(|l| l.local).map_or(0, |l| l.at_s);
+    m.stack.look = splanc_mesh::look::LookMsg { id: m.bs.group.id, at_s: m.bs.group.at_s, own_s };
+}
+
 /// Mesh seconds + 1 on synced mesh time, else 0 (a [`LocalLook`]'s `at_s`). Host tests set it.
 fn look_now_s(m: &Mesh, now_us: i64) -> u32 {
     #[cfg(test)]
@@ -1219,6 +1419,30 @@ fn keeps_local_look(m: &mut Mesh, change_s: u32) -> bool {
     LocalLook::keeps(m.bs.look, current, change_s)
 }
 
+/// A catch-up of the group's look must not undo a later change this lamp knows: the gateway
+/// missed that one ([`splanc_mesh::look`], the other way round). Nor does one stamped later
+/// than now count: its gateway is on another mesh time, as two parts of a mesh are for some
+/// seconds after they meet. Once they share one, the announcements settle who missed what.
+#[inline(never)]
+fn keeps_group_look(m: &Mesh, msg: &SceneMsg) -> bool {
+    use splanc_mesh::look::SAME_S;
+    let g = m.bs.group;
+    if msg.flags & SceneMsg::GROUP == 0 || !g.known() {
+        return false;
+    }
+    let now = look_now_s(m, m.blobs.now_us);
+    if now != 0 && msg.apply_at > now.saturating_add(SAME_S) {
+        return true;
+    }
+    let same = |h: &Hash| {
+        m.blobs.held(h).is_some_and(|i| {
+            let b = m.blobs.s[i].bytes();
+            g.id == if client_arm(b).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) { GroupLook::id_of(b) } else { scene_id(b) }
+        })
+    };
+    msg.apply_at.saturating_add(SAME_S) < g.at_s && !msg.blobs().iter().any(|(h, _)| same(h))
+}
+
 /// The render task applied our staged frame: it is a plain held blob again.
 #[inline(never)]
 unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
@@ -1232,6 +1456,11 @@ unsafe fn staged_poll(m: &mut Mesh, now_us: i64) {
             }
             if r == 1 {
                 m.bs.loaded += 1;
+            } else if r == 3 {
+                let (group, change_s) = m.bs.mesh_fx.take().map_or((false, None), |f| (f.group, f.change_s));
+                if let Some(i) = m.blobs.s.iter().position(|s| s.ptr as *const u8 == f) {
+                    passed_over(m, i, group, change_s, now_us);
+                }
             } else {
                 m.bs.refused += 1;
             }
@@ -1305,7 +1534,7 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1381,7 +1610,7 @@ pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -1484,7 +1713,7 @@ pub fn visitor_share(m: &mut Mesh, conn: usize, op: u32, inner: &[u8], targets: 
     if unsafe { lm_fx_check_effect(inner.as_ptr(), inner.len(), false) } != 0 || inner.len() > blob::BLOB_MAX {
         return Ok(());
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() {
+    if m.bs.share.is_some() || m.stack.distributing() {
         return Err(SendError::QueueFull);
     }
     let Some(i) = m.blobs.put(inner, false) else { return Err(SendError::QueueFull) };
@@ -1560,7 +1789,7 @@ fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::S
         }
         "none"
     } else {
-        stage_local(m, i, Some(at), group)
+        stage_local(m, i, Some(at), group, now_us, now_us) // (the switch is asked for now)
     };
     let ms = (now_us - h.since_us) / 1000;
     m.log(format_args!("[mesh] gw cue apply op={op:x} at={at} cued_ms={ms} local={local}"));
@@ -2066,6 +2295,37 @@ mod tests {
         }
     }
 
+    /// Two parts of a mesh met, each with a gateway that sends catch-ups (HITL, 2026-12-28): one
+    /// was 300 s ahead, so its older change was stamped later than the other's newer one, and it
+    /// went out before the two times were one. Nor may a gateway that missed a change undo it.
+    #[test]
+    fn a_catch_up_never_undoes_a_later_change_of_the_group() {
+        for (at, extra, kept) in [
+            (943, SceneMsg::GROUP, true),  // from another mesh time
+            (644, SceneMsg::GROUP, true),  // older than the change known here
+            (666, SceneMsg::GROUP, false), // a rounded second apart: the gateway's
+            (672, SceneMsg::GROUP, false), // newer
+            (644, 0, false),               // firmware that doesn't say whose look it is: as ever
+        ] {
+            reset_fx();
+            let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+            let mut b = Member::boot();
+            test_fx::MESH_S.with(|c| c.set(Some(667)));
+            b.shared(&e2, Targets::All, 0, 0, 1_000_000);
+            let g = GroupLook { id: GroupLook::id_of(&e2), at_s: 667 };
+            assert_eq!(b.m().bs.group, g);
+            test_fx::MESH_S.with(|c| c.set(Some(678)));
+            b.catch_up(&e1, at, 0x72);
+            b.m().bs.work.scene.as_mut().unwrap().1.flags |= extra;
+            b.tick(12_000_000);
+            assert_eq!(b.outcome().1, u32::from(kept), "{at} {extra}");
+            assert_eq!(b.outcome().0, u8::from(!kept), "{at} {extra}: loaded or not");
+            if kept {
+                assert_eq!(b.m().bs.group, g, "{at}: still the later change");
+            }
+        }
+    }
+
     /// The record's file: 1.19.x wrote 40 bytes (no group known then), and reads the first 40
     /// of ours after a downgrade.
     #[test]
@@ -2171,6 +2431,354 @@ mod tests {
         test_fx::LOOK.with(|l| l.borrow_mut().clear());
         test_fx::MESH_S.with(|c| c.set(None));
         test_fx::UNREAD.with(|u| u.set(false));
+        test_fx::CUED.with(|c| c.borrow_mut().clear());
+    }
+
+    use splanc_mesh::look::{LookMsg, Verdict};
+
+    /// Several lamps on one test thread: each with its own flash, player and mesh block.
+    struct Lamp {
+        m: Option<Member>,
+        file: Vec<u8>,
+        look: Vec<u8>,
+        cued: Vec<u8>,
+        gen: u32,
+        /// Its own clock (us since it was switched on).
+        now_us: i64,
+    }
+
+    impl Lamp {
+        fn new() -> Lamp {
+            reset_fx();
+            Lamp { m: None, file: Vec::new(), look: Vec::new(), cued: Vec::new(), gen: 0, now_us: 0 }
+        }
+        fn swap(&mut self) {
+            test_fx::FILE.with(|f| core::mem::swap(&mut *f.borrow_mut(), &mut self.file));
+            test_fx::LOOK.with(|f| core::mem::swap(&mut *f.borrow_mut(), &mut self.look));
+            test_fx::CUED.with(|f| core::mem::swap(&mut *f.borrow_mut(), &mut self.cued));
+            self.gen = test_fx::GEN.with(|g| g.replace(self.gen));
+            test_fx::KNOWN.with(|k| k.set(true));
+        }
+        /// `f` on this lamp at mesh second `s` (0: mesh time unknown), then a second of loops.
+        fn at(&mut self, s: u32, f: impl FnOnce(&mut Member, i64)) {
+            self.swap();
+            test_fx::MESH_S.with(|c| c.set(Some(s)));
+            let m = self.m.get_or_insert_with(Member::boot);
+            self.now_us += 1_000_000;
+            f(m, self.now_us);
+            for _ in 0..10 {
+                self.now_us += 100_000;
+                m.tick(self.now_us);
+                m.m().bs.dq_n = 0;
+                m.m().bs.dq_end = None;
+            }
+            self.swap();
+        }
+        fn idle(&mut self, s: u32) {
+            self.at(s, |_, _| {});
+        }
+        /// The mesh switched off (its block freed): only the flash stays. A restart, too.
+        fn off(&mut self) {
+            self.m = None;
+        }
+        /// The user picks `fx` on this lamp alone, over its own connection.
+        fn own(&mut self, s: u32, fx: &[u8]) {
+            self.at(s, |m, t| {
+                m.tick(t);
+                test_fx::write(fx, true);
+            });
+        }
+        /// The user picks `fx` for the whole mesh on this lamp.
+        fn pick_for_all(&mut self, s: u32, fx: &[u8]) {
+            self.at(s, |m, t| {
+                m.tick(t);
+                m.m().stack.scene_s = s;
+                lone_share(m.m(), fx);
+                test_fx::write(fx, true);
+            });
+        }
+        /// A share from another lamp (its change at `change_s`) switches here at `s`.
+        fn share(&mut self, s: u32, fx: &[u8], targets: Targets, change_s: u32) {
+            self.at(s, |m, t| {
+                m.tick(t);
+                m.m().stack.share_at = (splanc_mesh::stack::hash_tag(&sha256(fx)), change_s);
+                m.shared(fx, targets, 0, 0, t);
+            });
+        }
+        /// `gw`'s catch-up arrives here: with what `gw` would send (its flags, time, effect).
+        fn caught_up_by(&mut self, s: u32, gw: &mut Lamp) {
+            let g = gw.m.as_mut().expect("on").m().bs.group;
+            assert_eq!(GroupLook::id_of(&gw.file), g.id, "a gateway sends the group's look only");
+            let fx = gw.file.clone();
+            self.at(s, |m, t| {
+                m.tick(t);
+                m.catch_up(&fx, g.at_s, 0x77);
+                if let Some((_, msg)) = m.m().bs.work.scene.as_mut() {
+                    msg.flags |= SceneMsg::GROUP;
+                }
+                m.tick(t + 1000);
+                if m.outcome().0 > 0 {
+                    test_fx::write(&fx, true);
+                }
+            });
+        }
+        fn announces(&mut self) -> LookMsg {
+            self.m.as_mut().expect("on").m().stack.look
+        }
+        fn shows(&self) -> &[u8] {
+            &self.file
+        }
+    }
+
+    /// Two groups of lamps meet and this one takes the other's time, an hour ahead or behind: how
+    /// long ago the changes were stays right, over a restart too, so the newer change still wins.
+    #[test]
+    fn change_times_move_with_the_clock_when_two_groups_meet() {
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x10));
+        for jump in [3_600i32, -3_600] {
+            let at = |s: u32| s.checked_add_signed(jump).unwrap();
+            let mut a = Lamp::new();
+            a.share(5_000, &e1, Targets::All, 5_000);
+            a.own(5_050, &e2);
+            let was = a.announces();
+            assert!(was.known() && was.at_s != 0 && was.own_s > was.at_s, "{was:?}");
+            a.at(at(5_100), |m, _| m.m().stack.look_jump_s = jump);
+            let moved = LookMsg { at_s: at(was.at_s), own_s: at(was.own_s), ..was };
+            assert_eq!(a.announces(), moved);
+            a.idle(at(5_110));
+            assert_eq!(a.announces(), moved, "once");
+            a.off();
+            a.idle(at(5_200));
+            assert_eq!(a.announces(), moved, "after a restart");
+            // The other group changed 50 s before, or after, this one did.
+            for (d, behind) in [(-50i32, false), (50, true)] {
+                let other = LookMsg { id: [9; 8], at_s: at(was.at_s).checked_add_signed(d).unwrap(), own_s: 0 };
+                assert_eq!(moved.against(&other) == splanc_mesh::look::Verdict::Behind, behind, "{jump} {d}");
+            }
+        }
+    }
+
+    /// `lm_mesh_scene_cued`'s frames: store_scene (`body`), cue_scene (`name`).
+    fn scene(name: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        for f in [body, name] {
+            v.extend_from_slice(&(f.len() as u16).to_be_bytes());
+            v.extend_from_slice(f);
+        }
+        v
+    }
+
+    /// What `gw` makes of what `o` announces.
+    fn sees(gw: &mut Lamp, o: &mut Lamp) -> Verdict {
+        gw.announces().against(&o.announces())
+    }
+
+    fn effects() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80), fx_pb(b'3', 0x40))
+    }
+
+    /// Two lamps showing `e1` for the group since mesh second 100.
+    fn pair(e1: &[u8]) -> (Lamp, Lamp) {
+        let (mut a, mut b) = (Lamp::new(), Lamp::new());
+        a.pick_for_all(100, e1);
+        b.share(103, e1, Targets::All, 100);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Leave);
+        assert_eq!(a.announces(), b.announces(), "the change's time is the gateway's, on both");
+        (a, b)
+    }
+
+    #[test]
+    fn a_missed_change_is_seen_and_healed() {
+        let (e1, e2, _) = effects();
+        let (mut a, mut b) = pair(&e1);
+        a.pick_for_all(200, &e2);
+        b.idle(220);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Missed);
+        assert_eq!(sees(&mut b, &mut a), Verdict::Behind, "the lamp that missed it never sends its old one");
+        b.caught_up_by(230, &mut a);
+        assert_eq!(b.shows(), e2);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Leave, "and not again");
+        assert_eq!(sees(&mut b, &mut a), Verdict::Leave);
+    }
+
+    /// The mesh switched off and on (a phone needed the memory), on either lamp or both: the
+    /// gateway's list of changes is gone, the records are not.
+    #[test]
+    fn a_mesh_switched_off_and_on_still_finds_it() {
+        let (e1, e2, _) = effects();
+        for who in 1..4 {
+            let (mut a, mut b) = pair(&e1);
+            a.pick_for_all(200, &e2);
+            for (k, l) in [(1, &mut a), (2, &mut b)] {
+                if who & k != 0 {
+                    l.off();
+                    l.idle(0);
+                }
+                l.idle(300);
+            }
+            assert_eq!(sees(&mut a, &mut b), Verdict::Missed, "{who}");
+            assert_eq!(sees(&mut b, &mut a), Verdict::Behind, "{who}");
+        }
+    }
+
+    #[test]
+    fn a_lamp_off_for_a_week_takes_the_groups_and_never_sends_its_own() {
+        let (e1, e2, e3) = effects();
+        let (mut a, mut b) = pair(&e1);
+        b.own(150, &e3);
+        b.off();
+        a.pick_for_all(200, &e2);
+        a.idle(605_000);
+        b.idle(0);
+        b.idle(605_010);
+        assert_eq!(sees(&mut b, &mut a), Verdict::Behind);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Missed);
+        b.caught_up_by(605_020, &mut a);
+        assert_eq!(b.shows(), e2);
+    }
+
+    /// Every lamp on one switch: a change, all off and on (mesh time starts again near 0), a
+    /// change that one lamp misses. The records' times from before must not win.
+    #[test]
+    fn a_change_after_every_lamp_lost_power_wins() {
+        let (e1, e2, e3) = effects();
+        for own in [false, true] {
+            let (mut a, mut b) = (Lamp::new(), Lamp::new());
+            a.pick_for_all(900_000, &e1);
+            b.share(900_002, &e1, Targets::All, 900_000);
+            if own {
+                b.own(900_100, &e3);
+            }
+            for l in [&mut a, &mut b] {
+                l.off();
+                l.now_us = 0;
+                l.idle(0);
+                l.idle(12);
+            }
+            assert_eq!(sees(&mut a, &mut b), Verdict::Leave, "nothing changed since");
+            a.pick_for_all(60, &e2);
+            b.idle(75);
+            assert_eq!(sees(&mut a, &mut b), Verdict::Missed, "own={own}");
+            assert_ne!(sees(&mut b, &mut a), Verdict::Missed, "own={own}: the old look is never sent");
+            b.caught_up_by(80, &mut a);
+            assert_eq!(b.shows(), e2, "own={own}");
+        }
+    }
+
+    /// An effect picked here before mesh time was known gets its real time once it is.
+    #[test]
+    fn a_pick_before_the_first_sync_is_dated_at_the_sync() {
+        let (e1, e2, e3) = effects();
+        for (change_s, stays) in [(480, true), (498, false)] {
+            let (mut a, mut b) = pair(&e1);
+            b.off();
+            b.idle(0);
+            b.own(0, &e3);
+            for _ in 0..4 {
+                b.idle(0);
+            }
+            b.idle(500);
+            let at = b.announces().own_s;
+            assert!((485..=495).contains(&at), "picked about 10 s ago: {at}");
+            a.pick_for_all(change_s, &e2);
+            assert_eq!(sees(&mut a, &mut b) == Verdict::Leave, stays, "{change_s}");
+        }
+    }
+
+    /// The user gives one lamp another effect after the group's last change, directly or
+    /// through the mesh: it stays, and nobody gets it, whichever lamp is the gateway.
+    #[test]
+    fn one_lamps_own_effect_stays_and_never_spreads() {
+        let (e1, e2, e3) = effects();
+        for through_mesh in [false, true] {
+            for restart in [false, true] {
+                let (mut a, mut b) = pair(&e1);
+                if through_mesh {
+                    b.share(150, &e3, Targets::nodes(&[0x42]).unwrap(), 0);
+                } else {
+                    b.own(150, &e3);
+                }
+                if restart {
+                    b.off();
+                    b.idle(0);
+                }
+                b.idle(160);
+                let what = (through_mesh, restart);
+                assert_eq!(b.shows(), e3, "{what:?}");
+                assert_eq!(sees(&mut a, &mut b), Verdict::Leave, "{what:?}: not pulled back");
+                assert_eq!(sees(&mut b, &mut a), Verdict::Leave, "{what:?}: not spread");
+                // The group's next change is for it too.
+                a.pick_for_all(300, &e2);
+                b.idle(320);
+                assert_eq!(sees(&mut a, &mut b), Verdict::Missed, "{what:?}");
+                b.caught_up_by(330, &mut a);
+                assert_eq!(b.shows(), e2, "{what:?}");
+            }
+        }
+    }
+
+    /// Older firmware announces nothing: no conclusion, either way.
+    #[test]
+    fn older_firmware_is_left_alone() {
+        let (e1, ..) = effects();
+        let (mut a, _) = pair(&e1);
+        assert_eq!(a.announces().against(&LookMsg::default()), Verdict::Leave);
+        assert_eq!(LookMsg::default().against(&a.announces()), Verdict::Leave);
+    }
+
+    /// A scene for the whole mesh: every lamp shows its own entry of it, all know the same
+    /// scene. One that missed the next scene is seen; its entry is never taken for the group's.
+    #[test]
+    fn a_scene_is_compared_as_a_whole_not_by_entry() {
+        let (e1, e2, e3) = effects();
+        let (s1, s1b, s2) = (scene(b"one", b"entries"), scene(b"one", b"edited"), scene(b"two", b"entries"));
+        let cue = |l: &mut Lamp, s: u32, scene: &[u8], entry: &[u8]| {
+            l.at(s, |m, t| {
+                m.tick(t);
+                note_group_control(m.m(), arm::CUE_SCENE, t);
+                test_fx::CUED.with(|c| *c.borrow_mut() = scene.to_vec());
+                test_fx::write(entry, true);
+            });
+        };
+        let (mut a, mut b) = pair(&e1);
+        cue(&mut a, 200, &s1, &e2);
+        cue(&mut b, 201, &s1, &e3);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Leave, "the same scene");
+        assert_eq!(sees(&mut b, &mut a), Verdict::Leave);
+        // An edit stored under the cue: still the group's scene, not this lamp's own.
+        a.cued = s1b.clone();
+        assert_eq!(scene_id(&s1b), a.announces().id);
+        a.idle(250);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Leave);
+        // The same scene again, much later: a lamp that shows something since missed that.
+        cue(&mut a, 280, &s1b, &e2);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Missed);
+        cue(&mut a, 300, &s2, &e1);
+        b.idle(320);
+        assert_eq!(sees(&mut a, &mut b), Verdict::Missed);
+        assert_ne!(sees(&mut b, &mut a), Verdict::Missed);
+    }
+
+    /// A scene cued earlier for this lamp only, then one for the whole mesh: the new one is
+    /// the group's (the first loops after the control still see the old one).
+    #[test]
+    fn a_lamps_own_scene_is_not_the_groups() {
+        let (e1, ..) = effects();
+        let mut a = Lamp::new();
+        a.pick_for_all(100, &e1);
+        a.cued = scene(b"its own", b"x");
+        let g = a.announces().id;
+        a.idle(150);
+        assert_eq!(a.announces().id, g, "a cue for one lamp changes nothing for the group");
+        a.at(200, |m, t| {
+            note_group_control(m.m(), arm::CUE_SCENE, t);
+            m.tick(t);
+            m.tick(t + 1000);
+            assert_eq!(m.m().bs.group.id, g, "not dispatched yet");
+            test_fx::CUED.with(|c| *c.borrow_mut() = scene(b"the group's", b"x"));
+        });
+        assert_eq!(a.announces().id, scene_id(&scene(b"the group's", b"x")));
+        assert_eq!(a.announces().at_s, 200);
     }
 
     fn stored_record() -> Option<LocalLook> {
@@ -2224,6 +2832,39 @@ mod tests {
             b.tick(3_000_000);
             assert_eq!(b.outcome(), want, "a catch-up of a change at {change_s}");
         }
+    }
+
+    /// A share this member heard of before its user chose something else isn't loaded over that
+    /// choice, also when the choice came between the fetch and the switch (two messages, whose
+    /// op ids differ in the top bit). One heard of after it is.
+    #[test]
+    fn a_share_older_than_the_users_choice_is_not_staged() {
+        reset_fx();
+        let (e1, e2) = (fx_pb(b'1', 0x10), fx_pb(b'2', 0x80));
+        test_fx::write(&e2, true);
+        let mut b = Member::boot();
+        let share = |b: &mut Member, op: u32, flags: u8| {
+            let m = b.m();
+            let i = m.blobs.held(&sha256(&e1)).unwrap_or_else(|| m.blobs.put(&e1, false).expect("room"));
+            let mut blobs = [([0u8; 32], 0u16); splanc_mesh::blob::SCENE_BLOBS];
+            blobs[0] = (m.blobs.s[i].hash, e1.len() as u16);
+            m.bs.work.scene = Some((7, SceneMsg { op_id: op, flags, apply_at: 9_000, targets: Targets::All, n: 1, blobs }));
+        };
+        let staged = || test_fx::STAGE_SINCE.with(|c| c.take());
+        staged();
+        share(&mut b, 0x8000_0061, SceneMsg::WANT_REPLY);
+        b.tick(1_000_000);
+        test_fx::CHOSE.with(|c| c.set([2_000_000, i64::MIN]));
+        b.m().stack.share_at = (splanc_mesh::stack::hash_tag(&sha256(&e1)), 77);
+        share(&mut b, 0x61, SceneMsg::APPLY);
+        b.tick(3_000_000);
+        assert_eq!((staged(), b.m().bs.dq_n), (None, 0), "neither staged nor loaded");
+        assert_eq!(b.m().bs.group.id, GroupLook::id_of(&e1), "the group's look all the same");
+        assert_eq!(b.m().bs.group.at_s, 77, "since the share's own time");
+        share(&mut b, 0x62, SceneMsg::APPLY);
+        b.tick(4_000_000);
+        assert_eq!(staged(), Some(4_000_000), "sent after the choice");
+        test_fx::CHOSE.with(|c| c.set([i64::MIN; 2]));
     }
 
     /// No time known at all (no record, never synced): as before, the record has no time and

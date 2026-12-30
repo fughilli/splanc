@@ -60,7 +60,7 @@ pub use sensor_ffi::*;
 // uniforms by name (docs/design/sensor-core.md).
 mod uniform_pool;
 // A member's IMU over the mesh (mesh_ffi.rs drives these; host tests too).
-pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_reads};
+pub use uniform_pool::{lm_topic_forget_mesh, lm_topic_imu_sample, lm_topic_local, lm_topic_mb_stats, lm_topic_post, lm_topic_pub, lm_topic_pub_gen, lm_topic_pub_record, lm_topic_pub_restore, lm_topic_reads};
 // The member records (DEVICE_LOG_MEMBER; the mesh crate shares the layout): lm_member_row.
 pub mod member_record;
 // The driver VM host (FUG-107): one `.fxb` I2C driver, exports into the pool.
@@ -104,6 +104,10 @@ pub use gm::*;
 pub mod loop_ffi;
 // Scenes: the mesh's stored scenes and their cues (scene_ffi.rs, mesh-messaging.md §4).
 pub mod scene_ffi;
+// Feature state on the heap while the feature is in use, not in static RAM (ram.rs).
+mod ram;
+#[cfg(not(target_arch = "riscv32"))]
+pub use ram::lm_ram_test_refuse;
 // Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
 pub mod live_move;
 pub use live_move::lm_live_move;
@@ -2240,6 +2244,8 @@ pub unsafe extern "C" fn lm_player_handle(
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
+        // A timed choice counts when it arrived (the user's order), not when it applies.
+        note_user_choice(frame, n >= 0);
         // An untimed start of a held load ("fx_hold"): loaded now, before the reply goes.
         if core::mem::take(&mut *addr_of_mut!(HELD_LOAD_NOW)) {
             if let Some(s) = (*addr_of_mut!(STAGED)).take() {
@@ -2400,6 +2406,7 @@ pub unsafe extern "C" fn lm_player_handle(
             None => return 0,
         },
     };
+    note_user_choice(frame, matches!(reply.r#msg, Some(pb::ServerMessage_::Msg::ResultReady(_) | pb::ServerMessage_::Msg::PlaybackState(_))));
     encode_reply(&reply, out, out_cap)
 }
 
@@ -2756,10 +2763,107 @@ struct StagedLoad {
     direct: bool,
     /// A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
     scratch: bool,
+    /// A mesh share: when it was accepted on this lamp (esp_timer us). At its time it is
+    /// handed back unloaded ([`STAGED_SUPERSEDED`]) if the user chose something else for its
+    /// deck since (lm_fx_user_chose_since). Unused for a direct held load.
+    since_us: i64,
 }
 
 static mut STAGED: Option<StagedLoad> = None;
-/// The applied staged frame, its length, its outcome (1 loaded, 2 refused) and deck,
+/// lm_fx_staged_take outcome: not loaded, the user chose something else for its deck after
+/// the share was accepted here (lm_fx_user_chose_since).
+pub const STAGED_SUPERSEDED: u32 = 3;
+/// lm_fx_stage's answer when the user chose something else for its deck after `since_us`:
+/// not staged (the share is older than that choice on this lamp).
+pub const STAGE_SUPERSEDED: i32 = 2;
+
+/// The deck a staged frame loads onto.
+unsafe fn staged_deck(s: &StagedLoad) -> usize {
+    match client_arm(core::slice::from_raw_parts(s.frame, s.len)) {
+        Some(CArm::SubmitEffect(m)) => deck_index(m.deck()),
+        _ => 0,
+    }
+}
+
+// -- the user's last choice per deck (#1939) ------------------------------------------
+// "The later user choice wins": a mesh share that reached this lamp (accepted by the gateway,
+// or first heard of by a member) BEFORE the user chose something else for its deck here never
+// switches in over that choice, at whatever stage it is (fetching, staged, loading now). A
+// share accepted after the choice wins as usual. Only the user's own orders count, by the
+// moment they arrived here: an app's or a relayed control's submit_effect / set_effect /
+// load_stored_effect (also a timed one, counted on arrival). Not a loop's or a schedule's step,
+// not the timed queue applying something sent earlier, not a share or catch-up dispatched by
+// the mesh, not a power transition's replay, not a kiosk visitor's own effect, not the boot
+// replay, and not a load that failed. Local monotonic time (esp_timer), never mesh time: it is
+// compared only on this lamp, and mesh time can restart near 0.
+
+/// esp_timer us when the user's last choice for deck A / B arrived (i64::MIN: none this boot).
+static mut USER_CHOICE_US: [i64; 2] = [i64::MIN; 2];
+/// Set by the transport around a dispatch that is the mesh's own (a share's or a catch-up's
+/// frames): not the user's choice.
+static mut LOADS_NOT_USER: bool = false;
+
+/// The transport: the frames it dispatches now are (true) or aren't the mesh's own.
+///
+/// # Safety
+/// Under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_loads_not_user(on: bool) {
+    LOADS_NOT_USER = on;
+}
+
+/// Whether the user chose something for deck `deck` after `since_us` (esp_timer us): a mesh
+/// share accepted at `since_us` is then older than that choice here and must not switch in.
+///
+/// # Safety
+/// Under the player mutex (or a racy read of one i64, harmless: loopTask writes it).
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_user_chose_since(deck: u32, since_us: i64) -> bool {
+    (*addr_of!(USER_CHOICE_US)).get(deck as usize).is_some_and(|&t| t > since_us)
+}
+
+/// The deck `frame` chooses what shows on, if it is such an order (see above).
+fn choice_deck(frame: &[u8]) -> Option<usize> {
+    match client_arm(frame) {
+        Some(CArm::SubmitEffect(m)) if !m.store() && m.power_slot() == 0 && !m.hold() => Some(deck_index(m.deck())),
+        Some(CArm::SetEffect(m)) if !m.effect_id().is_empty() => Some(deck_index(m.deck())),
+        Some(CArm::LoadStoredEffect(m)) => Some(deck_index(m.deck())),
+        _ => None,
+    }
+}
+
+/// `frame` (answered `ok`) was handled now: if it is the user's choice for a deck, note when.
+unsafe fn note_user_choice(frame: &[u8], ok: bool) {
+    if !ok || LOADS_NOT_USER || REPLAYING {
+        return;
+    }
+    if let Some(d) = choice_deck(frame) {
+        if !kiosk_ffi::deck_scratch(d) && !kiosk_ffi::msg_locked() {
+            if let Some(t) = (*addr_of_mut!(USER_CHOICE_US)).get_mut(d) {
+                *t = clock_ffi::raw_mono_us();
+            }
+        }
+    }
+}
+
+/// A deck load that main.cpp did itself (load_stored_effect, lm_fxs_load): as above.
+pub(crate) unsafe fn note_user_load(d: usize, ok: bool) {
+    note_user_load_at(d, ok, clock_ffi::raw_mono_us());
+}
+
+/// As [`note_user_load`], at `at_us` (a scene cue notes both decks at its own arrival).
+/// Whether it counted as the user's.
+pub(crate) unsafe fn note_user_load_at(d: usize, ok: bool, at_us: i64) -> bool {
+    if ok && !LOADS_NOT_USER && !REPLAYING && !kiosk_ffi::deck_scratch(d) && !kiosk_ffi::msg_locked() {
+        if let Some(t) = (*addr_of_mut!(USER_CHOICE_US)).get_mut(d) {
+            *t = at_us;
+            return true;
+        }
+    }
+    false
+}
+
+/// The applied staged frame, its length, its outcome (1 loaded, 2 refused, 3 superseded) and deck,
 /// until taken.
 static mut STAGED_DONE: Option<(*const u8, usize, u8, u8)> = None;
 /// As STAGED_DONE, for a direct held load (lm_fx_direct_take).
@@ -2812,6 +2916,10 @@ unsafe fn held_done(s: StagedLoad, ok: bool) {
 }
 
 unsafe fn apply_staged(s: StagedLoad) -> u32 {
+    if !s.direct && lm_fx_user_chose_since(staged_deck(&s) as u32, s.since_us) {
+        *done_slot(s.direct) = Some((s.frame, s.len, STAGED_SUPERSEDED as u8, staged_deck(&s) as u8));
+        return SCHED_APPLIED;
+    }
     // The loopTask's persist step reads these after its own dispatches: keep them.
     let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
     kiosk_ffi::set_loading_scratch(s.scratch);
@@ -2844,21 +2952,33 @@ unsafe fn apply_staged(s: StagedLoad) -> u32 {
 }
 
 /// Stage `frame` (a submit_effect, `len` bytes, kept valid by the caller until it is
-/// taken back) to load at `apply_at_ms` on the shared time base. 1: staged (an earlier
-/// staged frame not yet applied is handed back in `*replaced`, refused); 0: its time
-/// has passed or there is no time base (dispatch it now instead); -1: refused.
+/// taken back) to load at `apply_at_ms` on the shared time base. `since_us`: when the share
+/// was accepted on this lamp (esp_timer us). 1: staged (an earlier staged frame not yet
+/// applied is handed back in `*replaced`, refused); 0: its time has passed or there is no
+/// time base (dispatch it now instead, after lm_fx_user_chose_since); -1: refused;
+/// [`STAGE_SUPERSEDED`]: the user chose something else for its deck since: not staged.
 ///
 /// # Safety
 /// Under the player mutex; `frame` valid for `len` bytes until taken back.
 #[no_mangle]
-pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: u32, now_ms: i64, replaced: *mut *const u8) -> i32 {
+pub unsafe extern "C" fn lm_fx_stage(
+    frame: *const u8,
+    len: usize,
+    apply_at_ms: u32,
+    now_ms: i64,
+    since_us: i64,
+    replaced: *mut *const u8,
+) -> i32 {
     if frame.is_null() || len == 0 {
         return -1;
     }
     // A deck load only (never the effect store: no flash writes on the render task).
-    match client_arm(core::slice::from_raw_parts(frame, len)) {
-        Some(CArm::SubmitEffect(m)) if !m.store() => {}
+    let deck = match client_arm(core::slice::from_raw_parts(frame, len)) {
+        Some(CArm::SubmitEffect(m)) if !m.store() => deck_index(m.deck()),
         _ => return -1,
+    };
+    if lm_fx_user_chose_since(deck as u32, since_us) {
+        return STAGE_SUPERSEDED;
     }
     // A direct upload held for its start ("fx_hold") is the bridge's: refused, as a
     // load the render task can't take now (the mesh then loads it on its control path).
@@ -2869,12 +2989,13 @@ pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: 
     if !replaced.is_null() {
         *replaced = (*addr_of!(STAGED)).map_or(core::ptr::null(), |s| s.frame);
     }
-    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load() });
+    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load(), since_us });
     1
 }
 
 /// The staged frame the render task applied: its pointer and length in `*frame` /
-/// `*len`, its deck in `*deck`, and 1 (loaded) or 2 (refused); 0 while none is done.
+/// `*len`, its deck in `*deck`, and 1 (loaded), 2 (refused) or 3 ([`STAGED_SUPERSEDED`]: a
+/// newer direct load onto its deck came first, not loaded); 0 while none is done.
 /// Drop the frame (and persist a loaded deck-A one) after.
 ///
 /// # Safety
@@ -2981,7 +3102,7 @@ unsafe fn hold_frame(
         Some(s) => *replaced = s.frame,
         None => {}
     }
-    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load() });
+    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load(), since_us: 0 });
     DIRECT_HELD_AT = now_ms;
     let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { m.effect_id() } else { "" };
     // The id borrows the held frame, which outlives the reply's encoding.
@@ -4327,6 +4448,7 @@ pub struct LmUploadChunk {
     pub payload_len: u32,
     pub kind: u32, // 0 = MAP (submit_map), 1 = TOPOLOGY (submit_topology)
     pub last: u8,
+    pub total: u32, // the whole frame's length (first window; 0 = not sent)
 }
 
 /// Parse a `ClientMessage{upload_chunk}` frame into `out` without decoding the
@@ -4357,6 +4479,7 @@ pub unsafe extern "C" fn lm_parse_upload_chunk(
                 payload_len: v.payload.len() as u32,
                 kind: v.kind,
                 last: v.last as u8,
+                total: v.total,
             };
             1
         }
@@ -4403,6 +4526,25 @@ pub unsafe extern "C" fn lm_encode_effect_too_large(out: *mut u8, out_cap: usize
         return -1;
     }
     encode_reply(&fx_error("effect_too_large", "fxb exceeds this player's effect buffer"), out, out_cap)
+}
+
+/// Encode the refusal of an effect upload the player has no room to take in right now
+/// (its reassembly buffer could not be allocated): `upload_busy`, answered on the first
+/// window so the client hears it at once instead of waiting out its timeout.
+/// Returns the encoded length, -1 bad args, -2 out_cap too small.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_upload_busy(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(
+        &fx_error("upload_busy", "the lamp could not take this effect now; it keeps the one it plays"),
+        out,
+        out_cap,
+    )
 }
 
 /// Refill callback for [`lm_decode_upload_stream`]: fill up to `cap` bytes at
@@ -5665,14 +5807,39 @@ unsafe fn write_arm(out: *mut u8, out_cap: usize, field: u32, body: impl FnOnce(
     (hn + n) as i32
 }
 
+/// The pieces of the uniform manifest `m` (the compiler's JSON) with each uniform's
+/// description (its last key, `"doc":"..."`) left out. The key can't start inside a string:
+/// the compiler escapes the quotes there.
+fn without_docs(m: &[u8], mut put: impl FnMut(&[u8])) {
+    const KEY: &[u8] = b",\"doc\":\"";
+    let mut rest = m;
+    while let Some(k) = rest.windows(KEY.len()).position(|w| w == KEY) {
+        put(&rest[..k]);
+        let mut i = k + KEY.len();
+        while rest.get(i).is_some_and(|&c| c != b'"') {
+            i += if rest[i] == b'\\' { 2 } else { 1 };
+        }
+        rest = rest.get(i + 1..).unwrap_or(&[]);
+    }
+    put(rest);
+}
+
 /// The EffectUniforms fields (effect_id, manifest, current, textures, deck) of
-/// deck `d`'s loaded effect, into `w`.
-unsafe fn write_effect_uniforms(w: &mut PbOut, d: usize, p: *mut DeckState, prog: &Program) {
+/// deck `d`'s loaded effect, into `w`; `docs`: with the uniforms' descriptions.
+unsafe fn write_effect_uniforms(w: &mut PbOut, d: usize, p: *mut DeckState, prog: &Program, docs: bool) {
     let id = &(*p).id[..(*p).id_len];
     if !id.is_empty() {
         w.bytes(1, id);
     }
-    w.bytes(2, prog.manifest);
+    if docs {
+        w.bytes(2, prog.manifest);
+    } else {
+        let mut n = 0;
+        without_docs(prog.manifest, |b| n += b.len());
+        w.key(2, 2);
+        w.varint(n as u64);
+        without_docs(prog.manifest, |b| b.iter().for_each(|&x| w.byte(x)));
+    }
     // current = 3: each manifest uniform's live value, read back from the VM.
     write_current(w, 3, d, p);
     // textures = 4: the declared 2D textures (buffer kind=1), so a texture source
@@ -5717,25 +5884,65 @@ unsafe fn write_current(w: &mut PbOut, field: u32, d: usize, p: *mut DeckState) 
     }
 }
 
-/// get_effect_uniforms: the deck's EffectUniforms (its id, the uniform manifest
-/// from its .fxb, each uniform's current value, its texture ports), encoded
-/// straight into `out` — the manifest is effect-sized, well past the firmware
-/// profile's inline bytes cap. Error `no_effect` when the deck has nothing active.
-unsafe fn handle_get_effect_uniforms(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
-    let no_effect = || encode_reply(&fx_error("no_effect", "no active effect to describe"), out, out_cap);
+/// The deck a get_effect_uniforms asks about and its program; None when nothing renders there.
+unsafe fn effect_uniforms_of(frame: &[u8]) -> Option<(usize, *mut DeckState, Program<'static>)> {
     let d = match client_arm(frame) {
         Some(CArm::GetEffectUniforms(m)) => deck_index(m.deck()),
         _ => DECK_A_IDX,
     };
-    let Some(p) = deck(d) else { return no_effect() };
+    let p = deck(d)?;
     if !(*p).renders() {
-        return no_effect();
+        return None;
     }
-    let bytes = &(*p).bytes[..(*p).len];
-    let Ok(prog) = Program::parse(bytes) else {
-        return no_effect();
+    let bytes: &'static [u8] = &(&(*p).bytes)[..(*p).len];
+    Some((d, p, Program::parse(bytes).ok()?))
+}
+
+/// get_effect_uniforms: the deck's EffectUniforms (its id, the uniform manifest
+/// from its .fxb, each uniform's current value, its texture ports), encoded
+/// straight into `out` — the manifest is effect-sized, well past the firmware
+/// profile's inline bytes cap. Too large for `out`: without the uniforms' descriptions,
+/// which no control needs. Error `no_effect` when the deck has nothing active.
+unsafe fn handle_get_effect_uniforms(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
+    let Some((d, p, prog)) = effect_uniforms_of(frame) else {
+        return encode_reply(&fx_error("no_effect", "no active effect to describe"), out, out_cap);
     };
-    write_arm(out, out_cap, 16, |w| write_effect_uniforms(w, d, p, &prog))
+    let reply = |docs: bool| write_arm(out, out_cap, 16, |w| write_effect_uniforms(w, d, p, &prog, docs));
+    match reply(true) {
+        -2 => reply(false),
+        n => n,
+    }
+}
+
+/// The buffer [`lm_player_handle`] needs to answer the get_effect_uniforms `frame` without
+/// the descriptions (what it falls back to), for one that outgrew the transport's reply
+/// buffer. 0: nothing to describe.
+///
+/// # Safety
+/// `data` must point to `len` readable bytes. Under the player lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_effect_uniforms_need(data: *const u8, len: usize) -> usize {
+    if data.is_null() {
+        return 0;
+    }
+    let Some((d, p, prog)) = effect_uniforms_of(core::slice::from_raw_parts(data, len)) else { return 0 };
+    let mut w = PbOut { buf: None, n: 0, ok: true };
+    write_effect_uniforms(&mut w, d, p, &prog, false);
+    w.n + 4 // write_arm's header
+}
+
+/// Encode the `error{too_large}` reply to a request whose answer outgrew the reply buffer
+/// (-2 from [`lm_player_handle`] and the other handlers): the request fails, the connection
+/// stays. Returns the encoded length.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_reply_too_large(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(&fx_error("too_large", "the answer exceeds this player's reply buffer"), out, out_cap)
 }
 
 /// set_fps: pin the effect framerate to `target_fps` (snapped to the 5-fps
@@ -8123,15 +8330,18 @@ mod fx_lanes {
 
     /// Shade LEDs `idx0 .. idx0 + n` (n <= L) on deck `p` (index `d`) into
     /// `out`: in lanes when the policy says so and the batch runs exactly, else
-    /// per LED on the scalar VM (fx_shade_one, unchanged).
-    pub unsafe fn shade_deck(p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, out: &mut [Option<Rgb8>; L]) {
+    /// per LED on the scalar VM (fx_shade_one, unchanged). One LED alone skips the
+    /// lanes: they compute all 16 either way. Returns how many LEDs are done (with
+    /// `stop`, none after the first one a guard cancelled, long_frame.h) and whether
+    /// `stop` found one.
+    pub unsafe fn shade_deck(p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, stop: bool, out: &mut [Option<Rgb8>; L]) -> (usize, bool) {
         let f: &FxFrame = (*addr_of_mut!(FX_SHADE_FRAME)).get_or_insert_with(FxFrame::default);
         let pol = &mut (*addr_of_mut!(POL))[d];
         if LAST_FRAME[d] != f.frame {
             LAST_FRAME[d] = f.frame;
             pol.begin_frame(1);
         }
-        if ON && PERF_MODE != PERF_FULL && pol.want() && n > 0 {
+        if ON && PERF_MODE != PERF_FULL && pol.want() && n > 1 {
             let u = fx_uses(p);
             if let (Some(vm), Some(prog)) = ((*p).vm.as_mut(), (*p).prog.as_ref()) {
                 let _ = pie_mask();
@@ -8150,7 +8360,7 @@ mod fx_lanes {
                     for j in 0..n {
                         out[j] = Some(rgb[j]);
                     }
-                    return;
+                    return (n, false);
                 }
             }
         }
@@ -8158,7 +8368,11 @@ mod fx_lanes {
         for j in 0..n {
             let q = xyz.add(3 * j);
             out[j] = fx_shade_one(p, idx0 + j as u32, *q, *q.add(1), *q.add(2));
+            if stop && out[j].is_none() {
+                return (j + 1, true);
+            }
         }
+        (n, false)
     }
 }
 
@@ -8168,17 +8382,24 @@ mod fx_lanes {
 /// with the same per-LED meaning as lm_fx_shade's return. Two decks are each
 /// shaded in a batch and blended per LED exactly as fx_shade_decks does.
 ///
+/// Bits 16.. = LEDs at the end of the batch that were NOT shaded (0 = all were): the
+/// call ends after the first LED a guard cancelled, so it lasts one such LED at most
+/// (100,000 steps), not 16 (long_frame.h). The caller comes back for the rest.
+/// Bit 31 = there was such an LED on some deck, even if the other deck gave it a colour.
+///
 /// # Safety
 /// `xyz` must point to 3n floats and `rgb` to 3n writable bytes.
 #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, rgb: *mut u8) -> u32 {
     use fx_lanes::L;
-    let n = (n as usize).min(L);
+    let all = (n as usize).min(L);
+    let mut n = all;
+    let (mut cut_a, mut cut_b) = (false, false);
     let mut ca: [Option<Rgb8>; L] = [None; L];
     let mut mask = 0u32;
     if FX_AUX_OWNER != AuxOwner::DeckB {
-        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        (n, cut_a) = fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, true, &mut ca);
         for (j, c) in ca.iter().enumerate().take(n) {
             if let Some((r, g, b)) = *c {
                 *rgb.add(3 * j) = r;
@@ -8187,19 +8408,19 @@ pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, r
                 mask |= 1 << j;
             }
         }
-        return mask;
+        return mask | (((all - n) as u32) << 16) | (((cut_a | cut_b) as u32) << 31);
     }
     // Two decks: the same choices as fx_shade_decks, per batch.
     let t = FX_XF_POS;
     let a = (*addr_of!(DECK_A)).renders();
     let b = deck_renders(DECK_B_IDX);
     if a && !(b && t >= 1.0) {
-        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        (n, cut_a) = fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, true, &mut ca);
     }
     let mut cb: [Option<Rgb8>; L] = [None; L];
     if let Some(p) = deck(DECK_B_IDX) {
         if b && !(a && t <= 0.0) {
-            fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut cb);
+            (n, cut_b) = fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, true, &mut cb);
         }
     }
     for j in 0..n {
@@ -8213,7 +8434,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, r
         *rgb.add(3 * j + 2) = bl;
         mask |= 1 << j;
     }
-    mask
+    mask | (((all - n) as u32) << 16) | (((cut_a | cut_b) as u32) << 31)
 }
 
 /// EXPERIMENTAL (SetCrossfade.ppa_blend): the PPA's foreground alpha for this
@@ -8246,7 +8467,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch_decks(idx0: u32, n: u32, xyz: *const 
     let n = (n as usize).min(L);
     let mut mask = 0u32;
     let mut c: [Option<Rgb8>; L] = [None; L];
-    fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut c);
+    fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, false, &mut c);
     for (j, v) in c.iter().enumerate().take(n) {
         if let Some((r, g, b)) = *v {
             *rgb_a.add(3 * j) = r;
@@ -8257,7 +8478,7 @@ pub unsafe extern "C" fn lm_fx_shade_batch_decks(idx0: u32, n: u32, xyz: *const 
     }
     if let Some(p) = deck(DECK_B_IDX) {
         c = [None; L];
-        fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut c);
+        fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, false, &mut c);
         for (j, v) in c.iter().enumerate().take(n) {
             if let Some((r, g, b)) = *v {
                 *rgb_b.add(3 * j) = r;

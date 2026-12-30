@@ -82,6 +82,7 @@
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
 #include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
 #include "firmware/player_app/safe_start.h"
+#include "firmware/player_app/wifi_creds.h"  // store_pair / finish_pair
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -100,6 +101,7 @@
 #include "firmware/player_app/board_caps_xiao_res.h"  // board_caps_xiao_binaryproto[] / _len
 #endif
 #include "firmware/player_app/led_config.h"
+#include "firmware/player_app/long_frame.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
@@ -199,9 +201,11 @@ extern "C" {
 // The Rust side plans + compiles the effect's hot blocks straight into this
 // region (as a `&mut [u32]`), then calls lm_jit_arm once + lm_jit_sync_icache.
 uint32_t *lm_jit_region_ptr(void) { return reinterpret_cast<uint32_t *>(g_jit_region); }
-#if defined(LM_LINK)
+#if defined(LM_LINK) || defined(LM_CHIP_ESP32C3)
 // The P4 runs the interpreter until the scalar digests match the host (p4-c6-split.md
-// §3.4); its PMP layout isn't the C6's, so the region is never armed there.
+// §3.4); its PMP layout isn't the C6's, so the region is never armed there. Nor on the C3,
+// where a data address can't be executed at all (its SRAM has a second address for code):
+// a compiled effect panicked at its first frame (#2292).
 size_t lm_jit_region_words(void) { return 0; }
 #else
 size_t lm_jit_region_words(void) { return kJitRegionSize / 4; }
@@ -442,6 +446,8 @@ static SemaphoreHandle_t player_mutex = nullptr;
 // reads). The netstack loop then only services arrivals (loop()): see "loopTask during a
 // render frame" there.
 static volatile bool g_render_in_frame = false;
+// Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
+static volatile uint32_t g_render_ticks = 0;
 // How often loop() polls the RX ring while a render frame is in progress (see loop()).
 static constexpr uint32_t kMidFramePollMs = 4;
 // Guards only the video jitter queue (lm_tex_ingest on the network task vs
@@ -696,10 +702,13 @@ static bool upload_active = false;    // a window sequence is in progress
 // connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
 // held only while its windows arrive (freed at the last one, on a reset, or when idle).
 static uint8_t *upload_ram = nullptr;
+static size_t upload_ram_cap = 0;  // its size: the frame's length, kRxCap, or what has arrived
+static bool upload_ram_exact = false;  // sized to the length the app sent (grown only if it was wrong)
 static int64_t upload_ram_ms = 0;
 static void upload_ram_free() {
   if (upload_ram) rx_stage_put(upload_ram);
   upload_ram = nullptr;
+  upload_ram_cap = 0;
 }
 #endif
 #if !defined(LM_NETSTACK)
@@ -771,6 +780,7 @@ static bool fs_ok = false;
 static const int32_t kArmSubmitMap = 13;
 static const int32_t kArmSubmitTopology = 16;
 static const int32_t kArmGetStoredMap = 20;
+static const int32_t kArmGetEffectUniforms = 24;
 static const int32_t kArmSubmitGroups = 143;
 static const int32_t kArmSubmitModule = 144;
 static const int32_t kArmResultReady = 8;
@@ -1163,20 +1173,27 @@ __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t l
 static void gm_absent_clear(uint32_t hash);
 
 static uint32_t g_stage_apply_at = 0;  // the staged share's apply_at (the telemetry's load)
-extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
+extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, int64_t since_us,
+                                 const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   // A share the gateway's admin session sent (a visitor's never stages): never scratch.
   lm_kiosk_internal();
-  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
+  int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), since_us, replaced);
   xSemaphoreGive(player_mutex);
   if (r == 1) g_stage_apply_at = apply_at_ms;
   return r;
 }
 
 static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
+
+// mesh_blob.rs: did the user choose something for `deck` here after since_us (a share accepted
+// then must not load over it; ffi.rs lm_fx_user_chose_since)?
+extern "C" bool lm_mesh_user_chose_since(uint32_t deck, int64_t since_us) {
+  return lm_fx_user_chose_since(deck, since_us);
+}
 
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
@@ -1206,6 +1223,8 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
 
 // mesh_glue.h: run `fn` on the mesh's tick stack (14 KB, idle between ticks), under its lock.
 extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) __attribute__((weak));
+// mesh_glue.h: a member's mesh block, set aside before the saved driver loads at boot.
+extern "C" void lm_mesh_reserve_boot() __attribute__((weak));
 // mesh_glue.h: that stack's fewest free bytes since MESH ON (UINT32_MAX with the mesh off).
 extern "C" uint32_t lm_mesh_tick_stack_free() __attribute__((weak));
 
@@ -1748,6 +1767,35 @@ static void poll_capture_profile() {
   Log().printf("[sensor] capture profile %s (%u B)\n", n ? "saved" : "cleared", (unsigned)n);
 }
 #endif
+
+// How this lamp publishes its topics on the mesh (set_topic{publish}: rate, scope, prefix):
+// kept across restarts, so lamps that follow `rock/imu/...` still find it. One atomic NVS
+// entry, written only when it differs from the stored one.
+static uint32_t g_topic_pub_gen = 0;
+static constexpr size_t kTopicPubMax = 14;  // uniform_pool.rs PUB_RECORD_MAX
+static void poll_topic_pub() {
+  // A failed write is tried again with the first message a minute later, until it is stored.
+  static uint32_t failed_at = 0;
+  static bool failed = false;
+  const uint32_t gen = lm_topic_pub_gen();
+  if (gen == g_topic_pub_gen && !(failed && millis() - failed_at >= 60000)) return;
+  g_topic_pub_gen = gen;
+  failed = false;
+  uint8_t now[kTopicPubMax], old[kTopicPubMax];
+  const size_t n = lm_topic_pub_record(now, sizeof now);
+  const size_t was = prefs.isKey("topic_pub") ? prefs.getBytes("topic_pub", old, sizeof old) : 0;
+  if (n == 0 || (n == was && memcmp(now, old, n) == 0)) return;
+  failed = prefs.putBytes("topic_pub", now, n) != n;
+  failed_at = millis();
+  Log().printf("[mesh] topic settings %s\n", failed ? "NOT saved" : "saved");
+}
+// setup(), before the mesh starts.
+static void topic_pub_begin() {
+  uint8_t rec[kTopicPubMax];
+  const size_t n = prefs.isKey("topic_pub") ? prefs.getBytes("topic_pub", rec, sizeof rec) : 0;
+  if (n > 0 && !lm_topic_pub_restore(rec, n)) Log().printf("[mesh] stored topic settings unreadable\n");
+  g_topic_pub_gen = lm_topic_pub_gen();
+}
 
 // Boot-time hardware config: seed the player + RMT driver from NVS (falling back
 // to the led_config.h defaults). Must run after lm_player_init + prefs.begin and
@@ -2663,6 +2711,7 @@ static void poll_after_message() {
   LOOP_TIMED("color_correction", poll_color_correction());
   LOOP_TIMED("brightness", poll_brightness());
   LOOP_TIMED("hardware_config", poll_hardware_config());
+  LOOP_TIMED("topic_pub", poll_topic_pub());
 #if defined(LM_SENSORS)
   LOOP_TIMED("capture_profile", poll_capture_profile());
 #endif
@@ -2909,10 +2958,41 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_ram_free();
     upload_active = false;
-    upload_ram = rx_stage_get(kRxCap);
+    if (ch->total > kRxCap) {
+      // Bigger than this player holds: say so now, before any window is kept.
+      Log().printf("[upload] kind %d: %u B over %u B: refused (effect_too_large)\n", (int)ch->kind,
+                   (unsigned)ch->total, (unsigned)kRxCap);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_effect_too_large(tx, sizeof tx);
+    }
+    if (ch->total > 0) {
+      // The app sent the frame's length: one block of exactly that (a 2 KB effect needs
+      // 2 KB, not the 4.5 KB largest-frame buffer: at 540+540 with the mesh on over
+      // Bluetooth the largest free block is ~2.7 KB). Never grown, so no second block.
+      upload_ram = rx_stage_get(ch->total);
+      upload_ram_cap = upload_ram != nullptr ? ch->total : 0;
+      upload_ram_exact = true;
+    } else {
+      // An older app (no length): the largest-frame buffer, else this window grown window
+      // by window (realloc: may need the old and new block at once).
+      upload_ram = rx_stage_get(kRxCap);
+      upload_ram_cap = upload_ram != nullptr ? kRxCap : 0;
+      upload_ram_exact = false;
+      if (upload_ram == nullptr) {
+        upload_ram = rx_stage_get(ch->payload_len);
+        upload_ram_cap = upload_ram != nullptr ? ch->payload_len : 0;
+        if (upload_ram != nullptr) {
+          Log().printf("[upload] no %u B block: reassembling window by window\n", (unsigned)kRxCap);
+        }
+      }
+    }
     if (upload_ram == nullptr) {
-      Log().printf("[upload] no heap for a %u B effect upload\n", (unsigned)kRxCap);
-      return -1;
+      // Answer now (upload_busy): dropping it left a client over Bluetooth, where nothing
+      // closes, waiting ~45 s for a reply that never came. Its later windows go unanswered.
+      Log().printf("[upload] no heap for a %u B effect (window %u B): refused (upload_busy)\n", (unsigned)ch->total,
+                   (unsigned)ch->payload_len);
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
     }
     upload_total = 0;
     upload_next_seq = 0;
@@ -2935,6 +3015,25 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     upload_refused_id1 = ch->upload_id + 1;
     return lm_encode_effect_too_large(tx, sizeof tx);
   }
+  if (upload_total + ch->payload_len > upload_ram_cap && upload_ram_exact) {
+    // The app announced too little: grow like an older app's upload (no window dropped).
+    Log().printf("[upload] windows run past the %u B the app announced: growing\n", (unsigned)upload_ram_cap);
+    upload_ram_exact = false;
+  }
+  if (upload_total + ch->payload_len > upload_ram_cap) {
+    // Short of heap at the first window: grow to what has arrived (realloc keeps the bytes).
+    uint8_t *grown = static_cast<uint8_t *>(realloc(upload_ram, upload_total + ch->payload_len));
+    if (grown == nullptr) {
+      Log().printf("[upload] no heap to grow to %u B: refused (upload_busy)\n",
+                   (unsigned)(upload_total + ch->payload_len));
+      upload_active = false;
+      upload_ram_free();
+      upload_refused_id1 = ch->upload_id + 1;
+      return lm_encode_upload_busy(tx, sizeof tx);
+    }
+    upload_ram = grown;
+    upload_ram_cap = upload_total + ch->payload_len;
+  }
   memcpy(upload_ram + upload_total, payload, ch->payload_len);
   upload_total += ch->payload_len;
   upload_next_seq = ch->seq + 1;
@@ -2943,6 +3042,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
   upload_active = false;
   uint8_t *buf = upload_ram;
   upload_ram = nullptr;
+  upload_ram_cap = 0;
   int32_t r = dispatch_effect_frame(buf, upload_total);
   rx_stage_put(buf);
   return r;
@@ -3283,8 +3383,10 @@ __attribute__((noinline)) static int scene_message(const uint8_t *in, size_t len
   int32_t n = lm_scene_handle(msg, len, file, flen, next, LM_SCENE_FILE_CAP, &nlen, (int64_t)millis(), tx, sizeof tx);
   const bool cue = lm_envelope_arm(msg, len) == kArmCueScene;
   if (cue && line != nullptr) lm_scene_status_line(reinterpret_cast<uint8_t *>(line), 128);
+  const uint32_t scene_no_room = lm_scene_take_no_room();
   xSemaphoreGive(player_mutex);
   fs_prefetch_drop();
+  if (scene_no_room != 0) Log().printf("[scene] no room for the scene state (%u B): refused, busy\n", (unsigned)scene_no_room);
   if (cue && line != nullptr) Log().printf("%s\n", line);
   free(line);
   if (nlen != SIZE_MAX) {
@@ -3451,6 +3553,10 @@ static int ws_reply_tail(const uint8_t *msg, size_t len) {
   return dispatch_plain(msg, len);
 }
 
+// ... or kReplyTooLarge: the reply doesn't fit tx. That fails the request, never the
+// connection (big_reply, lm_encode_reply_too_large).
+static const int kReplyTooLarge = -2;
+
 static int ws_compute_reply_body(const uint8_t *msg, size_t len) {
   int n = 0;
   if (ws_reply_pre(msg, len, &n)) return n;
@@ -3494,7 +3600,8 @@ static int kiosk_gate(const uint8_t *msg, size_t len) {
 static int ws_compute_reply(const uint8_t *msg, size_t len) {
   int g = kiosk_gate(msg, len);
   if (g > 0) return g;
-  return ws_compute_reply_body(msg, len);
+  g = ws_compute_reply_body(msg, len);
+  return g == kReplyTooLarge ? lm_encode_reply_too_large(tx, sizeof tx) : g;
 }
 
 static void ws_dispatch_message() {
@@ -3544,8 +3651,50 @@ static const uint32_t kKioskReturnLeadMs = 300;
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
 
+// A reply in a buffer of its own, until the next message or loop pass (transports send a
+// reply before either).
+static uint8_t *g_big_reply = nullptr;
+static void big_reply_free() {
+  if (g_big_reply == nullptr) return;
+  free(g_big_reply);
+  g_big_reply = nullptr;
+}
+
+// The reply to `in` doesn't fit tx: an effect with many controls. Answered from a buffer of
+// exactly its size over Wi-Fi; with no heap for it, or for anything else, error{too_large}.
+// (So does a mesh_send whose own answer doesn't fit.) Not over BLE (the controller drops
+// packets past its pool, so a long reply could arrive cut) nor on the P4 (its front end takes
+// replies up to its own tx).
+__attribute__((noinline, cold)) static int big_reply(const uint8_t *in, size_t len, const uint8_t **reply) {
+#if !defined(LM_LINK)
+  if (g_kiosk_src == LM_KIOSK_SRC_WSS && lm_envelope_arm(in, len) == kArmGetEffectUniforms) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const size_t need = lm_effect_uniforms_need(in, len);
+    uint8_t *b = need ? static_cast<uint8_t *>(malloc(kWsSendHeadroom + need)) : nullptr;
+    int n = 0;
+    if (b != nullptr) {
+      const int64_t now = (int64_t)millis();
+      n = lm_player_handle(in, len, now, now, b + kWsSendHeadroom, need);
+    }
+    xSemaphoreGive(player_mutex);
+    if (n > 0) {
+      g_big_reply = b;
+      *reply = b + kWsSendHeadroom;
+      return n;
+    }
+    free(b);
+  }
+#endif
+  Log().printf("[reply] arm=%d: the answer doesn't fit (too_large)\n", (int)lm_envelope_arm(in, len));
+  *reply = tx;
+  return lm_encode_reply_too_large(tx, sizeof tx);
+}
+
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
+  big_reply_free();
   int n = ws_dispatch(in, len, reply);
+  // Here, not where the reply is made: that is loopTask's deepest path (stack_bound).
+  if (n == kReplyTooLarge) return big_reply(in, len, reply);
   // Every reply to a live move is best-effort (C8, ctrldrop): its ControlAck, an error, and
   // as a gateway its mesh_send result, including the MESH_SEND_BUSY refusal of a slider
   // batch. Nobody waits on one (the app frees its in-flight slot after 100 ms), and a
@@ -3697,7 +3846,11 @@ static int32_t lm_mesh_member_dispatch_(const uint8_t *in, uint32_t len, uint32_
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   g_load_ctx = g_mesh_ctx;
   g_load_apply_at = g_mesh_apply_at;
+  // A share's or a catch-up's frames are the mesh's, not the user's choice (#1939); a relayed
+  // control (the app's, through the gateway) is.
+  lm_fx_loads_not_user(g_mesh_ctx != lm_tm::kLoadMeshControl);
   const int32_t r = lm_mesh_member_dispatch_(in, len, code);
+  lm_fx_loads_not_user(false);
   g_load_ctx = lm_tm::kLoadApp;
   g_load_apply_at = 0;
   g_mesh_ctx = lm_tm::kLoadMeshControl;
@@ -3966,9 +4119,7 @@ int lm_agent_manifest_body(const char *cert_sha256, const uint8_t **body) {
 // build boots onto the network the other was provisioned to. A normal update (images
 // written at their offsets, no erase) keeps them; a full chip erase clears them.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {
-  size_t sn = prefs.putString("ssid", ssid);
-  size_t pn = prefs.putString("pass", pass);
-  return sn == strlen(ssid) && pn == strlen(pass);
+  return lm_wifi::store_pair(prefs, ssid, pass);
 }
 
 // TLS identity readiness for the manifest / TlsInfo / mDNS TXT (netstack_transport.cpp
@@ -4291,6 +4442,35 @@ static __attribute__((noinline)) void identify_blink_frame() {
   }
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+using FrameHold = lm_longframe::BatchHold;
+#else
+using FrameHold = lm_longframe::Hold;
+#endif
+// A pause in a long frame (long_frame.h): the tasks waiting for the player lock get it.
+// False: something else is to be shown now, and the rest of this frame doesn't matter.
+static bool frame_pause(FrameHold *hold, uint32_t fx_gen) {
+  const uint32_t c = esp_cpu_get_cycle_count();
+  const int64_t t_us = esp_timer_get_time();
+  g_render_in_frame = false;
+  g_render_ticks = g_render_ticks + 1;  // slow, not stuck
+#if CONFIG_IDF_TARGET_ESP32P4
+  esp_task_wdt_reset();
+  const uint32_t pause_ms = hold->pause_ms();
+#else
+  const uint32_t pause_ms = lm_longframe::kPauseMs;
+#endif
+  xSemaphoreGive(player_mutex);
+  vTaskDelay(pdMS_TO_TICKS(pause_ms));
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  g_render_in_frame = true;
+  hold->resumed(c, esp_cpu_get_cycle_count(), wall_span_us(t_us, esp_timer_get_time()));
+  int64_t epoch;
+  uint32_t period, frames, leds_n;
+  return lm_fx_active() && lm_fx_render_gen() == fx_gen && lm_power_target(nullptr) &&
+         g_identify_start_ms == 0 && !lm_pattern_timing(&epoch, &period, &frames, &leds_n);
+}
+
 // The render task's flash-cache lock (docs/design/flash-auto-suspend.md, "Cache lock"):
 // keep the effect frame's flash working set resident in the shared I/D cache across
 // frames, so the code that runs between frames (netstack, Wi-Fi, BLE) cannot evict it and
@@ -4329,92 +4509,97 @@ __attribute__((always_inline)) static inline void p4_dark_led(uint32_t i) {
 
 // -- dual-core frames (docs/design/p4-dual-core.md) ---------------------------------
 // The render task (core 0) and this worker (core 1) split a frame's shade: each takes
-// 16-LED chunks of [0, n) from s_smp_next and shades them as the single-core batch
+// 16-LED chunks of [0, n) from s_smp and shades them as the single-core batch
 // loop does, through lm_fx_smp_batch with its core number. The worker only ever runs
 // between the render task's kick and its join, inside the render task's player_mutex
 // section, so it never races the message handler or the rest of the frame.
 static TaskHandle_t s_smp_worker = nullptr;
 static SemaphoreHandle_t s_smp_done = nullptr;
-static std::atomic<uint32_t> s_smp_next{0};
-static uint32_t s_smp_n = 0;
+static lm_longframe::SplitFrame s_smp;  // which LEDs are next, and whether to pause
+static lm_longframe::CoreShare s_smp_share[2];
 static bool s_smp_unmapped = false;  // no map stored: the straight-line default layout
 #ifdef LM_FXDG
 // The digest is over the frame in LED order, so a split frame's colours are kept until
 // both cores are done: {shaded, r, g, b} per LED (shaded: 0 no map entry, 1 yes, 2 cancelled).
 static uint8_t (*s_smp_dg)[4] = nullptr;  // kMaxLeds of them, PSRAM
 #endif
-static uint32_t s_smp_bad[2] = {0, 0};
 static constexpr uint32_t kSmpChunk = 16;
 // The render task's batch path bound (~4.0 KB, tools/stack_bound) plus margin.
 static constexpr uint32_t kSmpTaskStack = 6144;
 
-// One core's share of the frame: chunks until none are left. Returns the LEDs the
-// bounded-exec guard cancelled (they keep their previous colour).
-static uint32_t smp_share(uint32_t core) {
-  uint32_t bad = 0;
-  const uint32_t n = s_smp_n;
-  for (;;) {
-    const uint32_t c0 = s_smp_next.fetch_add(kSmpChunk, std::memory_order_relaxed);
-    if (c0 >= n) break;
-    const uint32_t c1 = c0 + kSmpChunk < n ? c0 + kSmpChunk : n;
-    uint32_t i0 = c0;
-    while (i0 < c1) {
-      float bxyz[16 * 3];
-      uint8_t brgb[16 * 3];
-      uint32_t id;
-      // unmapped_gather_batch's `n` places the straight line over the whole frame, so
-      // the chunk's end is the batch cap.
-      const uint32_t m = unmapped_gather_batch(
-          i0, n, c1 - i0, s_smp_unmapped,
-          [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
-      if (m == 0) {
+// One core's share of the frame: chunks until none are left or a pause is due (long_frame.h
+// CoreShare, which also counts the LEDs the bounded-exec guard cancelled: they keep their
+// previous colour). `hold`: the render task's.
+static void smp_share(uint32_t core, FrameHold *hold) {
+  lm_longframe::CoreShare &me = s_smp_share[core];
+  uint32_t i0, max_m;
+  while (me.claim(s_smp, hold, esp_cpu_get_cycle_count(), kSmpChunk, &i0, &max_m)) {
+    float bxyz[16 * 3];
+    uint8_t brgb[16 * 3];
+    uint32_t id;
+    // unmapped_gather_batch's `n` places the straight line over the whole frame, so
+    // the chunk's end is the batch cap.
+    uint32_t m = unmapped_gather_batch(
+        i0, s_smp.n, max_m, s_smp_unmapped,
+        [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
+    if (m == 0) {
 #ifdef LM_FXDG
-        s_smp_dg[i0][0] = 0;
+      s_smp_dg[i0][0] = 0;
 #endif
-        p4_dark_led(i0++);  // no map entry
-        continue;
-      }
-      const uint32_t ok = lm_fx_smp_batch(core, i0, m, bxyz, brgb);
-      for (uint32_t j = 0; j < m; j++) {
-#ifdef LM_FXDG
-        s_smp_dg[i0 + j][0] = (ok & (1u << j)) ? 1 : 2;
-        memcpy(&s_smp_dg[i0 + j][1], &brgb[3 * j], 3);
-#endif
-        if (ok & (1u << j)) {
-          p4_put_led(i0 + j, &brgb[3 * j]);
-        } else {
-          bad++;
-        }
-      }
-      i0 += m;
+      p4_dark_led(i0);  // no map entry
+      me.done(s_smp, hold == nullptr, 1, 0, false);
+      continue;
     }
+    const uint32_t ok = lm_fx_smp_batch(core, i0, m, bxyz, brgb);
+    m -= (ok >> 16) & 31;  // ended early, at an LED the step limit stopped
+    uint32_t bad = 0;
+    for (uint32_t j = 0; j < m; j++) {
+#ifdef LM_FXDG
+      s_smp_dg[i0 + j][0] = (ok & (1u << j)) ? 1 : 2;
+      memcpy(&s_smp_dg[i0 + j][1], &brgb[3 * j], 3);
+#endif
+      if (ok & (1u << j)) {
+        p4_put_led(i0 + j, &brgb[3 * j]);
+      } else {
+        bad++;
+      }
+    }
+    me.done(s_smp, hold == nullptr, m, bad, ok >> 31);
   }
-  return bad;
 }
 
 static void smp_worker_task(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    s_smp_bad[1] = smp_share(1);
+    smp_share(1, nullptr);
     xSemaphoreGive(s_smp_done);
   }
 }
 
 // Shade LEDs [0, n) on both cores (lm_fx_smp_begin said yes). Returns the cancelled count.
-static uint32_t smp_shade_frame(uint32_t n, bool unmapped) {
-  s_smp_n = n;
+static uint32_t smp_shade_frame(uint32_t n, bool unmapped, FrameHold *hold, uint32_t fx_gen) {
+  s_smp.n = n;
   s_smp_unmapped = unmapped;
-  s_smp_next.store(0, std::memory_order_relaxed);
-  xTaskNotifyGive(s_smp_worker);  // a full barrier: the worker sees the frame's state
-  const uint32_t bad0 = smp_share(0);
-  xSemaphoreTake(s_smp_done, portMAX_DELAY);
+  s_smp.next.store(0, std::memory_order_relaxed);
+  s_smp.chunk.store(kSmpChunk, std::memory_order_relaxed);
+  for (auto &c : s_smp_share) c.begin();
+  uint32_t bad;
+  do {
+    s_smp.pause.store(false, std::memory_order_relaxed);
+    xTaskNotifyGive(s_smp_worker);  // a full barrier: the worker sees the frame's state
+    smp_share(0, hold);
+    xSemaphoreTake(s_smp_done, portMAX_DELAY);
+    bad = s_smp_share[0].cut() + s_smp_share[1].cut();
+    s_smp.chunk.store(hold->batch(kSmpChunk, s_smp_share[0].limit() || s_smp_share[1].limit()), std::memory_order_relaxed);
+  } while ((s_smp.next.load(std::memory_order_relaxed) < n || s_smp_share[0].left() || s_smp_share[1].left()) &&
+           frame_pause(hold, fx_gen));
 #ifdef LM_FXDG
   for (uint32_t i = 0; i < n; i++) {
     if (s_smp_dg[i][0] == 1) fxdg_hash(&s_smp_dg[i][1], 3);
     else if (s_smp_dg[i][0] == 2) fxdg_hash((const uint8_t *)"\xee", 1);
   }
 #endif
-  return bad0 + s_smp_bad[1];
+  return bad;
 }
 
 static void smp_start() {
@@ -4515,6 +4700,7 @@ static uint32_t render_once() {
   bool fx_frame_rendered = false;
   bool fx_dbg_step = false;  // this frame is an FX debugger step
   uint32_t perf_seq = 0, perf_update_c = 0, perf_shade_c = 0, perf_frame_c = 0;
+  uint32_t paused_us = 0;  // a long frame's pauses (long_frame.h)
   uint32_t perf_led_count = 0;
 
   const int64_t ro_t0 = esp_timer_get_time();
@@ -4872,12 +5058,14 @@ static uint32_t render_once() {
     g_fx_sample_ms = (uint32_t)(fx_time_s * 1000.0f);
     uint32_t c_frame_start = esp_cpu_get_cycle_count();
     uint32_t c_update_start = c_frame_start;
+    FrameHold hold(c_frame_start, kCpuHz);
     bool updated = lm_fx_update(fx_time_s, dt_s, this_seq, n);
     uint32_t c_update_end = esp_cpu_get_cycle_count();
     if (updated) {
       uint32_t id;
       float xyz[3];
       uint32_t shade_bad = 0;  // shades cancelled by the bounded-exec guard
+      const uint32_t fx_gen = lm_fx_render_gen();
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
 #if defined(LM_PDM)
@@ -4889,7 +5077,7 @@ static uint32_t render_once() {
       // them exactly as the single-core loop below does. An EXPERIMENTAL PPA
       // crossfade frame (below) stays on this core.
       if (s_smp_worker != nullptr && lm_fx_xfade_ppa_alpha() < 0 && lm_fx_smp_begin() != 0) {
-        shade_bad += smp_shade_frame(n, unmapped);
+        shade_bad += smp_shade_frame(n, unmapped, &hold, fx_gen);
       } else {
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
@@ -4902,13 +5090,18 @@ static uint32_t render_once() {
       P4Xfade xf;
       bool ppa_xf = p4_ppa_xfade_begin(n, &xf);
       uint32_t i0 = 0;
+      bool limit = false;  // an LED ran into the step limit
       while (i0 < n) {
+        // Not in a PPA crossfade: its buffers belong to the frame.
+        const uint32_t c_now = esp_cpu_get_cycle_count();
+        const uint32_t batch = ppa_xf ? 16 : hold.batch(16, limit);
+        if (!ppa_xf && hold.due(c_now) && !frame_pause(&hold, fx_gen)) break;
         float bxyz[16 * 3];
         uint8_t brgb[16 * 3];
         // Mapped LEDs at their positions; with no map stored, the straight-line default
         // (unmapped_layout.h), as in the per-LED loop.
         uint32_t m = unmapped_gather_batch(
-            i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
+            i0, n, batch, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
           if (ppa_xf) xf.flags[i0] = P4Xfade::kUnmapped;
           // No map entry. The PPA crossfade writes leds[] itself, not the 16-bit frame.
@@ -4924,6 +5117,8 @@ static uint32_t render_once() {
           continue;
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
+        limit |= ok >> 31;
+        m -= (ok >> 16) & 31;  // ended early, at an LED the step limit stopped
         for (uint32_t j = 0; j < m; j++) {
 #ifdef LM_FXDG
           if (ok & (1u << j)) fxdg_hash(&brgb[3 * j], 3);
@@ -4959,6 +5154,7 @@ static uint32_t render_once() {
       (void)xyz;
 #else
       for (uint32_t i = 0; i < n; i++) {
+        if (hold.due(esp_cpu_get_cycle_count()) && !frame_pause(&hold, fx_gen)) break;
         // Shade over the stored fixture position (map order == LED order here), or the
         // straight-line default when nothing is mapped.
         bool placed = lm_map_led(i, &id, xyz);
@@ -5005,10 +5201,22 @@ static uint32_t render_once() {
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
       // work — and at kMaxLeds=1024 it dominated the cheapest effect's frame.
       for (uint32_t i = n; i < xmit_len; i++) leds[i] = Rgb::Black;
+#if CONFIG_IDF_TARGET_ESP32P4
+      if (hold.by_led()) {  // a loop in the effect; never a usual one
+        static uint32_t by_led = 0;
+        Log().printf("[fx] LED by LED: frames=%lu\n", (unsigned long)++by_led);
+      }
+#endif
       // Rate-limited interpreter diagnostic (~1 Hz): update outcome + how many
       // LEDs the bounded-exec guard cancelled this frame. Cheap; helps see if an
       // effect is tripping the instruction budget / wall-time deadline.
       static uint32_t fx_log_ms = 0;
+      // An effect the guard stops gets one event per load.
+      static uint32_t cut_gen = 0;
+      if (shade_bad != 0 && cut_gen != fx_gen + 1) {
+        cut_gen = fx_gen + 1;
+        if (lm_incident_capture) lm_incident_capture(lm_incident::kEffectCut, "effect", (int32_t)shade_bad, 0);
+      }
       if (now - fx_log_ms >= 1000) {
         fx_log_ms = now;
         static const char *kOc[] = {"ok", "budget", "timeout", "fault"};
@@ -5021,7 +5229,7 @@ static uint32_t render_once() {
       // Effect active but no deck loaded (shouldn't happen): hold the last frame.
     }
     {
-      uint32_t c_frame_end = esp_cpu_get_cycle_count();
+      uint32_t c_frame_end = esp_cpu_get_cycle_count() - hold.paused_c();
 #if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
       fx_cache_lock_end(c_frame_end - c_frame_start);
 #endif
@@ -5035,6 +5243,7 @@ static uint32_t render_once() {
       perf_update_c = c_update_end - c_update_start;
       perf_shade_c = c_frame_end - c_update_end;   // shade + buffer writeout
       perf_frame_c = c_frame_end - c_frame_start;  // update + shade (excl show)
+      paused_us = hold.paused_us();
       if (ft_due) {
         // Cadence telemetry (the HITL wifi_cadence gate), OUTSIDE the timed span so
         // fx_bench's frame cycles are unchanged: render-start and wire-out-start
@@ -5233,7 +5442,9 @@ static uint32_t render_once() {
     int64_t fx_elapsed_us = esp_timer_get_time() - s_fx_frame_start_us;
     uint32_t show_us = g_show_us;
     uint32_t elapsed_us = wall_span_us(s_fx_frame_start_us, s_fx_frame_start_us + fx_elapsed_us);
-    uint32_t cost_us = elapsed_us > show_us ? elapsed_us : show_us;
+    // A long frame's pauses were sleep, not work: they come off the sleep below instead.
+    const uint32_t work_us = elapsed_us > paused_us ? elapsed_us - paused_us : 0;
+    uint32_t cost_us = work_us > show_us ? work_us : show_us;
     xSemaphoreTake(player_mutex, portMAX_DELAY);
     // Sleep = target period − work (≥ the controller's minimum yield), so frame
     // starts land one period apart. An effect that can't hold the floor / pinned
@@ -5284,7 +5495,8 @@ static uint32_t render_once() {
     }
     next_delay_ms = lm_fps_on_frame(cost_us, cpu_us, wire_leds, perf_led_count);
     // (After lm_fps_on_frame: the share is at the duty that frame took effect at.)
-    uint32_t share_ms = lm_fps_net_share_ms(cpu_us);
+    uint32_t share_ms = lm_longframe::sleep_after(lm_fps_net_share_ms(cpu_us), paused_us);
+    next_delay_ms = lm_longframe::sleep_after(next_delay_ms, paused_us);
     if (lm_fps_reserved()) {
       g_rsv_frames++;
       if (!s_rsv_was) g_rsv_entries++;
@@ -5553,8 +5765,6 @@ static void led_show_async(bool timed, uint32_t count0, uint32_t count1,
   xTaskNotifyGive(xmit_task_handle);
 }
 
-// Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
-static volatile uint32_t g_render_ticks = 0;
 
 #if CONFIG_IDF_TARGET_ESP32P4
 // The P4's task watchdog. The SDK's only watches CPU0's idle task, so a deadlock
@@ -5637,7 +5847,14 @@ static void fx_cache_lock_end(uint32_t c) {
     vTaskPrioritySet(nullptr, s_fxl_prio);
   }
   if (v.decided) {
-    // keep = two relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // keep = enough relocks agreed; keep-last = the last try, faster than unlocked but unconfirmed.
+    // A kept lock's later recheck: u= is what it ran at, l= the new lock (cache_lock.h).
+    if (v.recheck) {
+      Log().printf("[cachelock] gen=%u recheck-%s u=%u l=%u r=%u rechecks=%u repaired=%u\n", (unsigned)s_fxl.gen(),
+                   v.repaired ? "repaired" : v.keep ? "ok" : "again", (unsigned)s_fxl.ref(), (unsigned)s_fxl.l(),
+                   (unsigned)s_fxl.r(), (unsigned)s_fxl.rechecks(), (unsigned)s_fxl.repaired());
+      return;
+    }
     Log().printf(
         "[cachelock] gen=%u %s u=%u l=%u best=%u r=%u try=%u kept=%u rejected=%u redone=%u reprobed=%u cut=%u retries=%u unquiet=%u\n",
         (unsigned)s_fxl.gen(),
@@ -5963,8 +6180,10 @@ static void schedule_begin() {
   uint8_t *scenes = fs_ok ? scene_read_file(&slen) : nullptr;
   if (scenes != nullptr && slen > 0) {
     xSemaphoreTake(player_mutex, portMAX_DELAY);
-    lm_scene_boot(scenes, slen);
+    const bool room = lm_scene_boot(scenes, slen);
+    const uint32_t need = lm_scene_take_no_room();
     xSemaphoreGive(player_mutex);
+    if (!room) Log().printf("[scene] boot: no room for the scene state (%u B): scenes unavailable until a store or cue\n", (unsigned)need);
   }
   free(scenes);
 }
@@ -7003,6 +7222,9 @@ enum SafeFault : uint8_t {
   kSafeFaultHang = 3,        // interrupts off until the watchdog
   kSafeFaultNoWayOut = 4,    // neither Bluetooth nor the network stack starts
   kSafeFaultAlways = 5,      // crash early, in a safe start too
+  kSafeFaultAlwaysLate = 6,  // crash 30 s after setup in every start, safe ones too, while the LED
+                             // count is the armed one: Bluetooth is up by then, and a new count
+                             // sent over it is the rescue
 };
 static bool safe_fault_armed(uint8_t kind) {
   Preferences p;
@@ -7011,6 +7233,7 @@ static bool safe_fault_armed(uint8_t kind) {
   const bool same = p.getInt("sf_len", -1) == p.getInt("hw_len0", 0);
   p.end();
   if (k == kSafeFaultAlways) return kind == kSafeFaultCrashEarly;
+  if (k == kSafeFaultAlwaysLate) return kind == kSafeFaultAlwaysLate && same;
   return k == kind && same && !safe_start_active();
 }
 static void safe_fault_at(uint8_t kind) {
@@ -7030,8 +7253,21 @@ static void safe_console(const char *a, size_t n) {
     prefs.putUChar("sf_kind", (uint8_t)(a[6] - '0'));
   } else if (n >= 3 && strncasecmp(a, "CUT", 3) == 0) {
     safe_start_forget_count();  // what a power cut does to it
+  } else if (n > 5 && strncasecmp(a, "WIFI ", 5) == 0) {
+    // "WIFI <ssid> <pass>": stored as the app stores a network it joined, without joining it,
+    // so a test can leave a lamp with a stored network that is out of reach (#1974).
+    String ssid(a + 5, n - 5), pass;
+    const int sp = ssid.indexOf(' ');
+    if (sp > 0) {
+      pass = ssid.substring(sp + 1);
+      ssid = ssid.substring(0, sp);
+    }
+    prefs.putString("ssid", ssid);
+    prefs.putString("pass", pass);
+    Serial.printf("[safe] stored network set (%u chars)\n", (unsigned)ssid.length());
   }
-  Serial.printf("[safe] active=%d fault=%u\n", (int)safe_start_active(), (unsigned)prefs.getUChar("sf_kind", 0));
+  Serial.printf("[safe] active=%d fault=%u len=%d\n", (int)safe_start_active(),
+                (unsigned)prefs.getUChar("sf_kind", 0), (int)prefs.getInt("hw_len0", 0));
 }
 #endif
 
@@ -7728,6 +7964,29 @@ static void boot_mark_poll() {
   }
 }
 
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+// The saved driver loads after the first join, not in setup(): with the mesh's block set aside
+// first, a driver loaded at boot left the Wi-Fi 1.2-1.8 KB of DMA-capable heap at its start, and
+// the boot scan's probe requests were refused (45 x 236 B at 580+580). The boot scan runs in
+// setup() (wifi_scan_cache), so it is done by the first pass. The driver loads at the first
+// lease, at once when no network is stored, and at the latest kDrvBootWaitMs after setup:
+// a touch sensor may be the only way to operate a lamp that never gets a network (offline, a
+// wrong password, the router gone), so it never waits for the join to give up.
+static uint32_t g_drv_boot_at = 0;  // when setup() deferred it (| 1), 0: nothing pending
+constexpr uint32_t kDrvBootWaitMs = 5000;
+static void drv_boot_poll() {
+  if (g_drv_boot_at == 0) return;
+  const bool due = netstack_leased() || !netstack_creds_ready() || millis() - g_drv_boot_at >= kDrvBootWaitMs;
+  if (!due || xSemaphoreTake(player_mutex, 0) != pdTRUE) return;  // (render busy: next pass)
+  const uint32_t waited = millis() - g_drv_boot_at;
+  g_drv_boot_at = 0;
+  fs_replay(kDriverPath);
+  xSemaphoreGive(player_mutex);
+  Log().printf("[drv] saved driver loaded %lu ms after boot's setup (%s)\n", (unsigned long)waited,
+               netstack_leased() ? "joined" : netstack_creds_ready() ? "join not finished" : "no network stored");
+}
+#endif
+
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
@@ -7818,7 +8077,10 @@ void setup() {
     safe_start_left_off("tracker");
   }
 #else
-  if (safe_start_boot(true, ota_app_has_loader()) == lm_safestart::Start::kLoader) ota_app_to_loader();
+  // The loader only if it can be reached there (stored Wi-Fi): else a crash loop stays in the
+  // app, reachable over Bluetooth between crashes (ota_app.h ota_app_loader_reachable).
+  const bool loader = ota_app_has_loader() && ota_app_loader_reachable();
+  if (safe_start_boot(true, loader) == lm_safestart::Start::kLoader) ota_app_to_loader();
 #endif
 #if defined(LM_MESH_DEVKEY)
   safe_fault_at(kSafeFaultCrashEarly);
@@ -7956,6 +8218,7 @@ void setup() {
   // Improv) additionally join the user's network so the HOSTED app can
   // reach the player (the AP-only onboarding was a dead end: a phone on
   // the AP routes everything there and the hosted app can never load).
+  lm_wifi::finish_pair(prefs);
   String ssid = prefs.getString("ssid", "");
 #if !defined(LM_NETSTACK)
   WiFi.mode(WIFI_AP_STA);
@@ -8016,6 +8279,7 @@ void setup() {
   netout_app_begin(g_led_cap, player_mutex);
 #endif
   boot_step(lm_bootmark::kSensors);
+  topic_pub_begin();
 #if defined(LM_SENSORS)
   // Sensor core (docs/design/sensor-core.md): probe the I2C IMU pins (compile-time
   // defaults, NVS-overridable) and start the sensor task only if one answers.
@@ -8042,12 +8306,18 @@ void setup() {
                  cal_len ? cal : nullptr, cal_len);
     // The driver that was running (kDriverPath), now that the driver host is installed.
     // Under the player mutex like a live submit_driver (render may already run).
+    // A member's mesh block first, so the saved driver can't take its one piece (mesh_glue.h).
+    if (lm_mesh_reserve_boot) lm_mesh_reserve_boot();
     if (fs_ok && safe_start_active()) {
       safe_start_left_off("driver");
     } else if (fs_ok) {
+#if defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+      g_drv_boot_at = millis() | 1;  // loaded after the first join (drv_boot_poll)
+#else
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       fs_replay(kDriverPath);
       xSemaphoreGive(player_mutex);
+#endif
     }
   }
 #endif
@@ -8401,8 +8671,33 @@ static void modules_publish() {
 }
 
 
+// loop() keeps only the netstack call in its own frame: everything else is in the out-of-line
+// loop_pre / loop_mid_frame / loop_post, whose locals (the status line's buffers, the inlined
+// pollers') then sit on the stack only while they run. Inlined, they made loop() a 1,136 B
+// frame under netstack_loop, loopTask's deepest path (stack_bound_test).
+__attribute__((noinline)) static void loop_pre();
+#if defined(LM_NETSTACK)
+__attribute__((noinline)) static void loop_mid_frame();
+#endif
+__attribute__((noinline)) static void loop_post();
 void loop() {
+  loop_pre();
+#if defined(LM_NETSTACK)
+  if (g_render_in_frame) {
+    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+    loop_mid_frame();
+    return;
+  }
+  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+#endif
+  loop_post();
+}
+
+static void loop_pre() {
   boot_mark_poll();
+#if defined(LM_NETSTACK)
+  big_reply_free();
+#endif
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
   {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
@@ -8469,8 +8764,12 @@ void loop() {
   // mailbox, ack — or data in the TCP send window, whose pump and RTO resend a lost ack);
   // everything else waits for the frame to end, as before the try-locks, when the loop sat
   // on the mutex for the rest of the frame.
-  if (g_render_in_frame) {
-    if (netstack_service_due()) LOOP_TIMED("netstack_mid", netstack_loop());
+#endif
+}
+
+#if defined(LM_NETSTACK)
+static void loop_mid_frame() {
+  {
     // Modules' poll() needs no mutex and keeps its own schedule (the tracker's poses
     // out, 30 Hz): a frame fills nearly all of a 60 fps period, so waiting for the gap
     // between frames starved it for seconds at a time.
@@ -8484,9 +8783,12 @@ void loop() {
     // waits at most that long in the RX ring.
     if (xSemaphoreTake(player_mutex, pdMS_TO_TICKS(kMidFramePollMs)) == pdTRUE)
       xSemaphoreGive(player_mutex);
-    return;
   }
-  LOOP_TIMED("netstack", netstack_loop());  // RX drain + DHCP + BLE-Improv join + TLS/WS pump (dispatched shared)
+}
+#endif
+
+static void loop_post() {
+#if defined(LM_NETSTACK)
   LOOP_TIMED("modules_publish", modules_publish());
   for (int i = 0; i < g_n_modules; i++) {
     if (g_modules[i]->poll) g_modules[i]->poll();
@@ -8501,6 +8803,9 @@ void loop() {
   // full pass only: a persist writes flash, which must not land inside a render frame.
   // Until its outcome is taken the next held load can't come due (staged_due).
   LOOP_TIMED("held_load", poll_held_load());
+#if defined(LM_SENSORS) && defined(CONFIG_IDF_TARGET_ESP32C6)
+  drv_boot_poll();
+#endif
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
   // publishes what it staged, for a lamp that isn't rendering (render publishes at each
@@ -8525,14 +8830,16 @@ void loop() {
 #else
     // A healthy lamp's Bluetooth is up whatever the router does.
 #if defined(LM_NETSTACK)
-    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive);
+    safe_start_poll(improv_ble_up() || netstack_leased(), render_alive, improv_ble_up());
 #else
-    safe_start_poll(improv_ble_up() || softap_up, render_alive);
+    safe_start_poll(improv_ble_up() || softap_up, render_alive, improv_ble_up());
 #endif
 #endif
 #if defined(LM_MESH_DEVKEY)
     static const bool s_late = safe_fault_armed(kSafeFaultCrashLate), s_hang = safe_fault_armed(kSafeFaultHang);
     if ((s_late || s_hang) && now_ms > 8000) safe_fault_at(s_late ? kSafeFaultCrashLate : kSafeFaultHang);
+    static const bool s_always_late = safe_fault_armed(kSafeFaultAlwaysLate);
+    if (s_always_late && now_ms > 30000) safe_fault_at(kSafeFaultAlwaysLate);
 #endif
 #if defined(LM_NETSTACK)
     // Offline / manual (outside a join window): the board isn't supposed to reach a
@@ -8673,6 +8980,13 @@ void loop() {
                  stk_free("Tmr Svc"), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                  meshtick);
+#if defined(LM_SENSORS) && defined(LM_NETSTACK) && defined(CONFIG_IDF_TARGET_ESP32C6)
+    // The driver belongs in low-power RAM, where it takes nothing the radios can use; on main an
+    // order of allocations put it in the main heap unnoticed and starved the BLE controller (#2225).
+    if (g_drv_main_heap_bytes != 0)
+      Log().printf("[drv] main heap: %u B held (%u allocations went there; low-power RAM had no room)\n",
+                   (unsigned)g_drv_main_heap_bytes, (unsigned)g_drv_main_heap_events);
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     Log().printf("[ram] DMA heap free=%u min=%u\n",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),

@@ -535,6 +535,10 @@ message UploadChunk {
   bool last = 3;      // the final window — reassemble + decode after this one
   Kind kind = 4;
   bytes payload = 5;  // a byte slice of the encoded frame (order = seq)
+  // The whole frame's length, on the first window (0 = not sent: an older app).
+  // The player takes one block of exactly this size up front instead of its
+  // largest-frame buffer, or refuses at once when there's no room.
+  uint32 total = 6;
 }
 
 // ---------------------------------------------------------------------------
@@ -1843,6 +1847,25 @@ message MeshState {
   // The invites sent from this gateway lately (at most two, the newest per fixture). It sends
   // an invite again until the fixture is a member, for 90 s (design §6.2).
   repeated MeshInviteStatus invites = 39;
+  // A member knows a newer change of the group's look than this fixture: this one was away
+  // for it, and a member's word alone changes nothing here. The app, whose user made the
+  // change, sends it again (absent: none known, or firmware from before it).
+  MeshNewerLook newer_look = 40;
+}
+
+// The group's look as another member announced it (docs/design/mesh-m6.md "A lamp that missed
+// a change").
+message MeshNewerLook {
+  uint32 node = 1;
+  // 8 bytes. An effect: the first 4 of its program's (.fxb) SHA-256, then FNV-1a (32 bit) of
+  // its effect_id without the top bit, little-endian. A scene (`scene`): only good to compare.
+  bytes id = 2;
+  // When the group changed to it, on mesh time (as MeshState.mesh_s).
+  uint32 at_s = 3;
+  bool scene = 4;
+  // `node` shows an effect of its own since: the group's can't be fetched from it (for a
+  // scene it says nothing).
+  bool own = 5;
 }
 
 // Whether a fixture in no mesh listens for an open mesh (show mode, mesh.md §7.3a), and if

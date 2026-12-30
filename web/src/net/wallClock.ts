@@ -453,7 +453,10 @@ function plusMinus(ms: number): string {
   return ms < 1000 ? `±${ms} ms` : `±${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
-/** "Set from a phone 4 min ago · ±12 ms", "Kept across a restart · ±1.2 s", or why it is unset. */
+/** A "manual" set is a tap ("Set from this phone", "Use automatic time") or the agent's
+ * set_clock: it says nothing about the lamp's settings, so not "by hand", which the lines
+ * below use for a time server or clock chip somebody chose.
+ * "Set from a phone 4 min ago · ±12 ms", "Kept across a restart · ±1.2 s", or why it is unset. */
 export function clockDetail(st: ClockState | null): string {
   if (!st) return "Reading the clock…";
   if (!st.valid) return "Lost at the last power-off; this phone sets it on connect";
@@ -462,7 +465,7 @@ export function clockDetail(st: ClockState | null): string {
       ? st.pushedBy === "bridge"
         ? "Set by the bridge"
         : st.pushedBy === "manual"
-          ? "Set by hand"
+          ? "Set from a phone or computer"
           : st.pushedBy === "frontend"
             ? "Set by the network chip"
             : "Set from a phone"
@@ -506,4 +509,85 @@ export function ntpDetail(st: ClockState | null): string {
   const fail = NTP_FAIL_TEXT[n.lastResult];
   if (fail) return `Network time: ${fail}`;
   return `Network time: ${n.server} (${n.rttMs} ms)`;
+}
+
+// ---- time servers and the clock chip (the card's settings) ----------------------------
+
+/** What the lamp asks when it has no servers of its own and the network offers none. */
+export const DEFAULT_TIME_SERVER = "pool.ntp.org";
+
+/** The lamp has time servers this app can read and reset (firmware feature "sntp"). */
+export function deviceHasTimeServers(welcome: { features?: string[] } | null | undefined): boolean {
+  return (welcome?.features ?? []).includes("sntp");
+}
+
+/** The lamp drives a hardware clock chip (firmware feature "rtc"). */
+export function deviceHasClockChip(welcome: { features?: string[] } | null | undefined): boolean {
+  return (welcome?.features ?? []).includes("rtc");
+}
+
+/** The servers stored on the lamp by its owner (none = automatic). */
+export function storedTimeServers(st: ClockState | null): string[] {
+  return (st?.ntp?.servers ?? []).filter((s) => s !== "");
+}
+
+/** "Time servers: time.example.com (set by hand)", "Time servers: automatic (pool.ntp.org)",
+ * or "" when the lamp has none to show. */
+export function timeServersLine(st: ClockState | null): string {
+  const n = st?.ntp;
+  if (!n) return "";
+  const stored = storedTimeServers(st);
+  if (stored.length) return `Time servers: ${stored.join(", ")} (set by hand)`;
+  const offered = n.dhcpServers.filter((s) => s !== "");
+  if (!n.useDhcp) return `Time servers: ${DEFAULT_TIME_SERVER}, not the network's own (set by hand)`;
+  return `Time servers: automatic (${offered.length ? `${offered.join(", ")}, from your network` : DEFAULT_TIME_SERVER})`;
+}
+
+/** "Clock chip: DS3231", "Clock chip: none", "Clock chip: turned off (set by hand)". */
+export function clockChipLine(st: ClockState | null): string {
+  if (!st) return "";
+  const r = st.rtc;
+  if (r.configured === "off") return "Clock chip: turned off (set by hand)";
+  if (r.configured !== "auto") {
+    return `Clock chip: ${RTC_CHIP_NAMES[r.configured]} (set by hand${r.present ? "" : ", not found"})`;
+  }
+  return r.present && r.chip !== "auto" && r.chip !== "off" ? `Clock chip: ${RTC_CHIP_NAMES[r.chip]}` : "Clock chip: none";
+}
+
+/** The clock settings someone changed from their defaults, in words (empty = all automatic). */
+export function changedClockSettings(st: ClockState | null): string[] {
+  if (!st) return [];
+  const out: string[] = [];
+  const stored = storedTimeServers(st);
+  if (stored.length) out.push(`time server ${stored.join(" and ")}`);
+  else if (st.ntp && !st.ntp.useDhcp) out.push("your network's time servers not used");
+  if (st.ntp && !st.ntp.enabled) out.push("network time off");
+  if (st.rtc.configured !== "auto") out.push(st.rtc.configured === "off" ? "clock chip turned off" : `clock chip ${RTC_CHIP_NAMES[st.rtc.configured]}`);
+  return out;
+}
+
+/** The set_clock_config that puts network time and the clock chip back to their defaults,
+ * and asks the time servers right away. */
+export function automaticClockRequest(welcome: { features?: string[] } | null | undefined): Omit<SetClockConfigMessage, "type"> {
+  return {
+    ntpEnabled: true,
+    useDhcpNtp: true,
+    ntpServers: [],
+    replaceNtpServers: true,
+    syncNow: true,
+    ...(deviceHasClockChip(welcome) ? { rtcChip: rtcChipName("auto") } : {}),
+  };
+}
+
+/**
+ * "Use automatic time". The phone's time goes first: a time taken from a wrong server
+ * counts as more certain than a phone's automatic one, so without this the lamp would keep
+ * it for a while after the reset.
+ */
+export async function useAutomaticTime(
+  client: WallClockClient & { setClockConfig(req: Omit<SetClockConfigMessage, "type">): Promise<ClockState> },
+  push: typeof pushWallClock = pushWallClock,
+): Promise<ClockState> {
+  await push(client, { pushedBy: "manual" });
+  return client.setClockConfig(automaticClockRequest(client.welcome));
 }

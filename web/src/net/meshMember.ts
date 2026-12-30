@@ -208,3 +208,17 @@ export async function getMeshMember(client: DeviceLogClient, node: number, opts:
   if (r.recordSize !== 0 && r.recordSize !== MEMBER_RECORD_SIZE) throw new DeviceLogError("bad_answer", `record size ${r.recordSize}`);
   return decodeMember(r.data, node);
 }
+
+/** Refusals that mean the firmware has no member records (all before 1.20.0). */
+const NO_RECORDS: ReadonlySet<string> = new Set(["unsupported", "bad_message", "unknown_message", "not_relayed"]);
+
+/** One member's rule fingerprints; null: its firmware does not tell. Any other refusal throws
+ * (it says nothing about the firmware: ask again later). */
+export async function getMemberRules(client: DeviceLogClient, node: number): Promise<MeshMemberInfo["rules"]> {
+  try {
+    return (await getMeshMember(client, node)).rules;
+  } catch (e) {
+    if (e instanceof DeviceLogError && NO_RECORDS.has(e.code)) return null;
+    throw e;
+  }
+}

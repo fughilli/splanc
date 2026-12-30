@@ -70,3 +70,11 @@ test("on another phone there is no Show button, only what to use", async () => {
   assert.equal(card.querySelector("button"), null);
   assert.match(card.textContent ?? "", /The one the lamp was set up with/);
 });
+
+test("the guide says what was shown to work, and no more", async () => {
+  const { recoverText } = await import("../src/ui/screens/recoverLamp");
+  const all = Object.values(recoverText(lamp("me"))).join(" ");
+  assert.match(all, /Android phone's hotspot/);
+  assert.match(all, /while it's still online/);
+  assert.doesNotMatch(all, /iPhone|finds the lamp|show up/);
+});
