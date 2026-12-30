@@ -1,6 +1,6 @@
 /** Links to the privacy notice (docs/privacy.md, published at splanc.io/privacy). */
 
-const PRIVACY_URL = "https://splanc.io/privacy";
+export const PRIVACY_URL = "https://splanc.io/privacy";
 
 /** Opens in a new tab; in the native apps, in the system browser. */
 export function privacyLink(text = "splanc.io/privacy"): HTMLAnchorElement {
