@@ -11,9 +11,11 @@ With a netstack C6 whose clock the harness set (as the app does):
    frame of their instant on the device clock (vs the harness's UTC, allowing the clock's
    error) on their due frame, and each glide runs its entry's crossfade;
 3. after_reset: the console's `CLOCK RESTART` at +45 s (a soft reset: the clock carries
-   over; deck B does not). After reconnecting, the run must have resumed from its record at
-   the same anchor, on the entry the time says (showing its effect), and the boundaries at
-   +60 s and +80 s must be on time.
+   over, but not the time the restart took, so it is ~0.9 s slow; deck B does not carry
+   over). Network time is off, and the harness puts the clock right 0.5 s before the next
+   boundary, when the lamp has planned it already (#2470). The run must have resumed from its
+   record at the same anchor, that boundary must move with the clock and be on time, as the
+   one after it, and the lamp must be on the entry the time says (showing its effect).
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame. The DUT serial
 log is printed on FAIL and saved with --out. A bench failure FAILS too (D-648: never a
@@ -82,6 +84,30 @@ async def loops(c) -> dict:
     return await c.call({"type": "get_loops"}, "loop_state")
 
 
+async def set_clock(c) -> float:
+    """Set the device's clock from the harness's UTC; the error bound it then states, ms."""
+    off, rtt = await sync(c)
+    return await push_clock(c, off, rtt)
+
+
+async def push_clock(c, off: float, rtt: float) -> float:
+    local = time.monotonic() * 1000.0
+    utc = time.time() * 1000.0
+    err = max(1.0, rtt / 2 + clk.HOST_ERR_MS)
+    st = await c.call(
+        {
+            "type": "set_wall_clock",
+            "unix_ms": int(round(utc)),
+            "at_device_ms": int(round(local + off)),
+            "err_ms": int(err),
+            "pushed_by": "WALL_CLOCK_PUSHER_APP",
+            "tz": "UTC0",
+        },
+        "clock_state",
+    )
+    return float(_get(st, "errMs", "err_ms", err) or err)
+
+
 async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, restart) -> None:
     c = await connect(url, hitl_ws.CONNECT_SETTLE)
 
@@ -100,22 +126,9 @@ async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, r
                 "result_ready",
             )
         await c.call({"type": "delete_loop", "all": True}, "loop_state")
-        off, rtt = await sync(c)
-        local = time.monotonic() * 1000.0
-        utc = time.time() * 1000.0
-        err = max(1.0, rtt / 2 + clk.HOST_ERR_MS)
-        st = await c.call(
-            {
-                "type": "set_wall_clock",
-                "unix_ms": int(round(utc)),
-                "at_device_ms": int(round(local + off)),
-                "err_ms": int(err),
-                "pushed_by": "WALL_CLOCK_PUSHER_APP",
-                "tz": "UTC0",
-            },
-            "clock_state",
-        )
-        rep.clock_err_ms = float(_get(st, "errMs", "err_ms", err) or err)
+        # Network time off: after the restart the clock is put right when the harness says.
+        await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
+        rep.clock_err_ms = await set_clock(c)
         _log(f"[loop] clock set err=±{rep.clock_err_ms:.0f} ms")
         entries = [
             {"effect_id": eid, "duration_s": d, "crossfade_ms": f}
@@ -149,9 +162,6 @@ async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, r
         _log(f"[loop] play anchored at {anchor_s}: {st.get('result')}")
         sched = core.schedule(rep.anchor_ms, DURATIONS_S)
         rep.expect_before = [b for b in sched if b[1] <= rep.anchor_ms + 40000]
-        rep.expect_after = [
-            b for b in sched if rep.anchor_ms + 60000 <= b[1] <= rep.anchor_ms + 80000
-        ]
         await wait_until(anchor_s + 44.0)
         now = (await loops(c)).get("now") or {}
         _log(f"[loop] at +44 s: {json.dumps(now)}")
@@ -181,7 +191,15 @@ async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, r
     try:
         t0 = time.time()
         await hello(c)
-        await asyncio.sleep(1.5)  # the resume's 1 s catch-up glide
+        off, rtt = await sync(c)
+        # The next boundary there is time for, and the one after it.
+        ahead = [b for b in sched if b[1] >= time.time() * 1000.0 + core.PLAN_MS + 500]
+        rep.expect_after = ahead[:2]
+        due_s = ahead[0][1] / 1000.0
+        await wait_until(due_s - core.CORRECT_BEFORE_S)
+        rep.clock_err_ms = max(rep.clock_err_ms, await push_clock(c, off, rtt))
+        _log(f"[loop] clock put right {due_s - time.time():.2f} s before entry {ahead[0][0]}")
+        await wait_until(due_s + 4.5)  # past the longest glide
         t_ms = time.time() * 1000.0
         now = (await loops(c)).get("now") or {}
         rep.after_reset_entry = int(_get(now, "entryIndex", "entry_index", 0) or 0) if now else -1
@@ -191,7 +209,7 @@ async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, r
             f"[loop] after_reset: entry {rep.after_reset_entry} (time says "
             f"{rep.after_reset_expected}), showing {rep.after_reset_effect!r} xf={xf:.2f}"
         )
-        await wait_until(rep.anchor_ms / 1000.0 + 84.0)
+        await wait_until(ahead[1][1] / 1000.0 + 4.0)
         mark("after_reset", t0)
         await c.call({"type": "loop_control", "action": "LOOP_ACTION_STOP"}, "loop_state")
         await c.call({"type": "delete_loop", "all": True}, "loop_state")
@@ -262,6 +280,7 @@ def run(args) -> int:
     rep.boundary_lines = core.boundaries(text)
     rep.xf_lines = core.xf_done(text)
     rep.play_lines = core.plays(text)
+    rep.moves = core.moves(text)
     verdict, why = core.verdict(rep)
     if bench:
         verdict, why = "FAIL", why + [f"driver: {bench}"]
@@ -278,6 +297,7 @@ def run(args) -> int:
         "expected": expected,
         "xf_done": rep.xf_lines,
         "plays": rep.play_lines,
+        "moves": rep.moves,
         "after_reset": [rep.after_reset_entry, rep.after_reset_expected, rep.after_reset_effect],
         "phases": {n: {"late": rep.late_in(n), "ft": p["ft"]} for n, p in rep.per_phase.items()},
     }

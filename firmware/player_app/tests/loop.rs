@@ -5,13 +5,19 @@
 //! 15 min resume (D-713), a live show passing a boundary, a reboot landing back in
 //! sync, and that nothing but a start / stop writes flash.
 //!
-//! One flow test: the player, the clock and the loop state are process-global.
+//! Then the clock corrected under a planned boundary (network time after a restart, the
+//! mesh's time): it moves with the clock, once, whichever way.
+//!
+//! The player, the clock and the loop state are process-global: one test at a time
+//! ([`SERIAL`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
-use ledmapper_player_ffi::clock_ffi::{lm_clock_test_set_mono_us, lm_clock_tick};
+use ledmapper_player_ffi::clock_ffi::{
+    lm_clock_boot, lm_clock_mesh, lm_clock_save, lm_clock_test_reset, lm_clock_test_set_mono_us, lm_clock_tick,
+};
 use ledmapper_player_ffi::effect_store::lm_fxs_set_store;
 use ledmapper_player_ffi::loop_ffi::{
     lm_loop_boot_run, lm_loop_boot_slot, lm_loop_file_for, lm_loop_file_slot, lm_loop_finish, lm_loop_handle,
@@ -24,6 +30,7 @@ use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
 
+static SERIAL: Mutex<()> = Mutex::new(());
 static FS: Mutex<Option<HashMap<String, Vec<u8>>>> = Mutex::new(None);
 /// main.cpp's loop files by slot (SLOT_TMP = loop.tmp) and the run record.
 static LOOPS: Mutex<Option<HashMap<i32, Vec<u8>>>> = Mutex::new(None);
@@ -294,8 +301,11 @@ const T0_MS: i64 = 1_795_590_000_000;
 
 #[test]
 fn loops_end_to_end() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { lm_clock_test_reset() };
     *FS.lock().unwrap() = Some(HashMap::new());
     *LOOPS.lock().unwrap() = Some(HashMap::new());
+    *RECORD_WRITES.lock().unwrap() = 0;
     lm_player_init(16);
     unsafe { lm_loop_test_reset() };
     assert!(FEATURES.contains(&"loop"), "the app shows its loop screens only on \"loop\"");
@@ -474,5 +484,257 @@ fn loops_end_to_end() {
     match decode(&out[..n as usize]) {
         Some(SMsg::Error(e)) => assert_eq!(e.code.as_str(), "no_memory"),
         _ => panic!("not an error reply"),
+    }
+}
+
+// -- the clock corrected under a planned boundary ----------------------------------------
+
+/// The app or a time server sets the clock: UTC is `unix_ms` at device ms `at`.
+fn set_clock(unix_ms: i64, err_ms: u32, at: i64) {
+    let mut wc = pb::SetWallClock { unix_ms, err_ms, r#pushed_by: pb::WallClockPusher::App, ..Default::default() };
+    wc.set_at_device_ms(at);
+    handle_frame(&encode(CMsg::SetWallClock(wc)), at);
+}
+
+/// A lamp restarted in a loop of red, green, blue (20 s each, anchored at T0): device ms 0
+/// is T0 + `t0_ms`, and the clock it carried over the restart reads `behind_ms` less.
+/// Returns after its first second.
+fn restarted(t0_ms: i64, behind_ms: i64) {
+    *FS.lock().unwrap() = Some(HashMap::new());
+    *LOOPS.lock().unwrap() = Some(HashMap::new());
+    unsafe {
+        lm_clock_test_reset();
+        lm_clock_test_set_mono_us(0);
+    }
+    lm_player_init(16);
+    unsafe { lm_loop_test_reset() };
+    unsafe { lm_sched_apply(1 << 40) }; // nothing of the last test waits
+    lm_player_init(16);
+    unsafe { lm_fxs_set_store(Some(fs_read), Some(fs_write), Some(fs_remove)) };
+    store("red", RED, true);
+    store("green", GREEN, false);
+    store("blue", BLUE, false);
+    set_loop(a_loop(1, "l", &[entry("red", 20, 0), entry("green", 20, 0), entry("blue", 20, 0)]), false, 0, 0);
+    // What the lamp carries: its time just before the restart.
+    set_clock(T0_MS + t0_ms - behind_ms, 5, 0);
+    let mut carry = [0u8; 28];
+    unsafe {
+        lm_clock_save(carry.as_mut_ptr());
+        lm_clock_test_reset();
+        lm_clock_test_set_mono_us(0);
+        assert!(lm_clock_boot(carry.as_ptr(), true, core::ptr::null(), 0));
+    }
+    let mut rec = [0u8; RECORD_LEN];
+    rec[..5].copy_from_slice(b"LR\x01\x01\x02");
+    rec[8..].copy_from_slice(&T0_MS.to_le_bytes());
+    assert!(unsafe { lm_loop_boot_run(rec.as_ptr(), rec.len()) });
+    run(0, 1000);
+}
+
+/// Frames every 8 ms and the loop task 4 ms after each, over [from, to): the boundaries
+/// that showed, as (entry, device ms), and the log.
+fn watch(from: i64, to: i64) -> (Vec<(u8, i64)>, Vec<String>) {
+    let (mut at, mut log) = (Vec::new(), Vec::new());
+    let mut t = from;
+    while t < to {
+        frame(t);
+        for l in poll(t + 4) {
+            if let Some(r) = l.strip_prefix("[loop] boundary id=1 idx=") {
+                at.push((r[..1].parse().unwrap(), t));
+            }
+            log.push(l);
+        }
+        t += 8;
+    }
+    (at, log)
+}
+
+/// `at` is on or right after `want` (the first frame from there).
+fn on_time(at: i64, want: i64) -> bool {
+    (want..want + 12).contains(&at)
+}
+
+#[test]
+fn a_planned_boundary_moves_with_the_clock() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Red shows from T0, green from +20 s, blue from +40 s. Device 0 is +10 s: green is due
+    // at device 10 000. The carried clock is up to a second off either way, and is put right
+    // before the boundary is planned (2 s ahead of it), after, and just before it is due.
+    for behind in [900, 300, -300, -900] {
+        for fix_at in [5_000, 8_000, 8_504, 9_000, 9_096, 9_400, 9_992] {
+            restarted(10_000, behind);
+            let due_uncorrected = 10_000 + behind;
+            if due_uncorrected <= fix_at {
+                continue; // shown before the correction: the next test
+            }
+            let (mut at, mut log) = watch(1_000, fix_at);
+            set_clock(T0_MS + 10_000 + fix_at, 5, fix_at);
+            let (a, l) = watch(fix_at, 33_000);
+            at.extend(a);
+            log.extend(l);
+            let what = format!("behind {behind} ms, corrected at {fix_at}: {at:?} {log:?}");
+            assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "each once: {what}");
+            assert!(on_time(at[0].1, 10_000), "{what}");
+            assert!(on_time(at[1].1, 30_000), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_boundary_shown_too_early_or_missed_is_not_repeated() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // The carried clock is ahead: green shows at 9 100, the clock goes back at 9 504. It
+    // stays (no second glide), and blue is on time.
+    restarted(10_000, -900);
+    let (at, _) = watch(1_000, 9_504);
+    assert!(at.len() == 1 && on_time(at[0].1, 9_100), "{at:?}");
+    set_clock(T0_MS + 19_504, 5, 9_504);
+    let (at, log) = watch(9_504, 33_000);
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [2], "{at:?} {log:?}");
+    assert!(on_time(at[0].1, 30_000), "{at:?}");
+    // Behind, and corrected 0.5 s after the instant went by: shown at once, once.
+    restarted(10_000, 900);
+    watch(1_000, 10_504);
+    set_clock(T0_MS + 20_504, 5, 10_504);
+    let (at, log) = watch(10_504, 33_000);
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "{at:?} {log:?}");
+    assert!(on_time(at[0].1, 10_504), "{at:?}");
+    assert!(on_time(at[1].1, 30_000), "{at:?}");
+}
+
+#[test]
+fn several_corrections_in_a_row() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Green is planned for 10 900 (0.9 s behind), then the clock is put 0.5 s fast,
+    // 1.1 s slow, and right.
+    restarted(10_000, 900);
+    let (mut at, mut log) = watch(1_000, 9_000);
+    for (t, off, err, until) in [(9_000, 500, 400, 9_104), (9_104, -1_100, 60, 9_208), (9_208, 0, 5, 33_000)] {
+        set_clock(T0_MS + 10_000 + t + off, err, t);
+        let (a, l) = watch(t, until);
+        at.extend(a);
+        log.extend(l);
+    }
+    assert_eq!(log.iter().filter(|l| l.starts_with("[loop] move id=1 idx=1")).count(), 3, "{log:?}");
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "{at:?} {log:?}");
+    assert!(on_time(at[0].1, 10_000) && on_time(at[1].1, 30_000), "{at:?} {log:?}");
+}
+
+#[test]
+fn a_restarted_run_leaves_no_second_boundary_queued() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Green is planned for 10 900 (0.9 s behind). The loop is stopped and started again at
+    // the same anchor, or paused and resumed, and plans green anew; then the clock is put right.
+    for (off, on) in [
+        (pb::LoopAction::Stop, pb::LoopAction::Play),
+        (pb::LoopAction::Pause, pb::LoopAction::Resume),
+    ] {
+        restarted(10_000, 900);
+        watch(1_000, 9_096);
+        control(off, 1, None, 9_096);
+        watch(9_096, 9_200);
+        control(on, 1, (on == pb::LoopAction::Play).then_some(T0_MS), 9_200);
+        let (mut at, mut log) = watch(9_200, 9_704);
+        set_clock(T0_MS + 19_704, 5, 9_704);
+        let (a, l) = watch(9_704, 33_000);
+        at.extend(a);
+        log.extend(l);
+        let next: Vec<_> = at.iter().filter(|x| x.0 != 0).collect();
+        assert_eq!(next.iter().map(|x| x.0).collect::<Vec<_>>(), [1, 2], "{at:?} {log:?}");
+        assert!(on_time(next[0].1, 10_000) && on_time(next[1].1, 30_000), "{at:?} {log:?}");
+    }
+}
+
+#[test]
+fn a_small_correction_moves_nothing() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // 12 ms (under a frame and a half) right after the restart, then a routine 300 ms one,
+    // which the clock works off over minutes: the planned change stays on its frame.
+    restarted(10_000, 12);
+    watch(1_000, 9_000);
+    set_clock(T0_MS + 19_000, 200, 9_000);
+    let (_, l1) = watch(9_000, 9_200);
+    set_clock(T0_MS + 19_200 + 300, 5, 9_200);
+    let (at, l2) = watch(9_200, 12_000);
+    assert!(!l1.iter().chain(&l2).any(|l| l.contains("move") || l.contains("withdraw")), "{l1:?} {l2:?}");
+    assert!(at.len() == 1 && (10_000..10_024).contains(&at[0].1), "{at:?}");
+}
+
+#[test]
+fn a_correction_out_of_reach_plans_anew() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // The clock was 30 s behind: green (planned) is over, blue is on. The lamp goes to
+    // blue at once; green never shows.
+    restarted(20_000, 11_000);
+    let (at, _) = watch(1_000, 9_504);
+    assert!(at.is_empty(), "{at:?}");
+    set_clock(T0_MS + 45_000, 5, 9_504);
+    let (at, log) = watch(9_504, 11_504);
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [2], "{at:?} {log:?}");
+    assert!(log.iter().any(|l| l == "[loop] withdraw id=1 idx=1"), "{log:?}");
+    assert_eq!(now_state(11_504).effect_id.as_str(), "blue");
+    // Back by 12 s with green planned: red stays on, and green comes at its new time.
+    restarted(10_000, 0);
+    watch(1_000, 9_000);
+    set_clock(T0_MS + 7_000, 1, 9_000);
+    assert_eq!(watch(9_000, 9_104).0, []);
+    assert_eq!(now_state(9_104).effect_id.as_str(), "red");
+    let (at, log) = watch(9_104, 23_000);
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [1], "{at:?} {log:?}");
+    assert!(on_time(at[0].1, 22_000), "{at:?} {log:?}");
+    // Back by 12 s right after green came on: red again, then green at its new time.
+    restarted(10_000, 0);
+    watch(1_000, 11_504);
+    set_clock(T0_MS + 9_504, 1, 11_504);
+    let (at, log) = watch(11_504, 23_000);
+    assert_eq!(at.iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1], "{at:?} {log:?}");
+    assert!(on_time(at[1].1, 22_000), "{at:?} {log:?}");
+}
+
+/// A mesh member restarted like [`restarted`] whose mesh time comes at `link_at`, and is put
+/// right by `fix_ms` at `fix_at`; `mesh_us` is its mesh time at device 0. Returns the show
+/// frame (on the mesh's grid) green came on.
+fn member(behind: i64, link_at: i64, mesh_us: i64, fix_at: i64, fix_ms: i64) -> i64 {
+    const PERIOD_US: i64 = 12_500;
+    let epoch = 5_000_000;
+    restarted(10_000, behind);
+    let mut shown = None;
+    let mut t = 1_000;
+    while t < 14_000 {
+        if t >= link_at {
+            let off = if t >= fix_at { fix_ms } else { 0 };
+            let wall0 = (T0_MS + 10_000 + off) * 1000;
+            unsafe { lm_clock_test_set_mono_us(t * 1000) };
+            unsafe { lm_clock_mesh(wall0, wall0 - mesh_us, epoch, 2_000, 1 + u32::from(t >= fix_at), 7, false) };
+        }
+        let (at, log) = watch(t, t + 8);
+        if let Some(a) = at.first() {
+            assert!(shown.is_none(), "twice: {log:?}");
+            // The grid frame this pass renders: the nearest.
+            shown = Some((a.1 * 1000 + mesh_us - epoch + PERIOD_US / 2).div_euclid(PERIOD_US));
+        }
+        t += 8;
+    }
+    shown.expect("green came on")
+}
+
+#[test]
+fn mesh_members_stay_on_the_same_frame() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    const LATER: i64 = 1 << 40;
+    // One that was on the mesh all along, and ones whose mesh time comes after the boundary
+    // was planned on the time they carried over a restart (up to 0.9 s off, or a hair).
+    let k = member(0, 1_000, 20_000_000, LATER, 0);
+    for (behind, link_at) in [(900, 9_000), (-600, 9_000), (300, 9_600), (9, 9_000), (0, 9_800)] {
+        let m = member(behind, link_at, 20_000_000, LATER, 0);
+        assert!((m - k).abs() <= 1, "behind {behind}, mesh time at {link_at}: frame {m}, not {k}");
+    }
+    // The mesh's own time corrected by 0.7 s either way, and another member boots later (its
+    // device clock reads something else): the same frame.
+    for fix in [700, -700] {
+        let a = member(0, 1_000, 20_000_000, 8_800, fix);
+        let b = member(0, 1_000, 20_003_000, 8_904, fix);
+        assert!((a - b).abs() <= 1, "corrected by {fix}: frames {a} and {b}");
+        assert!((a - (k - fix * 2 / 25)).abs() <= 1, "corrected by {fix}: frame {a}, before {k}");
     }
 }
