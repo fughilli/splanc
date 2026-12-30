@@ -165,10 +165,11 @@ fn arm_table() {
     }
     // Refused: mapping, map/topology/led count, rename, colour, hw config, set_jit,
     // pose, keypoint writes, set_fps, sensors/drivers, OTA writes, fx debugger,
-    // Wi-Fi policy, kiosk config, set_clock_config (113: network time and the RTC chip,
+    // Wi-Fi policy, kiosk config, get_saved_looks / remove_saved_looks (178, 179),
+    // set_clock_config (113: network time and the RTC chip,
     // the owner's), set_loop / delete_loop / loop_control (until the loop engine lands),
     // and anything unknown.
-    for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 150, 151, 153, 200] {
+    for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 150, 151, 153, 178, 179, 200] {
         assert_eq!(classify(arm, &[]), Class::Refuse, "arm {arm}");
     }
     // upload_chunk: an effect window plays, a map window is refused.
@@ -291,6 +292,19 @@ fn record_and_rules() {
     assert!(!g.power_unlock);
 }
 
+/// get_saved_looks, and remove_saved_looks of one key and of sixteen: alone, and as the inner
+/// message of a mesh_send (hand-encoded: the firmware's Rust types leave them out).
+fn saved_looks_frames() -> Vec<Vec<u8>> {
+    let keys = |n: u32| len_field(179, &len_field(1, &(1..=n).flat_map(u32::to_le_bytes).collect::<Vec<u8>>()));
+    let mut frames = vec![len_field(178, &[]), keys(1), keys(16)];
+    for i in 0..3 {
+        let mut m = pb::MeshSend::default();
+        m.r#inner.extend_from_slice(&frames[i]).unwrap();
+        frames.push(encode_msg(CMsg::MeshSend(m)));
+    }
+    frames
+}
+
 #[test]
 fn kiosk_flow() {
     lm_player_init(1);
@@ -356,6 +370,11 @@ fn kiosk_flow() {
     assert_eq!(err_code(send(b, now, CMsg::SaveKeypoint(pb::SaveKeypoint::default()))), "kiosk_locked");
     assert_eq!(err_code(send(b, now, CMsg::OtaBegin(pb::OtaBegin::default()))), "kiosk_locked");
     assert_eq!(err_code(send(b, now, CMsg::SetWifiPolicy(pb::SetWifiPolicy::default()))), "kiosk_locked");
+    for f in saved_looks_frames() {
+        for src in [w, b, k::SRC_MESH_VISITOR] {
+            assert_eq!(err_code(send_frame(src, now, &f)), "kiosk_locked", "removing looks needs an unlocked lamp");
+        }
+    }
     assert!(get(b, now).r#attract_active, "reads are not activity");
 
     // A visitor plays: allowed, locked (not persisted), and starts the timer.
@@ -386,6 +405,11 @@ fn kiosk_flow() {
     assert_eq!(err_code(rename(b, now)), "kiosk_locked");
     assert!(matches!(rename(w, now), Some(SMsg::Welcome(_))));
     assert!(!unsafe { lm_kiosk_msg_locked() }, "the owner's ops persist");
+    for f in saved_looks_frames() {
+        let mut g = |src| unsafe { lm_kiosk_gate(src, f.as_ptr(), f.len(), now, out.as_mut_ptr(), out.len()) };
+        assert_eq!(g(w), 0, "unlocked: main.cpp handles it");
+        assert!(g(b) > 0, "the other connection stays locked");
+    }
     // The P4's further front-end link sessions: each its own connection and unlock (the P4
     // reports them to the C6, which answers the mesh arms on unlocked sessions only).
     let (l2, l3) = (SRC_LINK2, SRC_LINK3);

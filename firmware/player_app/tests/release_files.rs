@@ -75,9 +75,9 @@ unsafe extern "C" fn fs_read(name: *const u8, nl: usize, buf: *mut u8, cap: usiz
     n as i32
 }
 
-unsafe extern "C" fn kp_write(name: *const u8, nl: usize, buf: *const u8, len: usize) -> bool {
+unsafe extern "C" fn kp_write(name: *const u8, nl: usize, buf: *const u8, len: usize) -> i32 {
     put(&name_of(name, nl), std::slice::from_raw_parts(buf, len));
-    true
+    0
 }
 
 unsafe extern "C" fn fxs_write(name: *const u8, nl: usize, a: *const u8, al: usize, b: *const u8, bl: usize) -> i32 {
