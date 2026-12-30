@@ -284,6 +284,25 @@ impl TxCounter {
         TxCounter { next: mark, limit: mark, asked: None }
     }
 
+    /// Counters the persisted mark covers and this sender has not used.
+    pub fn left(&self) -> u32 {
+        self.limit.saturating_sub(self.next).min(u32::MAX as u64) as u32
+    }
+
+    /// Go on inside the block below the persisted mark: the last `left` counters of it were
+    /// never used (a [`TxCounter`] of this boot said so, [`TxCounter::left`]). Only before
+    /// the first [`TxCounter::take`]; never past the mark, and never more than two blocks.
+    pub fn resume(&mut self, left: u32) {
+        if self.next == self.limit && left as u64 <= 2 * COUNTER_BLOCK {
+            self.next = self.limit.saturating_sub(left as u64);
+        }
+    }
+
+    /// Start at the persisted mark, as at boot: what is left of the block is given up.
+    pub fn restart(&mut self) {
+        self.next = self.limit;
+    }
+
     pub fn take(&mut self) -> Result<u64, CounterNotReserved> {
         if self.next >= self.limit {
             return Err(CounterNotReserved);
@@ -487,5 +506,77 @@ mod tests {
         c3.wants_reservation();
         c3.reserved(u32::MAX as u64 + COUNTER_BLOCK);
         assert_eq!((c3.take(), c3.take(), c3.take()), (Ok(0xFFFF_FFFE), Ok(0xFFFF_FFFF), Ok(1 << 32)));
+    }
+
+    /// Pauses and power cuts at any point (#2241): a pause carries what is left of the block
+    /// in RAM and saves nothing while half of it is left; a power cut loses it, and the next
+    /// boot starts at the mark in flash. No counter is ever used twice or without its mark
+    /// in flash, also when saves fail.
+    #[test]
+    fn counter_survives_pauses_and_power_cuts() {
+        let mut flash = 0u64;
+        let (mut last, mut saves, mut boots) = (None, 0u64, 1u64);
+        let mut c = TxCounter::new(flash);
+        let mut rng = 0x2545_F491u32;
+        for _ in 0..20_000 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            if let Some(m) = c.wants_reservation() {
+                match rng >> 29 {
+                    0 => {}          // the save failed: flash as before
+                    1 => flash = m, // saved, and the power went before the lamp knew
+                    _ => {
+                        flash = m;
+                        c.reserved(m);
+                        saves += 1;
+                    }
+                }
+            }
+            for _ in 0..(rng >> 8) % 300 {
+                let Ok(n) = c.take() else { break };
+                assert!(last.is_none_or(|l| n > l), "{n} after {last:?}");
+                assert!(n < flash, "{n} is not covered by the mark {flash}");
+                last = Some(n);
+            }
+            let left = c.left();
+            let covered = c.limit;
+            c = TxCounter::new(flash);
+            if rng & 0xff00_0000 == 0 {
+                boots += 1; // a power cut: RAM is gone
+            } else if covered == flash {
+                c.resume(left);
+            }
+        }
+        let used = last.unwrap();
+        assert!(boots > 10, "{boots}");
+        assert!(saves > 0 && used > COUNTER_BLOCK);
+    }
+
+    #[test]
+    fn a_pause_saves_only_when_half_the_block_is_used() {
+        let mut c = TxCounter::new(5 * COUNTER_BLOCK);
+        let m = c.wants_reservation().unwrap();
+        c.reserved(m);
+        for i in 0..COUNTER_BLOCK / 2 - 1 {
+            assert_eq!(c.take(), Ok(5 * COUNTER_BLOCK + i));
+            let left = c.left();
+            c = TxCounter::new(m);
+            c.resume(left);
+            assert_eq!(c.wants_reservation(), None, "pause {i}");
+        }
+        c.take().unwrap();
+        let left = c.left();
+        c = TxCounter::new(m);
+        c.resume(left);
+        assert_eq!(c.wants_reservation(), Some(m + COUNTER_BLOCK));
+        assert_eq!(c.wants_reservation(), None, "once");
+        // Given up (a stored membership was restored): from the mark, nothing before a save.
+        c.restart();
+        assert_eq!((c.left(), c.take()), (0, Err(CounterNotReserved)));
+        // A nonsense remainder is not used.
+        let mut c = TxCounter::new(m);
+        c.resume(u32::MAX);
+        assert_eq!(c.left(), 0);
     }
 }
