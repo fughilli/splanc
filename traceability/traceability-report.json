@@ -20,9 +20,9 @@
     "risks_mitigated": 8,
     "mitigations": 16,
     "mitigations_verified": 8,
-    "test_cases": 6574,
+    "test_cases": 6575,
     "test_cases_owned": 1159,
-    "test_cases_unowned": 5415,
+    "test_cases_unowned": 5416,
     "test_cases_quarantined": 0,
     "gaps": 256
   },
@@ -2901,6 +2901,14 @@
         "ran": true
       },
       "//pi/hitl/harness:connect_render_netstack_imports": {
+        "cases": 1,
+        "owned": 0,
+        "quarantined": 0,
+        "owners": [],
+        "synthetic": true,
+        "ran": true
+      },
+      "//pi/hitl/harness:crash_guard_check_imports": {
         "cases": 1,
         "owned": 0,
         "quarantined": 0,
@@ -22517,6 +22525,16 @@
     {
       "case": "//pi/hitl/harness:connect_render_netstack_imports#[target]",
       "target": "//pi/hitl/harness:connect_render_netstack_imports",
+      "path": "[target]",
+      "owner": null,
+      "via": null,
+      "status": "passed",
+      "declared": [],
+      "synthetic": true
+    },
+    {
+      "case": "//pi/hitl/harness:crash_guard_check_imports#[target]",
+      "target": "//pi/hitl/harness:crash_guard_check_imports",
       "path": "[target]",
       "owner": null,
       "via": null,
